@@ -16,7 +16,7 @@ import (
 
 // A running agent's mounts never change while it runs: a tag gained, taken
 // away or changed is a change that waits for its next start, said in one
-// line each (ADR-0143).
+// line each (ADR-0144).
 func TestARunningAgentsMountChangesWaitForItsRestart(t *testing.T) {
 	tm := NewTagMounts(fixed(mountConfig()))
 	require.NoError(t, tm.claim("a", "/home/a", tm.Of([]string{"data-rw", "docs"})))

@@ -14,7 +14,7 @@ import (
 )
 
 // WithMounts offers list_mounts and clean_mounts to an agent carrying a
-// management tag, through the node administration gate (ADR-0143).
+// management tag, through the node administration gate (ADR-0144).
 func WithMounts(m local.Mounts) Option { return func(s *Server) { s.mounts = m } }
 
 type listMountsInput struct {

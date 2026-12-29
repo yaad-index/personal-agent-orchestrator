@@ -22,14 +22,14 @@ type mountPlane interface {
 
 // mountView shows the folders tags mount into the agents, the changes that
 // wait for an agent's next start, and what mounts left behind, and cleans
-// that up (ADR-0143).
+// that up (ADR-0144).
 type mountView struct {
 	reg   *registry.Registry
 	plane mountPlane
 }
 
 // announce says, to the log, each change waiting in a running agent that
-// was not said before, and returns the lines (ADR-0143).
+// was not said before, and returns the lines (ADR-0144).
 func (v mountView) announce() []string {
 	var lines []string
 	for _, a := range v.reg.All() {

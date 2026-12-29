@@ -1021,7 +1021,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	mcpServer := mcpsrv.New(ops, resolver, mcpsrv.WithNodeAdmin(admin, func() {
 		applied(live.Current())
 		// A tag's mounts the change edited wait for the agents running with
-		// it to restart, and are said (ADR-0143).
+		// it to restart, and are said (ADR-0144).
 		if lines := mounts.announce(); len(lines) > 0 {
 			notifyOperator(strings.Join(lines, "\n"))
 		}
@@ -1208,7 +1208,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return got, err
 		}
 		// A tag's mounts changed for agents running with it wait for their
-		// next start, and are said (ADR-0143).
+		// next start, and are said (ADR-0144).
 		got.Mounts = mounts.announce()
 		slog.Info("reloaded", "applied", got.Applied)
 		if len(got.Applied) > 0 {
@@ -1308,7 +1308,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	mgr.ReclaimOrphans(ctx)
 	// What mounts left behind that no live agent owns is checked for once
-	// the agents still running are known, and reported (ADR-0143).
+	// the agents still running are known, and reported (ADR-0144).
 	if lines := mounts.announce(); len(lines) > 0 {
 		notifyOperator(strings.Join(lines, "\n"))
 	}

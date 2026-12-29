@@ -67,7 +67,7 @@ export interface Agent {
   login_issue?: string;
   tags: string[];
   // mounts are the folders mounted in a running agent; pending_mounts a line
-  // for each change to them that waits for its next restart (ADR-0143)
+  // for each change to them that waits for its next restart (ADR-0144)
   mounts?: HeldMount[];
   pending_mounts?: string[];
   backend: string;

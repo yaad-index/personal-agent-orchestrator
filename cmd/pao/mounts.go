@@ -11,7 +11,7 @@ import (
 )
 
 // MountsCmd shows and cleans up the folders tags mount into agents
-// (ADR-0143).
+// (ADR-0144).
 type MountsCmd struct {
 	List  MountsListCmd  `cmd:"" help:"Every mount, with its agent, tags, folder, place and mode; the changes that wait for an agent's next restart; and the leftovers no live agent owns."`
 	Clean MountsCleanCmd `cmd:"" help:"Remove the leftovers no live agent owns: empty mount points, stale records and holds. Shows what it will remove and asks first, unless --yes. Never touches what is in a folder."`

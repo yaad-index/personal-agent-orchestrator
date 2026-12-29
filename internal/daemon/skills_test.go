@@ -609,7 +609,7 @@ func TestAMountsBlockThatCannotBeWrittenIsTold(t *testing.T) {
 }
 
 // A tag taken away through a tag change leaves its folder mounted until the
-// agent's next start, so the instructions still list it (ADR-0143).
+// agent's next start, so the instructions still list it (ADR-0144).
 func TestATagTakenAwayStaysListedUntilTheRestart(t *testing.T) {
 	o := mountedConfig()
 	p := skilled("a", "", "ref", "vault")

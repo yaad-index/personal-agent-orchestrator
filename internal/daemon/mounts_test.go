@@ -17,7 +17,7 @@ import (
 
 // A tag change returns a line for each change to the agent's mounts that
 // waits for its next restart, whether a tag is taken away or gained
-// (ADR-0143).
+// (ADR-0144).
 func TestATagChangeSaysWhatWaitsForTheRestart(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "t", Tags: []string{"data-rw", "docs"}}, registry.TempInfo{}))

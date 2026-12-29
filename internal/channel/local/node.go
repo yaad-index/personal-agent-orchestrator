@@ -38,7 +38,7 @@ type NodeAgentJSON struct {
 	SessionPending bool   `json:"session_pending,omitempty"`
 	// Mounts are the folders mounted in the running agent; PendingMounts a
 	// line for each change to them that waits for its next restart
-	// (ADR-0143).
+	// (ADR-0144).
 	Mounts        []HeldMountJSON `json:"mounts,omitempty"`
 	PendingMounts []string        `json:"pending_mounts,omitempty"`
 	// State is "running" or "stopped".
