@@ -37,6 +37,13 @@ Behaviour lives in `internal/<concern>`; `cmd/pao` only parses and wires.
   backend's name (ADR-0002, ADR-0011).
 - Name only the coding-agent harness and the terminal driver in code, comments
   and docs. Everything else is described by its role.
+- Everything specific to one harness lives in its own backend package
+  (`internal/backend/codex`, `internal/backend/claudecode`): its flags, files,
+  paths, session handling and screen details. No other package names a
+  harness or depends on its behaviour; core code reaches a harness only
+  through the backend interfaces, and `internal/backend/builtin` is the one
+  place that registers the adapters. A feature one harness lacks is reported
+  by its adapter, not special-cased elsewhere.
 - ADRs are immutable once Accepted: a change is a new ADR that supersedes it.
   Detail the ADRs leave open is decided in code and captured afterwards.
 - A design that changes behaviour or the access model is written as an ADR,
