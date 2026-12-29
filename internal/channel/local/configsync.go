@@ -50,7 +50,8 @@ type ConfigSyncAPI interface {
 	// State says whether the folder is git-sourced and where it stands.
 	State(ctx context.Context) ConfigSyncStateJSON
 	// Sync fetches, validates and fast-forwards the folder, then reloads the
-	// node. An error is a refused sync: nothing changed, and it says why.
+	// node. An error is a refused sync and says why; the sync may have pushed
+	// the folder's own commits before it stopped.
 	Sync(ctx context.Context) (ConfigSyncJSON, error)
 }
 

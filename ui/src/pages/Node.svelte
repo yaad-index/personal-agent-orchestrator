@@ -1,7 +1,7 @@
 <script lang="ts">
   import ProfileLabel from "../components/ProfileLabel.svelte";
   import { onMount } from "svelte";
-  import { node, budget, backends, restartNode, configSyncState, syncConfig, type ConfigSync, type ConfigSyncState, type Agent, type NodeInfo, type Budget, type Backend, type BackendAgent } from "../lib/api";
+  import { APIError, node, budget, backends, restartNode, configSyncState, syncConfig, type ConfigSync, type ConfigSyncState, type Agent, type NodeInfo, type Budget, type Backend, type BackendAgent } from "../lib/api";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let info: NodeInfo | null = $state(null);
@@ -45,18 +45,25 @@
   let syncing = $state(false);
   let synced: ConfigSync | null = $state(null);
   let syncRefused = $state("");
+  let syncUnknown = $state("");
 
   // sync does what `pao config sync` does: fetch the branch, validate its tip,
-  // fast-forward the folder and reload the node. A refusal changes nothing.
+  // fast-forward the folder and reload the node. A refusal (409) says why the
+  // sync stopped; it may have pushed the folder's own commits before that. Any
+  // other failure, such as a lost answer, leaves the outcome unknown: the node
+  // carries on with a sync whose caller went away.
   async function sync() {
     syncing = true;
     synced = null;
     syncRefused = "";
+    syncUnknown = "";
     try {
       synced = await syncConfig();
     } catch (err) {
       onLost(err);
-      syncRefused = err instanceof Error ? err.message : "Could not sync the configuration.";
+      const reason = err instanceof Error ? err.message : String(err);
+      if (err instanceof APIError && err.status === 409) syncRefused = reason;
+      else syncUnknown = reason || "no answer";
     } finally {
       syncing = false;
     }
@@ -168,7 +175,13 @@
     </p>
     <button class="secondary" onclick={sync} disabled={syncing || restarting}>{syncing ? "Syncing…" : "Sync configuration"}</button>
     {#if syncRefused}
-      <p class="error" role="alert">The configuration was not synced; nothing changed. <span class="reason">{syncRefused}</span></p>
+      <p class="error" role="alert">The sync was refused: <span class="reason">{syncRefused}</span></p>
+    {/if}
+    {#if syncUnknown}
+      <p class="error" role="alert">
+        pao's answer to the sync was lost, so its outcome is unknown: the sync may still have pushed, moved the folder or reloaded pao.
+        Check the configuration folder and its remote before syncing again. <span class="reason">{syncUnknown}</span>
+      </p>
     {/if}
     {#if synced}
       <div role="status">
