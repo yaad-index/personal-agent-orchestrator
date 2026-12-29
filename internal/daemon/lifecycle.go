@@ -186,10 +186,19 @@ func (l lifecycle) resumable(name string) (core.Profile, error) {
 // Resume keeps the follower (including its byte offset) and running profile.
 // Pending edits still apply on a normal stop or fresh restart.
 func (l lifecycle) Resume(ctx context.Context, name string) error {
+	return l.resumeWhen(ctx, name, nil)
+}
+
+func (l lifecycle) resumeWhen(ctx context.Context, name string, check func(core.Profile) error) error {
 	return l.router.Relaunch(ctx, name, func() (core.Profile, error) {
 		p, err := l.resumable(name)
 		if err != nil {
 			return p, err
+		}
+		if check != nil {
+			if err := check(p); err != nil {
+				return p, err
+			}
 		}
 		if err := l.plane.Kill(ctx, p); err != nil {
 			return p, err

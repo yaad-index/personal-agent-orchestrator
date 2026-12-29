@@ -14,6 +14,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -172,8 +173,14 @@ type execVersion struct {
 	keys   func(name string) ([]byte, error)
 }
 
-// execer runs an exec call's command once the gate has allowed it.
+func (e *execer) commandLock(name string) *sync.RWMutex {
+	v, _ := e.commands.LoadOrStore(name, new(sync.RWMutex))
+	return v.(*sync.RWMutex)
+}
+
+// execer runs an exec call after the gate allows it.
 type execer struct {
+	commands sync.Map
 	// version is what one run takes from the configuration in effect, all
 	// from the same one.
 	version func() execVersion
@@ -290,6 +297,9 @@ func (e *execer) Tools() []upstream.Tool { return execTools(e.version().o) }
 // has allowed it; the host is checked again here, against the tags the caller
 // carries now, so no path past the gate reaches a host they do not name.
 func (e *execer) Run(ctx context.Context, who access.Subject, tool string, p mcpsrv.Prepared) (*mcp.CallToolResult, error) {
+	lock := e.commandLock(who.Name)
+	lock.RLock()
+	defer lock.RUnlock()
 	act, err := action.OfExec(mcpsrv.ProxiedAction(tool), p.Args)
 	if err != nil {
 		return execError("the call's input could not be read: " + err.Error()), nil

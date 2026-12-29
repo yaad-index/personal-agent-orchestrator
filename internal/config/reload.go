@@ -85,6 +85,7 @@ var orchestratorReach = map[string]Reach{
 	"InboxDays":       RestartOnly, // the inbox sweep runs on the schedule it starts with
 	"InboxMaxMB":      RestartOnly, // the inbox is made with it
 	"OutboundFiles":   RestartOnly, // given to the channel layer once, at start
+	"AutoRestart":     Reloadable,
 	"Tasks":           RestartOnly, // the dispatcher is given the silence threshold once, at start
 }
 

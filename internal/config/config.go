@@ -32,10 +32,24 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
+// AutoRestart permits a resume at a safe point. Explicit agent settings win.
+type AutoRestart struct {
+	Enabled bool            `yaml:"enabled"`
+	Agents  map[string]bool `yaml:"agents"`
+}
+
+func (a AutoRestart) Allows(name string) bool {
+	if on, ok := a.Agents[name]; ok {
+		return on
+	}
+	return a.Enabled
+}
+
 // Orchestrator is the node-level config. Sources, channels, routing and
 // credentials join it as the milestones that need them land.
 type Orchestrator struct {
-	EgressLAN []netip.Prefix `yaml:"egress_lan,omitempty"`
+	AutoRestart AutoRestart    `yaml:"auto_restart"`
+	EgressLAN   []netip.Prefix `yaml:"egress_lan,omitempty"`
 	// Node names this node.
 	Node string `yaml:"node"`
 	// Managed names the file pao manages beside this one (ADR-0055): the

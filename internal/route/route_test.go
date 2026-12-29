@@ -254,3 +254,25 @@ func TestResolvedSharedLoginCannotLaunchAfterWithdrawal(t *testing.T) {
 	require.ErrorContains(t, err, "shared login")
 	require.Zero(t, l.launches.Load())
 }
+
+func TestRestartWaitsForDeliveryAndHoldsNewInput(t *testing.T) {
+	p := core.Profile{Name: "agent"}
+	r, _, _, _ := newRouter(t, p)
+	lock := r.deliveryLock(p.Name)
+	lock.RLock()
+	_, ok := r.TryHoldDelivery(p.Name)
+	lock.RUnlock()
+	require.False(t, ok)
+	release, ok := r.TryHoldDelivery(p.Name)
+	require.True(t, ok)
+	done := make(chan Result, 1)
+	go func() { done <- r.deliver(t.Context(), p, msg) }()
+	select {
+	case <-done:
+		release()
+		t.Fatal("input passed the restart hold")
+	case <-time.After(20 * time.Millisecond):
+	}
+	release()
+	require.NoError(t, (<-done).Err)
+}

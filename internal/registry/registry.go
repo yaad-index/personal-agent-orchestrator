@@ -68,6 +68,7 @@ type entry struct {
 	// produced output. Adopted configured runs count as having received
 	// a message because their earlier deliveries are unknown.
 	lastActive time.Time
+	lastInput  time.Time
 	received   bool
 	// calls are the agent's tool calls whose results have not come back,
 	// by id.
@@ -297,6 +298,7 @@ func (r *Registry) Touch(name string, at time.Time, inbound bool) {
 		e.lastActive = at
 	}
 	if inbound {
+		e.lastInput = at
 		e.received = true
 	}
 }
@@ -507,4 +509,14 @@ func (r *Registry) Temps() []TempView {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Profile.Name < out[j].Profile.Name })
 	return out
+}
+
+// LastInput records the latest delivery that must be followed by a turn end.
+func (r *Registry) LastInput(name string) time.Time {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if e := r.agents[name]; e != nil {
+		return e.lastInput
+	}
+	return time.Time{}
 }

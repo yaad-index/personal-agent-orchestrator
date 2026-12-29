@@ -26,6 +26,7 @@ const DefaultCompactQuiet = time.Minute
 // followers feed, the gate's and the menus' pending questions, the agent's
 // pane, and the paths into its session.
 type compactEnv struct {
+	work   *sync.Map // agent name to session work lock
 	gauge  *compact.Gauge
 	reg    *registry.Registry
 	gates  *gate.Pending
@@ -117,7 +118,15 @@ func (e compactEnv) Send(ctx context.Context, agent, command string) error {
 	return e.plane.Type(ctx, agent, command)
 }
 
-func (e compactEnv) Hold(agent string) func() { return e.plane.Hold(agent) }
+func (e compactEnv) Hold(agent string) func() {
+	if e.work == nil {
+		return e.plane.Hold(agent)
+	}
+	lock := e.sessionLock(agent)
+	lock.Lock()
+	release := e.plane.Hold(agent)
+	return sync.OnceFunc(func() { defer lock.Unlock(); release() })
+}
 
 // compactLog writes each compaction to the node's log and, at the log level,
 // to the agent's own output, so its owner sees it where it sees the agent's

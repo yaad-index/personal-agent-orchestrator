@@ -700,6 +700,10 @@ func (d *Dispatcher) wait(id, why string) {
 // told, the assignment is taken back and the task is open again.
 func (d *Dispatcher) assign(ctx context.Context, id, agent, budgetNote string) bool {
 	d.Svc.mu.Lock()
+	if d.Svc.restarting[agent] {
+		d.Svc.mu.Unlock()
+		return false
+	}
 	t, _, err := d.Svc.Store.Get(id)
 	if err != nil || t.Status != Open || t.Assignee != "" {
 		d.Svc.mu.Unlock()

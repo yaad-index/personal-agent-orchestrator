@@ -789,12 +789,14 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	decider := pending
 	// An agent with a compact policy is watched beside its menus, and
 	// prepared and compacted at its policy's moments (ADR-0069).
-	compactor := &compact.Compactor{
-		Env: compactEnv{
-			gauge: output.gauge, reg: reg, gates: pending, menus: prompts, plane: rt, router: router,
-			label: notifyLabel,
-			quiet: cmp.Or(opts.CompactQuiet, DefaultCompactQuiet), now: time.Now,
-		},
+	sessionWork := &sync.Map{}
+	compactState := compactEnv{
+		work:  sessionWork,
+		gauge: output.gauge, reg: reg, gates: pending, menus: prompts, plane: rt, router: router,
+		label: notifyLabel,
+		quiet: cmp.Or(opts.CompactQuiet, DefaultCompactQuiet), now: time.Now,
+	}
+	compactor := &compact.Compactor{Env: compactState,
 		Log: compactLog(ctx, layer, output.views, level),
 		Tell: func(agent, text string) {
 			if err := tellOperators(ctx, layer, text); err != nil {
@@ -1404,6 +1406,19 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	go func() { serveErr <- gateSrv.Serve(gateLn) }()
 	go book.Run(budgetCtx, cfg.Orchestrator.Budget.Poll)
 	dispatcher.Start(budgetCtx, opts.DispatchEvery)
+	auto := &autoRestart{execs: execs, life: life, env: compactState, tasks: tasks, orch: orch, tell: notifyOperator,
+		idle: func(ctx context.Context, p core.Profile) bool {
+			reporter, ok := drivers[p.Backend].(backend.ContextReporter)
+			if !ok {
+				return false
+			}
+			pane, err := term.Capture(ctx, p.Name)
+			if err != nil || !prompt.AtInput(pane, drivers.InputGlyphs(p)) {
+				return false
+			}
+			return endedTurn(output.binding(p.Name), reporter.ContextReader(), reg.LastInput(p.Name))
+		}}
+	go auto.run(budgetCtx)
 	triggerEvery := opts.TriggerEvery
 	if triggerEvery <= 0 {
 		triggerEvery = time.Minute

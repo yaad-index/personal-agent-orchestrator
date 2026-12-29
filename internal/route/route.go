@@ -30,8 +30,9 @@ type Router struct {
 
 	now func() time.Time
 
-	mu    sync.Mutex
-	locks map[string]*sync.Mutex
+	mu         sync.Mutex
+	locks      map[string]*sync.Mutex
+	deliveries sync.Map // agent name to delivery barrier
 }
 
 // Option tunes a Router.
@@ -107,6 +108,9 @@ func (r *Router) Resolve(t core.Target) ([]core.Profile, error) {
 func (r *Router) deliver(ctx context.Context, p core.Profile, m core.Message) Result {
 	res := Result{Agent: p.Name}
 
+	lock := r.deliveryLock(p.Name)
+	lock.RLock()
+	defer lock.RUnlock()
 	launched, err := r.ensureRunning(ctx, p)
 	if err != nil {
 		res.Err = err
@@ -185,4 +189,19 @@ func (r *Router) lockFor(name string) *sync.Mutex {
 		r.locks[name] = l
 	}
 	return l
+}
+
+func (r *Router) deliveryLock(name string) *sync.RWMutex {
+	v, _ := r.deliveries.LoadOrStore(name, new(sync.RWMutex))
+	return v.(*sync.RWMutex)
+}
+
+// TryHoldDelivery refuses a restart while input is being delivered. On
+// success new inputs wait before session lookup until release is called.
+func (r *Router) TryHoldDelivery(name string) (release func(), ok bool) {
+	lock := r.deliveryLock(name)
+	if !lock.TryLock() {
+		return nil, false
+	}
+	return lock.Unlock, true
 }

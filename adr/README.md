@@ -115,6 +115,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0139 — Skip repeated signals for an active target](0139-deduplicate-trigger-targets.md) (supersedes 0126; #906)
 - [0140 — An agent's change on a git-sourced folder is committed and pushed for it](0140-an-agents-change-on-a-git-sourced-folder-is-committed-and-pushed.md) (amends 0137 point 9, 0135 points 1 and 2; #993)
 - [0141 — The client reopens MCP after a pao restart](0141-mcp-sessions-after-restart.md) (#554)
+- [0142 — Automatically resume a stale agent at a safe point](0142-automatic-agent-resume.md) (#1018)
 
 ## Withdrawn
 

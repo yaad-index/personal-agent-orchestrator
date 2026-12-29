@@ -119,3 +119,35 @@ API reports `can_resume` in
 `GET /v1/node` and accepts `POST /v1/agents/{name}/resume`. If the transcript is
 missing or no longer matches, the check refuses to stop the agent. A resume
 never retries as a fresh launch.
+
+## Automatically resume stale agents
+
+By default, you decide when to restart an agent. To let pao reconnect
+stale agents after a daemon restart, add this top-level setting to the
+node configuration and run `pao reload`.
+
+```yaml
+auto_restart:
+  enabled: true
+  agents:
+    writer: false
+```
+
+This enables automatic resume for configured agents except `writer`.
+To opt in just one agent, set `enabled: false` and give that agent
+`true` under `agents`. Temporary agents are excluded.
+
+Every ten seconds pao checks for a safe point. The agent must have no
+assigned, running, blocked or parked task, active call, command,
+compaction or unanswered question. Its harness must be at the input
+prompt with the last turn complete and no outstanding input. pao holds
+new deliveries and task assignments through the resume. Avoid typing
+directly into an attached session while automatic resume is enabled.
+
+If the adapter cannot resume the recorded conversation or pao cannot
+confirm a safe point, the agent stays stale. pao sends one waiting
+notice after a minute of deferrals. You can inspect the session and use
+**Restart with resume**
+when available. A successful automatic restart is logged and announced
+with the agent name and reason. It preserves the running profile and
+conversation. Use a manual fresh restart to apply pending profile edits.
