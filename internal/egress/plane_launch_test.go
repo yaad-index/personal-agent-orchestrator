@@ -21,6 +21,7 @@ import (
 // Keep this launch matrix across the plane move. Compare the entire spec so
 // that adding a peer's directory or widening a read-only bind fails too.
 func TestPlaneLaunch(t *testing.T) {
+	root := t.TempDir()
 	t.Setenv("TMUX_TMPDIR", "/tmp")
 	t.Setenv("XDG_RUNTIME_DIR", "/run/fixture")
 	t.Setenv("SSH_AUTH_SOCK", "/run/fixture/ssh")
@@ -31,9 +32,9 @@ func TestPlaneLaunch(t *testing.T) {
 		o.StateDir, o.Secrets[1].File, "/run/user/" + uid, "/tmp/tmux-" + uid,
 		"/var/run/docker.sock", "/run/docker.sock", "/run/containerd/containerd.sock",
 		"/run/fixture", "/run/fixture/ssh", "/run/fixture/docker",
-		e.home, "/srv/data", "/srv/docs",
+		e.home, filepath.Join(root, "data"), filepath.Join(root, "docs"),
 	}
-	e.mounts = NewTagMounts(fixed(mountConfig()))
+	e.mounts = NewTagMounts(fixed(mountConfigAt(root)))
 	e.secrets = append(e.secrets, config.Secret{Name: "docs-key", Env: "Y", Tags: []string{"docs"}, Inject: &config.SecretInject{Hosts: []string{"docs.example"}, Env: "DOCS_KEY"}})
 	homes := t.TempDir()
 	e.harness = func(p core.Profile) (backend.HarnessHome, bool, error) {
@@ -103,7 +104,7 @@ func TestPlaneLaunch(t *testing.T) {
 			}
 			if tc.folder != "" {
 				for _, base := range []string{p.Workdir, e.home} {
-					want.Places = append(want.Places, confine.Place{From: "/srv/" + tc.folder, At: filepath.Join(base, tc.folder), Write: tc.writable})
+					want.Places = append(want.Places, confine.Place{From: filepath.Join(root, tc.folder), At: filepath.Join(base, tc.folder), Write: tc.writable})
 				}
 			}
 			assert.Equal(t, confine.PaneCommand(e.self, want, "agent"), cmd)

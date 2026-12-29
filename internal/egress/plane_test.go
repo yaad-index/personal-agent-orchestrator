@@ -852,6 +852,7 @@ func TestTempPolicyModeAndMounts(t *testing.T) {
 	for _, mode := range []core.Mode{core.ModeAsk, core.ModePlan} {
 		for _, kind := range []string{"manual", "task", "no-mounts"} {
 			t.Run(string(mode)+"/"+kind, func(t *testing.T) {
+				root := t.TempDir()
 				plane := func() *Plane {
 					e, _ := autoPlane(t)
 					e.mode = func(string) core.Mode { return mode }
@@ -863,7 +864,7 @@ func TestTempPolicyModeAndMounts(t *testing.T) {
 						}
 						return nil
 					}
-					e.mounts = NewTagMounts(fixed(mountConfig()))
+					e.mounts = NewTagMounts(fixed(mountConfigAt(root)))
 					return e
 				}
 				e := plane()

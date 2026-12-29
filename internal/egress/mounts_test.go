@@ -20,11 +20,15 @@ import (
 )
 
 func mountConfig() config.Orchestrator {
+	return mountConfigAt("/srv")
+}
+
+func mountConfigAt(root string) config.Orchestrator {
 	return config.Orchestrator{Tags: map[string]config.Bundle{
-		"data-ro":  {Mounts: []config.TagMount{{Folder: "/srv/data", Mode: config.MountReadOnly}}},
-		"data-rw":  {Mounts: []config.TagMount{{Folder: "/srv/data", Mode: config.MountReadWrite}}},
-		"data-any": {Mounts: []config.TagMount{{Folder: "/srv/data", Mode: config.MountReadWrite, Concurrent: true}}},
-		"docs":     {Mounts: []config.TagMount{{Folder: "/srv/docs", Mode: config.MountReadOnly}}},
+		"data-ro":  {Mounts: []config.TagMount{{Folder: filepath.Join(root, "data"), Mode: config.MountReadOnly}}},
+		"data-rw":  {Mounts: []config.TagMount{{Folder: filepath.Join(root, "data"), Mode: config.MountReadWrite}}},
+		"data-any": {Mounts: []config.TagMount{{Folder: filepath.Join(root, "data"), Mode: config.MountReadWrite, Concurrent: true}}},
+		"docs":     {Mounts: []config.TagMount{{Folder: filepath.Join(root, "docs"), Mode: config.MountReadOnly}}},
 	}}
 }
 
@@ -32,42 +36,50 @@ func mountConfig() config.Orchestrator {
 // own mounted inside its home, read-write or read-only (ADR-0112 points 1, 2
 // and 7, ADR-0121 point 5).
 func TestAConfinedAgentSeesOnlyItsTagsFoldersInsideItsHome(t *testing.T) {
-	tm := NewTagMounts(fixed(mountConfig()))
+	root := t.TempDir()
+	tm := NewTagMounts(fixed(mountConfigAt(root)))
 	home := t.TempDir()
 	spec := confine.Spec{Mask: []string{"/state"}, Keep: []string{home}}
 	require.NoError(t, tm.apply(&spec, home, tm.Of([]string{"data-rw", "data-ro"})))
-	assert.Equal(t, []string{"/state", "/srv/data", "/srv/docs"}, spec.Mask, "every folder hidden at its own path, its own too")
+	assert.Equal(t, []string{"/state", filepath.Join(root, "data"), filepath.Join(root, "docs")}, spec.Mask, "every folder hidden at its own path, its own too")
 	assert.Equal(t, []string{home}, spec.Keep)
-	assert.Equal(t, []confine.Place{{From: "/srv/data", At: filepath.Join(home, "data"), Write: true}}, spec.Places, "read-write wins, inside the home")
+	assert.Equal(t, []confine.Place{{From: filepath.Join(root, "data"), At: filepath.Join(home, "data"), Write: true}}, spec.Places, "read-write wins, inside the home")
 	assert.DirExists(t, filepath.Join(home, "data"), "the place it goes is made")
 	assert.Empty(t, spec.ReadOnly)
+	assert.DirExists(t, filepath.Join(root, "data"))
+	assert.NoDirExists(t, filepath.Join(root, "docs"))
 
 	spec = confine.Spec{}
 	require.NoError(t, tm.apply(&spec, home, tm.Of([]string{"docs"})))
-	assert.Equal(t, []confine.Place{{From: "/srv/docs", At: filepath.Join(home, "docs")}}, spec.Places, "read-only")
+	assert.Equal(t, []confine.Place{{From: filepath.Join(root, "docs"), At: filepath.Join(home, "docs")}}, spec.Places, "read-only")
+	entries, err := os.ReadDir(filepath.Join(root, "docs"))
+	require.NoError(t, err)
+	assert.Empty(t, entries)
 
 	spec = confine.Spec{}
 	require.NoError(t, tm.apply(&spec, home, nil))
-	assert.Equal(t, []string{"/srv/data", "/srv/docs"}, spec.Mask, "an agent with no mount tag sees none of them")
+	assert.Equal(t, []string{filepath.Join(root, "data"), filepath.Join(root, "docs")}, spec.Mask, "an agent with no mount tag sees none of them")
 	assert.Empty(t, spec.Places)
 }
 
 // A tag's at puts its folder elsewhere in the home.
 func TestAMountGoesWhereItsTagSays(t *testing.T) {
+	root := t.TempDir()
 	o := config.Orchestrator{Tags: map[string]config.Bundle{
-		"vault": {Mounts: []config.TagMount{{Folder: "/srv/vault", Mode: config.MountReadWrite, At: "notes/vault"}}},
+		"vault": {Mounts: []config.TagMount{{Folder: filepath.Join(root, "vault"), Mode: config.MountReadWrite, At: "notes/vault"}}},
 	}}
 	tm := NewTagMounts(fixed(o))
 	home := t.TempDir()
 	spec := confine.Spec{}
 	require.NoError(t, tm.apply(&spec, home, tm.Of([]string{"vault"})))
-	assert.Equal(t, []confine.Place{{From: "/srv/vault", At: filepath.Join(home, "notes", "vault"), Write: true}}, spec.Places)
+	assert.Equal(t, []confine.Place{{From: filepath.Join(root, "vault"), At: filepath.Join(home, "notes", "vault"), Write: true}}, spec.Places)
 }
 
 // The place a mount goes that already holds the agent's own files, or a
 // file, is refused, so a mount never hides them; an empty one is used.
 func TestAMountNeverHidesWhatIsAlreadyInTheHome(t *testing.T) {
-	tm := NewTagMounts(fixed(mountConfig()))
+	root := t.TempDir()
+	tm := NewTagMounts(fixed(mountConfigAt(root)))
 	home := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "data"), 0o700))
 	require.NoError(t, tm.apply(&confine.Spec{}, home, tm.Of([]string{"data-rw"})), "an empty folder there is the mount's place")
@@ -176,8 +188,9 @@ func TestAFolderThatCannotBeTakenBackIsSaid(t *testing.T) {
 // that would hold a folder read-write while the first does is not started,
 // and starts once the first has stopped (ADR-0112 points 1, 3, 5 and 6).
 func TestAConfinedAgentsCommandCarriesItsFolders(t *testing.T) {
+	root := t.TempDir()
 	e, o := testPlane(t)
-	e.mounts = NewTagMounts(fixed(mountConfig()))
+	e.mounts = NewTagMounts(fixed(mountConfigAt(root)))
 	for _, a := range []string{"one-1", "one-2"} {
 		require.NoError(t, e.Register(a))
 		t.Cleanup(func() { _ = e.Stop(a) })
@@ -186,14 +199,14 @@ func TestAConfinedAgentsCommandCarriesItsFolders(t *testing.T) {
 	cmd, _, err := e.wrap(core.Profile{Name: "one-1", Workdir: home1, Tags: []string{"data-rw", "docs"}}, "claude", nil)
 	require.NoError(t, err)
 	for _, want := range []string{
-		"--mask '/srv/data'", "--mask '/srv/docs'",
-		"--place-rw '/srv/data=" + filepath.Join(home1, "data") + "'", "--place '/srv/docs=" + filepath.Join(home1, "docs") + "'",
+		"--mask '" + root + "/data'", "--mask '" + root + "/docs'",
+		"--place-rw '" + root + "/data=" + filepath.Join(home1, "data") + "'", "--place '" + root + "/docs=" + filepath.Join(home1, "docs") + "'",
 		"--pid-file '" + filepath.Join(o.StateDir, "egress", "one-1", nsPidFile) + "'",
 	} {
 		assert.Contains(t, cmd, want)
 	}
 	_, _, err = e.wrap(core.Profile{Name: "one-2", Workdir: home2, Tags: []string{"data-rw"}}, "claude", nil)
-	assert.ErrorContains(t, err, `folder /srv/data is held read-write by agent "one-1"`)
+	assert.ErrorContains(t, err, `folder `+root+`/data is held read-write by agent "one-1"`)
 	_, statErr := os.Stat(filepath.Join(o.StateDir, "egress", "one-2"))
 	assert.True(t, errors.Is(statErr, os.ErrNotExist), "a refused agent's proxy is closed")
 
@@ -201,7 +214,7 @@ func TestAConfinedAgentsCommandCarriesItsFolders(t *testing.T) {
 	require.NoError(t, e.Register("one-2"))
 	cmd, _, err = e.wrap(core.Profile{Name: "one-2", Workdir: home2, Tags: []string{"data-rw"}}, "claude", nil)
 	require.NoError(t, err)
-	assert.Contains(t, cmd, "--place-rw '/srv/data="+filepath.Join(home2, "data")+"'")
+	assert.Contains(t, cmd, "--place-rw '"+root+"/data="+filepath.Join(home2, "data")+"'")
 	assert.ErrorContains(t, e.Retag("one-2", nil), `agent "one-2"'s namespace cannot be found`, "nothing ran in this test to write it")
 }
 
@@ -231,8 +244,9 @@ func TestAnAgentWithNoHomeDoesNotStartCarryingAMountTag(t *testing.T) {
 // mounted, as an older pao started, holds what its tags say, so no other agent
 // takes those folders, but none is told to it.
 func TestAnAgentTakenBackHoldsWhatIsMountedInItNotWhatItsTagsSay(t *testing.T) {
+	root := t.TempDir()
 	e, _ := autoPlane(t)
-	e.mounts = NewTagMounts(fixed(mountConfig()))
+	e.mounts = NewTagMounts(fixed(mountConfigAt(root)))
 	p := core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"docs"}}
 	_, _, err := e.wrap(p, "claude", nil)
 	require.NoError(t, err)
@@ -259,7 +273,7 @@ func TestAnAgentTakenBackHoldsWhatIsMountedInItNotWhatItsTagsSay(t *testing.T) {
 
 	next, _ := autoPlane(t)
 	next.drv.Dir = e.drv.Dir
-	next.mounts = NewTagMounts(fixed(mountConfig()))
+	next.mounts = NewTagMounts(fixed(mountConfigAt(root)))
 	p.Tags = []string{"docs", "data-ro"} // gained while pao was down, or just before
 	adopted, err := next.Adopt(p)
 	require.NoError(t, err)
@@ -275,7 +289,7 @@ func TestAnAgentTakenBackHoldsWhatIsMountedInItNotWhatItsTagsSay(t *testing.T) {
 	t.Cleanup(func() { _ = next.Stop("auto-2") })
 	_, _, ok = next.HeldMounts("auto-2")
 	assert.False(t, ok, "no record: nothing told")
-	assert.Equal(t, "auto-2", next.mounts.writer["/srv/data"], "but held, so no other agent takes it read-write")
+	assert.Equal(t, "auto-2", next.mounts.writer[filepath.Join(root, "data")], "but held, so no other agent takes it read-write")
 }
 
 // Taking a folder back records what is left mounted, for a pao started again.
@@ -335,7 +349,8 @@ func takeBackAt(t *testing.T, e *Plane, agent string) {
 // folder is taken back from it: a pao started again once more does not take
 // what is left as known, as a tag gained before the first restart may name it.
 func TestAnAgentWithNoRecordStaysUnknownAfterAFolderIsTakenBack(t *testing.T) {
-	o := mountConfig()
+	root := t.TempDir()
+	o := mountConfigAt(root)
 	e, _ := autoPlane(t)
 	e.mounts = NewTagMounts(fixed(o))
 	p := core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"docs"}}
@@ -371,12 +386,13 @@ func TestAnAgentWithNoRecordStaysUnknownAfterAFolderIsTakenBack(t *testing.T) {
 // back, or made read-only, is not one any more. It is recorded with the
 // folders, for a pao started again.
 func TestAnAgentsMemoryIsTheOneItsSessionStartedWith(t *testing.T) {
-	o := mountConfig()
+	root := t.TempDir()
+	o := mountConfigAt(root)
 	o.Tags["notes"] = config.Bundle{Mounts: []config.TagMount{
-		{Folder: "/srv/docs", Mode: config.MountReadOnly},
-		{Folder: "/srv/vault", Mode: config.MountReadWrite, Memory: ".memory"},
+		{Folder: filepath.Join(root, "docs"), Mode: config.MountReadOnly},
+		{Folder: filepath.Join(root, "vault"), Mode: config.MountReadWrite, Memory: ".memory"},
 	}}
-	o.Tags["vault-ro"] = config.Bundle{Mounts: []config.TagMount{{Folder: "/srv/vault", Mode: config.MountReadOnly}}}
+	o.Tags["vault-ro"] = config.Bundle{Mounts: []config.TagMount{{Folder: filepath.Join(root, "vault"), Mode: config.MountReadOnly}}}
 	e, _ := autoPlane(t)
 	e.mounts = NewTagMounts(fixed(o))
 	start := func(name string, tags ...string) {
@@ -392,7 +408,7 @@ func TestAnAgentsMemoryIsTheOneItsSessionStartedWith(t *testing.T) {
 	require.NoError(t, e.Retag("auto-1", []string{"docs", "notes"}))
 	ms, got, ok := e.HeldMounts("auto-1")
 	require.True(t, ok)
-	assert.Equal(t, []string{"/srv/docs"}, folders(ms), "vault waits for its next start")
+	assert.Equal(t, []string{filepath.Join(root, "docs")}, folders(ms), "vault waits for its next start")
 	assert.Empty(t, got, "and so does its memory, though docs is mounted and notes names it")
 
 	start("auto-2", "notes", "data-any")
@@ -581,13 +597,14 @@ func TestAFolderShownInTheHiddenHomeIsTakenBackThereToo(t *testing.T) {
 // a pao started again while it runs takes back where they are shown from
 // its record.
 func TestAnAgentWhoseHomeIsHiddenFindsItsFoldersThere(t *testing.T) {
+	root := t.TempDir()
 	e, _ := autoPlane(t)
-	e.mounts = NewTagMounts(fixed(mountConfig()))
+	e.mounts = NewTagMounts(fixed(mountConfigAt(root)))
 	p := core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"data-rw"}}
 	cmd, _, err := e.wrap(p, "claude", nil)
 	require.NoError(t, err)
-	assert.Contains(t, cmd, "--place-rw '/srv/data="+filepath.Join(p.Workdir, "data")+"'")
-	assert.Contains(t, cmd, "--place-rw '/srv/data="+filepath.Join(e.home, "data")+"'", "and in the home it does not see")
+	assert.Contains(t, cmd, "--place-rw '"+root+"/data="+filepath.Join(p.Workdir, "data")+"'")
+	assert.Contains(t, cmd, "--place-rw '"+root+"/data="+filepath.Join(e.home, "data")+"'", "and in the home it does not see")
 	assert.NoDirExists(t, filepath.Join(e.home, "data"), "nothing is made in pao's home: the place is made inside the sandbox")
 
 	dir := filepath.Join(e.drv.Dir, "auto-1")
@@ -599,20 +616,20 @@ func TestAnAgentWhoseHomeIsHiddenFindsItsFoldersThere(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, heldFile), kept, 0o600))
 	next, _ := autoPlane(t)
 	next.drv.Dir = e.drv.Dir
-	next.mounts = NewTagMounts(fixed(mountConfig()))
+	next.mounts = NewTagMounts(fixed(mountConfigAt(root)))
 	adopted, err := next.Adopt(p)
 	require.NoError(t, err)
 	require.True(t, adopted)
 	t.Cleanup(func() { _ = next.Stop("auto-1") })
-	assert.Equal(t, map[string]string{"/srv/data": filepath.Join(e.home, "data")}, next.mounts.shown["auto-1"])
+	assert.Equal(t, map[string]string{filepath.Join(root, "data"): filepath.Join(e.home, "data")}, next.mounts.shown["auto-1"])
 
 	task, _ := testPlane(t)
-	task.mounts = NewTagMounts(fixed(mountConfig()))
+	task.mounts = NewTagMounts(fixed(mountConfigAt(root)))
 	require.NoError(t, task.Register("one-1"))
 	t.Cleanup(func() { _ = task.Stop("one-1") })
 	cmd, _, err = task.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir(), Tags: []string{"docs"}}, "claude", nil)
 	require.NoError(t, err)
-	assert.Equal(t, 2, strings.Count(cmd, "'/srv/docs="), "a task-agent's home is hidden too, and its folders shown there")
+	assert.Equal(t, 2, strings.Count(cmd, "'"+root+"/docs="), "a task-agent's home is hidden too, and its folders shown there")
 	assert.Contains(t, task.mounts.shown, "one-1")
 }
 
@@ -620,4 +637,16 @@ func TestAHeldFolderRefusalIsMarkedUnavailable(t *testing.T) {
 	tm := NewTagMounts(fixed(mountConfig()))
 	require.NoError(t, tm.claim("a", "/home/a", tm.Of([]string{"data-rw"})))
 	assert.ErrorIs(t, tm.claim("b", "/home/b", tm.Of([]string{"data-rw"})), core.ErrUnavailable)
+}
+
+func TestAMountSourceCannotBeAFile(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "docs")
+	require.NoError(t, os.WriteFile(source, []byte("keep"), 0o600))
+	tm := NewTagMounts(fixed(mountConfigAt(root)))
+	var spec confine.Spec
+	err := tm.apply(&spec, t.TempDir(), tm.Of([]string{"docs"}))
+	require.ErrorContains(t, err, source)
+	assert.Empty(t, spec.Places)
+	assert.FileExists(t, source)
 }
