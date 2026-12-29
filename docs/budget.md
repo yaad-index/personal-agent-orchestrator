@@ -48,6 +48,8 @@ budget:
 
 ## What is read
 
+See [how Codex reports its allowance](codex-budget.md) for a comparison of the available sources.
+
 For `codex-subscription`, pao follows the live rollout for native Codex
 rate limits. It uses the percentage left in the five-hour and weekly
 windows and shows each reset time when available. It makes no extra
