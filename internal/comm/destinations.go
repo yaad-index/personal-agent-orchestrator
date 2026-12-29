@@ -22,7 +22,11 @@ func (l *Layer) Destinations(channel string, m core.Message) []string {
 	}
 	var out []string
 	if r, ok := l.routes.Load(m.ID); ok {
-		out = l.routed(channel, m, r.(outRoute))
+		route := r.(outRoute)
+		if agent := route.about; agent != "" {
+			m.Sender, m.Kind = agent, core.MessageContent
+		}
+		out = l.routed(channel, m, route)
 	} else {
 		out = l.wide(channel, m)
 	}

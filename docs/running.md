@@ -109,6 +109,16 @@ saved profile changes. **Restart with resume** (`pao agent restart --resume <nam
 reopens the conversation with the running profile, home, tags and mounts.
 Saved edits stay pending until a normal stop or fresh restart.
 
+Once the agent is ready, pao posts one line in each attached chat.
+
+- With resume, `[pao] Agent restarted. The conversation continues.`
+- With a fresh session, `[pao] Agent restarted with a fresh session. Earlier conversation is not carried over.`
+
+If the restart applied mount changes, the same line lists the affected paths
+inside the agent's home, for example
+`Mounts updated: added work, removed archive, changed mode of data.`
+A failed restart or an agent without an attached chat sends no line.
+
 Both choices apply to configured and temporary agents wherever Restart is
 available. A resumed temporary agent keeps its name, transcript follower and
 any task it holds. Task-launched one-offs still have End only.
