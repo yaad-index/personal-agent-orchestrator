@@ -125,6 +125,71 @@ func TestOnlyTheAdapterAndTheTableNameABackend(t *testing.T) {
 	assert.Greater(t, files, 100, "the walk reached the code")
 }
 
+// harnesses are the words that name a harness this build brings, or its
+// maker, in any case. The transcription API's provider is not among them: it
+// names a speech endpoint, not a harness.
+var harnesses = regexp.MustCompile(`(?i)claude|codex|anthropic`)
+
+// harnessPackage reports whether rel, a slash path from the root, is in one of
+// the packages that may know a harness: an adapter's own or this table.
+func harnessPackage(rel string) bool {
+	for _, pkg := range []string{"internal/backend/codex/", "internal/backend/claudecode/", "internal/backend/builtin/"} {
+		if strings.HasPrefix(rel, pkg) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestOnlyTheAdapterPackagesNameAHarness is AGENTS.md's convention, wider than
+// ADR-0077's: no code built into pao outside the adapters' packages and this
+// table names a harness at all, in an identifier, a string, a path or a
+// comment. What one harness does is its adapter's to say.
+func TestOnlyTheAdapterPackagesNameAHarness(t *testing.T) {
+	for name := range Table() {
+		assert.Regexp(t, harnesses, name, "the harness words cover every backend in the table")
+	}
+	r := root(t)
+	var files int
+	require.NoError(t, filepath.WalkDir(r, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel := filepath.ToSlash(strings.TrimPrefix(path, r+string(filepath.Separator)))
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || harnessPackage(rel) {
+			return nil
+		}
+		files++
+		b, err := os.ReadFile(path)
+		require.NoError(t, err, rel)
+		for i, line := range strings.Split(string(b), "\n") {
+			if w := harnesses.FindString(line); w != "" {
+				t.Errorf("%s:%d names the harness %q: move it behind the adapter", rel, i+1, w)
+			}
+		}
+		return nil
+	}))
+	assert.Greater(t, files, 100, "the walk reached the code")
+}
+
+// TestHarnessPackagesAreTheAdaptersAndTheTable pins which packages the scan
+// above lets name a harness.
+func TestHarnessPackagesAreTheAdaptersAndTheTable(t *testing.T) {
+	assert.True(t, harnessPackage("internal/backend/codex/adapter.go"))
+	assert.True(t, harnessPackage("internal/backend/claudecode/parts.go"))
+	assert.True(t, harnessPackage("internal/backend/builtin/builtin.go"))
+	assert.False(t, harnessPackage("internal/backend/parts.go"))
+	assert.False(t, harnessPackage("internal/backend/codexy/x.go"))
+	assert.False(t, harnessPackage("internal/config/agents.go"))
+	assert.False(t, harnessPackage("internal/prompt/input.go"))
+}
+
 // TestTheUINamesNoBackend holds the UI to the same: what it shows of a
 // backend comes from the node.
 func TestTheUINamesNoBackend(t *testing.T) {

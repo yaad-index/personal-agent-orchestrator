@@ -81,6 +81,9 @@ type Plane struct {
 	prompts func(core.Profile) []Prompt
 	// settle is how long a question must be shown before it is answered.
 	settle time.Duration
+	// glyphs are the glyphs that start an agent's idle input line, as its
+	// backend's adapter declares them; nil reads none.
+	glyphs func(core.Profile) []string
 	// ask puts a menu no prompt answers to the operator; nil leaves it.
 	ask func(ctx context.Context, q prompt.Question) error
 	// clock tells the time start-up questions are timed by.
@@ -104,6 +107,21 @@ type heldMessage struct {
 // WithReady checks the backend prerequisite alongside the launch prompt
 // and again before each message paste. A running pane can lose its gate.
 func WithReady(f func(core.Profile) bool) Option { return func(p *Plane) { p.ready = f } }
+
+// WithInputGlyphs sets the glyphs that start an agent's idle input line, by
+// which the plane reads it as ready for input: those its backend's adapter
+// declares. Unset, an agent is ready only by its ready pattern or a boxed ">".
+func WithInputGlyphs(f func(core.Profile) []string) Option {
+	return func(p *Plane) { p.glyphs = f }
+}
+
+// inputGlyphs are the glyphs that start prof's idle input line.
+func (p *Plane) inputGlyphs(prof core.Profile) []string {
+	if p.glyphs == nil {
+		return nil
+	}
+	return p.glyphs(prof)
+}
 
 // WithSettle sets how long a start-up question must have been shown before it
 // is answered, and before an answer that did not take is sent again.
@@ -245,6 +263,7 @@ func (p *Plane) Launch(ctx context.Context, prof core.Profile) error {
 		}
 		return fmt.Errorf("agent %q: the operator stopped it while it waited on a menu", prof.Name)
 	}
+	glyphs := p.inputGlyphs(prof)
 	var before string
 	for {
 		if stopped.Load() {
@@ -259,7 +278,7 @@ func (p *Plane) Launch(ctx context.Context, prof core.Profile) error {
 		}
 		// at its input prompt and not still drawing: the pane is the same as at
 		// the last look
-		atInput := pane == before && prompt.AtInput(pane)
+		atInput := pane == before && prompt.AtInput(pane, glyphs)
 		before = pane
 		if (atInput || (ready != nil && ready.MatchString(pane))) && (p.ready == nil || p.ready(prof)) {
 			return nil
@@ -528,6 +547,7 @@ func (p *Plane) WatchMenus(ctx context.Context, prof core.Profile, interval time
 			return
 		}
 	}
+	glyphs := p.inputGlyphs(prof)
 	answers := make(chan error, 1)
 	var (
 		asking bool
@@ -554,7 +574,7 @@ func (p *Plane) WatchMenus(ctx context.Context, prof core.Profile, interval time
 		if err != nil {
 			continue
 		}
-		if !blocking.MatchString(pane) || readyBelow(pane, blocking, ready) {
+		if !blocking.MatchString(pane) || readyBelow(pane, blocking, ready, glyphs) {
 			asked = nil
 			continue
 		}
@@ -569,15 +589,16 @@ func (p *Plane) WatchMenus(ctx context.Context, prof core.Profile, interval time
 	}
 }
 
-// readyBelow reports whether ready matches, or an input prompt shows, below the last line blocking
-// matches: the agent drew its ready screen after the menu.
-func readyBelow(pane string, blocking, ready *regexp.Regexp) bool {
+// readyBelow reports whether ready matches, or an input prompt starting at one
+// of glyphs shows, below the last line blocking matches: the agent drew its
+// ready screen after the menu.
+func readyBelow(pane string, blocking, ready *regexp.Regexp, glyphs []string) bool {
 	at := blocking.FindAllStringIndex(pane, -1)
 	if len(at) == 0 {
 		return false
 	}
 	_, below, ok := strings.Cut(pane[at[len(at)-1][1]:], "\n")
-	return ok && ((ready != nil && ready.MatchString(below)) || prompt.AtInput(below))
+	return ok && ((ready != nil && ready.MatchString(below)) || prompt.AtInput(below, glyphs))
 }
 
 // excerptLines is how much of the pane's foot a menu question shows.

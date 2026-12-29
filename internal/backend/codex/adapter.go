@@ -32,7 +32,12 @@ var (
 	_ backend.Hooker          = Adapter{}
 	_ backend.Keeper          = Adapter{}
 	_ backend.Egresser        = Adapter{}
+	_ backend.InputGlypher    = Adapter{}
 )
+
+// InputGlyphs implements backend.InputGlypher: Codex starts its idle input
+// line at ›.
+func (Adapter) InputGlyphs() []string { return []string{"›"} }
 
 func (Adapter) BindsWorkspace()                         {}
 func (Adapter) TranscriptReader() core.TranscriptReader { return Reader{} }

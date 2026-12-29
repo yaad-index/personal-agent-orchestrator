@@ -6,6 +6,10 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// glyphs are the input glyphs of the two harnesses whose panes these tests
+// draw; each adapter declares its own.
+var glyphs = []string{"❯", "›"}
+
 func TestAtInputRecognizesTheIdlePromptWhateverTheBannerSays(t *testing.T) {
 	for name, pane := range map[string]string{
 		"claude idle, bare":            "──────\n❯\u00a0\n──────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n",
@@ -16,7 +20,7 @@ func TestAtInputRecognizesTheIdlePromptWhateverTheBannerSays(t *testing.T) {
 		"codex idle, reworded":         "  A different banner\n\n› Describe a task\n\n  ctrl+k for help\n",
 		"boxed older ui":               "╭────╮\n│ >  │\n╰────╯\n",
 	} {
-		t.Run(name, func(t *testing.T) { assert.True(t, AtInput(pane)) })
+		t.Run(name, func(t *testing.T) { assert.True(t, AtInput(pane, glyphs)) })
 	}
 }
 
@@ -36,6 +40,16 @@ func TestAtInputIsNotAMenuOrAQuote(t *testing.T) {
 		"quoted shell":     "$ echo hi\n> not a prompt\n",
 		"input then more":  "❯ old\nline1\nline2\nline3\nline4\nline5\nline6\nline7\n",
 	} {
-		t.Run(name, func(t *testing.T) { assert.False(t, AtInput(pane)) })
+		t.Run(name, func(t *testing.T) { assert.False(t, AtInput(pane, glyphs)) })
 	}
+}
+
+func TestAtInputReadsOnlyTheGlyphsItIsGiven(t *testing.T) {
+	codex := "  Welcome banner, any words\n\n› Ask Codex to do something\n\n  ? for shortcuts\n"
+	claude := "──────\n❯\u00a0\n──────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+	assert.True(t, AtInput(codex, []string{"›"}))
+	assert.False(t, AtInput(codex, []string{"❯"}), "another harness's glyph is no input line")
+	assert.True(t, AtInput(claude, []string{"❯"}))
+	assert.False(t, AtInput(claude, nil), "no glyphs, no input line")
+	assert.True(t, AtInput("╭────╮\n│ >  │\n╰────╯\n", nil), "a boxed > needs no declared glyph")
 }

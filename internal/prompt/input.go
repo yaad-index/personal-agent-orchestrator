@@ -5,19 +5,14 @@ import (
 	"unicode"
 )
 
-// inputGlyphs mark a harness's idle input line: Claude Code draws ❯, Codex ›.
-// A bare ">" counts only inside a box border, as it starts quotes and shell
-// prompts too often to mean an input line otherwise.
-var inputGlyphs = []string{"❯", "›"}
-
 // footerLines is how many non-blank lines a harness may draw below its input
 // line (a mode line, a shortcuts hint) while the line is still the live one.
 const footerLines = 6
 
 // AtInput reports whether a pane shows a harness at its input prompt, ready
 // for input, by shape and not by wording (ADR-0067's menu reading, applied to
-// readiness): an input line, a cursor glyph the harness draws for its idle
-// prompt, is the last such line on the pane with at most a short footer below
+// readiness): an input line, starting at one of glyphs, the glyphs the
+// harness's adapter declares for its idle prompt, is the last such line on the pane with at most a short footer below
 // it, and it is not an option of a menu. The text around it, a banner, a
 // placeholder or a footer, is never read, so a harness changing its wording
 // does not change the answer.
@@ -27,11 +22,15 @@ const footerLines = 6
 // (rules and box borders aside), and has no second cursor in its run. A
 // numbered option never is. A bare glyph directly under a line of text, with
 // no rule around it, is a question awaiting an answer, not an idle prompt.
-func AtInput(pane string) bool {
+//
+// A bare ">" counts as an input glyph only inside a box border, as it starts
+// quotes and shell prompts too often to mean an input line otherwise. With no
+// glyphs, only that boxed ">" is an input line.
+func AtInput(pane string, glyphs []string) bool {
 	lines := strings.Split(strings.ReplaceAll(pane, "\r", ""), "\n")
 	at, label := -1, ""
 	for i, l := range lines {
-		if rest, ok := inputLine(l); ok {
+		if rest, ok := inputLine(l, glyphs); ok {
 			at, label = i, rest
 		}
 	}
@@ -43,7 +42,7 @@ func AtInput(pane string) bool {
 		if strings.TrimFunc(l, isSpace) == "" {
 			continue
 		}
-		if _, ok := inputLine(l); ok {
+		if _, ok := inputLine(l, glyphs); ok {
 			return false
 		}
 		if below++; below > footerLines {
@@ -55,11 +54,11 @@ func AtInput(pane string) bool {
 	// shift the columns being compared
 	flat := make([]string, len(lines))
 	for i, l := range lines {
-		flat[i] = unmarked(unboxed(l))
+		flat[i] = unmarked(unboxed(l), glyphs)
 	}
 	col := columnOf(flat[at])
 	for i := at - 1; i >= 0 && !isBreak(flat[i]); i-- {
-		if _, in := inputLine(lines[i]); in || alignedWord(flat[i], col) {
+		if _, in := inputLine(lines[i], glyphs); in || alignedWord(flat[i], col) {
 			return false
 		}
 	}
@@ -79,13 +78,13 @@ func AtInput(pane string) bool {
 // unmarked blanks the option mark (a bullet or a tick) that starts a line's
 // label, after any cursor glyph, so a marked option and an unmarked one, padded
 // to the same column, compare alike.
-func unmarked(line string) string {
+func unmarked(line string, glyphs []string) string {
 	rs := []rune(line)
 	i := 0
 	for i < len(rs) && isSpace(rs[i]) {
 		i++
 	}
-	for _, g := range append([]string{"▶", "➜", ">"}, inputGlyphs...) {
+	for _, g := range append([]string{"▶", "➜", ">"}, glyphs...) {
 		if gr := []rune(g); i+len(gr) < len(rs) && string(rs[i:i+len(gr)]) == g && isSpace(rs[i+len(gr)]) {
 			i += len(gr)
 			break
@@ -132,15 +131,14 @@ func unboxed(line string) string {
 
 func isSpace(r rune) bool { return unicode.IsSpace(r) || r == '\u00a0' }
 
-// inputLine reads a line that starts at an input glyph, after any box border,
+// inputLine reads a line that starts at one of glyphs, after any box border,
 // and returns what follows the glyph.
-func inputLine(line string) (string, bool) {
+func inputLine(line string, glyphs []string) (string, bool) {
 	s := strings.TrimFunc(line, isSpace)
 	boxed := false
 	if rest, ok := strings.CutPrefix(s, "│"); ok {
 		s, boxed = strings.TrimFunc(rest, isSpace), true
 	}
-	glyphs := inputGlyphs
 	if boxed {
 		glyphs = append([]string{">"}, glyphs...)
 	}

@@ -28,6 +28,33 @@ type Transcripter interface {
 	TranscriptDir(home string, p core.Profile) string
 }
 
+// SharedTranscripter is a Transcripter whose backend once wrote every agent's
+// transcripts in the node user's own home, where it no longer writes them for
+// an agent: a profile's stored transcript path there is stale, and the agent's
+// own path is derived in its place.
+type SharedTranscripter interface {
+	// SharedTranscript reports whether path is inside that shared place in
+	// the home of the node user whose home is home.
+	SharedTranscript(home, path string) bool
+}
+
+// InputGlypher is an adapter whose backend draws its idle input line starting
+// at a glyph of its own, the shape by which an agent is read as ready for
+// input whatever the text around it says.
+type InputGlypher interface {
+	// InputGlyphs are the glyphs that start the backend's idle input line.
+	InputGlyphs() []string
+}
+
+// InputGlyphs returns the glyphs that start the idle input line of p's
+// backend, none when its adapter declares none.
+func (t Table) InputGlyphs(p core.Profile) []string {
+	if g, ok := t[p.Backend].(InputGlypher); ok {
+		return g.InputGlyphs()
+	}
+	return nil
+}
+
 // ContextReporter is an adapter whose backend's context usage can be read
 // from its transcript (ADR-0069 point 1).
 type ContextReporter interface {

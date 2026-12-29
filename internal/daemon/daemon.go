@@ -543,6 +543,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		// A menu no prompt answers is put to the operator (ADR-0067 point 3),
 		// through the registry made with the gate's notifier below.
 		control.WithReady(backendReady),
+		// an agent is read as at its input prompt by the glyphs its backend's
+		// adapter declares for it
+		control.WithInputGlyphs(drivers.InputGlyphs),
 		control.WithAsk(func(ctx context.Context, q prompt.Question) error { return prompts.Ask(ctx, q) }),
 		control.WithPrompts(func(p core.Profile) []control.Prompt {
 			if !configured(p.Name) && !p.Provisioned {
