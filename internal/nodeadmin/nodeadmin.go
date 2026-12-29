@@ -320,7 +320,7 @@ func (s *Service) commit(ctx context.Context, who access.Subject, out *Outcome, 
 	for _, c := range out.Commits {
 		switch {
 		case c.Pushed:
-			notes = append(notes, fmt.Sprintf("committed as %s and pushed to %s/%s", short(c.Commit), c.Remote, c.Branch))
+			notes = append(notes, fmt.Sprintf("committed as %s and pushed to %s/%s", short(c.Commit), c.Remote, c.Upstream))
 		case c.Remote == "":
 			notes = append(notes, fmt.Sprintf("committed as %s on %s; the folder has no remote to push to", short(c.Commit), c.Branch))
 		default:

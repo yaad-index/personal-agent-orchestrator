@@ -220,6 +220,23 @@ func gitSourced(t *testing.T, f *fixture) string {
 	return origin
 }
 
+func TestTheNoteNamesTheBranchTheChangeWasPushedTo(t *testing.T) {
+	f := newFixture(t)
+	origin := gitSourced(t, f)
+	git(t, f.dir, "push", "-q", "origin", "main:live")
+	git(t, f.dir, "branch", "-q", "--set-upstream-to=origin/live", "main")
+	start := git(t, origin, "rev-parse", "main")
+	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
+	require.NoError(t, err)
+	require.Len(t, out.Commits, 1)
+	c := out.Commits[0]
+	require.True(t, c.Pushed)
+	assert.Equal(t, c.Commit, git(t, origin, "rev-parse", "live"))
+	assert.Equal(t, start, git(t, origin, "rev-parse", "main"))
+	assert.Contains(t, out.Result.Note, "pushed to origin/live")
+	assert.NotContains(t, out.Result.Note, "origin/main")
+}
+
 func TestAChangeOnAGitSourcedFolderIsCommittedAndPushed(t *testing.T) {
 	f := newFixture(t)
 	origin := gitSourced(t, f)

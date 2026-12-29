@@ -34,6 +34,9 @@ type Committed struct {
 	Branch string
 	// Remote is the remote it was pushed to; empty when the branch has none.
 	Remote string
+	// Upstream is the branch on Remote it was pushed to: the one Branch
+	// tracks there, which may have another name, else Branch itself.
+	Upstream string
 	// Pushed says the push succeeded.
 	Pushed bool
 	// PushErr is why it was not pushed, nil when it was or when there is no
@@ -54,7 +57,9 @@ func (w Writes) run(ctx context.Context, dir string, env []string, args ...strin
 		bin = "git"
 	}
 	cmd := exec.CommandContext(ctx, bin, append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
+	// LC_ALL=C keeps git's messages in English, so a rejected push is told
+	// apart from other failures whatever the node's locale.
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -250,7 +255,8 @@ func (w Writes) commitTree(ctx context.Context, t tree, message string) (Committ
 	c := Committed{Top: t.top, Commit: head, Branch: branch}
 	c.Remote = w.remote(ctx, t.top, branch)
 	if c.Remote != "" {
-		_, c.PushErr = w.run(ctx, t.top, nil, "push", "-q", c.Remote, "refs/heads/"+branch+":refs/heads/"+w.upstream(ctx, t.top, branch, c.Remote))
+		c.Upstream = w.upstream(ctx, t.top, branch, c.Remote)
+		_, c.PushErr = w.run(ctx, t.top, nil, "push", "-q", c.Remote, "refs/heads/"+branch+":refs/heads/"+c.Upstream)
 		c.Pushed = c.PushErr == nil
 	}
 	return c, true, nil

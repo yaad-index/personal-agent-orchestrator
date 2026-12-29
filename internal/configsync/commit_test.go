@@ -73,6 +73,42 @@ func TestAFailedPushKeepsTheCommitAndSyncPushesIt(t *testing.T) {
 	assert.Equal(t, done[0].Commit, run(t, origin, "rev-parse", "main"))
 }
 
+func TestAFailedFirstPushOfANewBranchIsPublishedBySync(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	run(t, clone, "switch", "-q", "-c", "local-only")
+	good := run(t, clone, "remote", "get-url", "origin")
+	run(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+
+	w := Writes{}
+	ctx := context.Background()
+	files, err := w.Ready(ctx, []string{f.Config}, nil)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.Config, []byte("good2"), 0o600))
+	done, err := w.Commit(ctx, files, "pao: an agent's change")
+	require.NoError(t, err)
+	require.Len(t, done, 1)
+	require.Error(t, done[0].PushErr)
+
+	run(t, clone, "remote", "set-url", "origin", good)
+	res, err := f.Sync(ctx, "", "")
+	require.NoError(t, err, "a validated branch the remote lacks is published")
+	assert.True(t, res.Pushed)
+	assert.Equal(t, done[0].Commit, res.Current)
+	assert.Equal(t, done[0].Commit, run(t, origin, "rev-parse", "local-only"))
+}
+
+func TestSyncDoesNotPublishANewBranchThatDoesNotValidate(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	run(t, clone, "switch", "-q", "-c", "local-only")
+	commit(t, clone, "bad")
+	_, err := f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "does not validate")
+	_, err = Writes{}.run(context.Background(), origin, nil, "rev-parse", "--verify", "-q", "refs/heads/local-only")
+	require.Error(t, err, "nothing that does not validate is pushed")
+}
+
 func TestSyncStillRefusesADivergedFolder(t *testing.T) {
 	origin, clone, f := setup(t)
 	commit(t, origin, "good2")
@@ -212,6 +248,7 @@ func TestAWriteAndSyncUseTheBranchTheFolderTracks(t *testing.T) {
 	require.Len(t, done, 1)
 	require.NoError(t, done[0].PushErr)
 	assert.Equal(t, done[0].Commit, run(t, origin, "rev-parse", "live"), "pushed to the tracked branch")
+	assert.Equal(t, "live", done[0].Upstream, "the branch it was pushed to is reported")
 	assert.Equal(t, start, run(t, origin, "rev-parse", "main"), "not to a branch of the same name")
 
 	tip := commit(t, origin, "good3") // on origin's checked-out main, which the folder does not follow

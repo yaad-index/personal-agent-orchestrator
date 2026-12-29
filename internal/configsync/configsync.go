@@ -234,10 +234,6 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	if _, err := f.git(ctx, top, "fetch", "--prune", remote); err != nil {
 		return Result{}, err
 	}
-	target, err := f.git(ctx, top, "rev-parse", "--verify", remote+"/"+up+"^{commit}")
-	if err != nil {
-		return Result{}, fmt.Errorf("no branch %s on %s: %w", up, remote, err)
-	}
 	hasLocal := cur == branch
 	if !hasLocal {
 		_, err := f.git(ctx, top, "rev-parse", "--verify", "-q", "refs/heads/"+branch)
@@ -247,11 +243,37 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	if cur == branch {
 		base = "HEAD"
 	}
+	pushed := false
+	target, err := f.git(ctx, top, "rev-parse", "--verify", remote+"/"+up+"^{commit}")
+	if err != nil {
+		if !hasLocal {
+			return Result{}, fmt.Errorf("no branch %s on %s: %w", up, remote, err)
+		}
+		// A local branch the remote does not have yet, such as one whose
+		// first push, after an agent's write, failed: it is published once
+		// it validates, and the remote's new branch becomes the target.
+		local, err := f.git(ctx, top, "rev-parse", "--verify", base+"^{commit}")
+		if err != nil {
+			return Result{}, err
+		}
+		if err := f.validate(ctx, top, rel, local); err != nil {
+			return Result{}, err
+		}
+		if _, err := f.git(ctx, top, "push", "-q", remote, "refs/heads/"+branch+":refs/heads/"+up); err != nil {
+			return Result{}, fmt.Errorf("there is no branch %s on %s, and publishing the folder's branch %s there failed; nothing was changed: %w", up, remote, branch, err)
+		}
+		if _, err := f.git(ctx, top, "fetch", remote); err != nil {
+			return Result{}, err
+		}
+		if target, err = f.git(ctx, top, "rev-parse", "--verify", remote+"/"+up+"^{commit}"); err != nil {
+			return Result{}, err
+		}
+		pushed = true
+	}
 	// A branch only ahead of the remote holds commits made here, such as an
 	// agent's configuration write whose push failed (ADR-0140): they
 	// are pushed now, and the remote's tip becomes the local one.
-	pushed := false
-	if hasLocal {
+	if hasLocal && !pushed {
 		local, err := f.git(ctx, top, "rev-parse", "--verify", base+"^{commit}")
 		if err != nil {
 			return Result{}, err
