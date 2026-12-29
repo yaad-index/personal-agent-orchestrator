@@ -118,6 +118,9 @@ func Diff(cur, next *Config) Difference {
 		}
 		d.RestartOnly = append(d.RestartOnly, name)
 	}
+	if !reflect.DeepEqual(cur.TriggerFiles, next.TriggerFiles) {
+		add("triggers", Reloadable)
+	}
 	a, b := reflect.ValueOf(cur.Orchestrator), reflect.ValueOf(next.Orchestrator)
 	t := a.Type()
 	for i := range t.NumField() {

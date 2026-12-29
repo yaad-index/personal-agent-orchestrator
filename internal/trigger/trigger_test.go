@@ -359,6 +359,12 @@ func TestACallTriggersKeyIsShownOnceKeptAsAHashAndFiresItAlone(t *testing.T) {
 	call.KeyHash = hashKey("pt_chosen-by-the-caller")
 	got, key, err := e.Set(access.Operator, call)
 	require.NoError(t, err)
+	require.Empty(t, key)
+	require.Empty(t, got.KeyHash)
+	key, err = e.RotateKey("alert")
+	require.NoError(t, err)
+	got, err = e.Store.Get("alert")
+	require.NoError(t, err)
 	require.NotEmpty(t, key)
 	assert.True(t, strings.HasPrefix(key, "pt_"))
 	assert.Equal(t, hashKey(key), got.KeyHash, "a hash the request carried is not kept")
@@ -402,12 +408,14 @@ func TestACallTriggersKeyIsShownOnceKeptAsAHashAndFiresItAlone(t *testing.T) {
 	_, _, err = e.Set(access.Operator, report("alert", Signal{Kind: SignalManual}))
 	require.NoError(t, err)
 	stored, _ = e.Store.Get("alert")
-	assert.Empty(t, stored.KeyHash, "no longer a call trigger, it has no key")
+	assert.Equal(t, hashKey(fresh), stored.KeyHash)
 }
 
 func TestACallToATriggerWhoseOwnerLostATagPausesIt(t *testing.T) {
 	e, ft, _, warned := engine(t)
-	_, key, err := e.Set(access.Operator, report("alert", Signal{Kind: SignalCall}))
+	_, _, err := e.Set(access.Operator, report("alert", Signal{Kind: SignalCall}))
+	require.NoError(t, err)
+	key, err := e.RotateKey("alert")
 	require.NoError(t, err)
 	ft.held["operator"] = nil
 	_, err = e.FireCall(context.Background(), "alert", key, FireInput{})
@@ -532,7 +540,9 @@ func TestAManualOrCallTemplateWithAScheduleFiresOnItAndStaysFiredItsOtherWays(t 
 	e, ft, clk, _ := engine(t)
 	_, _, err := e.Set(access.Operator, report("byhand", Signal{Kind: SignalManual, Every: "1h"}))
 	require.NoError(t, err)
-	_, key, err := e.Set(access.Operator, report("hook", Signal{Kind: SignalCall, Every: "1h"}))
+	_, _, err = e.Set(access.Operator, report("hook", Signal{Kind: SignalCall, Every: "1h"}))
+	require.NoError(t, err)
+	key, err := e.RotateKey("hook")
 	require.NoError(t, err)
 	require.NotEmpty(t, key, "a scheduled call template is still given its key")
 
@@ -556,7 +566,9 @@ func TestAManualOrCallTemplateWithAScheduleFiresOnItAndStaysFiredItsOtherWays(t 
 
 func TestAScheduleAddedOrRemovedMovesATemplateWithoutFiringItForThePast(t *testing.T) {
 	e, ft, clk, _ := engine(t)
-	_, key, err := e.Set(access.Operator, report("hook", Signal{Kind: SignalCall}))
+	_, _, err := e.Set(access.Operator, report("hook", Signal{Kind: SignalCall}))
+	require.NoError(t, err)
+	key, err := e.RotateKey("hook")
 	require.NoError(t, err)
 	clk.t = clk.t.Add(48 * time.Hour)
 	e.Pass(context.Background())
@@ -633,8 +645,13 @@ func TestTitleAppliesOnlyToTheTaskFired(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			e, _, _, _ := engine(t)
 			tmpl := report("weekly", Signal{Kind: kind})
-			_, key, err := e.Set(access.Operator, tmpl)
+			_, _, err := e.Set(access.Operator, tmpl)
 			require.NoError(t, err)
+			var key string
+			if kind == SignalCall {
+				key, err = e.RotateKey(tmpl.Name)
+				require.NoError(t, err)
+			}
 			fire := func(in FireInput) (task.Task, error) {
 				if kind == SignalCall {
 					return e.FireCall(t.Context(), tmpl.Name, key, in)

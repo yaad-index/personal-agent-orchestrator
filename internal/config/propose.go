@@ -199,7 +199,16 @@ func (s *Store) fingerprint() (string, error) {
 	if err := add(filepath.Join(root, AccessFile)); err != nil {
 		return "", err
 	}
-	err := filepath.WalkDir(filepath.Join(root, PeopleDir), func(path string, d fs.DirEntry, err error) error {
+	files, err := (source{root: root}).triggerFiles()
+	if err != nil {
+		return "", err
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if err := add(filepath.Join(root, "triggers", name+".yaml")); err != nil {
+			return "", err
+		}
+	}
+	err = filepath.WalkDir(filepath.Join(root, PeopleDir), func(path string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}

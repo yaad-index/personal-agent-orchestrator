@@ -19,8 +19,7 @@ import (
 type TriggersAPI interface {
 	List(ctx context.Context) ([]trigger.Trigger, error)
 	Get(ctx context.Context, name string) (trigger.Trigger, error)
-	// Set makes or replaces a trigger owned by the operator, with the key a
-	// new call trigger is given, the one time it is shown.
+	// Set writes the operator template. Only RotateKey issues a key.
 	Set(ctx context.Context, t trigger.Trigger) (SetTriggerJSON, error)
 	// RotateKey gives a call trigger a new key, the one time it is shown.
 	RotateKey(ctx context.Context, name string) (string, error)
@@ -39,8 +38,7 @@ type TriggersAPI interface {
 	Unschedule(ctx context.Context, name string) (trigger.Trigger, error)
 }
 
-// SetTriggerJSON is a trigger as set, and the key a new call trigger was
-// given: the one time it is shown, never stored or shown again.
+// SetTriggerJSON retains Key to decode replies from older nodes.
 type SetTriggerJSON struct {
 	Trigger trigger.Trigger `json:"trigger"`
 	Key     string          `json:"key,omitempty"`

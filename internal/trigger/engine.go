@@ -388,6 +388,9 @@ func (e *Engine) Unschedule(name string) (Trigger, error) {
 	if err := t.Validate(); err != nil {
 		return Trigger{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
+	if err := e.edit(name, &t, ""); err != nil {
+		return Trigger{}, err
+	}
 	t.add(Entry{At: e.now(), Text: "its schedule was removed; it was: " + was})
 	return t, e.Store.Put(t)
 }
@@ -395,8 +398,7 @@ func (e *Engine) Unschedule(name string) (Trigger, error) {
 // Set makes or replaces a trigger owned by who, who must hold every tag its
 // task carries (ADR-0060 point 3). A replaced trigger keeps its history, and
 // its log keeps its earlier definition; a new one starts active, its schedule
-// counting from now. A call trigger that has no key yet is given one, returned
-// here, the one time it is shown; one that has a key keeps it. A trigger set
+// counting from now. Only RotateKey issues a key. A trigger set
 // whole this way is its owner's own: made by no agent, and accepted (ADR-0073
 // point 5).
 func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
@@ -469,9 +471,7 @@ func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made string)
 	t.KeyHash = ""
 	if found {
 		t.Created, t.Fired, t.LastTask, t.Checked, t.Log = old.Created, old.Fired, old.LastTask, old.Checked, old.Log
-		if t.Signal.Kind == SignalCall {
-			t.KeyHash = old.KeyHash
-		}
+		t.KeyHash = old.KeyHash
 		if t.State == "" {
 			t.State = old.State
 		}
@@ -495,17 +495,13 @@ func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made string)
 	if err := t.Validate(); err != nil {
 		return Trigger{}, "", fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	var key string
-	if t.Signal.Kind == SignalCall && t.KeyHash == "" {
-		var err error
-		if key, t.KeyHash, err = newKey(); err != nil {
-			return Trigger{}, "", err
-		}
+	if err := e.edit(t.Name, &t, t.Maker); err != nil {
+		return Trigger{}, "", err
 	}
 	if err := e.Store.Put(t); err != nil {
 		return Trigger{}, "", err
 	}
-	return t, key, nil
+	return t, "", nil
 }
 
 // describe is a trigger's definition as its log keeps it.
@@ -583,5 +579,11 @@ var ErrForbidden = errors.New("not allowed")
 func (e *Engine) Remove(name string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if _, err := e.Store.Get(name); err != nil {
+		return err
+	}
+	if err := e.edit(name, nil, ""); err != nil {
+		return err
+	}
 	return e.Store.Delete(name)
 }

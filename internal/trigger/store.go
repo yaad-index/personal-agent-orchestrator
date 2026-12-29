@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/statefile"
@@ -20,7 +23,9 @@ var ErrNotFound = errors.New("no such trigger")
 // Store keeps one file per trigger, named by the trigger, in Dir. It is pao's
 // own (ADR-0060 point 7). The caller serializes changes.
 type Store struct {
-	Dir string
+	Dir  string
+	Live *config.Live
+	mu   sync.Mutex
 }
 
 func (s *Store) path(name string) (string, error) {
@@ -35,6 +40,11 @@ func (s *Store) Get(name string) (Trigger, error) {
 	p, err := s.path(name)
 	if err != nil {
 		return Trigger{}, err
+	}
+	if s.Live != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.configured(name, p)
 	}
 	b, err := os.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {
@@ -72,7 +82,15 @@ func staleSource(b []byte) string {
 // List reads every trigger, by name. A file that cannot be read is reported in
 // the error, and the others are still returned.
 func (s *Store) List() ([]Trigger, error) {
-	files, err := filepath.Glob(filepath.Join(s.Dir, "*.json"))
+	var files []string
+	var err error
+	if s.Live != nil {
+		for _, name := range slices.Sorted(maps.Keys(s.Live.Current().TriggerFiles)) {
+			files = append(files, name+".json")
+		}
+	} else {
+		files, err = filepath.Glob(filepath.Join(s.Dir, "*.json"))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +116,11 @@ func (s *Store) Put(t Trigger) error {
 	p, err := s.path(t.Name)
 	if err != nil {
 		return err
+	}
+	if s.Live != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.save(p, t)
 	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err

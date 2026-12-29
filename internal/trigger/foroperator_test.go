@@ -127,7 +127,9 @@ func TestTheOperatorSettingATriggerWholeAcceptsIt(t *testing.T) {
 func TestWhatIsNotTheAgentsToSetIsRefusedBeforeTheGate(t *testing.T) {
 	e, ft, g, _ := adminEngine(t, answered)
 	ft.held["operator"] = []string{"reports", "task-admin"}
-	_, key, err := e.Set(access.Operator, report("hook", Signal{Kind: SignalCall}))
+	_, _, err := e.Set(access.Operator, report("hook", Signal{Kind: SignalCall}))
+	require.NoError(t, err)
+	key, err := e.RotateKey("hook")
 	require.NoError(t, err)
 	require.NotEmpty(t, key)
 	agents := report("theirs", Signal{Kind: SignalManual})

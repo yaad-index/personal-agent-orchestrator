@@ -14,6 +14,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
 // CheckConfig loads the configuration at path and checks it whole, as `pao
@@ -34,6 +35,9 @@ func (nb nodeBackends) CheckConfig(path string) (*config.Config, []string, error
 // checkLoaded also checks proposed edits, using the candidate loader for
 // launch profiles so the running files need not be changed for validation.
 func (nb nodeBackends) checkLoaded(path string, cfg *config.Config) (*config.Config, []string, error) {
+	if err := nb.checkTriggers(cfg); err != nil {
+		return nil, nil, err
+	}
 	if err := builtin.CheckChannels(path, cfg.Orchestrator); err != nil {
 		return nil, nil, err
 	}
@@ -241,4 +245,15 @@ func (nb nodeBackends) CheckInjected(cfg *config.Config) error {
 		}
 	}
 	return nil
+}
+
+func (nb nodeBackends) checkTriggers(cfg *config.Config) error {
+	if len(cfg.TriggerFiles) == 0 {
+		return nil
+	}
+	set, err := nb.loadLaunchProfiles(cfg.Orchestrator)
+	if err != nil {
+		return err
+	}
+	return trigger.CheckTemplates(cfg, func(name string) bool { _, ok := set.Get(name); return ok })
 }

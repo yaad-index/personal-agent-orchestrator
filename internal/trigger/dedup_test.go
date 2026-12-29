@@ -20,7 +20,9 @@ func TestTriggerTargetSurvivesRestartAndTaskEdits(t *testing.T) {
 	}
 	e, store := start()
 	tr := report("review", Signal{Kind: SignalCall})
-	_, key, err := e.Set(access.Operator, tr)
+	_, _, err := e.Set(access.Operator, tr)
+	require.NoError(t, err)
+	key, err := e.RotateKey(tr.Name)
 	require.NoError(t, err)
 	first, err := e.FireCall(ctx, tr.Name, key, FireInput{Payload: "https://example.org/team/project/pull/42#comment-1"})
 	require.NoError(t, err)

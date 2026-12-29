@@ -51,7 +51,7 @@ func (e *Engine) SetForOperator(ctx context.Context, who access.Subject, t Trigg
 	// Only what the trigger does is the agent's to write: pao sets the rest.
 	t = Trigger{Name: t.Name, Owner: access.Operator.String(), Signal: t.Signal, Task: t.Task, Notify: t.Notify}
 	if t.Signal.Kind == SignalCall {
-		return Trigger{}, fmt.Errorf("%w: an agent does not make a call trigger, whose key would be shown to it; the operator makes one", ErrInvalid)
+		return Trigger{}, fmt.Errorf("%w: an agent does not make a call trigger; the operator makes one", ErrInvalid)
 	}
 	if t.Task.Attachments.Secret != "" {
 		return Trigger{}, fmt.Errorf("%w: a trigger an agent sets for the operator carries no secret; the operator attaches one", ErrInvalid)
@@ -122,15 +122,13 @@ func (e *Engine) setAnswered(who access.Subject, t, old Trigger, found, answered
 }
 
 // replaceable refuses the replacing of a trigger that is not an agent's to
-// replace: a call trigger, since replacing it would end its key and every
-// caller using it, which stays the operator's act (ADR-0073 points 1 and 3),
-// and a trigger the operator does not own.
+// replace: a call trigger or one the operator does not own (ADR-0073).
 func replaceable(old Trigger, found bool) error {
 	switch {
 	case !found:
 		return nil
 	case old.Signal.Kind == SignalCall:
-		return fmt.Errorf("%w: trigger %q is a call trigger; an agent does not replace one, since that would end its key; the operator does", ErrForbidden, old.Name)
+		return fmt.Errorf("%w: trigger %q is a call trigger; only the operator replaces it", ErrForbidden, old.Name)
 	case old.Owner != access.Operator.String():
 		return fmt.Errorf("%w: trigger %q is not the operator's", ErrForbidden, old.Name)
 	}
