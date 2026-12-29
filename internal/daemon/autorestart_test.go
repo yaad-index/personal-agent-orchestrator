@@ -12,7 +12,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
-
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
@@ -118,13 +117,24 @@ func TestRestartTranscriptTail(t *testing.T) {
 	const end = `{"type":"assistant","message":{"stop_reason":"end_turn","usage":{"input_tokens":42}}}
 `
 	const tail = `{"type":"system","subtype":"turn_duration","durationMs":100}
-{"type":"system","subtype":"stop_hook_summary","hookCount":1}
-{"type":"file-history-snapshot"}
-{"type":"attachment","attachment":{"type":"hook_success"}}
+{"type":"system","subtype":"stop_hook_summary","hookCount":1,"preventedContinuation":false,"hasBlockingError":false}
+{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"Stop"}}
 `
 	reader := claudecode.ContextReader{}
 	check(reader, end+tail, true)
 	check(reader, tail, false)
+	const blocked = `{"type":"system","subtype":"stop_hook_summary","preventedContinuation":false,"hasBlockingError":true}`
+	for _, suffix := range []string{
+		`{"type":"file-history-snapshot"}`,
+		`{"type":"attachment","attachment":{"type":"queued_command"}}`,
+		`{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"PreToolUse"}}`,
+		`{"type":"stop_hook_summary","preventedContinuation":true,"hasBlockingError":false}`,
+		`{"type":"system","subtype":"stop_hook_summary"}`,
+		blocked,
+		blocked + "\n" + `{"type":"attachment","attachment":{"type":"hook_blocking_error"}}`,
+	} {
+		check(reader, end+suffix+"\n", false)
+	}
 	for _, line := range []string{`{"type":"user","message":{"content":[{"type":"tool_result"}]}}`, `{"type":"user"}`, `{"type":"unknown"}`, `{"type":"system","subtype":"unknown"}`, `{"type":"assistant","message":{"stop_reason":"tool_use","usage":{"input_tokens":1}}}`, `{`, strings.Repeat(" ", 1<<20) + `{"type":"attachment"}`} {
 		check(reader, end+line+"\n"+tail, false)
 	}
