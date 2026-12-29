@@ -144,6 +144,22 @@ func (r *Router) ensureRunning(ctx context.Context, p core.Profile) (bool, error
 	lock.Lock()
 	defer lock.Unlock()
 
+	return r.launchLocked(ctx, p)
+}
+
+// Relaunch serializes session selection and replacement with all other starts.
+func (r *Router) Relaunch(ctx context.Context, name string, prepare func() (core.Profile, error)) error {
+	return r.WithLaunchLock(name, func() error {
+		p, err := prepare()
+		if err != nil {
+			return err
+		}
+		_, err = r.launchLocked(ctx, p)
+		return err
+	})
+}
+
+func (r *Router) launchLocked(ctx context.Context, p core.Profile) (bool, error) {
 	current, state, ok := r.reg.Lookup(p.Name)
 	if p.LoginOwner != "" && (!ok || current.LoginOwner != p.LoginOwner || current.User != p.User || current.Backend != p.Backend || current.Account != p.Account || current.WorkspaceID != p.WorkspaceID || current.Workdir != p.Workdir) {
 		return false, fmt.Errorf("agent %q no longer has this shared login", p.Name)

@@ -89,6 +89,7 @@ export interface Agent {
   // stale is set on an agent taken back after a restart of pao that has not
   // reached pao on a new link since (ADR-0051 point 4)
   stale?: boolean;
+  can_resume?: boolean;
   // builtin_tools is what it has of its backend's own tools; absent for a
   // backend pao has no list of (ADR-0119 point 5)
   builtin_tools?: BuiltinTools;
@@ -266,7 +267,6 @@ export const configSyncState = () =>
     throw err;
   });
 export const syncConfig = () => call<ConfigSync>("POST", "/v1/config/sync");
-export const restartAgent = (name: string) => call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/restart`);
 
 export interface Question {
   id: string;
@@ -507,7 +507,7 @@ export const notices = () => call<Notice[]>("GET", "/v1/notices");
 export const dismissNotice = (key: string, rev: number) => call<void>("POST", "/v1/notices/dismiss", { key, rev });
 export const launchProfile = (name: string) => call<LaunchProfileDetail>("GET", `/v1/launch-profiles/${encodeURIComponent(name)}`);
 export const tags = () => call<Tag[]>("GET", "/v1/tags");
-export const agentAction = (name: string, action: "start" | "stop" | "restart") =>
+export const agentAction = (name: string, action: "start" | "stop" | "restart" | "resume") =>
   call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/${action}${action === "start" ? "?wait=false" : ""}`);
 // An empty channel leaves it to pao, which picks the node's only channel.
 // spawn starts a temporary agent; an empty user is the node's owner, whom the

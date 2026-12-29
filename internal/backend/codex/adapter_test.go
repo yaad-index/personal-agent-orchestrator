@@ -530,3 +530,26 @@ func TestShellProxyPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeKeepsActiveRollout(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	a := Adapter{}
+	_, err := a.Command(p, l)
+	require.NoError(t, err)
+	dir := filepath.Join(p.Transcript.Path, "live", "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	file := filepath.Join(dir, "rollout-"+firstThread+".jsonl")
+	require.NoError(t, os.WriteFile(file, []byte(rolloutMeta(firstThread, p.Workdir, `"cli"`)), 0600))
+	p.ResumeID, err = a.ResumeSession(p, l)
+	require.NoError(t, err)
+	require.Equal(t, firstThread, p.ResumeID)
+	s, err := a.Command(p, l)
+	require.NoError(t, err)
+	require.True(t, strings.HasSuffix(s.Command, " resume "+firstThread))
+	got, err := (Reader{}).LocateTranscript(p.Transcript.Path)
+	require.NoError(t, err)
+	require.Equal(t, file, got)
+	require.NoError(t, os.Remove(file))
+	_, err = a.Command(p, l)
+	require.Error(t, err)
+}

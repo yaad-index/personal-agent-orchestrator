@@ -538,3 +538,9 @@ func pronoun(n int) string {
 	}
 	return "them"
 }
+
+// Resumer identifies a recorded session that Command can reopen by ResumeID.
+// Implementations must reject missing or ambiguous bindings before shutdown.
+type Resumer interface {
+	ResumeSession(core.Profile, Launch) (string, error)
+}

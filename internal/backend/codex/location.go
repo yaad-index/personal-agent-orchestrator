@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -134,4 +135,21 @@ func primaryWorkdir(path string) (string, error) {
 		return "", errors.New("codex session workdir mismatch")
 	}
 	return meta.Payload.Cwd, nil
+}
+
+// ResumeSession uses the same primary rollout and memory scope as the live reader.
+func (Adapter) ResumeSession(p core.Profile, l backend.Launch) (string, error) {
+	if !memoryMatches(p, l) {
+		return "", errors.New("session memory scope changed")
+	}
+	path, err := (Reader{}).LocateTranscript(p.Transcript.Path)
+	if err != nil {
+		return "", err
+	}
+	cwd, err := primaryWorkdir(path)
+	if err != nil || cwd != p.Workdir {
+		return "", errors.New("session workdir changed")
+	}
+	name := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	return name[len(name)-36:], nil
 }

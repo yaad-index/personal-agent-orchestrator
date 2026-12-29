@@ -27,10 +27,11 @@ type follower interface{ Stop(name string) }
 // one, or one the operator launched (ADR-0121 point 3). A task's one-off has
 // end only, so it is refused here.
 type lifecycle struct {
-	router *route.Router
-	plane  core.SessionControl
-	reg    *registry.Registry
-	follow follower
+	session func(core.Profile) (string, error)
+	router  *route.Router
+	plane   core.SessionControl
+	reg     *registry.Registry
+	follow  follower
 	// profiles hands over a profile saved while the agent ran; nil where the
 	// node's profiles are not managed.
 	profiles *profileFiles
@@ -159,4 +160,36 @@ func (l lifecycle) stopSharedSession(ctx context.Context, name string) error {
 		}
 	}
 	return nil
+}
+
+func (l lifecycle) resumable(name string) (core.Profile, error) {
+	p, state, ok := l.reg.Lookup(name)
+	_, temporary := l.reg.TempOf(name)
+	if !ok || state != core.Running || temporary || l.session == nil {
+		return p, errors.New("resume requires a running configured agent")
+	}
+	id, err := l.session(p)
+	if err != nil {
+		return p, fmt.Errorf("cannot resume %q: %w", name, err)
+	}
+	if id == "" {
+		return p, errors.New("no recorded session")
+	}
+	p.ResumeID = id
+	return p, nil
+}
+
+// Resume keeps the follower (including its byte offset) and running profile.
+// Pending edits still apply on a normal stop or fresh restart.
+func (l lifecycle) Resume(ctx context.Context, name string) error {
+	return l.router.Relaunch(ctx, name, func() (core.Profile, error) {
+		p, err := l.resumable(name)
+		if err != nil {
+			return p, err
+		}
+		if err := l.plane.Kill(ctx, p); err != nil {
+			return p, err
+		}
+		return p, l.reg.SetState(name, core.Stopped)
+	})
 }

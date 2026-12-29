@@ -165,6 +165,9 @@ func (c AgentsCmd) run(w io.Writer) error {
 	// A configured agent has no flag, profile or channel of a temporary one.
 	for _, a := range configured {
 		suffix := staleMark(a.Stale)
+		if a.CanResume {
+			suffix += "\tpao agent restart --resume " + a.Name
+		}
 		if a.LoginIssue != "" {
 			suffix += "\t" + a.LoginIssue
 		}

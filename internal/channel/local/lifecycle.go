@@ -45,6 +45,15 @@ func (s *Server) agentAction(w http.ResponseWriter, r *http.Request) {
 		do = s.lifecycle.Start
 	case "stop":
 		do = s.lifecycle.Stop
+	case "resume":
+		a, ok := s.lifecycle.(interface {
+			Resume(context.Context, string) error
+		})
+		if !ok {
+			writeError(w, http.StatusNotFound, "resume unavailable")
+			return
+		}
+		do = a.Resume
 	case "restart":
 		do = s.lifecycle.Restart
 	default:

@@ -690,7 +690,39 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if cfg.Orchestrator.ProfilesDir != "" {
 		profiles = nb.newProfileFiles(cfg.Orchestrator.AgentsDir, cfg.Orchestrator.ProfilesDir, cfg.Orchestrator, reg, nb.savedProfileCheck(reg, cfg.Orchestrator, ids))
 	}
-	life := lifecycle{router: router, plane: rt, reg: reg, follow: rt.Output(), profiles: profiles}
+	session := func(p core.Profile) (string, error) {
+		adapter, ok := drivers[p.Backend].(backend.Resumer)
+		if !ok {
+			return "", fmt.Errorf("backend does not support resume")
+		}
+		p, err := nb.resolveTranscript(p)
+		if err != nil {
+			return "", err
+		}
+		p.Transcript.Path = expandPath(p.Transcript.Path)
+		file := output.binding(p.Name)
+		if file == "" {
+			return "", errors.New("no conversation recorded for this launch")
+		}
+		current, err := nb.locateTranscript(p, p.Transcript.Path)
+		if err != nil {
+			return "", err
+		}
+		if file != current {
+			return "", errors.New("the recorded transcript changed")
+		}
+		l := launch().For(p)
+		o := orch()
+		memory, err := o.MemoryFolder(p.Tags)
+		if err != nil {
+			return "", err
+		}
+		if err := egress.MemoryLaunch(&l, p, o.Mounts(p.Tags), memory); err != nil {
+			return "", err
+		}
+		return adapter.ResumeSession(p, l)
+	}
+	life := lifecycle{session: session, router: router, plane: rt, reg: reg, follow: rt.Output(), profiles: profiles}
 	// A running agent that has gone quiet is watched for a menu (ADR-0067
 	// point 4), for as long as it is followed.
 	menuWatch, menuStall := opts.MenuWatch, opts.MenuStall
@@ -1242,7 +1274,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		temps:    mgr,
 		tokens:   tokens,
 		files:    tokenFiles,
-		follow:   rt.Output(),
+		follow:   adoptedOutput{output},
 		resolve:  nb.resolveTranscript,
 		running:  reg.Adopt,
 		egress:   egressPl,
@@ -1465,6 +1497,9 @@ func surface(layer *comm.Layer, router *route.Router) temp.Surface {
 // followers runs one mirror per agent, started the first time the agent is
 // up, and sends what the agent says to the human.
 type followers struct {
+	// bound tracks the file actually read by each live follower. A fresh
+	// launch must not resume a previous conversation found during backlog.
+	bound        map[string]string
 	nb           nodeBackends
 	formats      transcriptReaders
 	tasks        *task.Service
@@ -1514,6 +1549,7 @@ func (f *followers) Stop(name string) {
 	if cancel, ok := f.seen[name]; ok {
 		cancel()
 		delete(f.seen, name)
+		delete(f.bound, name)
 	}
 	if f.gauge != nil {
 		f.gauge.Forget(name)
@@ -1523,7 +1559,18 @@ func (f *followers) Stop(name string) {
 	}
 }
 
-func (f *followers) Follow(p core.Profile) {
+type adoptedOutput struct{ *followers }
+
+func (a adoptedOutput) Follow(p core.Profile) { a.follow(p, true) }
+func (f *followers) Follow(p core.Profile)    { f.follow(p, false) }
+
+func (f *followers) binding(name string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.bound[name]
+}
+
+func (f *followers) follow(p core.Profile, adopted bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.seen[p.Name]; f.seen == nil || ok {
@@ -1531,6 +1578,16 @@ func (f *followers) Follow(p core.Profile) {
 	}
 	ctx, cancel := context.WithCancel(f.ctx)
 	f.seen[p.Name] = cancel
+	if f.bound == nil {
+		f.bound = make(map[string]string)
+	}
+	bind := func(file string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if ctx.Err() == nil {
+			f.bound[p.Name] = file
+		}
+	}
 
 	levels := p.EffectiveLevels()
 	path := expandPath(p.Transcript.Path)
@@ -1541,6 +1598,9 @@ func (f *followers) Follow(p core.Profile) {
 		Reader:        live,
 		BacklogReader: plain,
 		History: func(file string) func(core.Entry) {
+			if adopted {
+				bind(file)
+			}
 			if plain == nil {
 				return nil
 			}
@@ -1560,6 +1620,7 @@ func (f *followers) Follow(p core.Profile) {
 	go func() {
 		defer f.wg.Done()
 		err := m.FollowFile(ctx, path, mirror.FromEnd, func(file string, e core.Entry) {
+			bind(file)
 			// Any line the agent writes is activity, shown to the human or not.
 			f.reg.Touch(p.Name, time.Now(), false)
 			noteCall(f.reg, p.Name, e)
