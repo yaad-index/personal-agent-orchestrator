@@ -161,7 +161,7 @@ func (w Writes) Ready(ctx context.Context, files, guard []string) ([]string, err
 	}
 	var commit []string
 	for _, t := range trees {
-		if _, err := w.run(ctx, t.top, nil, "symbolic-ref", "-q", "HEAD"); err != nil {
+		if ref, err := w.run(ctx, t.top, nil, "symbolic-ref", "-q", "HEAD"); err != nil || !strings.HasPrefix(ref, "refs/heads/") {
 			return nil, fmt.Errorf("%s is pinned to a commit by a rollback; return it to a branch with 'pao config sync --branch <name>' first", t.top)
 		}
 		if len(t.rels) == 0 {
@@ -276,16 +276,21 @@ func (w Writes) identity(ctx context.Context, top string) []string {
 	return env
 }
 
-// remote is the remote branch follows: its configured remote, else origin,
-// empty when the tree has neither.
+// remote is the remote branch follows: its configured remote, else origin
+// when it has none configured. It is empty when the tree has neither, and
+// when branch follows something that is not a named remote, such as "." for
+// a local upstream branch: a change is never sent to origin in its place.
 func (w Writes) remote(ctx context.Context, top, branch string) string {
 	names, err := w.run(ctx, top, nil, "remote")
 	if err != nil {
 		return ""
 	}
 	have := strings.Fields(names)
-	if r, err := w.run(ctx, top, nil, "config", "branch."+branch+".remote"); err == nil && slices.Contains(have, r) {
-		return r
+	if r, err := w.run(ctx, top, nil, "config", "branch."+branch+".remote"); err == nil && r != "" {
+		if slices.Contains(have, r) {
+			return r
+		}
+		return ""
 	}
 	if slices.Contains(have, "origin") {
 		return "origin"

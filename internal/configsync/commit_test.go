@@ -349,3 +349,29 @@ func TestLinkedWorktreesOfOneRepoTakeTheLockOnce(t *testing.T) {
 	_, err = f.Sync(ctx, "", "")
 	require.NoError(t, err)
 }
+
+func TestABranchFollowingALocalBranchIsNotPushedToOrigin(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	run(t, clone, "branch", "-q", "live")
+	run(t, clone, "branch", "-q", "--set-upstream-to=live", "main")
+	require.Equal(t, ".", run(t, clone, "config", "branch.main.remote"))
+	start := run(t, origin, "rev-parse", "main")
+
+	w := Writes{}
+	ctx := context.Background()
+	files, err := w.Ready(ctx, []string{f.Config}, nil)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.Config, []byte("good2"), 0o600))
+	done, err := w.Commit(ctx, files, "pao: an agent's change")
+	require.NoError(t, err)
+	require.Len(t, done, 1)
+	assert.Empty(t, done[0].Remote, "a local upstream is not a remote, and origin is not used in its place")
+	assert.False(t, done[0].Pushed)
+	assert.NoError(t, done[0].PushErr)
+	assert.Equal(t, start, run(t, origin, "rev-parse", "main"), "origin is left alone")
+
+	_, err = f.Sync(ctx, "", "")
+	require.Error(t, err, "a default sync refuses rather than pushing to origin")
+	assert.Equal(t, start, run(t, origin, "rev-parse", "main"), "origin is still left alone")
+}

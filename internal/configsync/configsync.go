@@ -225,7 +225,7 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 		// The remote an agent's write was pushed to, so a retried push goes
 		// to the same repository and never to another one.
 		if remote = (Writes{Git: f.Git}).remote(ctx, top, branch); remote == "" {
-			return Result{}, fmt.Errorf("branch %s has no remote to sync from; name one with --remote", branch)
+			return Result{}, fmt.Errorf("branch %s has no remote to sync from (or follows a local branch); name one with --remote", branch)
 		}
 	}
 	// The branch on the remote that branch tracks, which may have another
