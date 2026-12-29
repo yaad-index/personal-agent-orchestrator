@@ -204,16 +204,6 @@ func (t *tagMounts) showInHidden(spec *confine.Spec, agent, hidden string, ms []
 	}
 }
 
-// points are the places m is mounted in agent: inside its own home, and
-// where it is also shown in the home its sandbox hides, if it is.
-func (t *tagMounts) points(agent string, m config.Mount) []string {
-	out := []string{mountPoint(t.home[agent], m)}
-	if at, ok := t.shown[agent][m.Folder]; ok {
-		out = append([]string{at}, out...)
-	}
-	return out
-}
-
 // mountPoint is where in home m is mounted.
 func mountPoint(home string, m config.Mount) string {
 	return filepath.Join(filepath.Clean(home), m.At)
@@ -256,18 +246,6 @@ func writeHeld(dir string, h held) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, heldFile), b, 0o600)
-}
-
-// recordHeld records what is now mounted in agent after a change. A record
-// that cannot be written is removed, so that a pao started again does not
-// take a folder taken back as still mounted.
-func recordHeld(agent, dir string, h held) {
-	err := writeHeld(dir, h)
-	if err == nil {
-		return
-	}
-	slog.Warn("tag mounts: what is mounted in an agent cannot be recorded; if pao starts again while it runs, its folders are not told to it until it starts again", "agent", agent, "error", err)
-	_ = os.Remove(filepath.Join(dir, heldFile))
 }
 
 // readHeld reads the record writeHeld wrote, and whether there is one.
