@@ -467,7 +467,7 @@ func (l taskLiveness) Stalled(agent string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// taskResponsiveness says whether a task's one-off waits on the operator or
+// taskResponsiveness says whether a task's assignee waits on the operator or
 // has stopped answering (ADR-0126 point 5).
 type taskResponsiveness struct {
 	// asking are the agents with a question waiting on the operator: a gate
@@ -497,13 +497,16 @@ func askingAgents(gates *gate.Pending, menus *prompt.Pending) func() []string {
 	}
 }
 
-func (r taskResponsiveness) Unresponsive(agent string) (time.Duration, bool) {
+func (r taskResponsiveness) Unresponsive(agent string, progress time.Time) (time.Duration, bool) {
 	if r.Asking(agent) || r.reg.Calling(agent) || !r.reg.ActivityKnown(agent) {
 		return 0, false
 	}
 	last, ok := r.reg.LastActive(agent)
 	if !ok || last.IsZero() {
 		return 0, false
+	}
+	if progress.After(last) {
+		last = progress
 	}
 	silent := r.now().Sub(last)
 	return silent, silent >= r.after

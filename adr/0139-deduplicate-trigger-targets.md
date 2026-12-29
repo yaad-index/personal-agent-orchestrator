@@ -22,7 +22,9 @@ Several events can ask for the same work on one item. Serial dispatch still leav
 
 5. **Queue distinct work and skip active duplicates.** Check the open queue and insert under the same store lock. Open, assigned, running, blocked and paused tasks retain their targets, even when parked. Done, failed and canceled tasks release them. Setting `task.allow_duplicates: true` permits each signal to create a task for the same target. This changes admission only.
 
-   Each trigger still gives one task the turn at a time. An outstanding question parks the task and releases its turn. Answering lets it continue alongside the next task. Keep the existing question timeouts, exclusive folder constraints, notifications and take-back rules for unresponsive one-offs, including failure after three attempts.
+   Each trigger still gives one task the turn at a time. An outstanding question parks the task and releases its turn. Answering lets it continue alongside the next task. Keep the existing question timeouts, exclusive folder constraints, and notifications.
+
+   For silent assignees, #837 updates ADR-0126 point 5. A pending question, running call or interrupted turn prevents reclaim. After 30 minutes by default without task progress or session activity, pao takes the task back from either kind of agent. It removes a task-owned one-off and leaves a configured agent running. The node setting `tasks.max_attempts` (default 3, minimum 1) limits failed launches, lost one-offs and idle reclaims together for each task. While attempts remain, the task returns to normal dispatch. When the task reaches the limit, pao fails it and tells its owner.
 
 6. **Reminders remain independent.** Keep point 6. Each reminder sends its message without creating a task.
 

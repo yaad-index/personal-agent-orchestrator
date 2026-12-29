@@ -632,9 +632,9 @@ func TestAHeldResourceNeverFailsATaskAndIsRetriedEveryPass(t *testing.T) {
 	s.Now = func() time.Time { return at.Add(time.Minute) }
 	tk := create(t, s, access.Operator, "r")
 
-	// Far more tries than MaxAttempts, one per pass and no wait between them:
+	// Far more tries than d.MaxAttempts, one per pass and no wait between them:
 	// the task is never failed nor counted.
-	for n := 1; n <= MaxAttempts+4; n++ {
+	for n := 1; n <= d.MaxAttempts+4; n++ {
 		passUntil(t, d, func() bool { return c.count() >= n })
 		got := get(t, s, tk.ID)
 		assert.Equal(t, Open, got.Status)

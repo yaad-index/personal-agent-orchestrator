@@ -123,7 +123,7 @@ func TestAOneOffThatNeverStartsFailsItsTaskAfterMaxAttemptsAndTheNextGoesOn(t *t
 	clock := at.Add(time.Minute)
 	s.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return clock }
 	later := func() { clockMu.Lock(); defer clockMu.Unlock(); clock = clock.Add(retrySpawn + time.Second) }
-	for n := 1; n < MaxAttempts; n++ {
+	for n := 1; n < d.MaxAttempts; n++ {
 		passUntil(t, d, func() bool { return get(t, s, first.ID).Attempts == n && !d.inFlight(d.spawning, first.ID) })
 		for range 3 {
 			d.Pass(context.Background())
@@ -137,7 +137,7 @@ func TestAOneOffThatNeverStartsFailsItsTaskAfterMaxAttemptsAndTheNextGoesOn(t *t
 	}
 	passUntil(t, d, func() bool { return get(t, s, first.ID).Status == Failed })
 	got := get(t, s, first.ID)
-	assert.Equal(t, MaxAttempts, got.Attempts)
+	assert.Equal(t, d.MaxAttempts, got.Attempts)
 	assert.Equal(t, Failed, last(got).Status)
 	assert.Contains(t, last(got).Text, "failed after 3 attempts")
 	e, err := s.Get(context.Background(), access.Operator, first.ID)
@@ -213,7 +213,7 @@ func TestATaskWhoseOneOffsKeepGoingAwayFailsAndTheNextGoesOn(t *testing.T) {
 		g.set(name)
 	}
 	passUntil(t, d, func() bool { return get(t, s, first.ID).Status == Failed })
-	assert.Equal(t, MaxAttempts, get(t, s, first.ID).Attempts)
+	assert.Equal(t, d.MaxAttempts, get(t, s, first.ID).Attempts)
 	passUntil(t, d, func() bool { return get(t, s, second.ID).Assignee == "writer-d" })
 	passUntil(t, d, func() bool { return get(t, s, first.ID).Removed })
 	_, killed := o.snapshot()

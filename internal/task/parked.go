@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Responsiveness says what a one-off assignee is doing, as a trigger's turn
+// Responsiveness says what an assignee is doing, as a trigger's turn
 // needs to know (ADR-0126 point 5).
 type Responsiveness interface {
 	// Asking says a question a call of agent raised waits on the operator.
@@ -16,7 +16,7 @@ type Responsiveness interface {
 	// has written nothing, been sent nothing and had no question settle for
 	// the node's tasks.unresponsive_after; silent is for how long. An agent
 	// whose calls and last activity are not yet known is not unresponsive.
-	Unresponsive(agent string) (silent time.Duration, ok bool)
+	Unresponsive(agent string, progress time.Time) (silent time.Duration, ok bool)
 }
 
 // parkedNote is the log line of a task whose one-off agent waits on the
@@ -43,23 +43,25 @@ func (d *Dispatcher) parkedTask(t Task) bool {
 	return true
 }
 
-// assigneeUnresponsive gives t back when its one-off has stopped answering,
-// counting a try, as assigneeGone does for one that went away.
-func (d *Dispatcher) assigneeUnresponsive(ctx context.Context, t Task) bool {
-	if !t.OneOff || d.Responsive == nil {
+// assigneeUnresponsive counts a silent assignment as a failed try.
+func (d *Dispatcher) assigneeUnresponsive(ctx context.Context, before Task) bool {
+	if d.Responsive == nil || before.Interrupted {
 		return false
 	}
-	silent, ok := d.Responsive.Unresponsive(t.Assignee)
+	// Dispatcher observations (such as "gone quiet") are not task progress.
+	progress := before.Created
+	for _, e := range before.Log {
+		if e.By != Pao || e.Kind == EntryStatus {
+			progress = e.At
+		}
+	}
+	silent, ok := d.Responsive.Unresponsive(before.Assignee, progress)
 	if !ok {
 		return false
 	}
-	why := fmt.Sprintf("its one-off %s stopped answering: no question waiting, no call running, and nothing from it for %s", t.Assignee, silent.Round(time.Second))
-	n, failed := d.attemptFailed(ctx, t.ID, t.Assignee, why)
-	if n == 0 || failed {
-		return n > 0
-	}
-	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s: %s; it is dispatched afresh (attempt %d of %d).", head(t), why, n, MaxAttempts))
-	return true
+	why := fmt.Sprintf("%s stopped answering for %s", before.Assignee, silent.Round(time.Second))
+	n, _ := d.attemptFailed(ctx, before.ID, before.Assignee, why, &before)
+	return n > 0
 }
 
 // heldByParked says t waits because a parked task of its trigger holds a

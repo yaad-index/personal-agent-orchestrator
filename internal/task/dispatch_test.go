@@ -486,7 +486,7 @@ func TestAFailedOrCanceledTaskIsRetriedToOpenByTheOperatorAndRunsAgain(t *testin
 	assert.ErrorContains(t, err, "not failed or canceled")
 
 	stored := get(t, s, tk.ID)
-	stored.Status, stored.Attempts = Failed, MaxAttempts
+	stored.Status, stored.Attempts = Failed, d.MaxAttempts
 	require.NoError(t, s.Store.Put(FolderArchive, stored))
 
 	_, err = s.Retry(ctx, access.Agent("bee"), tk.ID)

@@ -27,37 +27,39 @@ func TestAOneOffIsUnresponsiveOnlyWithNothingWaitingNothingRunningAndSilence(t *
 	var asked []string
 	r := taskResponsiveness{asking: func() []string { return asked }, reg: reg, after: 10 * time.Minute, now: func() time.Time { return now }}
 
-	_, ok := r.Unresponsive("a")
+	_, ok := r.Unresponsive("a", time.Time{})
 	assert.False(t, ok, "no activity yet: not known to have stopped")
-	_, ok = r.Unresponsive("gone")
+	_, ok = r.Unresponsive("gone", time.Time{})
 	assert.False(t, ok)
 
 	reg.Touch("a", now.Add(-10*time.Minute), true)
-	_, ok = r.Unresponsive("a")
+	_, ok = r.Unresponsive("a", time.Time{})
 	assert.False(t, ok, "its transcript is not read up yet, so a call may be running")
 	reg.Recovered("a", nil, time.Time{})
-	silent, ok := r.Unresponsive("a")
+	silent, ok := r.Unresponsive("a", time.Time{})
 	assert.True(t, ok)
 	assert.Equal(t, 10*time.Minute, silent)
+	_, ok = r.Unresponsive("a", now.Add(-time.Minute))
+	assert.False(t, ok, "recent task progress resets silence")
 
 	reg.Touch("a", now.Add(-9*time.Minute), false)
-	_, ok = r.Unresponsive("a")
+	_, ok = r.Unresponsive("a", time.Time{})
 	assert.False(t, ok, "it wrote within the window")
 
 	now = now.Add(time.Hour)
 	reg.CallStarted("a", "c1")
-	_, ok = r.Unresponsive("a")
+	_, ok = r.Unresponsive("a", time.Time{})
 	assert.False(t, ok, "a call still running is not silence")
 	reg.CallEnded("a", "c1")
 
 	asked = []string{"b"}
 	assert.False(t, r.Asking("a"), "another agent's question")
-	_, ok = r.Unresponsive("a")
+	_, ok = r.Unresponsive("a", time.Time{})
 	assert.True(t, ok)
 
 	asked = append(asked, "a")
 	assert.True(t, r.Asking("a"))
-	_, ok = r.Unresponsive("a")
+	_, ok = r.Unresponsive("a", time.Time{})
 	assert.False(t, ok, "a question waiting on the operator is not unresponsiveness")
 }
 
@@ -127,7 +129,7 @@ func TestAOneOffTakenBackMidCallIsNotTakenAsSilent(t *testing.T) {
 	require.NoError(t, os.Chtimes(path, written, written))
 
 	r := taskResponsiveness{asking: func() []string { return nil }, reg: reg, after: 10 * time.Minute, now: func() time.Time { return now }}
-	_, ok := r.Unresponsive("a")
+	_, ok := r.Unresponsive("a", time.Time{})
 	assert.False(t, ok, "not read up yet")
 
 	f := &followers{ctx: t.Context(), seen: map[string]context.CancelFunc{}, reg: reg, formats: transcriptReaders{"calls": callReader{}}, poll: time.Millisecond}
@@ -135,13 +137,13 @@ func TestAOneOffTakenBackMidCallIsNotTakenAsSilent(t *testing.T) {
 	defer f.shutdown()
 	require.Eventually(t, func() bool { return reg.ActivityKnown("a") }, 5*time.Second, time.Millisecond)
 	assert.True(t, reg.Calling("a"), "the call it started before the restart still runs")
-	_, ok = r.Unresponsive("a")
+	_, ok = r.Unresponsive("a", time.Time{})
 	assert.False(t, ok)
 
 	reg.CallEnded("a", "long")
 	at, _ := reg.LastActive("a")
 	assert.True(t, written.Equal(at), "its last write, not its creation")
-	silent, ok := r.Unresponsive("a")
+	silent, ok := r.Unresponsive("a", time.Time{})
 	assert.False(t, ok)
 	assert.Equal(t, time.Second, silent)
 }
@@ -197,7 +199,7 @@ func (w *operatorWait) wait(d time.Duration) {
 }
 
 func (w *operatorWait) unresponsive() bool {
-	_, ok := w.r.Unresponsive("a")
+	_, ok := w.r.Unresponsive("a", time.Time{})
 	return ok
 }
 
@@ -319,4 +321,25 @@ func TestATranscriptReadUpReportsNoFigures(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f2.Close())
 	require.Eventually(t, func() bool { return read.Load() == 1 }, 5*time.Second, time.Millisecond, "a live one is")
+}
+
+func TestConfiguredAgentSilenceAfterTranscriptRecovery(t *testing.T) {
+	reg := registry.New()
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	p := core.Profile{Name: "a", Transcript: core.Transcript{Path: path, Format: "calls"}}
+	require.NoError(t, reg.Add(p))
+	require.NoError(t, os.WriteFile(path, []byte("call long\n"), 0o600))
+	now := time.Now().Add(time.Hour)
+	r := taskResponsiveness{asking: func() []string { return nil }, reg: reg, after: 30 * time.Minute, now: func() time.Time { return now }}
+	f := &followers{ctx: t.Context(), seen: map[string]context.CancelFunc{}, reg: reg, formats: transcriptReaders{"calls": callReader{}}, poll: time.Millisecond}
+	f.Follow(p)
+	defer f.shutdown()
+	require.Eventually(t, func() bool { return reg.ActivityKnown("a") }, 5*time.Second, time.Millisecond)
+	progress := now.Add(-r.after)
+	_, ok := r.Unresponsive("a", progress)
+	assert.False(t, ok, "the recovered call is running")
+	reg.CallEnded("a", "long")
+	silent, ok := r.Unresponsive("a", progress)
+	assert.True(t, ok)
+	assert.Equal(t, r.after, silent)
 }

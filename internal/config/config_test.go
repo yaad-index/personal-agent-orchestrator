@@ -972,17 +972,24 @@ func TestTheOlderSettingsStillClassify(t *testing.T) {
 	assert.Equal(t, gate.ShippedGroups(), Gate{}.DangerGroups(), "a node that sets nothing has the shipped groups")
 }
 
-func TestUnresponsiveAfterDefaultsAndHasAFloor(t *testing.T) {
+func TestTaskSettingsDefaultsAndMinimums(t *testing.T) {
 	path := setup(t, map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup})
 	cfg, err := Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, 10*time.Minute, cfg.Orchestrator.Tasks.UnresponsiveAfter)
+	assert.Equal(t, 30*time.Minute, cfg.Orchestrator.Tasks.UnresponsiveAfter)
+	assert.Equal(t, 3, cfg.Orchestrator.Tasks.MaxAttempts)
 
 	base := "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"
-	write(t, path, base+"tasks:\n  unresponsive_after: 1m\n")
+	write(t, path, base+"tasks:\n  unresponsive_after: 1m\n  max_attempts: 1\n")
 	cfg, err = Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, time.Minute, cfg.Orchestrator.Tasks.UnresponsiveAfter)
+	assert.Equal(t, 1, cfg.Orchestrator.Tasks.MaxAttempts)
+	for _, bad := range []string{"0", "-1"} {
+		write(t, path, base+"tasks:\n  max_attempts: "+bad+"\n")
+		_, err = Load(path)
+		require.ErrorContains(t, err, "tasks.max_attempts")
+	}
 
 	for _, bad := range []string{"59s", "-5m"} {
 		write(t, path, base+"tasks:\n  unresponsive_after: "+bad+"\n")

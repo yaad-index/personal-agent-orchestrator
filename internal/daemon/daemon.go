@@ -1047,6 +1047,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	taskToolReach := newTaskTools(auth, cfg.Orchestrator.MCPUpstreams)
 	dispatcher.Tools = taskToolReach
 	dispatcher.Liveness = taskLiveness{reg: reg, thresholds: mgr.Thresholds}
+	dispatcher.MaxAttempts = cmp.Or(cfg.Orchestrator.Tasks.MaxAttempts, config.DefaultMaxAttempts)
 	dispatcher.Responsive = taskResponsiveness{asking: askingAgents(pending, prompts), reg: reg, after: cmp.Or(cfg.Orchestrator.Tasks.UnresponsiveAfter, config.DefaultUnresponsiveAfter), now: time.Now}
 	dispatcher.FolderClash = cfg.Orchestrator.FolderClash
 	dispatcher.Gone = sessions.gone
@@ -1546,10 +1547,8 @@ func (f *followers) Follow(p core.Profile) {
 		Poll:    f.poll,
 		OnError: func(err error) { slog.Warn("transcript read error", "agent", p.Name, "error", err) },
 	}
-	if _, temp := f.tempOf(p.Name); temp {
-		// A temporary agent taken back after a restart may be mid-call: what
-		// its transcript already holds says which calls still run and when it
-		// last wrote, before it can be judged silent (ADR-0126 point 5).
+	if f.reg != nil {
+		// Recover calls and the last write before judging any agent silent.
 		var open []string
 		backlog = func(e core.Entry) { open = openCalls(open, e) }
 		m.CaughtUp = func(written time.Time) { f.reg.Recovered(p.Name, open, written) }
@@ -1640,15 +1639,6 @@ func noteCall(reg *registry.Registry, agent string, e core.Entry) {
 	case core.KindToolResult:
 		reg.CallEnded(agent, e.ToolID)
 	}
-}
-
-// tempOf is the registry's TempOf, with no registry holding no temporary
-// agent.
-func (f *followers) tempOf(name string) (registry.TempView, bool) {
-	if f.reg == nil {
-		return registry.TempView{}, false
-	}
-	return f.reg.TempOf(name)
 }
 
 // answeredAt records activity on an agent whose question has settled, so

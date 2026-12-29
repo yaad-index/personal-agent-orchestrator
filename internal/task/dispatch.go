@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/runsecret"
 )
@@ -60,6 +61,7 @@ type Headroom interface {
 // that holds no other task, and whose account has headroom. With none, the
 // task waits.
 type Dispatcher struct {
+	MaxAttempts int
 	// inflight are the spawns and removals a pass started beside itself,
 	// which Wait waits for.
 	inflight sync.WaitGroup
@@ -74,9 +76,9 @@ type Dispatcher struct {
 	UserOf func(agent string) string
 	// Liveness, when set, says whether an assignee has gone quiet.
 	Liveness Liveness
-	// Responsive, when set, says whether a one-off assignee waits on the
+	// Responsive, when set, says whether an assignee waits on the
 	// operator or has stopped answering: a task whose one-off waits gives up
-	// its trigger's turn, and one whose one-off has stopped is given back
+	// its trigger's turn, and one whose assignee has stopped is given back
 	// (ADR-0126 point 5).
 	Responsive Responsiveness
 	// FolderClash, when set, names a read-write folder an agent carrying held
@@ -159,7 +161,7 @@ func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 
 // NewDispatcher returns a dispatcher whose Kick wakes its Run.
 func NewDispatcher(svc *Service, fleet Fleet, budget Headroom) *Dispatcher {
-	return &Dispatcher{Svc: svc, Fleet: fleet, Budget: budget, kick: make(chan struct{}, 1),
+	return &Dispatcher{MaxAttempts: config.DefaultMaxAttempts, Svc: svc, Fleet: fleet, Budget: budget, kick: make(chan struct{}, 1),
 		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, told: map[string]bool{}, toldHeld: map[string]bool{}}
 }
 
@@ -189,7 +191,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		t := e.Task
 		switch {
 		case t.Assignee != "" && !t.stopped():
-			if d.assigneeGone(ctx, t) {
+			if d.assigneeGone(ctx, t) || d.assigneeUnresponsive(ctx, t) {
 				// Keep the trigger's turn for this pass. A released task
 				// competes in normal queue order on the next pass.
 				holdTrigger(running, t)
@@ -198,11 +200,6 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 				} else {
 					busy[t.Assignee] = true
 				}
-				continue
-			}
-			if d.assigneeUnresponsive(ctx, t) {
-				holdTrigger(running, t)
-				d.startRemoval(ctx, t.ID)
 				continue
 			}
 			busy[t.Assignee] = true
