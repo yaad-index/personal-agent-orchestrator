@@ -5,6 +5,21 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.41.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.40.0...pao-v0.41.0) (2026-12-29)
+
+
+### Features
+
+* **nodeadmin:** commit and push an agent's change on a git-sourced folder ([#994](https://github.com/yaad-index/personal-agent-orchestrator/issues/994)) ([1055cdb](https://github.com/yaad-index/personal-agent-orchestrator/commit/1055cdb8893dfb6b6f72f52dcdc1d05d27d372d9))
+* **task:** retry idle assignments after 30 minutes by default ([#987](https://github.com/yaad-index/personal-agent-orchestrator/issues/987)) ([2829558](https://github.com/yaad-index/personal-agent-orchestrator/commit/28295588823417c1066dcda64144a2168b75dd93))
+
+
+### Bug Fixes
+
+* **daemon:** show the running release tag on the Node page ([#985](https://github.com/yaad-index/personal-agent-orchestrator/issues/985)) ([65553d7](https://github.com/yaad-index/personal-agent-orchestrator/commit/65553d7a0146f3dc0348598d3ae57b205d94a72d))
+* **egress:** create missing tag mount sources before binding ([#991](https://github.com/yaad-index/personal-agent-orchestrator/issues/991)) ([a010e3a](https://github.com/yaad-index/personal-agent-orchestrator/commit/a010e3a134970352869a26b5d682a15aed2f48cd))
+* **gate:** leave read-only node-admin acts green ([#992](https://github.com/yaad-index/personal-agent-orchestrator/issues/992)) ([54c9e6f](https://github.com/yaad-index/personal-agent-orchestrator/commit/54c9e6feac33df1e5305c303ba9d5d14c02a2d49))
+
 ## [0.40.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.39.0...pao-v0.40.0) (2026-12-28)
 
 
