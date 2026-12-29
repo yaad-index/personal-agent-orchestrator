@@ -158,3 +158,21 @@ func TestRefusedMediaWhoseTextCannotBeDeliveredSaysSo(t *testing.T) {
 	require.Len(t, rc.got, 1)
 	assert.Equal(t, "photo not taken: it is 25.0 MB", rc.got[0].reason)
 }
+
+func TestVoiceRefusalsNeverDeliverTheCaption(t *testing.T) {
+	l, _, _, rc := chanSetup(t)
+	m := &fakeMedia{err: ErrTranscription}
+	l.SetMedia(m)
+	in := ChannelInbound{Channel: "chat", Sender: "plain", Media: "voice note", Text: "caption", Attachment: &core.Attachment{Name: "note.ogg"}}
+	res, err := l.ReceiveFromChannel(context.Background(), in)
+	require.NoError(t, err)
+	assert.Empty(t, m.asked)
+	assert.Nil(t, res.Delivery)
+	assert.Contains(t, rc.got[0].reason, "not the channel's owner")
+
+	in.Sender = "op"
+	res, err = l.ReceiveFromChannel(context.Background(), in)
+	require.NoError(t, err)
+	assert.Nil(t, res.Delivery)
+	assert.Contains(t, res.Reply, "the transcription failed")
+}

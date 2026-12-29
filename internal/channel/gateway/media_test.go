@@ -207,3 +207,19 @@ func TestAFilesLongCaptionGoesOnAfterIt(t *testing.T) {
 func attachmentWithURL(u string) model.Attachment {
 	return model.Attachment{ID: 1, Filename: "f", URL: u}
 }
+
+func TestVoiceEchoReturnsToTheSameGroup(t *testing.T) {
+	t.Parallel()
+	s, h := newService(t), newHandler()
+	h.set(comm.ChannelResult{Reply: "Heard: hello", Delivery: &comm.Delivery{}}, nil)
+	start(t, s, h)
+	v := inGuild(msg("1", "300", "42", ""))
+	v["flags"] = 1 << 13
+	v["attachments"] = []any{attached(s, "7", "voice-message.ogg", "audio/ogg", "/cdn/v.ogg", "OGG", nil)}
+	s.push(v)
+	posts := s.sentEventually(t, 1)
+	require.Len(t, posts, 1)
+	assert.Equal(t, "voice note", h.inbound()[0].Media)
+	assert.Equal(t, "300", posts[0].Channel)
+	assert.Equal(t, paoSays("Heard: hello"), posts[0].content())
+}

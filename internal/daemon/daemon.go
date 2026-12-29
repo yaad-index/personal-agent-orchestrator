@@ -1348,6 +1348,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 		}
 		box.speech, box.maxSeconds = c, sp.MaxSeconds
+		box.echo = sp.Echo
 	}
 	layer.SetMedia(box)
 	// Kept media lasts inbox_days, swept now and then daily (ADR-0066 point 2).

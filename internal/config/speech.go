@@ -10,6 +10,8 @@ import (
 
 // Speech is a node's transcription endpoint (ADR-0066 point 4).
 type Speech struct {
+	// Echo posts voice note transcripts back to their chat after delivery.
+	Echo bool `yaml:"echo"`
 	// URL is the endpoint's base, such as https://stt.example/v1: pao posts
 	// the audio to its /audio/transcriptions.
 	URL string `yaml:"url"`

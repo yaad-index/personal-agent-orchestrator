@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1159,7 +1160,7 @@ func TestAVoiceNoteFromThePersonReachesTheAgentTranscribed(t *testing.T) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
 		cfg.Orchestrator.Secrets = append(cfg.Orchestrator.Secrets, config.Secret{Name: "stt", File: sttToken})
-		cfg.Orchestrator.Speech = &config.Speech{URL: stt.URL + "/v1", MaxSeconds: 60, Secret: "stt"}
+		cfg.Orchestrator.Speech = &config.Speech{URL: stt.URL + "/v1", MaxSeconds: 60, Secret: "stt", Echo: true}
 	}, func(o *Options) { o.Adapters = builtin.Table() })
 	ctx := context.Background()
 	channelIs(t, n, "chat", "bee")
@@ -1188,6 +1189,7 @@ func TestAVoiceNoteFromThePersonReachesTheAgentTranscribed(t *testing.T) {
 		return false
 	}, 10*time.Second, 20*time.Millisecond, "the agent got the voice note as text")
 	assert.Contains(t, out, "[voice note, transcribed]: hello from a voice note")
+	require.Eventually(t, func() bool { return slices.Contains(svc.texts(person), "[pao]: Heard: hello from a voice note") }, 5*time.Second, 20*time.Millisecond)
 	assert.Equal(t, "IMGDATA", sentAudio, "the recording the service handed over went to the endpoint")
 	assert.Equal(t, "Bearer stt-secret", sentAuth, "with the endpoint's own secret, its line end trimmed")
 	assert.NotContains(t, out, "stt-secret")

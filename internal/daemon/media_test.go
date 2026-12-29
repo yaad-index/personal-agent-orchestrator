@@ -216,6 +216,7 @@ func TestAVoiceNoteIsTranscribedAndItsRecordingKept(t *testing.T) {
 	in.Seconds = 7
 	got, err := b.Take(context.Background(), in)
 	require.NoError(t, err)
+	assert.Empty(t, got.Echo)
 	assert.Equal(t, []string{"voice.ogg:PNGDATA"}, sp.got, "the recording went to the endpoint")
 	assert.Equal(t, "[voice note, transcribed]: turn off the lights\n(recording: "+got.Attachment.Ref+")\nlook", got.Text)
 	data, err := os.ReadFile(got.Attachment.Ref)
@@ -223,6 +224,10 @@ func TestAVoiceNoteIsTranscribedAndItsRecordingKept(t *testing.T) {
 	assert.Equal(t, "PNGDATA", string(data), "kept for the agent to open")
 
 	sp.said = ""
+	b.echo = true
+	got, err = b.Take(context.Background(), in)
+	require.NoError(t, err)
+	assert.Equal(t, "(nothing could be made out)", got.Echo)
 	in = mediaIn("audio file", "song.mp3")
 	in.Caption = ""
 	got, err = b.Take(context.Background(), in)
@@ -253,6 +258,7 @@ func TestAFailedTranscriptionKeepsNothing(t *testing.T) {
 	b, _, state := inboxSetup(t)
 	b.speech, b.maxSeconds = &fakeSpeech{err: errors.New("the transcription endpoint answered 500: boom")}, 60
 	_, err := b.Take(context.Background(), mediaIn("voice note", "voice.ogg"))
+	assert.ErrorIs(t, err, comm.ErrTranscription)
 	assert.EqualError(t, err, "the transcription failed: the transcription endpoint answered 500: boom")
 	entries, _ := os.ReadDir(filepath.Join(state, "inbox", "a"))
 	assert.Empty(t, entries, "the recording is not kept when nothing is handed over")

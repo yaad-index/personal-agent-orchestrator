@@ -37,6 +37,7 @@ type MediaInbound struct {
 // MediaTaken is an attachment as kept: the text the agent reads in its place,
 // and the attachment as stored.
 type MediaTaken struct {
+	Echo       string // Optional transcript for the chat, separate from the agent text.
 	Text       string
 	Attachment core.Attachment
 }
@@ -44,6 +45,9 @@ type MediaTaken struct {
 // ErrNoPreprocessor is a kind of media pao cannot take yet: it is refused with
 // the reason, as before there was any preprocessing (ADR-0045 point 5).
 var ErrNoPreprocessor = errors.New("no preprocessor for this kind")
+
+// ErrTranscription marks a failed recording whose caption must also be withheld.
+var ErrTranscription = errors.New("the transcription failed")
 
 // Media replies, each with the kind of media it is about.
 const (
@@ -104,11 +108,10 @@ func (l *Layer) receiveMedia(ctx context.Context, in ChannelInbound, subject str
 		refused, reason = fmt.Sprintf(ReplyMediaFailed, in.Media, err), in.Media+" not taken: "+err.Error()
 	}
 	if refused != "" {
-		// The media is refused, its sender told why. Text sent with it still
-		// reaches the agent, with a note of what was not passed on, so a
-		// message is never lost with its attachment.
+		// A failed transcription withholds the entire message. Other
+		// refusals still pass along the caption with an explanation.
 		caption := strings.TrimSpace(in.Text)
-		if caption == "" {
+		if caption == "" || errors.Is(err, ErrTranscription) {
 			return refuse(refused, reason)
 		}
 		why := "pao cannot take one here yet"
@@ -137,7 +140,11 @@ func (l *Layer) receiveMedia(ctx context.Context, in ChannelInbound, subject str
 	if refused != "" {
 		return ChannelResult{Reply: refused + ReplyCaptionPassed, Delivery: &d}, l.reject(in, RecordMessage, reason, in.Raw)
 	}
-	return ChannelResult{Delivery: &d}, nil
+	result := ChannelResult{Delivery: &d}
+	if taken.Echo != "" {
+		result.Reply = "Heard: " + taken.Echo
+	}
+	return result, nil
 }
 
 // replyOf is the pao message an inbound answers, if any.

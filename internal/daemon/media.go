@@ -56,6 +56,7 @@ type inbox struct {
 	// speech transcribes voice and audio, nil where the node has no endpoint;
 	// maxSeconds is the longest recording it is sent.
 	speech     transcriber
+	echo       bool
 	maxSeconds int
 }
 
@@ -124,17 +125,21 @@ func (b *inbox) Take(ctx context.Context, in comm.MediaInbound) (comm.MediaTaken
 	if err != nil {
 		// nothing is handed over, so nothing is kept
 		_ = os.Remove(path)
-		return comm.MediaTaken{}, fmt.Errorf("the transcription failed: %w", err)
+		return comm.MediaTaken{}, fmt.Errorf("%w: %w", comm.ErrTranscription, err)
 	}
-	return comm.MediaTaken{Text: spokenText(in.Kind, stored, text, in.Caption), Attachment: stored}, nil
+	if strings.TrimSpace(text) == "" {
+		text = "(nothing could be made out)"
+	}
+	taken := comm.MediaTaken{Text: spokenText(in.Kind, stored, text, in.Caption), Attachment: stored}
+	if b.echo && in.Kind == "voice note" {
+		taken.Echo = text
+	}
+	return taken, nil
 }
 
 // spokenText is what the agent reads in a recording's place: what was said,
 // then where the recording is, then the caption sent with it.
 func spokenText(kind string, a core.Attachment, said, caption string) string {
-	if said == "" {
-		said = "(nothing could be made out)"
-	}
 	label := "[" + kind + ", transcribed]"
 	if kind != "voice note" {
 		label = "[" + kind + " " + a.Name + ", transcribed]"
