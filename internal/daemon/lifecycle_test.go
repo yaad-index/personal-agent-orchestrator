@@ -178,7 +178,8 @@ func TestATasksOneOffHasEndOnly(t *testing.T) {
 }
 
 type restartProbe struct {
-	launched core.Profile
+	launchErr error
+	launched  core.Profile
 	core.SessionControl
 	events []string
 }
@@ -192,7 +193,7 @@ func (s *restartProbe) Stop(name string) { s.events = append(s.events, "stop fol
 func (s *restartProbe) Launch(_ context.Context, p core.Profile) error {
 	s.launched = p
 	s.events = append(s.events, "launch "+p.Name)
-	return nil
+	return s.launchErr
 }
 
 func TestRestartSessionForOneOff(t *testing.T) {
@@ -308,4 +309,37 @@ func TestTemporaryAgentOffersResumeAndKeepsItsLaunch(t *testing.T) {
 	require.Equal(t, p, current.Profile)
 	p.ResumeID = id
 	require.Equal(t, p, probe.launched)
+}
+
+func TestRestartChatAfterReadiness(t *testing.T) {
+	reg := registry.New()
+	require.NoError(t, reg.Add(core.Profile{Name: "agent"}))
+	require.NoError(t, reg.SetState("agent", core.Running))
+	probe := &restartProbe{}
+	l := lifecycle{reg: reg, plane: probe, follow: probe, router: route.New(reg, probe, nil)}
+	l.session = func(core.Profile) (string, error) { return "conversation", nil }
+	var lines []string
+	l.restartChat.send = func(_ context.Context, name, line string) error {
+		require.Equal(t, "agent", name)
+		_, state, _ := reg.Lookup(name)
+		require.Equal(t, core.Running, state)
+		lines = append(lines, line)
+		return nil
+	}
+	require.NoError(t, l.Resume(t.Context(), "agent"))
+	require.Equal(t, []string{"Agent restarted. The conversation continues."}, lines)
+	lines = nil
+	l.restartChat.held = func(string) ([]config.Mount, string, bool) {
+		if probe.launched.ResumeID != "" {
+			return []config.Mount{{At: "old", Folder: "private"}}, "", true
+		}
+		return []config.Mount{{At: "new"}}, "", true
+	}
+	require.NoError(t, l.Restart(t.Context(), "agent"))
+	require.Equal(t, []string{"Agent restarted with a fresh session. Earlier conversation is not carried over. Mounts updated: added new, removed old."}, lines)
+	lines = nil
+	probe.launchErr = local.ErrConflict
+	require.Error(t, l.Resume(t.Context(), "agent"))
+	require.Error(t, l.Restart(t.Context(), "agent"))
+	assert.Empty(t, lines)
 }

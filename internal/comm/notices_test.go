@@ -147,3 +147,24 @@ func TestTwoBindingsThatNameTheSameConversationAreLoggedOnce(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(out, "stream=stdout shown=private:alice redundant=private:alice@chat"), out)
 	assert.Equal(t, 1, strings.Count(out, "stream=stderr shown=private:alice redundant=private:alice@chat"), out)
 }
+
+func TestRestartOnlyReachesAttachedChatsOnce(t *testing.T) {
+	l, _, chat, local := originSetup(t)
+	fromChat(t, l, inGroup("-5", "op", "hi"))
+	l.SetDefaults(nil)
+	require.NoError(t, l.AgentRestarted(t.Context(), "a", "unattached"))
+	assert.Empty(t, chat.take())
+	assert.Empty(t, local.texts())
+
+	l.SetDefaults(mapDefaults{"chat": "a"})
+	require.NoError(t, l.Bind("a", "local"))
+	require.NoError(t, l.AgentRestarted(t.Context(), "a", "first"))
+	assert.Equal(t, map[string][]string{"-5": {"[pao] first"}}, chat.take())
+	require.Len(t, local.got, 1)
+	assert.Equal(t, core.Pao, local.got[0].Sender)
+	assert.Equal(t, "[pao] first", local.got[0].Shown())
+
+	l.SetBindings([]Binding{bind("channel:local", 1, "other")})
+	require.NoError(t, l.AgentRestarted(t.Context(), "a", "second"))
+	assert.Equal(t, []string{"first", "second"}, local.texts())
+}

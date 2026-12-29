@@ -725,7 +725,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 		return adapter.ResumeSession(p, l)
 	}
-	life := lifecycle{session: session, router: router, plane: rt, reg: reg, follow: rt.Output(), profiles: profiles}
+	life := lifecycle{restartChat: restartChat{held: egressPl.HeldMounts, send: layer.AgentRestarted}, session: session, router: router, plane: rt, reg: reg, follow: rt.Output(), profiles: profiles}
 	// A running agent that has gone quiet is watched for a menu (ADR-0067
 	// point 4), for as long as it is followed.
 	menuWatch, menuStall := opts.MenuWatch, opts.MenuStall

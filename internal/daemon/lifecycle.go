@@ -27,11 +27,12 @@ type follower interface{ Stop(name string) }
 // one, or one the operator launched (ADR-0121 point 3). A task's one-off has
 // end only, so it is refused here.
 type lifecycle struct {
-	session func(core.Profile) (string, error)
-	router  *route.Router
-	plane   core.SessionControl
-	reg     *registry.Registry
-	follow  follower
+	restartChat restartChat
+	session     func(core.Profile) (string, error)
+	router      *route.Router
+	plane       core.SessionControl
+	reg         *registry.Registry
+	follow      follower
 	// profiles hands over a profile saved while the agent ran; nil where the
 	// node's profiles are not managed.
 	profiles *profileFiles
@@ -97,6 +98,7 @@ func refuseOneOff(name string, v registry.AgentView, verb string) error {
 }
 
 func (l lifecycle) restart(ctx context.Context, p core.Profile) error {
+	before := l.restartChat.snapshot(p.Name)
 	if err := l.stop(ctx, p); err != nil {
 		return fmt.Errorf("restarting %q: stopping it failed, so it was not started again: %w", p.Name, err)
 	}
@@ -109,6 +111,7 @@ func (l lifecycle) restart(ctx context.Context, p core.Profile) error {
 	if err != nil {
 		return fmt.Errorf("restarting %q: it was stopped, then starting it again failed: %w", p.Name, err)
 	}
+	l.restartChat.post(ctx, p.Name, false, before)
 	return nil
 }
 
@@ -190,7 +193,8 @@ func (l lifecycle) Resume(ctx context.Context, name string) error {
 }
 
 func (l lifecycle) resumeWhen(ctx context.Context, name string, check func(core.Profile) error) error {
-	return l.router.Relaunch(ctx, name, func() (core.Profile, error) {
+	before := l.restartChat.snapshot(name)
+	err := l.router.Relaunch(ctx, name, func() (core.Profile, error) {
 		p, err := l.resumable(name)
 		if err != nil {
 			return p, err
@@ -205,4 +209,8 @@ func (l lifecycle) resumeWhen(ctx context.Context, name string, check func(core.
 		}
 		return p, l.reg.SetState(name, core.Stopped)
 	})
+	if err == nil {
+		l.restartChat.post(ctx, name, true, before)
+	}
+	return err
 }

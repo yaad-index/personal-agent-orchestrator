@@ -278,3 +278,45 @@ func (l *Layer) notifyOperators(ctx context.Context, m core.Message, channels []
 	}
 	return stored, l.sendRouted(ctx, stored, outRoute{targets: targets})
 }
+
+// AgentRestarted posts only to attached chats. Unlike normal output it
+// never falls back to a turn's origin or a broadcast.
+func (l *Layer) AgentRestarted(ctx context.Context, agent, text string) error {
+	r := outRoute{about: agent}
+	bound, _ := l.Bound(agent)
+	for _, ch := range l.Channels() {
+		own, ok := l.channelAgent(ch)
+		if !ok {
+			own, _ = l.DefaultAgent(ch)
+		}
+		if l.isLog(ch) || (own != agent && ch != bound) {
+			continue
+		}
+		if scope, scoped := l.scopes[ch]; scoped {
+			dest := Dest{Kind: DestChannel, Name: ch}
+			if scope.Conversation == "" {
+				dest = Dest{Kind: DestPrivate, Name: scope.Owner, Channel: ch}
+			}
+			for _, at := range l.resolve(dest) {
+				r.targets = append(r.targets, target{kind: toBinding, at: at, dest: dest.String()})
+			}
+		} else {
+			r.targets = append(r.targets, target{kind: toWide, at: origin{channel: ch}})
+		}
+	}
+	for _, b := range l.bindingsOf(agent, StreamStdout) {
+		for _, at := range l.resolve(b.To) {
+			if !l.isLog(at.channel) {
+				r.targets = append(r.targets, target{kind: toBinding, at: at, dest: b.To.String()})
+			}
+		}
+	}
+	if len(r.targets) == 0 {
+		return nil
+	}
+	m, err := l.store.Add(core.Message{Sender: core.Pao, Label: "[pao]", Kind: core.MessageSystemEvent, Text: text})
+	if err != nil {
+		return err
+	}
+	return l.sendRouted(ctx, m, r)
+}
