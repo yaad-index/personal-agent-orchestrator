@@ -102,16 +102,20 @@ The Node page of the [management UI](ui.md) has the same sync as **Sync configur
 
 `pao config rollback <ref> pao.yaml` moves the folder to an older commit, tag or branch the same way and prints the commit it left. The folder is then detached at that commit; `pao config sync --branch main pao.yaml` returns to the branch. Rolling back automatically after a failed validation is not built.
 
-## Restart a configured agent
+## Restart an agent
 
 **Restart** (`pao agent restart <name>`) starts a fresh conversation and applies
 saved profile changes. **Restart with resume** (`pao agent restart --resume <name>`)
 reopens the conversation with the running profile, home, tags and mounts.
 Saved edits stay pending until a normal stop or fresh restart.
 
-The Agents page, profile editor and `pao agents --all` offer resume only for a
-running configured agent whose backend can identify its recorded conversation.
-Temporary agents are excluded. The operator API reports `can_resume` in
+Both choices apply to configured and temporary agents wherever Restart is
+available. A resumed temporary agent keeps its name, transcript follower and
+any task it holds. Task-launched one-offs still have End only.
+
+The Agents page, profile editor and `pao agents --all` offer resume when the
+running agent's harness can reopen its recorded conversation. The operator
+API reports `can_resume` in
 `GET /v1/node` and accepts `POST /v1/agents/{name}/resume`. If the transcript is
 missing or no longer matches, the check refuses to stop the agent. A resume
 never retries as a fresh launch.

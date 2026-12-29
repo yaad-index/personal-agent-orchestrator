@@ -202,6 +202,8 @@ func TestRestartSessionForOneOff(t *testing.T) {
 	probe := &restartProbe{}
 	l := lifecycle{reg: reg, plane: probe, follow: probe, router: route.New(reg, probe, nil)}
 	require.ErrorIs(t, l.Restart(t.Context(), "task-1"), errTemporaryAgent)
+	l.session = func(core.Profile) (string, error) { return "conversation", nil }
+	require.ErrorIs(t, l.Resume(t.Context(), "task-1"), errTemporaryAgent)
 	require.Empty(t, probe.events)
 	require.NoError(t, l.restartSession(t.Context(), "task-1"))
 	assert.Equal(t, []string{"kill task-1", "stop following task-1", "launch task-1"}, probe.events)
@@ -273,5 +275,37 @@ func TestResumeChecksBeforeStoppingAndKeepsFollower(t *testing.T) {
 	require.Equal(t, core.Running, state)
 	require.Equal(t, p, current)
 	p.ResumeID = "conversation"
+	require.Equal(t, p, probe.launched)
+}
+
+func TestTemporaryAgentOffersResumeAndKeepsItsLaunch(t *testing.T) {
+	reg := registry.New()
+	p := core.Profile{Name: "agent", Provisioned: true, Workdir: t.TempDir(), Tags: []string{"team"}}
+	info := registry.TempInfo{Launcher: "operator", Profile: "template", Channel: "local"}
+	require.NoError(t, reg.AddTemp(p, info))
+	require.NoError(t, reg.SetState(p.Name, core.Running))
+	probe := &restartProbe{}
+	id := ""
+	life := lifecycle{
+		reg: reg, plane: probe, follow: probe, router: route.New(reg, probe, nil),
+		session: func(core.Profile) (string, error) { return id, nil },
+	}
+	api := lifecycleAPI{starts: &startTracker{}, life: life}
+	view := api.withStarts(func() local.NodeJSON {
+		return local.NodeJSON{Agents: []local.NodeAgentJSON{{Name: p.Name, State: "running", Temporary: true}}}
+	})
+	require.False(t, view().Agents[0].CanResume)
+	require.Error(t, api.Resume(t.Context(), p.Name))
+	require.Empty(t, probe.events)
+	id = "conversation"
+	require.True(t, view().Agents[0].CanResume)
+	require.NoError(t, api.Resume(t.Context(), p.Name))
+	require.Equal(t, []string{"kill agent", "launch agent"}, probe.events)
+	current, ok := reg.TempOf(p.Name)
+	require.True(t, ok)
+	require.Equal(t, core.Running, current.State)
+	require.Equal(t, info, current.Info)
+	require.Equal(t, p, current.Profile)
+	p.ResumeID = id
 	require.Equal(t, p, probe.launched)
 }

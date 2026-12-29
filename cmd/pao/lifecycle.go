@@ -15,7 +15,7 @@ import (
 type AgentCmd struct {
 	Start   AgentStartCmd   `cmd:"" help:"Start a configured agent now, without waiting for a message."`
 	Stop    AgentStopCmd    `cmd:"" help:"Stop a configured agent; its next message starts it again."`
-	Restart AgentRestartCmd `cmd:"" help:"Stop a configured agent and start it again."`
+	Restart AgentRestartCmd `cmd:"" help:"Restart an agent with a fresh conversation or use --resume to continue it."`
 	Tags    AgentTagsCmd    `cmd:"" help:"Add or remove tags an agent carries, from its next call on, without a restart (ADR-0068)."`
 	Workdir AgentWorkdirCmd `cmd:"" help:"Print the working directory of a configured agent on this node."`
 	Mode    AgentModeCmd    `cmd:"" help:"Show an agent's permission mode, or set it to ask, auto, skip or plan, from its next call on (ADR-0094, ADR-0104)."`
@@ -41,7 +41,7 @@ func (c AgentStopCmd) Run() error { return agentAction(c.NodeFlags, os.Stdout, c
 
 // AgentRestartCmd restarts an agent.
 type AgentRestartCmd struct {
-	Resume bool `hidden:""`
+	Resume bool `help:"Reopen the recorded conversation with the running profile."`
 	NodeFlags
 	Name string `arg:"" help:"Agent to restart."`
 }
