@@ -59,7 +59,16 @@ func (w Writes) run(ctx context.Context, dir string, env []string, args ...strin
 	cmd := exec.CommandContext(ctx, bin, append([]string{"-C", dir}, args...)...)
 	// LC_ALL=C keeps git's messages in English, so a rejected push is told
 	// apart from other failures whatever the node's locale.
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"), env...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	// GIT_LITERAL_PATHSPECS=1 makes every path after "--" name that one file:
+	// a written file named like a glob (profiles[1]/a.yaml) must never match
+	// another (profiles1/a.yaml), or Ready and the commit would decide on, and
+	// commit, the wrong file. check-ignore takes plain path names, not
+	// pathspecs, and refuses the setting, so it runs without it.
+	if len(args) == 0 || args[0] != "check-ignore" {
+		cmd.Env = append(cmd.Env, "GIT_LITERAL_PATHSPECS=1")
+	}
+	cmd.Env = append(cmd.Env, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

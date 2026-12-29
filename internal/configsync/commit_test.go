@@ -375,3 +375,45 @@ func TestABranchFollowingALocalBranchIsNotPushedToOrigin(t *testing.T) {
 	require.Error(t, err, "a default sync refuses rather than pushing to origin")
 	assert.Equal(t, start, run(t, origin, "rev-parse", "main"), "origin is still left alone")
 }
+
+func TestAFileNamedLikeAGlobIsTakenLiterally(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	glob := filepath.Join(clone, "profiles[1]")
+	plain := filepath.Join(clone, "profiles1")
+	require.NoError(t, os.MkdirAll(glob, 0o700))
+	require.NoError(t, os.MkdirAll(plain, 0o700))
+	for _, p := range []string{filepath.Join(plain, "a.yaml"), filepath.Join(plain, "b.yaml"), filepath.Join(glob, "b.yaml")} {
+		require.NoError(t, os.WriteFile(p, []byte("tracked\n"), 0o600))
+	}
+	run(t, clone, "add", "--", "profiles1/a.yaml", "profiles1/b.yaml", ":(literal)profiles[1]/b.yaml")
+	run(t, clone, "commit", "-q", "-m", "profiles")
+	run(t, clone, "push", "-q", "origin", "main")
+	// A local-only file named like the glob of a tracked one, and a local
+	// change to a tracked file the glob of a written one would match.
+	local := filepath.Join(glob, "a.yaml")
+	require.NoError(t, os.WriteFile(local, []byte("local only\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(plain, "b.yaml"), []byte("local change\n"), 0o600))
+
+	written := filepath.Join(glob, "b.yaml")
+	w := Writes{}
+	ctx := context.Background()
+	commit, err := w.Ready(ctx, []string{f.Config, local, written}, nil)
+	require.NoError(t, err, "a change to another file is not taken for one to a written file")
+	assert.Equal(t, []string{f.Config, written}, commit,
+		"a file there already untracked is not committed because a tracked one matches its name as a glob")
+
+	require.NoError(t, os.WriteFile(f.Config, []byte("good2\n"), 0o600))
+	require.NoError(t, os.WriteFile(local, []byte("local only 2\n"), 0o600))
+	require.NoError(t, os.WriteFile(written, []byte("written\n"), 0o600))
+	done, err := w.Commit(ctx, commit, "pao: an agent's change")
+	require.NoError(t, err)
+	require.Len(t, done, 1)
+	require.True(t, done[0].Pushed)
+
+	files := run(t, origin, "ls-tree", "-r", "--name-only", "main")
+	assert.NotContains(t, files, "profiles[1]/a.yaml", "the local-only file is not published")
+	assert.Equal(t, "written", run(t, origin, "show", "main:profiles[1]/b.yaml"))
+	assert.Equal(t, "tracked", run(t, origin, "show", "main:profiles1/b.yaml"), "the unrelated local change is not committed")
+	assert.Equal(t, "M profiles1/b.yaml\n?? profiles[1]/a.yaml", run(t, clone, "status", "--porcelain"))
+}
