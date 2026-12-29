@@ -64,6 +64,23 @@ type tagMounts struct {
 	// told holds, by agent, the lines of the changes waiting in it that the
 	// operator was told of, so each is said once (ADR-0142).
 	told map[string][]string
+	// made holds, by agent, the mount points pao made for it and has not
+	// removed, running or not; loaded says it was read from the ledger,
+	// which keeps it across pao's restarts. Only these are ever removed: an
+	// empty folder pao found there is the agent's.
+	made   map[string][]madePoint
+	loaded bool
+}
+
+// madeFile is where, in pao's state, the mount points pao made are recorded.
+// It is beside the agents' egress directories, not in one, so that it
+// outlives an agent's directory being pruned.
+const madeFile = "mount-points.json"
+
+// madePoint is a mount point pao made, and the folder it was made for.
+type madePoint struct {
+	At     string `json:"at"`
+	Folder string `json:"folder"`
 }
 
 // NewTagMounts tracks held folders and reads current grants on each change.
@@ -73,6 +90,7 @@ func NewTagMounts(o func() config.Orchestrator) *tagMounts {
 		Folders: func() []string { return o().MountFolders() },
 		writer:  map[string]string{}, held: map[string][]config.Mount{}, home: map[string]string{},
 		unsure: map[string]bool{}, memory: map[string]string{}, shown: map[string]map[string]string{}, told: map[string][]string{},
+		made: map[string][]madePoint{},
 		memoryOf: func(tags []string) string {
 			// Tags naming more than one memory folder do not start.
 			m, _ := o().MemoryFolder(tags)
@@ -160,15 +178,30 @@ func (t *tagMounts) release(agent string) {
 // every folder hidden at its own path, and its own mounted inside its home,
 // read-write or read-only (ADR-0112 points 1, 2 and 7, ADR-0121 point 5).
 // The place each goes is made in the home, empty; one already holding
-// something is refused, as a mount over it would hide what is there.
-func (t *tagMounts) apply(spec *confine.Spec, home string, ms []config.Mount) error {
+// something is refused, as a mount over it would hide what is there. Those
+// pao made, not found, are recorded as agent's in the ledger, so that only
+// they are removed when they are no longer needed. The caller holds the
+// plane's lock.
+func (t *tagMounts) apply(spec *confine.Spec, agent, home, ledger string, ms []config.Mount) error {
 	spec.Mask = append(spec.Mask, t.Folders()...)
 	if len(ms) > 0 && !filepath.IsAbs(home) {
 		return fmt.Errorf("it carries %s, whose folders are mounted inside an agent's home, and it has no home to mount them in", mountTags(ms))
 	}
+	t.load(ledger)
+	var made []madePoint
+	defer func() {
+		if len(made) > 0 {
+			t.made[agent] = append(t.made[agent], made...)
+			t.save(ledger)
+		}
+	}()
 	for _, m := range ms {
 		at := mountPoint(home, m)
-		if err := makeMountPoint(at); err != nil {
+		fresh, err := makeMountPoint(at)
+		if fresh {
+			made = append(made, madePoint{At: at, Folder: m.Folder})
+		}
+		if err != nil {
 			return fmt.Errorf("folder %s, which %s mounts, goes at %s: %w", m.Folder, strings.Join(m.Tags, ", "), at, err)
 		}
 		if err := os.MkdirAll(m.Folder, 0o700); err != nil {
@@ -177,6 +210,59 @@ func (t *tagMounts) apply(spec *confine.Spec, home string, ms []config.Mount) er
 		spec.Places = append(spec.Places, confine.Place{From: m.Folder, At: at, Write: m.Write})
 	}
 	return nil
+}
+
+// load reads the ledger of the mount points pao made, once. A ledger that
+// cannot be read makes none known, so none is removed. The caller holds the
+// plane's lock.
+func (t *tagMounts) load(ledger string) {
+	if t.loaded || ledger == "" {
+		return
+	}
+	t.loaded = true
+	b, err := os.ReadFile(ledger)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("tag mounts: the record of the mount points pao made cannot be read, so none is removed", "path", ledger, "error", err)
+		}
+		return
+	}
+	var made map[string][]madePoint
+	if err := json.Unmarshal(b, &made); err != nil {
+		slog.Warn("tag mounts: the record of the mount points pao made cannot be read, so none is removed", "path", ledger, "error", err)
+		return
+	}
+	for a, ps := range made {
+		for _, p := range ps {
+			if !slices.Contains(t.made[a], p) {
+				t.made[a] = append(t.made[a], p)
+			}
+		}
+	}
+}
+
+// save writes the ledger of the mount points pao made. One not written is
+// one pao does not remove later: what it leaves is an empty folder. The
+// caller holds the plane's lock.
+func (t *tagMounts) save(ledger string) {
+	if ledger == "" {
+		return
+	}
+	for a, ps := range t.made {
+		if len(ps) == 0 {
+			delete(t.made, a)
+		}
+	}
+	b, err := json.Marshal(t.made)
+	if err == nil {
+		tmp := ledger + ".tmp"
+		if err = os.WriteFile(tmp, b, 0o600); err == nil {
+			err = os.Rename(tmp, ledger)
+		}
+	}
+	if err != nil {
+		slog.Warn("tag mounts: the record of the mount points pao made cannot be written", "path", ledger, "error", err)
+	}
 }
 
 // showInHidden also exposes the tag folder at ~/<at> in the private
@@ -209,24 +295,35 @@ func mountPoint(home string, m config.Mount) string {
 	return filepath.Join(filepath.Clean(home), m.At)
 }
 
-// makeMountPoint makes at an empty folder, or finds it one. Anything else
-// there is refused, never removed: it is the agent's.
-func makeMountPoint(at string) error {
-	if st, err := os.Lstat(at); err == nil && !st.IsDir() {
-		return errors.New("something that is not a folder is there, and a mount would hide it: move it")
+// makeMountPoint makes at an empty folder, or finds it one, and says
+// whether it made it. Anything else there is refused, never removed: it is
+// the agent's.
+func makeMountPoint(at string) (bool, error) {
+	st, err := os.Lstat(at)
+	if err == nil && !st.IsDir() {
+		return false, errors.New("something that is not a folder is there, and a mount would hide it: move it")
 	}
-	if err := os.MkdirAll(at, 0o700); err != nil {
-		return err
+	fresh := errors.Is(err, os.ErrNotExist)
+	if fresh {
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			return false, err
+		}
+		if err := os.Mkdir(at, 0o700); err != nil {
+			if !errors.Is(err, os.ErrExist) {
+				return false, err
+			}
+			fresh = false
+		}
 	}
 	f, err := os.Open(at)
 	if err != nil {
-		return err
+		return fresh, err
 	}
 	defer func() { _ = f.Close() }()
 	if names, _ := f.Readdirnames(1); len(names) > 0 {
-		return errors.New("the agent's own files are there, and a mount would hide them: move them")
+		return fresh, errors.New("the agent's own files are there, and a mount would hide them: move them")
 	}
-	return nil
+	return fresh, nil
 }
 
 // held is what is mounted in an agent's namespaces, and its session's

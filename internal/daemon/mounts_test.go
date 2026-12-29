@@ -75,10 +75,12 @@ func (f *fakeMountPlane) AnnounceMounts(agent string, _ []string) []string {
 
 func (f *fakeMountPlane) Mounted() []egress.HeldMount { return f.mounted }
 
-func (f *fakeMountPlane) Leftovers(idle []core.Profile, _ func(string) bool) []egress.Leftover {
+func (f *fakeMountPlane) Leftovers(live func(string) bool) []egress.Leftover {
 	f.idle = nil
-	for _, p := range idle {
-		f.idle = append(f.idle, p.Name)
+	for _, a := range []string{"a", "b"} {
+		if !live(a) {
+			f.idle = append(f.idle, a)
+		}
 	}
 	return f.leftovers
 }

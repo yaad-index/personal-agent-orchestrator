@@ -396,7 +396,7 @@ A running agent's mounts are set when it starts and never change while it runs (
 
 `pao agent tags` and the UI's **Edit tags** print the lines; `pao reload` prints them after its notes, and the operator's notice of a reload or of a node tool's edit carries them. Each is also in pao's log, with the agent. Until a restart applies it, the change shows on the Agents page as **Pending mount changes**, beside the agent's current mounts, and in `pao mounts list`. Any restart applies it: a fresh restart or one that resumes the conversation, since both build the agent's sandbox again. Until then a folder whose tag was taken away stays mounted, and one the agent holds read-write alone stays held.
 
-An agent that is stopped, killed or removed releases every mount: the bind ends with its sandbox, pao lets go of its read-write holds, and the mount points pao made in its home are removed while they are empty.
+An agent that is stopped, killed or removed releases every mount: the bind ends with its sandbox, pao lets go of its read-write holds, and the mount points pao made in its home are removed while they are empty. pao records each mount point it makes in `mount-points.json` in its state directory, so it knows them across its own restarts; an empty folder that was already where a mount goes is the agent's and is kept.
 
 | Command | Tool (through the node administration gate) | What it does |
 |---|---|---|

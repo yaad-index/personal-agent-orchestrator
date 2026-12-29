@@ -36,7 +36,7 @@ func TestAConfinedAgentSeesOnlyItsTagsFoldersInsideItsHome(t *testing.T) {
 	tm := NewTagMounts(fixed(mountConfigAt(root)))
 	home := t.TempDir()
 	spec := confine.Spec{Mask: []string{"/state"}, Keep: []string{home}}
-	require.NoError(t, tm.apply(&spec, home, tm.Of([]string{"data-rw", "data-ro"})))
+	require.NoError(t, tm.apply(&spec, "a", home, "", tm.Of([]string{"data-rw", "data-ro"})))
 	assert.Equal(t, []string{"/state", filepath.Join(root, "data"), filepath.Join(root, "docs")}, spec.Mask, "every folder hidden at its own path, its own too")
 	assert.Equal(t, []string{home}, spec.Keep)
 	assert.Equal(t, []confine.Place{{From: filepath.Join(root, "data"), At: filepath.Join(home, "data"), Write: true}}, spec.Places, "read-write wins, inside the home")
@@ -46,14 +46,14 @@ func TestAConfinedAgentSeesOnlyItsTagsFoldersInsideItsHome(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(root, "docs"))
 
 	spec = confine.Spec{}
-	require.NoError(t, tm.apply(&spec, home, tm.Of([]string{"docs"})))
+	require.NoError(t, tm.apply(&spec, "a", home, "", tm.Of([]string{"docs"})))
 	assert.Equal(t, []confine.Place{{From: filepath.Join(root, "docs"), At: filepath.Join(home, "docs")}}, spec.Places, "read-only")
 	entries, err := os.ReadDir(filepath.Join(root, "docs"))
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 
 	spec = confine.Spec{}
-	require.NoError(t, tm.apply(&spec, home, nil))
+	require.NoError(t, tm.apply(&spec, "a", home, "", nil))
 	assert.Equal(t, []string{filepath.Join(root, "data"), filepath.Join(root, "docs")}, spec.Mask, "an agent with no mount tag sees none of them")
 	assert.Empty(t, spec.Places)
 }
@@ -67,7 +67,7 @@ func TestAMountGoesWhereItsTagSays(t *testing.T) {
 	tm := NewTagMounts(fixed(o))
 	home := t.TempDir()
 	spec := confine.Spec{}
-	require.NoError(t, tm.apply(&spec, home, tm.Of([]string{"vault"})))
+	require.NoError(t, tm.apply(&spec, "a", home, "", tm.Of([]string{"vault"})))
 	assert.Equal(t, []confine.Place{{From: filepath.Join(root, "vault"), At: filepath.Join(home, "notes", "vault"), Write: true}}, spec.Places)
 }
 
@@ -78,16 +78,16 @@ func TestAMountNeverHidesWhatIsAlreadyInTheHome(t *testing.T) {
 	tm := NewTagMounts(fixed(mountConfigAt(root)))
 	home := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "data"), 0o700))
-	require.NoError(t, tm.apply(&confine.Spec{}, home, tm.Of([]string{"data-rw"})), "an empty folder there is the mount's place")
+	require.NoError(t, tm.apply(&confine.Spec{}, "a", home, "", tm.Of([]string{"data-rw"})), "an empty folder there is the mount's place")
 
 	require.NoError(t, os.WriteFile(filepath.Join(home, "data", "mine.txt"), []byte("x"), 0o600))
-	err := tm.apply(&confine.Spec{}, home, tm.Of([]string{"data-rw"}))
+	err := tm.apply(&confine.Spec{}, "a", home, "", tm.Of([]string{"data-rw"}))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the agent's own files are there")
 	assert.FileExists(t, filepath.Join(home, "data", "mine.txt"), "nothing of it is removed")
 
 	require.NoError(t, os.WriteFile(filepath.Join(home, "docs"), []byte("x"), 0o600))
-	err = tm.apply(&confine.Spec{}, home, tm.Of([]string{"docs"}))
+	err = tm.apply(&confine.Spec{}, "a", home, "", tm.Of([]string{"docs"}))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not a folder")
 }
@@ -413,7 +413,7 @@ func TestAMountSourceCannotBeAFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(source, []byte("keep"), 0o600))
 	tm := NewTagMounts(fixed(mountConfigAt(root)))
 	var spec confine.Spec
-	err := tm.apply(&spec, t.TempDir(), tm.Of([]string{"docs"}))
+	err := tm.apply(&spec, "a", t.TempDir(), "", tm.Of([]string{"docs"}))
 	require.ErrorContains(t, err, source)
 	assert.Empty(t, spec.Places)
 	assert.FileExists(t, source)

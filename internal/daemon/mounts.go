@@ -16,7 +16,7 @@ type mountPlane interface {
 	PendingMounts(agent string, tags []string) []egress.MountChange
 	AnnounceMounts(agent string, tags []string) []string
 	Mounted() []egress.HeldMount
-	Leftovers(idle []core.Profile, live func(string) bool) []egress.Leftover
+	Leftovers(live func(string) bool) []egress.Leftover
 	Clean(ls []egress.Leftover) ([]egress.Leftover, error)
 }
 
@@ -62,13 +62,7 @@ func (v mountView) live(agent string) bool {
 }
 
 func (v mountView) leftovers() []egress.Leftover {
-	var idle []core.Profile
-	for _, a := range v.reg.All() {
-		if a.State == core.Stopped {
-			idle = append(idle, a.Profile)
-		}
-	}
-	return v.plane.Leftovers(idle, v.live)
+	return v.plane.Leftovers(v.live)
 }
 
 // Mounts lists every mount, the changes waiting and the leftovers; agent,

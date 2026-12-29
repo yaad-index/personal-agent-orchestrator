@@ -11,6 +11,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
 )
 
 // A running agent's mounts never change while it runs: a tag gained, taken
@@ -104,15 +105,66 @@ func TestAnAgentThatEndsLeavesNoMountBehind(t *testing.T) {
 	assert.Empty(t, e.Mounted())
 }
 
+// An empty folder that was already where a mount goes is the agent's: an
+// agent that ends keeps it, and it is never listed as a leftover.
+func TestAnAgentThatEndsKeepsAnEmptyFolderPaoDidNotMake(t *testing.T) {
+	root := t.TempDir()
+	e, _ := autoPlane(t)
+	e.mounts = NewTagMounts(fixed(mountConfigAt(root)))
+	p := core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"data-rw", "docs"}}
+	require.NoError(t, os.Mkdir(filepath.Join(p.Workdir, "data"), 0o700))
+	_, _, err := e.wrap(p, "claude", nil)
+	require.NoError(t, err)
+	require.NoError(t, e.Stop("auto-1"))
+	assert.DirExists(t, filepath.Join(p.Workdir, "data"), "the folder it had before is kept")
+	assert.NoDirExists(t, filepath.Join(p.Workdir, "docs"), "the one pao made is removed")
+	assert.Empty(t, e.Leftovers(func(string) bool { return false }), "nor is the kept one a leftover")
+}
+
+// What pao made is known across its restart: an agent taken back by a new
+// pao removes, when it ends, the mount points the old one made for it, and
+// keeps a folder it had before.
+func TestTheMountPointsPaoMadeAreKnownAfterItRestarts(t *testing.T) {
+	root := t.TempDir()
+	e, _ := autoPlane(t)
+	e.mounts = NewTagMounts(fixed(mountConfigAt(root)))
+	p := core.Profile{Name: "auto-1", Workdir: t.TempDir(), Tags: []string{"data-rw", "docs"}}
+	require.NoError(t, os.Mkdir(filepath.Join(p.Workdir, "data"), 0o700))
+	_, _, err := e.wrap(p, "claude", nil)
+	require.NoError(t, err)
+
+	// a restart: the egress directory is left as a dying pao leaves it, and
+	// the new pao knows nothing but what is on disk.
+	dir := filepath.Join(e.drv.Dir, "auto-1")
+	rec, err := os.ReadFile(filepath.Join(dir, heldFile))
+	require.NoError(t, err)
+	require.NoError(t, e.drv.Close("auto-1"))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, againMarker), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, heldFile), rec, 0o600))
+	next, _ := autoPlane(t)
+	next.drv.Dir = e.drv.Dir
+	next.mounts = NewTagMounts(fixed(mountConfigAt(root)))
+	adopted, err := next.Adopt(p)
+	require.NoError(t, err)
+	require.True(t, adopted)
+	require.NoError(t, next.Stop("auto-1"))
+	assert.DirExists(t, filepath.Join(p.Workdir, "data"), "the folder it had before is kept")
+	assert.NoDirExists(t, filepath.Join(p.Workdir, "docs"), "the one the old pao made is removed")
+}
+
 // What mounts left behind that no live agent owns is listed, and cleaned
-// up without touching what is in a folder.
+// up without touching what is in a folder. A mount point is one pao made,
+// not any empty folder where a tag's mount would go.
 func TestLeftoversAreListedAndCleaned(t *testing.T) {
 	root := t.TempDir()
 	e, _ := autoPlane(t)
 	e.mounts = NewTagMounts(fixed(mountConfigAt(root)))
 	idle := core.Profile{Name: "idle", Workdir: t.TempDir(), Tags: []string{"data-rw", "docs"}}
-	require.NoError(t, os.Mkdir(filepath.Join(idle.Workdir, "data"), 0o700))
+	leaveMountPoints(t, e, idle)
 	require.NoError(t, os.MkdirAll(filepath.Join(idle.Workdir, "docs", "kept"), 0o700))
+	other := core.Profile{Name: "other", Workdir: t.TempDir(), Tags: []string{"data-rw"}}
+	require.NoError(t, os.Mkdir(filepath.Join(other.Workdir, "data"), 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(e.drv.Dir, "gone"), 0o700))
 	require.NoError(t, writeHeld(filepath.Join(e.drv.Dir, "gone"), held{}))
 	require.NoError(t, e.mounts.claim("lost", "/home/lost", e.mounts.Of([]string{"docs"})))
@@ -121,29 +173,50 @@ func TestLeftoversAreListedAndCleaned(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = e.Stop("auto-1") })
 
-	ls := e.Leftovers([]core.Profile{idle}, func(a string) bool { return a == "auto-1" })
+	isLive := func(a string) bool { return a == "auto-1" }
+	ls := e.Leftovers(isLive)
 	assert.ElementsMatch(t, []Leftover{
 		{Kind: "hold", Agent: "lost", Folder: filepath.Join(root, "docs")},
 		{Kind: "mount point", Agent: "idle", Folder: filepath.Join(root, "data"), Path: filepath.Join(idle.Workdir, "data")},
 		{Kind: "record", Agent: "gone", Path: filepath.Join(e.drv.Dir, "gone", heldFile)},
-	}, ls, "a mount point with anything in it is not one, nor is anything of a live agent")
+	}, ls, "a mount point with anything in it is not one, nor an empty folder pao did not make, nor anything of a live agent")
 
 	done, err := e.Clean(ls)
 	require.NoError(t, err)
 	assert.Len(t, done, 3)
 	assert.NoDirExists(t, filepath.Join(idle.Workdir, "data"))
 	assert.DirExists(t, filepath.Join(idle.Workdir, "docs", "kept"))
+	assert.DirExists(t, filepath.Join(other.Workdir, "data"), "an empty folder pao did not make is kept")
 	assert.NoFileExists(t, filepath.Join(e.drv.Dir, "gone", heldFile))
 	assert.NotContains(t, e.mounts.held, "lost")
 	assert.Contains(t, e.mounts.held, "auto-1", "a live agent's mounts are kept")
-	assert.Empty(t, e.Leftovers([]core.Profile{idle}, func(a string) bool { return a == "auto-1" }))
+	assert.Empty(t, e.Leftovers(isLive))
 
 	require.NoError(t, os.Mkdir(filepath.Join(idle.Workdir, "data"), 0o700))
-	ls = e.Leftovers([]core.Profile{idle}, func(string) bool { return false })
+	_, err = e.Clean([]Leftover{{Kind: "mount point", Agent: "idle", Folder: filepath.Join(root, "data"), Path: filepath.Join(idle.Workdir, "data")}})
+	assert.ErrorContains(t, err, "is not a mount point pao made")
+	assert.DirExists(t, filepath.Join(idle.Workdir, "data"), "a folder made again since is not pao's")
+
+	require.NoError(t, os.Remove(filepath.Join(idle.Workdir, "data")))
+	idle.Tags = []string{"data-rw"}
+	leaveMountPoints(t, e, idle)
+	ls = e.Leftovers(func(string) bool { return false })
 	require.NoError(t, os.WriteFile(filepath.Join(idle.Workdir, "data", "new"), nil, 0o600))
 	_, err = e.Clean(ls)
 	assert.ErrorContains(t, err, "is no longer an empty folder")
 	assert.FileExists(t, filepath.Join(idle.Workdir, "data", "new"))
+}
+
+// leaveMountPoints starts p and leaves the mount points pao made for it, as
+// a pao that ended while p ran would.
+func leaveMountPoints(t *testing.T, e *Plane, p core.Profile) {
+	t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ms := e.mounts.Of(p.Tags)
+	require.NoError(t, e.mounts.claim(p.Name, p.Workdir, ms))
+	require.NoError(t, e.mounts.apply(&confine.Spec{}, p.Name, p.Workdir, e.ledger(), ms))
+	e.mounts.release(p.Name)
 }
 
 // A start that claims a mount point between Leftovers and Clean keeps it:
@@ -154,8 +227,8 @@ func TestCleanLeavesAMountPointClaimedSinceItWasListed(t *testing.T) {
 	e.mounts = NewTagMounts(fixed(mountConfigAt(root)))
 	idle := core.Profile{Name: "idle", Workdir: t.TempDir(), Tags: []string{"data-rw"}}
 	at := filepath.Join(idle.Workdir, "data")
-	require.NoError(t, os.Mkdir(at, 0o700))
-	ls := e.Leftovers([]core.Profile{idle}, func(string) bool { return false })
+	leaveMountPoints(t, e, idle)
+	ls := e.Leftovers(func(string) bool { return false })
 	require.Equal(t, []Leftover{{Kind: "mount point", Agent: "idle", Folder: filepath.Join(root, "data"), Path: at}}, ls)
 
 	e.mu.Lock()
