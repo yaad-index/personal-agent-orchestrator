@@ -97,13 +97,38 @@ func oneOffDispatcher(t *testing.T, g grants, fleet *fakeFleet, h Headroom, o *f
 	t.Helper()
 	d, s := dispatcher(t, g, fleet, h)
 	d.OneOffs = o
+	// A visible assignment can precede the last store write of another start.
+	t.Cleanup(d.Wait)
 	return d, s
+}
+
+// Release blocked starts before cleanup waits for them, even on a fatal assertion.
+func releaseOnCleanup(t *testing.T, gate chan struct{}) func() {
+	t.Helper()
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	return release
 }
 
 // passUntil runs passes until cond holds: a spawn or a kill runs beside the pass.
 func passUntil(t *testing.T, d *Dispatcher, cond func() bool) {
 	t.Helper()
-	require.Eventually(t, func() bool { d.Pass(context.Background()); return cond() }, 5*time.Second, 10*time.Millisecond)
+	// Eventually can leave its callback running on timeout. Keep Pass on the
+	// test goroutine so cleanup cannot race a new start.
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case <-timeout:
+			t.Fatal("dispatch condition still false after 5s")
+		case <-tick.C:
+			d.Pass(t.Context())
+			if cond() {
+				return
+			}
+		}
+	}
 }
 
 func TestWithNoAgentFreeAOneOffIsSpawnedForTheOwnerAndAssigned(t *testing.T) {
@@ -213,11 +238,12 @@ func TestOneSpawnAtATimePerTask(t *testing.T) {
 	fleet := &fakeFleet{}
 	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, block: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	release := releaseOnCleanup(t, o.block)
 	tk := create(t, s, access.Operator, "r")
 	for range 5 {
 		d.Pass(context.Background())
 	}
-	close(o.block)
+	release()
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
 	spawned, _ := o.snapshot()
 	assert.Len(t, spawned, 1, "passes while a spawn is under way start no other")
@@ -228,13 +254,14 @@ func TestAOneOffWhoseTaskWentElsewhereIsKilled(t *testing.T) {
 	base := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
 	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, base)
+	release := releaseOnCleanup(t, o.release)
 	d.OneOffs = o
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
 	require.Eventually(t, func() bool { return len(o.order()) == 1 }, 5*time.Second, 5*time.Millisecond)
 	_, err := s.Cancel(context.Background(), access.Operator, tk.ID, "")
 	require.NoError(t, err)
-	close(o.release)
+	release()
 	require.Eventually(t, func() bool { _, k := o.snapshot(); return len(k) == 1 }, 5*time.Second, 10*time.Millisecond)
 	_, killed := o.snapshot()
 	assert.Equal(t, []string{"operator writer-a"}, killed)
@@ -446,6 +473,7 @@ func TestWhileAOneOffStartsTheTaskWaitsForIt(t *testing.T) {
 	fleet := &fakeFleet{}
 	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, block: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	release := releaseOnCleanup(t, o.block)
 	tk := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
 	// An agent frees up while the one-off is starting: the task is the one-off's.
@@ -454,7 +482,7 @@ func TestWhileAOneOffStartsTheTaskWaitsForIt(t *testing.T) {
 	fleet.mu.Unlock()
 	d.Pass(context.Background())
 	assert.Empty(t, get(t, s, tk.ID).Assignee)
-	close(o.block)
+	release()
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
 	assert.Equal(t, "writer-a", get(t, s, tk.ID).Assignee)
 }
@@ -535,6 +563,7 @@ func TestOneOffAuthorizationAtHandoff(t *testing.T) {
 			fleet := &fakeFleet{}
 			o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, block: make(chan struct{})}
 			d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
+			release := releaseOnCleanup(t, o.block)
 			s.Carries = func(agent string) []string {
 				if agent == "boss" {
 					return []string{"work", "extra"}
@@ -554,7 +583,7 @@ func TestOneOffAuthorizationAtHandoff(t *testing.T) {
 			case "extra":
 				g[owner.String()] = g[owner.String()][:1]
 			}
-			close(o.block)
+			release()
 			d.Wait()
 			got := get(t, s, tk.ID)
 			if lost == "" {
@@ -666,10 +695,7 @@ func TestAnOlderTaskIsRetriedBeforeAYoungerOneEveryPass(t *testing.T) {
 	younger := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return c.count() >= 4 })
 	assert.Empty(t, get(t, s, younger.ID).Assignee)
-	// Let the starts under way end: no pass runs while they do.
-	require.Eventually(t, func() bool {
-		return !d.inFlight(d.spawning, older.ID) && !d.inFlight(d.spawning, younger.ID)
-	}, 5*time.Second, 5*time.Millisecond)
+	d.Wait()
 
 	// The folder frees: the oldest waiter claims it on the next pass.
 	o.mu.Lock()
@@ -702,9 +728,7 @@ func TestARefusedStartDoesNotWakeTheRunLoop(t *testing.T) {
 	d.OneOffs = c
 	create(t, s, access.Operator, "r")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); d.Run(ctx, time.Hour) }()
+	d.Start(t.Context(), time.Hour)
 	require.Eventually(t, func() bool { return c.count() >= 1 }, 5*time.Second, 5*time.Millisecond)
 	time.Sleep(300 * time.Millisecond)
 	// One try from the first pass, and at most one more from the create's
@@ -715,8 +739,6 @@ func TestARefusedStartDoesNotWakeTheRunLoop(t *testing.T) {
 	before := c.count()
 	d.Kick()
 	require.Eventually(t, func() bool { return c.count() > before }, 5*time.Second, 5*time.Millisecond)
-	cancel()
-	<-done
 }
 
 // orderedOneOffs records the order spawns begin and holds the first until
@@ -753,6 +775,7 @@ func TestTwoLaunchProfilesSharingAFolderClaimItInTheOrderOfTheirTasks(t *testing
 	}}
 	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
+	release := releaseOnCleanup(t, o.release)
 	d.OneOffs = o
 	var clockMu sync.Mutex
 	clock := at.Add(time.Minute)
@@ -772,7 +795,7 @@ func TestTwoLaunchProfilesSharingAFolderClaimItInTheOrderOfTheirTasks(t *testing
 	}
 	assert.Equal(t, []string{"alpha"}, o.order())
 
-	close(o.release)
+	release()
 	passUntil(t, d, func() bool { return get(t, s, older.ID).Assignee != "" && get(t, s, younger.ID).Assignee != "" })
 	assert.Equal(t, []string{"alpha", "beta"}, o.order())
 }
@@ -785,6 +808,7 @@ func TestACanceledTaskWaitingItsTurnIsNeverStarted(t *testing.T) {
 	}}
 	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
+	release := releaseOnCleanup(t, o.release)
 	d.OneOffs = o
 	var clockMu sync.Mutex
 	clock := at.Add(time.Minute)
@@ -799,7 +823,7 @@ func TestACanceledTaskWaitingItsTurnIsNeverStarted(t *testing.T) {
 	d.Pass(context.Background())
 	_, err := s.Cancel(context.Background(), access.Operator, younger.ID, "")
 	require.NoError(t, err)
-	close(o.release)
+	release()
 	passUntil(t, d, func() bool { return get(t, s, older.ID).Assignee != "" })
 	time.Sleep(100 * time.Millisecond)
 	assert.Equal(t, []string{"alpha"}, o.order(), "the canceled task's start never began")
@@ -814,6 +838,7 @@ func TestAnIndependentStartDoesNotWaitForAHeldOne(t *testing.T) {
 	}}
 	o := &orderedOneOffs{fakeOneOffs: base, release: make(chan struct{})}
 	d, s := oneOffDispatcher(t, opGrants("ra", "rb"), fleet, headroomOf{"sub": true}, base)
+	release := releaseOnCleanup(t, o.release)
 	d.OneOffs = o
 	// No folder is shared between the two profiles.
 	d.FolderClash = func(held, wants []string) (string, bool) { return "", false }
@@ -829,7 +854,7 @@ func TestAnIndependentStartDoesNotWaitForAHeldOne(t *testing.T) {
 	// The first start is held open; the second begins all the same.
 	passUntil(t, d, func() bool { return len(o.order()) >= 2 })
 	assert.ElementsMatch(t, []string{"alpha", "beta"}, o.order())
-	close(o.release)
+	release()
 	d.Wait()
 }
 
