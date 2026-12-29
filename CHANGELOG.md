@@ -5,6 +5,14 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.42.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.41.0...pao-v0.42.0) (2026-12-29)
+
+
+### Features
+
+* **agents:** restart configured agents in their recorded conversation ([#1015](https://github.com/yaad-index/personal-agent-orchestrator/issues/1015)) ([f709ea9](https://github.com/yaad-index/personal-agent-orchestrator/commit/f709ea9519b0d695000fa34270958c6b415e40c7))
+* **ui:** sync a git-backed configuration from the Node page ([#1012](https://github.com/yaad-index/personal-agent-orchestrator/issues/1012)) ([1167557](https://github.com/yaad-index/personal-agent-orchestrator/commit/1167557c3baf922971ffa449589331a76d49b98a))
+
 ## [0.41.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.40.0...pao-v0.41.0) (2026-12-29)
 
 
