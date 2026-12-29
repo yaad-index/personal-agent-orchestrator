@@ -21,3 +21,13 @@ func dirID(path string) (dev, ino uint64, ok bool) {
 	// Dev is not uint64 on every platform.
 	return uint64(s.Dev), uint64(s.Ino), true
 }
+
+// removeDir removes the empty folder at path and nothing else: unlike
+// os.Remove it never unlinks a file, so a file put there after the folder
+// was checked survives.
+func removeDir(path string) error {
+	if err := syscall.Rmdir(path); err != nil {
+		return &os.PathError{Op: "rmdir", Path: path, Err: err}
+	}
+	return nil
+}

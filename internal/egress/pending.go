@@ -325,7 +325,7 @@ func (e *Plane) Clean(ls []Leftover) ([]Leftover, error) {
 				errs = append(errs, fmt.Errorf("%s is no longer an empty folder, so it is left alone", l.Path))
 				continue
 			}
-			if err := os.Remove(l.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := removeDir(l.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				errs = append(errs, err)
 				continue
 			}
@@ -403,7 +403,7 @@ func (t *tagMounts) releaseMounts(agent, ledger string) {
 		case !p.is():
 			// Not the folder pao made there, or none: it is not pao's.
 		case emptyDir(p.At):
-			if err := os.Remove(p.At); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := removeDir(p.At); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				kept = append(kept, p)
 			}
 		}
