@@ -134,6 +134,10 @@ func (a lifecycleAPI) withStarts(view func() local.NodeJSON) func() local.NodeJS
 		out := view()
 		for i := range out.Agents {
 			agent := &out.Agents[i]
+			if a.life.session != nil && agent.State == "running" {
+				_, err := a.life.resumable(agent.Name)
+				agent.CanResume = err == nil
+			}
 			r, ok := pending[agent.Name]
 			if !ok {
 				continue
@@ -159,4 +163,8 @@ func (a lifecycleAPI) withStarts(view func() local.NodeJSON) func() local.NodeJS
 		}
 		return out
 	}
+}
+
+func (a lifecycleAPI) Resume(ctx context.Context, name string) error {
+	return a.run(ctx, name, "resume", a.life.Resume)
 }

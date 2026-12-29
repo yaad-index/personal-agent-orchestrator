@@ -178,6 +178,17 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 	if l.Login {
 		return zero, errors.New("codex does not support account login injection")
 	}
+	suffix := ""
+	if p.ResumeID != "" {
+		id, err := a.ResumeSession(p, l)
+		if err != nil {
+			return zero, err
+		}
+		if id != p.ResumeID {
+			return zero, errors.New("recorded session changed")
+		}
+		suffix = " resume " + id
+	}
 	enabled := memoryEnabled(p, l)
 	// Render the option in the managed config for both login methods.
 	p.Startup.Command = strings.Replace(p.Startup.Command, memoryOption, "", 1)
@@ -356,8 +367,12 @@ trust_level = "trusted"
 	if err := os.MkdirAll(filepath.Join(p.Transcript.Path, "live"), 0700); err != nil {
 		return zero, err
 	}
-	if err := prepareMemory(p.Transcript.Path, scope, l); err != nil {
-		return zero, err
+	// A fresh launch archives or excludes earlier rollouts. Resume keeps
+	// the active file and the existing exclusion index intact.
+	if p.ResumeID == "" {
+		if err := prepareMemory(p.Transcript.Path, scope, l); err != nil {
+			return zero, err
+		}
 	}
 	home, err := refreshHome(p.Transcript.Path, []byte(config), hooks)
 	if err != nil {
@@ -368,7 +383,7 @@ trust_level = "trusted"
 	preflight := fmt.Sprintf(`%s && : "${%s:?missing agent token}" "${%s:?missing MCP URL}"`, prepare, backend.EnvAgentToken, backend.EnvMCPURL)
 	base := preflight + " &&\nexec " + launch + " --no-daemon --strict-config --no-alt-screen"
 	cmd := base + fmt.Sprintf(` -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, mcpApproval)
-	start := backend.Start{Command: cmd, Env: []string{"CODEX_HOME=" + home}}
+	start := backend.Start{Command: cmd + suffix, Env: []string{"CODEX_HOME=" + home}}
 
 	if l.ManagedHooks && !p.Provisioned {
 		start.Policy, err = managedPolicy(p, l)
@@ -388,7 +403,7 @@ required = true
 		// Codex also discovers project skills outside its config directory.
 		start.Project = &backend.ProjectSettings{
 			Dir: ".codex", Files: map[string][]byte{"config.toml": []byte(local)},
-			ProvisionedMasks: []string{".agents"}, Command: base,
+			ProvisionedMasks: []string{".agents"}, Command: base + suffix,
 		}
 		if p.Provisioned {
 			start.Project.Policy, err = managedPolicy(p, l)

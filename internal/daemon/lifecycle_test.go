@@ -178,6 +178,7 @@ func TestATasksOneOffHasEndOnly(t *testing.T) {
 }
 
 type restartProbe struct {
+	launched core.Profile
 	core.SessionControl
 	events []string
 }
@@ -189,6 +190,7 @@ func (s *restartProbe) Kill(_ context.Context, p core.Profile) error {
 }
 func (s *restartProbe) Stop(name string) { s.events = append(s.events, "stop following "+name) }
 func (s *restartProbe) Launch(_ context.Context, p core.Profile) error {
+	s.launched = p
 	s.events = append(s.events, "launch "+p.Name)
 	return nil
 }
@@ -252,4 +254,24 @@ func TestRunningStateClearsOnlyObservedStartFailure(t *testing.T) {
 		return running()
 	})()
 	require.Same(t, next, s.entries["bee"])
+}
+
+func TestResumeChecksBeforeStoppingAndKeepsFollower(t *testing.T) {
+	reg := registry.New()
+	p := core.Profile{Name: "agent", Tags: []string{"team"}, Workdir: t.TempDir()}
+	require.NoError(t, reg.Add(p))
+	require.NoError(t, reg.SetState(p.Name, core.Running))
+	probe := &restartProbe{}
+	l := lifecycle{reg: reg, plane: probe, follow: probe, router: route.New(reg, probe, nil)}
+	l.session = func(core.Profile) (string, error) { return "", local.ErrConflict }
+	require.ErrorIs(t, l.Resume(t.Context(), p.Name), local.ErrConflict)
+	require.Empty(t, probe.events)
+	l.session = func(core.Profile) (string, error) { return "conversation", nil }
+	require.NoError(t, l.Resume(t.Context(), p.Name))
+	require.Equal(t, []string{"kill agent", "launch agent"}, probe.events)
+	current, state, _ := reg.Lookup(p.Name)
+	require.Equal(t, core.Running, state)
+	require.Equal(t, p, current)
+	p.ResumeID = "conversation"
+	require.Equal(t, p, probe.launched)
 }

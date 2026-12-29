@@ -448,3 +448,26 @@ func TestAMemoryFolderIsTheAgentsAutoMemoryDirectory(t *testing.T) {
 		assert.NotContains(t, raw, "autoMemoryDirectory", "no memory folder, no directory: %v", inherit)
 	}
 }
+
+func TestResumeRecordedConversation(t *testing.T) {
+	l := launch
+	l.Home = t.TempDir()
+	p := core.Profile{Name: "agent", Workdir: t.TempDir()}
+	p.Transcript.Path = TranscriptDir(l.Home, p)
+	require.NoError(t, os.MkdirAll(p.Transcript.Path, 0700))
+	const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	path := filepath.Join(p.Transcript.Path, id+".jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(`{"type":"user","sessionId":"`+id+`"}`+"\n"), 0600))
+	a := Adapter{}
+	got, err := a.ResumeSession(p, l)
+	require.NoError(t, err)
+	require.Equal(t, id, got)
+	p.ResumeID = got
+	s, err := a.Command(p, l)
+	require.NoError(t, err)
+	require.Contains(t, s.Command, "--resume")
+	require.Contains(t, s.Command, id)
+	require.NoError(t, os.Remove(path))
+	_, err = a.Command(p, l)
+	require.Error(t, err)
+}

@@ -22,6 +22,7 @@ type AgentTaskJSON struct {
 
 // NodeAgentJSON is one of the node's agents.
 type NodeAgentJSON struct {
+	CanResume   bool           `json:"can_resume,omitempty"`
 	CurrentTask *AgentTaskJSON `json:"current_task,omitempty"`
 	Profile     string         `json:"profile,omitempty"`
 	// Workdir is the absolute working directory of a local configured agent.

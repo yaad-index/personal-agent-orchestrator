@@ -223,6 +223,16 @@ func (Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) 
 		args = append(args, "--tools", strings.Join(on, ","))
 	}
 
+	if p.ResumeID != "" {
+		id, err := (Adapter{}).ResumeSession(p, l)
+		if err != nil {
+			return backend.Start{}, err
+		}
+		if id != p.ResumeID {
+			return backend.Start{}, errors.New("recorded session changed")
+		}
+		args = append(args, "--resume", id)
+	}
 	var b strings.Builder
 	if l.Login {
 		// The shell the pane runs drops them before anything the profile

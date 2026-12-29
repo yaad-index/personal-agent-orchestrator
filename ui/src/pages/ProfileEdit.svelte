@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { profile, saveProfile, createProfile, restartAgent, type Profile } from "../lib/api";
+  import { profile, saveProfile, createProfile, agentAction, node, type Profile } from "../lib/api";
   import { statusLabel, statusHelp } from "../lib/status";
 
   // file is the profile to edit; empty to create one from draft.
@@ -47,15 +47,15 @@
     }
   }
 
-  async function restart() {
+  async function restart(resume = false) {
     if (!saved) return;
     busy = true;
     error = "";
     notice = "";
     try {
-      await restartAgent(saved.name);
+      await agentAction(saved.name, resume ? "resume" : "restart");
       saved = await profile(saved.file);
-      notice = "Restarted with the saved profile.";
+      notice = resume ? "Conversation resumed. Saved changes are still pending." : "Restarted with the saved profile.";
     } catch (err) {
       onLost(err);
       error = err instanceof Error ? err.message : "Could not restart the agent.";
@@ -81,7 +81,15 @@
   <div class="actions">
     <button onclick={save} disabled={busy || !text.trim()}>{busy ? "Working…" : file ? "Save" : "Create"}</button>
     {#if saved && saved.status === "restart_to_apply" && saved.running}
-      <button class="secondary" onclick={restart} disabled={busy}>Restart {saved.name}</button>
+      <button class="secondary" onclick={() => restart()} disabled={busy}>Restart {saved.name}</button>
+      {#await node() then info}
+        {#if info.agents.some(a => a.name === saved?.name && a.can_resume)}
+          <button class="secondary" onclick={() => restart(true)} disabled={busy}>Restart with resume</button>
+          <small>Resume keeps the running profile. Saved changes stay pending.</small>
+        {/if}
+      {:catch}
+        <!-- Availability is unknown. -->
+      {/await}
     {/if}
   </div>
 </section>

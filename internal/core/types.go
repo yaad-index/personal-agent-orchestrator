@@ -23,6 +23,8 @@ var CommandWords = []string{"agent", "agents", "allow", "always", "bind", "bindi
 // Only the fields the built milestones consume are present; later milestones
 // add the per-backend specifics ADR-0011 lists (transcript, hooks, startup).
 type Profile struct {
+	// ResumeID is set only on the launch copy, never in configuration.
+	ResumeID     string        `yaml:"-" json:"-"`
 	Description  string        `yaml:"description,omitempty" json:",omitempty"`
 	Model        string        `yaml:"model,omitempty" json:",omitempty"`
 	LaunchTools  []string      `yaml:"launch_tools,omitempty" json:"-"`

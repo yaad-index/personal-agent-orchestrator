@@ -41,12 +41,18 @@ func (c AgentStopCmd) Run() error { return agentAction(c.NodeFlags, os.Stdout, c
 
 // AgentRestartCmd restarts an agent.
 type AgentRestartCmd struct {
+	Resume bool `hidden:""`
 	NodeFlags
 	Name string `arg:"" help:"Agent to restart."`
 }
 
 // Run implements agent restart.
-func (c AgentRestartCmd) Run() error { return agentAction(c.NodeFlags, os.Stdout, c.Name, "restart") }
+func (c AgentRestartCmd) Run() error {
+	if c.Resume {
+		return agentAction(c.NodeFlags, os.Stdout, c.Name, "resume")
+	}
+	return agentAction(c.NodeFlags, os.Stdout, c.Name, "restart")
+}
 
 func agentAction(f NodeFlags, w io.Writer, name, action string) error {
 	cl, err := f.client()

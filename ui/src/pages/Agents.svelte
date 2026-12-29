@@ -168,7 +168,7 @@
     }
   }
 
-  const act = (a: Agent, action: "start" | "stop" | "restart") =>
+  const act = (a: Agent, action: "start" | "stop" | "restart" | "resume") =>
     run(a.name + action, async () => {
       await agentAction(a.name, action);
       return action === "start" ? "" : `${a.name} ${action === "stop" ? "stopped" : "restarted"}.`;
@@ -401,6 +401,9 @@
                   {/if}
                 {:else if running(a)}
                   <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "restart")}>Restart</button>
+                  {#if a.can_resume}
+                    <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "resume")}>Restart with resume</button>
+                  {/if}
                   <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "stop")}>Stop</button>
                 {:else}
                   <button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy} onclick={() => act(a, "start")}>Start</button>
