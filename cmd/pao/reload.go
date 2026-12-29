@@ -37,5 +37,10 @@ func (c ReloadCmd) run(w io.Writer) error {
 			_, err = fmt.Fprintf(w, "note: %s\n", n)
 		}
 	}
+	for _, m := range res.Mounts {
+		if err == nil {
+			_, err = fmt.Fprintln(w, m)
+		}
+	}
 	return err
 }

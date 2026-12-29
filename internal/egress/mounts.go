@@ -61,9 +61,9 @@ type tagMounts struct {
 	// gives it none until its next start. memoryOf gives the one tags give.
 	memory   map[string]string
 	memoryOf func(tags []string) string
-	// unmount and readOnly take a mount back inside the namespaces of a
-	// running agent; nil uses confine's.
-	unmount, readOnly func(pid int, path string) error
+	// told holds, by agent, the lines of the changes waiting in it that the
+	// operator was told of, so each is said once (ADR-0142).
+	told map[string][]string
 }
 
 // NewTagMounts tracks held folders and reads current grants on each change.
@@ -72,7 +72,7 @@ func NewTagMounts(o func() config.Orchestrator) *tagMounts {
 		Of:      func(tags []string) []config.Mount { return o().Mounts(tags) },
 		Folders: func() []string { return o().MountFolders() },
 		writer:  map[string]string{}, held: map[string][]config.Mount{}, home: map[string]string{},
-		unsure: map[string]bool{}, memory: map[string]string{}, shown: map[string]map[string]string{}, unmount: confine.Unmount, readOnly: confine.RemountReadOnly,
+		unsure: map[string]bool{}, memory: map[string]string{}, shown: map[string]map[string]string{}, told: map[string][]string{},
 		memoryOf: func(tags []string) string {
 			// Tags naming more than one memory folder do not start.
 			m, _ := o().MemoryFolder(tags)
@@ -148,6 +148,7 @@ func (t *tagMounts) release(agent string) {
 	delete(t.unsure, agent)
 	delete(t.memory, agent)
 	delete(t.shown, agent)
+	delete(t.told, agent)
 	for f, w := range t.writer {
 		if w == agent {
 			delete(t.writer, f)
@@ -236,108 +237,6 @@ func makeMountPoint(at string) error {
 		return errors.New("the agent's own files are there, and a mount would hide them: move them")
 	}
 	return nil
-}
-
-// retag takes back, at once, what a running confined agent no longer holds
-// now that it carries tags: a folder none of them names is unmounted, and one
-// they give only read-only is made so (point 6). A folder a tag it gained
-// names is mounted at its next start. dir is its egress directory. The caller
-// holds the plane's lock.
-func (t *tagMounts) retag(agent, dir string, tags []string) error {
-	old, ok := t.held[agent]
-	if !ok {
-		return nil
-	}
-	now := map[string]config.Mount{}
-	for _, m := range t.Of(tags) {
-		now[m.Folder] = m
-	}
-	var keep []config.Mount
-	var changes []func(pid int) error
-	for _, m := range old {
-		n, still := now[m.Folder]
-		switch {
-		case !still:
-			for _, at := range t.points(agent, m) {
-				changes = append(changes, func(pid int) error { return t.unmount(pid, at) })
-			}
-		case m.Write && !n.Write:
-			for _, at := range t.points(agent, m) {
-				changes = append(changes, func(pid int) error { return t.readOnly(pid, at) })
-			}
-			m.Write, m.Concurrent, m.Tags = false, false, n.Tags
-			keep = append(keep, m)
-		default:
-			m.Tags = n.Tags
-			keep = append(keep, m)
-		}
-		delete(now, m.Folder)
-	}
-	for f := range now {
-		slog.Info("tag mounts: a folder a tag the agent gained names is mounted at its next start", "agent", agent, "folder", f)
-	}
-	if len(changes) == 0 {
-		return nil
-	}
-	pid, err := namespacePID(dir)
-	if err != nil {
-		return fmt.Errorf("agent %q's namespace cannot be found to take its folders back: %w", agent, err)
-	}
-	var errs []error
-	for _, c := range changes {
-		errs = append(errs, c(pid))
-	}
-	if err := errors.Join(errs...); err != nil {
-		return err
-	}
-	home, unsure, memory, shown := t.home[agent], t.unsure[agent], t.memory[agent], t.shown[agent]
-	t.release(agent)
-	t.held[agent] = keep
-	t.home[agent] = home
-	kept := map[string]string{}
-	for _, m := range keep {
-		if at, ok := shown[m.Folder]; ok {
-			kept[m.Folder] = at
-		}
-	}
-	if len(kept) > 0 {
-		t.shown[agent] = kept
-	}
-	if !memoryKept(memory, keep) {
-		memory = ""
-	}
-	if memory != "" {
-		t.memory[agent] = memory
-	}
-	if unsure {
-		// What is mounted in it is still not known: a record would make it
-		// known to a pao started again.
-		t.unsure[agent] = true
-		_ = os.Remove(filepath.Join(dir, heldFile))
-	} else {
-		recordHeld(agent, dir, held{Mounts: keep, Memory: memory, Shown: t.shown[agent]})
-	}
-	for _, m := range keep {
-		if m.Write && !m.Concurrent {
-			t.writer[m.Folder] = agent
-		}
-	}
-	return nil
-}
-
-// memoryKept reports whether memory, relative to the home, is within one of
-// ms mounted read-write: a memory folder whose mount was taken back, or made
-// read-only, is no longer one.
-func memoryKept(memory string, ms []config.Mount) bool {
-	if memory == "" {
-		return false
-	}
-	for _, m := range ms {
-		if m.Write && (memory == m.At || strings.HasPrefix(memory, m.At+string(filepath.Separator))) {
-			return true
-		}
-	}
-	return false
 }
 
 // held is what is mounted in an agent's namespaces, and its session's

@@ -31,7 +31,7 @@ import (
 
 // nodeInfo is what the node is and the agents it holds, for the management
 // UI's node page.
-func (nb nodeBackends) nodeInfo(node, version string, reg *registry.Registry, store *task.Store, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools, thresholds func() registry.Thresholds) func() local.NodeJSON {
+func (nb nodeBackends) nodeInfo(node, version string, reg *registry.Registry, store *task.Store, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools, thresholds func() registry.Thresholds, mounts func(agent string) ([]local.HeldMountJSON, []string)) func() local.NodeJSON {
 	build := nodeBuild(version)
 	return func() local.NodeJSON {
 		now, th := time.Now(), cmp.Or(thresholdsOf(thresholds), registry.DefaultThresholds)
@@ -53,6 +53,9 @@ func (nb nodeBackends) nodeInfo(node, version string, reg *registry.Registry, st
 			na.BuiltinTools = nb.builtinTools(a.Profile, defaults())
 			if m, ok := mode(a.Profile.Name); ok {
 				na.Mode, na.ModeSet, na.ModeFrom, na.ModeUnconfined = m.Mode, m.Set, m.From, m.Unconfined
+			}
+			if mounts != nil && a.State == core.Running {
+				na.Mounts, na.PendingMounts = mounts(a.Profile.Name)
 			}
 			if a.Temp != nil {
 				na.Profile = a.Temp.Info.Profile

@@ -34,6 +34,7 @@ type CLI struct {
 	Log      LogCmd      `cmd:"" help:"Pause or resume an agent's log channel."`
 	Agent    AgentCmd    `cmd:"" help:"Start, stop or restart a configured agent."`
 	Reload   ReloadCmd   `cmd:"" help:"Read the configuration again and put it in effect without a restart; refused whole when it changes a setting only a restart takes."`
+	Mounts   MountsCmd   `cmd:"" help:"The folders tags mount into agents: list them with the changes waiting for a restart, or clean up what no live agent owns."`
 	Access   AccessCmd   `cmd:"" help:"The access matrix: which agents each subject may reach."`
 	Identity IdentityCmd `cmd:"" help:"Human subjects and the sender ids bound to them."`
 	Channel  ChannelCmd  `cmd:"" help:"The node's chat channels and their default agents."`

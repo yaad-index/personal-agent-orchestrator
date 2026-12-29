@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,25 +11,30 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
-// A tag change that takes a tag away asks for the agent's folders back with
-// the tags it keeps; one that only adds does not (point 6).
-func TestATagLostTakesItsFoldersBack(t *testing.T) {
+// A tag change returns a line for each change to the agent's mounts that
+// waits for its next restart, whether a tag is taken away or gained
+// (ADR-0142).
+func TestATagChangeSaysWhatWaitsForTheRestart(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "t", Tags: []string{"data-rw", "docs"}}, registry.TempInfo{}))
-	var got [][]string
-	a := agentTagger{reg: reg, unmount: func(_ context.Context, agent string, tags []string) {
+	var asked [][]string
+	a := agentTagger{reg: reg, announceMounts: func(agent string, tags []string) []string {
 		assert.Equal(t, "t", agent)
-		got = append(got, tags)
+		asked = append(asked, tags)
+		return []string{"line for " + strings.Join(tags, ",")}
 	}}
-	_, err := a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Add: []string{"books"}})
+	out, err := a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Add: []string{"books"}})
 	require.NoError(t, err)
-	assert.Empty(t, got, "a tag gained takes nothing back")
-	_, err = a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Remove: []string{"docs"}})
+	assert.Equal(t, []string{"line for data-rw,docs,books"}, out.Mounts)
+	out, err = a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Remove: []string{"docs"}})
 	require.NoError(t, err)
-	assert.Equal(t, [][]string{{"data-rw", "books"}}, got)
+	assert.Equal(t, []string{"data-rw", "books"}, out.Tags)
+	assert.Equal(t, []string{"line for data-rw,books"}, out.Mounts)
+	assert.Len(t, asked, 2)
 }
 
 // A node that cannot confine an agent does not start one carrying a mount
@@ -40,4 +46,90 @@ func TestANodeDoesNotStartAnUnconfinedAgentCarryingAMountTag(t *testing.T) {
 	})
 	err := n.client.AgentAction(context.Background(), "a", "start")
 	assert.ErrorContains(t, err, "carries data, which mounts folders only into a sandboxed agent")
+}
+
+// fakeMountPlane stands for the egress plane's mounts.
+type fakeMountPlane struct {
+	pending   map[string][]egress.MountChange
+	told      map[string]bool
+	mounted   []egress.HeldMount
+	leftovers []egress.Leftover
+	cleaned   []egress.Leftover
+	idle      []string
+}
+
+func (f *fakeMountPlane) PendingMounts(agent string, _ []string) []egress.MountChange {
+	return f.pending[agent]
+}
+
+func (f *fakeMountPlane) AnnounceMounts(agent string, _ []string) []string {
+	var out []string
+	for _, c := range f.pending[agent] {
+		if !f.told[c.Message(agent)] {
+			f.told[c.Message(agent)] = true
+			out = append(out, c.Message(agent))
+		}
+	}
+	return out
+}
+
+func (f *fakeMountPlane) Mounted() []egress.HeldMount { return f.mounted }
+
+func (f *fakeMountPlane) Leftovers(idle []core.Profile, _ func(string) bool) []egress.Leftover {
+	f.idle = nil
+	for _, p := range idle {
+		f.idle = append(f.idle, p.Name)
+	}
+	return f.leftovers
+}
+
+func (f *fakeMountPlane) Clean(ls []egress.Leftover) ([]egress.Leftover, error) {
+	f.cleaned = ls
+	return ls, nil
+}
+
+// The mounts view lists each running agent's mounts and the changes waiting
+// in it, says each change once, as a reload does, and cleans the leftovers
+// of agents that are not running.
+func TestTheMountsViewListsAndCleans(t *testing.T) {
+	reg := registry.New()
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a", Tags: []string{"docs"}}, registry.TempInfo{}))
+	require.NoError(t, reg.SetState("a", core.Running))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "b"}, registry.TempInfo{}))
+	removed := egress.MountChange{Kind: "remove", Tags: []string{"docs"}, Gone: true, Folder: "/srv/docs", At: "docs"}
+	f := &fakeMountPlane{
+		pending:   map[string][]egress.MountChange{"a": {removed}, "b": {removed}},
+		told:      map[string]bool{},
+		mounted:   []egress.HeldMount{{Agent: "a", Folder: "/srv/docs", At: "docs", Path: "/w/a/docs", Tags: []string{"docs"}}},
+		leftovers: []egress.Leftover{{Kind: "mount point", Agent: "b", Path: "/w/b/docs"}},
+	}
+	v := mountView{reg: reg, plane: f}
+
+	line := "Tag docs was removed. a keeps /srv/docs at docs until its next restart."
+	assert.Equal(t, []string{line}, v.announce(), "only a running agent has changes waiting")
+	assert.Empty(t, v.announce(), "each said once")
+
+	m := v.Mounts("")
+	assert.Equal(t, []local.HeldMountJSON{{Agent: "a", Tags: []string{"docs"}, Folder: "/srv/docs", At: "docs", Path: "/w/a/docs", Mode: "ro"}}, m.Mounts)
+	require.Len(t, m.Pending, 1)
+	assert.Equal(t, line, m.Pending[0].Message)
+	assert.Equal(t, []local.LeftoverJSON{{Kind: "mount point", Agent: "b", Path: "/w/b/docs"}}, m.Leftovers)
+	assert.Equal(t, []string{"b"}, f.idle, "only agents not running are looked in")
+	assert.Empty(t, v.Mounts("b").Mounts)
+
+	ms, lines := v.ofAgent("a")
+	assert.Len(t, ms, 1)
+	assert.Equal(t, []string{line}, lines)
+
+	out, err := v.CleanMounts()
+	require.NoError(t, err)
+	assert.Len(t, out.Removed, 1)
+	assert.Equal(t, f.leftovers, f.cleaned)
+}
+
+// A reload that changes a tag's mounts says what waits in its report.
+func TestAReloadReportSaysTheMountChangesWaiting(t *testing.T) {
+	got := reloadReport(Reloaded{Applied: []string{"Tags"}, Mounts: []string{"Tag docs adds /srv/d at d. a is running, so the folder appears after its next restart."}})
+	assert.Contains(t, got, "Tags changed.")
+	assert.True(t, strings.HasSuffix(got, "\nTag docs adds /srv/d at d. a is running, so the folder appears after its next restart."))
 }

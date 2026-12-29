@@ -619,17 +619,6 @@ func (e *Plane) HeldMounts(agent string) ([]config.Mount, string, bool) {
 	return slices.Clone(ms), e.mounts.memory[agent], ok
 }
 
-// Retag takes back, at once, the folders a confined agent no longer carries a
-// tag for (ADR-0112 point 6).
-func (e *Plane) Retag(agent string, tags []string) error {
-	if e.mounts == nil {
-		return nil
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.mounts.retag(agent, filepath.Join(e.drv.Dir, agent), tags)
-}
-
 // privateHome never persists the root: startup files and mount points must
 // be fresh on each launch. Configured agents keep only tool caches between
 // sessions. Provisioned agents lose everything here when the run ends.
@@ -865,7 +854,7 @@ func (e *Plane) Stop(agent string) error {
 	delete(e.pending, agent)
 	delete(e.confined, agent)
 	if e.mounts != nil {
-		e.mounts.release(agent)
+		e.mounts.releaseMounts(agent)
 	}
 	e.mu.Unlock()
 	return e.drv.Close(agent)

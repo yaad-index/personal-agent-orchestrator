@@ -48,6 +48,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+// HeldMount is a folder mounted in a running agent.
+export interface HeldMount {
+  agent: string;
+  tags: string[];
+  folder: string;
+  at: string;
+  path: string;
+  mode: "rw" | "ro";
+}
+
 export interface Agent {
   current_task?: { id: string; title: string; status: string };
   profile?: string;
@@ -56,6 +66,10 @@ export interface Agent {
   workdir?: string;
   login_issue?: string;
   tags: string[];
+  // mounts are the folders mounted in a running agent; pending_mounts a line
+  // for each change to them that waits for its next restart (ADR-0142)
+  mounts?: HeldMount[];
+  pending_mounts?: string[];
   backend: string;
   state: string;
   starting?: boolean;
@@ -1058,7 +1072,7 @@ export interface TaskEdit {
 const taskPath = (id: string) => `/v1/tasks/${encodeURIComponent(id)}`;
 
 export const changeAgentTags = (name: string, add: string[], remove: string[]) =>
-  call<{ tags: string[] }>("PATCH", `/v1/agents/${encodeURIComponent(name)}/tags`, { add, remove });
+  call<{ tags: string[]; mounts?: string[] }>("PATCH", `/v1/agents/${encodeURIComponent(name)}/tags`, { add, remove });
 // setAgentMode sets an agent's own permission mode, from its next call
 // (ADR-0094 point 6).
 export const setAgentMode = (name: string, mode: string) =>

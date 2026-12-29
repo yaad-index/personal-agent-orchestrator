@@ -30,6 +30,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
@@ -103,8 +104,11 @@ func (c Chain) Resolve(token string) (access.Subject, bool) {
 type Server struct {
 	admin        *nodeadmin.Service
 	adminApplied func()
-	tasks        Tasks
-	reportTurn   func(string, map[string]any) string
+	// mounts lists and cleans up the folders tags mount into agents; nil
+	// offers neither tool.
+	mounts     local.Mounts
+	tasks      Tasks
+	reportTurn func(string, map[string]any) string
 	// triggers are the operator's triggers as a task-admin agent may ask to
 	// set and fire them (ADR-0073); nil offers no trigger tools.
 	triggers Triggers

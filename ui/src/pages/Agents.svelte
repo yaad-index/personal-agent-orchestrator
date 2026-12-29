@@ -239,7 +239,8 @@
       const out = await changeAgentTags(a.name, add, remove);
       draftTags = [...out.tags];
       tagging = "";
-      return `${a.name} now carries ${out.tags.length ? out.tags.join(", ") : "no tags"}, from its next action.`;
+      const said = `${a.name} now carries ${out.tags.length ? out.tags.join(", ") : "no tags"}, from its next action.`;
+      return out.mounts?.length ? `${said} ${out.mounts.join(" ")}` : said;
     });
   }
 
@@ -359,6 +360,26 @@
                 <span class="text-xs opacity-60">no tags</span>
               {/each}
             </div>
+            {#if a.mounts?.length || a.pending_mounts?.length}
+              <div class="text-xs">
+                {#if a.mounts?.length}
+                  <div class="opacity-70">Mounts</div>
+                  <ul class="list-none">
+                    {#each a.mounts as m (m.folder)}
+                      <li><code>{m.at}/</code> ← {m.folder} <span class="opacity-60">({m.mode === "rw" ? "read-write" : "read-only"}, {m.tags.join(", ")})</span></li>
+                    {/each}
+                  </ul>
+                {/if}
+                {#if a.pending_mounts?.length}
+                  <div class="text-warning mt-1">Pending mount changes</div>
+                  <ul class="list-none">
+                    {#each a.pending_mounts as line (line)}
+                      <li>{line}</li>
+                    {/each}
+                  </ul>
+                {/if}
+              </div>
+            {/if}
             {#if answering}
               {@const on = answering[a.name] ?? []}
               <div class="flex flex-wrap items-center gap-1.5 text-sm">

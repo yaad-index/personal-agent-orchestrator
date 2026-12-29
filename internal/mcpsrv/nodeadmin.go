@@ -2,13 +2,60 @@ package mcpsrv
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 )
+
+// WithMounts offers list_mounts and clean_mounts to an agent carrying a
+// management tag, through the node administration gate (ADR-0142).
+func WithMounts(m local.Mounts) Option { return func(s *Server) { s.mounts = m } }
+
+type listMountsInput struct {
+	Agent string `json:"agent,omitempty" jsonschema:"Only this agent's mounts. Omit for every agent's."`
+}
+
+type cleanMountsInput struct{}
+
+func (s *Server) addMountTools(o *offer) {
+	mcp.AddTool(o.srv, &mcp.Tool{Name: nodeadmin.KindListMounts, Description: "List the folders tags mount into running agents, each with its agent, tags, folder, at path and mode; the changes to an agent's mounts that wait for its next restart, as a running agent's mounts never change while it runs; and the leftovers no live agent owns, which clean_mounts removes. Reads through the node administration gate.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+		func(ctx context.Context, req *mcp.CallToolRequest, in listMountsInput) (*mcp.CallToolResult, local.MountsJSON, error) {
+			out, err := s.admin.ReadMounts(ctx, subject(req), in.Agent)
+			if err != nil {
+				return nil, local.MountsJSON{}, err
+			}
+			m := s.mounts.Mounts(in.Agent)
+			s.admin.Finish(ctx, subject(req), out, nil)
+			return nil, m, nil
+		})
+	mcp.AddTool(o.srv, &mcp.Tool{Name: nodeadmin.KindCleanMounts, Description: "Remove the leftovers mounts left behind that no live agent owns: empty mount points pao made, records of what was mounted in an agent that no longer runs, and holds on a folder for one. It never touches what is in a folder. The node administration gate is shown everything it will remove and asked first."},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ cleanMountsInput) (*mcp.CallToolResult, local.MountCleanJSON, error) {
+			var shown []string
+			for _, l := range s.mounts.Mounts("").Leftovers {
+				where := l.Path
+				if where == "" {
+					where = l.Folder
+				}
+				shown = append(shown, l.Kind+" of "+l.Agent+": "+where)
+			}
+			out, err := s.admin.CleanMounts(ctx, subject(req), shown)
+			if err != nil {
+				return nil, local.MountCleanJSON{}, err
+			}
+			res, err := s.mounts.CleanMounts()
+			if err == nil && len(res.Errors) > 0 {
+				err = errors.New(strings.Join(res.Errors, "; "))
+			}
+			s.admin.Finish(ctx, subject(req), out, err)
+			return nil, res, nil
+		})
+}
 
 // WithNodeAdmin offers management tools only while the caller carries a
 // management tag. The service rechecks that authority at the gate and apply.
@@ -97,7 +144,7 @@ const ToolUpdateNode = nodeadmin.KindUpdate
 // to the node (ADR-0137 point 3 levels the changes), so each is read as a read
 // at the gate: the node-admin danger group's pattern passes over it, and it
 // runs unasked as any read does (ADR-0090).
-var nodeAdminReads = []string{nodeadmin.KindReadTag}
+var nodeAdminReads = []string{nodeadmin.KindReadTag, nodeadmin.KindListMounts}
 
 // NodeAdminReadRules are the builtin gate rules reading each node-admin read
 // act as a read.
@@ -126,13 +173,16 @@ func (s *Server) syncNodeTools(o *offer, enabled, root bool) {
 	}
 	o.admin = enabled
 	if !enabled {
-		o.srv.RemoveTools(ToolRestartNode, ToolUpdateNode, nodeadmin.KindReadTag)
+		o.srv.RemoveTools(ToolRestartNode, ToolUpdateNode, nodeadmin.KindReadTag, nodeadmin.KindListMounts, nodeadmin.KindCleanMounts)
 	} else if s.admin.Store != nil {
 		mcp.AddTool(o.srv, &mcp.Tool{Name: nodeadmin.KindReadTag, Description: "List defined tag names or supply name to read one complete YAML bundle for edit_tag. Reads the saved configuration through the node administration gate. Secret bindings are listed separately by name only.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 			func(ctx context.Context, req *mcp.CallToolRequest, in readTagInput) (*mcp.CallToolResult, config.TagRead, error) {
 				result, err := s.admin.ReadTag(ctx, subject(req), in.Name)
 				return nil, result, err
 			})
+	}
+	if enabled && s.mounts != nil {
+		s.addMountTools(o)
 	}
 	if enabled && s.admin.UpdateNode != nil {
 		mcp.AddTool(o.srv, &mcp.Tool{Name: ToolUpdateNode, Description: "Ask to update the node's build to a pao release: pao downloads that release's binary, verifies its checksum, keeps the running one as a backup, runs the new build's configuration upgrades and starts it, " +

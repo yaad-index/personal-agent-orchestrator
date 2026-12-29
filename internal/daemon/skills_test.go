@@ -608,9 +608,9 @@ func TestAMountsBlockThatCannotBeWrittenIsTold(t *testing.T) {
 	assert.FileExists(t, filepath.Join(p.Workdir, ".pao", "skills", "shelve.md"))
 }
 
-// A tag taken away through a tag change is no longer listed when the change
-// returns: the instructions are written after its folders are taken back.
-func TestATagTakenAwayIsNoLongerListedWhenTheChangeReturns(t *testing.T) {
+// A tag taken away through a tag change leaves its folder mounted until the
+// agent's next start, so the instructions still list it (ADR-0142).
+func TestATagTakenAwayStaysListedUntilTheRestart(t *testing.T) {
 	o := mountedConfig()
 	p := skilled("a", "", "ref", "vault")
 	p.Workdir = t.TempDir()
@@ -625,13 +625,11 @@ func TestATagTakenAwayIsNoLongerListedWhenTheChangeReturns(t *testing.T) {
 	r.atStart(ctx, p)
 	require.Contains(t, readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")), "`docs/ref/`")
 
-	a := agentTagger{reg: reg, skills: r.refresh, unmount: func(_ context.Context, _ string, tags []string) {
-		held = o.Mounts(tags) // as the plane takes the folder back
-	}}
+	a := agentTagger{reg: reg, skills: r.refresh}
 	_, err := a.ChangeAgentTags(ctx, "a", local.TagChangeJSON{Remove: []string{"ref"}})
 	require.NoError(t, err)
 	got := readFile(t, filepath.Join(p.Workdir, "CLAUDE.md"))
-	assert.NotContains(t, got, "docs/ref", "gone before the change returns")
+	assert.Contains(t, got, "`docs/ref/`", "still mounted until its next start")
 	assert.Contains(t, got, "- `vault/`: read-write\n")
 	assert.Contains(t, got, "Your memory is kept in `vault/.memory/`")
 }
