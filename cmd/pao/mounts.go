@@ -114,7 +114,7 @@ func (c MountsCleanCmd) run(in io.Reader, w io.Writer) error {
 			return err
 		}
 	}
-	out, err := cl.CleanMounts(ctx)
+	out, err := cl.CleanMounts(ctx, m.Leftovers)
 	if err != nil {
 		return err
 	}

@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -106,11 +108,26 @@ func (v mountView) held(agent string) local.MountsJSON {
 	return out
 }
 
-// CleanMounts removes the leftovers, those listed now, and returns what it
-// removed and why any could not be.
-func (v mountView) CleanMounts() (local.MountCleanJSON, error) {
-	done, err := v.plane.Clean(v.leftovers())
+// CleanMounts removes those of approved, the leftovers the operator was
+// shown, that are leftovers still, and returns what it removed and why any
+// could not be. One that is no longer a leftover is left alone and said; one
+// that became a leftover since is not approved, so it is not removed.
+func (v mountView) CleanMounts(approved []local.LeftoverJSON) (local.MountCleanJSON, error) {
 	out := local.MountCleanJSON{Removed: []local.LeftoverJSON{}}
+	now := v.leftovers()
+	var ls []egress.Leftover
+	for _, a := range approved {
+		i := slices.IndexFunc(now, func(l egress.Leftover) bool { return leftoverJSON(l) == a })
+		if i < 0 {
+			out.Errors = append(out.Errors, fmt.Sprintf("%s of %s is no longer a leftover, so it is left alone", a.Kind, a.Agent))
+			continue
+		}
+		ls = append(ls, now[i])
+	}
+	if len(ls) == 0 {
+		return out, nil
+	}
+	done, err := v.plane.Clean(ls)
 	for _, l := range done {
 		slog.Info("tag mounts: a leftover was cleaned up", "agent", l.Agent, "kind", l.Kind, "folder", l.Folder, "path", l.Path)
 		out.Removed = append(out.Removed, leftoverJSON(l))

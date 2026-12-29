@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 )
@@ -47,6 +48,12 @@ type MountsJSON struct {
 	Leftovers []LeftoverJSON     `json:"leftovers"`
 }
 
+// MountCleanRequestJSON is the leftovers the operator was shown and approved
+// removing: a clean removes only those, and only while each still is one.
+type MountCleanRequestJSON struct {
+	Leftovers []LeftoverJSON `json:"leftovers"`
+}
+
 // MountCleanJSON is what a clean removed, and why anything could not be.
 type MountCleanJSON struct {
 	Removed []LeftoverJSON `json:"removed"`
@@ -56,7 +63,8 @@ type MountCleanJSON struct {
 // Mounts shows and cleans up the folders tags mount into agents (ADR-0142).
 type Mounts interface {
 	Mounts(agent string) MountsJSON
-	CleanMounts() (MountCleanJSON, error)
+	// CleanMounts removes those of approved that are still leftovers.
+	CleanMounts(approved []LeftoverJSON) (MountCleanJSON, error)
 }
 
 // WithMounts serves the routes that list and clean up mounts.
@@ -70,7 +78,12 @@ func (s *Server) registerMounts(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, s.mountsView.Mounts(r.URL.Query().Get("agent")))
 	}))
 	mux.HandleFunc("POST /v1/mounts/clean", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		out, err := s.mountsView.CleanMounts()
+		var req MountCleanRequestJSON
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "bad request body")
+			return
+		}
+		out, err := s.mountsView.CleanMounts(req.Leftovers)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -90,9 +103,10 @@ func (c *Client) Mounts(ctx context.Context, agent string) (MountsJSON, error) {
 	return out, err
 }
 
-// CleanMounts removes the leftovers mounts left behind.
-func (c *Client) CleanMounts(ctx context.Context) (MountCleanJSON, error) {
+// CleanMounts removes the leftovers mounts left behind, those of approved,
+// the list the operator was shown, that still are leftovers.
+func (c *Client) CleanMounts(ctx context.Context, approved []LeftoverJSON) (MountCleanJSON, error) {
 	var out MountCleanJSON
-	err := c.do(ctx, http.MethodPost, "/v1/mounts/clean", struct{}{}, http.StatusOK, &out)
+	err := c.do(ctx, http.MethodPost, "/v1/mounts/clean", MountCleanRequestJSON{Leftovers: approved}, http.StatusOK, &out)
 	return out, err
 }

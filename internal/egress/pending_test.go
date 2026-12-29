@@ -145,3 +145,32 @@ func TestLeftoversAreListedAndCleaned(t *testing.T) {
 	assert.ErrorContains(t, err, "is no longer an empty folder")
 	assert.FileExists(t, filepath.Join(idle.Workdir, "data", "new"))
 }
+
+// A start that claims a mount point between Leftovers and Clean keeps it:
+// Clean rechecks, under the plane's lock, that no agent holds it now.
+func TestCleanLeavesAMountPointClaimedSinceItWasListed(t *testing.T) {
+	root := t.TempDir()
+	e, _ := autoPlane(t)
+	e.mounts = NewTagMounts(fixed(mountConfigAt(root)))
+	idle := core.Profile{Name: "idle", Workdir: t.TempDir(), Tags: []string{"data-rw"}}
+	at := filepath.Join(idle.Workdir, "data")
+	require.NoError(t, os.Mkdir(at, 0o700))
+	ls := e.Leftovers([]core.Profile{idle}, func(string) bool { return false })
+	require.Equal(t, []Leftover{{Kind: "mount point", Agent: "idle", Folder: filepath.Join(root, "data"), Path: at}}, ls)
+
+	e.mu.Lock()
+	require.NoError(t, e.mounts.claim("idle", idle.Workdir, e.mounts.Of(idle.Tags)))
+	e.mu.Unlock()
+	done, err := e.Clean(ls)
+	assert.Empty(t, done)
+	assert.ErrorContains(t, err, "now belongs to a starting agent")
+	assert.DirExists(t, at, "a mount point claimed since it was listed is kept")
+
+	e.mu.Lock()
+	e.mounts.release("idle")
+	require.NoError(t, e.mounts.claim("other", idle.Workdir, e.mounts.Of(idle.Tags)))
+	e.mu.Unlock()
+	_, err = e.Clean(ls)
+	assert.ErrorContains(t, err, "now belongs to a starting agent")
+	assert.DirExists(t, at, "nor is one another agent's mount goes at")
+}

@@ -36,8 +36,9 @@ func (s *Server) addMountTools(o *offer) {
 		})
 	mcp.AddTool(o.srv, &mcp.Tool{Name: nodeadmin.KindCleanMounts, Description: "Remove the leftovers mounts left behind that no live agent owns: empty mount points pao made, records of what was mounted in an agent that no longer runs, and holds on a folder for one. It never touches what is in a folder. The node administration gate is shown everything it will remove and asked first."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ cleanMountsInput) (*mcp.CallToolResult, local.MountCleanJSON, error) {
+			approved := s.mounts.Mounts("").Leftovers
 			var shown []string
-			for _, l := range s.mounts.Mounts("").Leftovers {
+			for _, l := range approved {
 				where := l.Path
 				if where == "" {
 					where = l.Folder
@@ -48,7 +49,7 @@ func (s *Server) addMountTools(o *offer) {
 			if err != nil {
 				return nil, local.MountCleanJSON{}, err
 			}
-			res, err := s.mounts.CleanMounts()
+			res, err := s.mounts.CleanMounts(approved)
 			if err == nil && len(res.Errors) > 0 {
 				err = errors.New(strings.Join(res.Errors, "; "))
 			}

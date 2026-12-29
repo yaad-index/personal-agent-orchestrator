@@ -285,6 +285,13 @@ func (e *Plane) Clean(ls []Leftover) ([]Leftover, error) {
 			}
 			done = append(done, l)
 		case "mount point":
+			// A start may have claimed it since Leftovers: its mount point
+			// is made empty under this lock and bound after, so an agent
+			// that holds it, or any whose mount goes there, keeps it.
+			if e.mounts.claimed(l.Agent, l.Path) {
+				errs = append(errs, fmt.Errorf("%s now belongs to a starting agent, so it is left alone", l.Path))
+				continue
+			}
 			if !emptyDir(l.Path) {
 				errs = append(errs, fmt.Errorf("%s is no longer an empty folder, so it is left alone", l.Path))
 				continue
@@ -306,6 +313,26 @@ func (e *Plane) Clean(ls []Leftover) ([]Leftover, error) {
 		}
 	}
 	return done, errors.Join(errs...)
+}
+
+// claimed reports whether agent holds mounts now, or path is where a mount
+// some agent holds goes. The caller holds the plane's lock.
+func (t *tagMounts) claimed(agent, path string) bool {
+	if _, ok := t.held[agent]; ok {
+		return true
+	}
+	path = filepath.Clean(path)
+	for a, ms := range t.held {
+		if !filepath.IsAbs(t.home[a]) {
+			continue
+		}
+		for _, m := range ms {
+			if mountPoint(t.home[a], m) == path {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // emptyDir reports whether path is a folder, not a link, with nothing in it.

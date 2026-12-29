@@ -121,10 +121,33 @@ func TestTheMountsViewListsAndCleans(t *testing.T) {
 	assert.Len(t, ms, 1)
 	assert.Equal(t, []string{line}, lines)
 
-	out, err := v.CleanMounts()
+	out, err := v.CleanMounts(m.Leftovers)
 	require.NoError(t, err)
 	assert.Len(t, out.Removed, 1)
 	assert.Equal(t, f.leftovers, f.cleaned)
+}
+
+// A clean removes only the leftovers the operator approved, and of those
+// only the ones that still are: one that became a leftover since is kept.
+func TestTheMountsViewCleansOnlyTheApprovedLeftovers(t *testing.T) {
+	reg := registry.New()
+	a := egress.Leftover{Kind: "mount point", Agent: "a", Path: "/w/a/docs"}
+	b := egress.Leftover{Kind: "mount point", Agent: "b", Path: "/w/b/docs"}
+	gone := egress.Leftover{Kind: "record", Agent: "c", Path: "/run/c/held"}
+	f := &fakeMountPlane{leftovers: []egress.Leftover{a, b}}
+	v := mountView{reg: reg, plane: f}
+
+	out, err := v.CleanMounts([]local.LeftoverJSON{leftoverJSON(a), leftoverJSON(gone)})
+	require.NoError(t, err)
+	assert.Equal(t, []egress.Leftover{a}, f.cleaned, "b was not approved")
+	assert.Equal(t, []local.LeftoverJSON{leftoverJSON(a)}, out.Removed)
+	assert.Equal(t, []string{"record of c is no longer a leftover, so it is left alone"}, out.Errors)
+
+	f.cleaned = nil
+	out, err = v.CleanMounts(nil)
+	require.NoError(t, err)
+	assert.Nil(t, f.cleaned, "nothing approved, nothing removed")
+	assert.Empty(t, out.Removed)
 }
 
 // A reload that changes a tag's mounts says what waits in its report.

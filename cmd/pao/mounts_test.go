@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -50,6 +51,9 @@ func TestMountsCleanAsksFirstUnlessYes(t *testing.T) {
 	require.NoError(t, MountsCleanCmd{NodeFlags: s.flags(t)}.run(strings.NewReader("y\n"), &out))
 	assert.True(t, cleaned)
 	assert.Contains(t, out.String(), "removed 1\n")
+	var req local.MountCleanRequestJSON
+	require.NoError(t, json.Unmarshal([]byte(s.body), &req))
+	assert.Equal(t, []local.LeftoverJSON{{Kind: "mount point", Agent: "old", Path: "/work/old/data"}}, req.Leftovers, "the clean carries the leftovers shown")
 
 	cleaned = false
 	out.Reset()
