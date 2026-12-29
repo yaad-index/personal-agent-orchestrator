@@ -56,10 +56,23 @@ Behaviour lives in `internal/<concern>`; `cmd/pao` only parses and wires.
   `docs/README.md`.
 - Code PRs merge on two reviews and green CI. An ADR change also needs the
   operator's approval.
-- A PR's title is a conventional-commit subject (`feat(comm): …`,
-  `fix(config): …`, `docs(adr): …`): it becomes the squash commit's subject,
-  which release-please reads and puts in the changelog as written
-  (RELEASING.md).
+- Every PR title and every commit subject is a conventional-commit subject,
+  `<type>(<scope>): <what changes>`, with a type from RELEASING.md
+  (`feat(comm): …`, `fix(config): …`, `test(task): …`, `docs(adr): …`).
+  release-please reads only the subjects that land on `main` and drops any
+  other: a `feat` or `fix` merged as `Announce restarts in chats` never
+  reaches the changelog or bumps the version.
+  - Choose the type by what changes for whoever runs pao, not by the files
+    touched: `feat` for new behaviour, `fix` for a defect, and `test`,
+    `refactor`, `docs`, `ci` or `chore` for a change pao does not show when it
+    runs.
+  - A single-commit PR is squashed under its commit's subject, not its title,
+    so the commit subject must be conventional too. Merge with the title as
+    the subject, never GitHub's default:
+    `gh pr merge <n> --squash --subject "<the PR title> (#<n>)" --body ""`.
+  - Before you merge, read the title once more. A title that is not
+    conventional is fixed (`gh pr edit <n> --title …`) before the merge, not
+    after; once merged, the subject on `main` cannot change.
 
 ## The management UI
 

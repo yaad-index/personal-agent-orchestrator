@@ -7,9 +7,13 @@ git tag (`vMAJOR.MINOR.PATCH`), a GitHub Release, and its entries in
 
 ## Pull request titles
 
-The repository merges by squash only, and the squash commit's subject is the pull
-request's title. That subject is what release-please reads, and it becomes the
-changelog line as written, so **the title is the changelog entry**:
+The repository merges by squash only. The squash commit's subject is what
+release-please reads, and it becomes the changelog line as written. GitHub's
+default subject is the pull request's title, except for a pull request with one
+commit, where it is that commit's subject. So merge with the title given
+explicitly (`gh pr merge <n> --squash --subject "<title> (#<n>)" --body ""`),
+and keep every commit subject conventional as well. **The title is the changelog
+entry**:
 
 ```
 <type>(<scope>): <what changes, in the present tense>
