@@ -132,18 +132,47 @@ func TestTheQuestionNamesTheProgramsAWiderAlwaysCovers(t *testing.T) {
 		"none for a program named by its path, which is never remembered, nor where an ask rule asks")
 }
 
-// A stored scope is checked as the policy loads.
+// A scope on anything but a remembered approval of a command fails loading.
 func TestAStoredScopeIsCheckedOnLoad(t *testing.T) {
 	for _, stored := range []string{
-		`[{"tool":"Bash","effect":"allow","source":"operator","command":{"binary":"make"},"scope":"binary"}]`,
-		`[{"tool":"Bash","effect":"allow","source":"operator","command":{"binary":"make"},"scope":"flags"}]`,
 		`[{"tool":"pao.books__search","effect":"allow","source":"operator","match":"x","scope":"any"}]`,
+		`[{"tool":"Bash","effect":"deny","source":"config","command":{"binary":"make"},"scope":"binary"}]`,
+		`[{"tool":"Bash","effect":"ask","source":"config","command":{"binary":"make"},"scope":"any"}]`,
 	} {
 		path := t.TempDir() + "/policy.json"
 		require.NoError(t, os.WriteFile(path, []byte(stored), 0o600))
 		_, err := LoadPolicy(path)
 		assert.Error(t, err, stored)
 	}
+}
+
+// A remembered approval with a scope this pao does not know, as a later pao
+// leaves after a rollback, is a lapsed grant: it is dropped and reported, and
+// the rest of the policy loads (#405).
+func TestARememberedApprovalWithAnUnknownScopeIsDropped(t *testing.T) {
+	path := t.TempDir() + "/policy.json"
+	require.NoError(t, os.WriteFile(path, []byte(`[
+		{"tool":"Bash","effect":"allow","source":"operator","command":{"binary":"make"},"scope":"binary"},
+		{"tool":"Bash","effect":"allow","source":"operator","command":{"binary":"ls"},"scope":"any"},
+		{"tool":"pao.home__TurnOff","match":"(?i)fridge","effect":"deny","source":"config"},
+		{"tool":"Bash","effect":"allow","source":"operator","command":{"binary":"git","args":["status"]},"scope":"flags"}
+	]`), 0o600))
+	p, err := LoadPolicy(path)
+	require.NoError(t, err)
+	require.Len(t, p.Dropped, 2)
+	assert.Equal(t, []string{"make", "git"}, []string{p.Dropped[0].Command.Binary, p.Dropped[1].Command.Binary})
+	require.Len(t, p.Remembered(), 1, "the approval with a known scope stays")
+	assert.Equal(t, ScopeAny, p.Remembered()[0].Scope)
+	_, denied := p.Denies("pao.home__TurnOff", `{"name":"fridge"}`)
+	assert.True(t, denied, "every other rule stays")
+
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), `"make"`, "and gone from the file")
+	assert.NotContains(t, string(b), `"flags"`)
+	again, err := LoadPolicy(path)
+	require.NoError(t, err)
+	assert.Empty(t, again.Dropped, "reported once")
 }
 
 // Taking back a scoped approval takes back that one alone.

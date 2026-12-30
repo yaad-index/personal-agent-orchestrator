@@ -25,6 +25,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/docs"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenttoken"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
@@ -733,11 +734,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if err != nil {
 		return err
 	}
-	for _, r := range policy.Dropped {
-		// The per-grant exec tools are gone (ADR-0074 point 5): what was
-		// remembered for one is asked again, and remembered on its host.
-		slog.Warn("dropped a remembered approval for a removed exec tool", "tool", r.Tool)
-	}
+	reportDropped(policy.Dropped)
 	// A run's key and host keys live in a directory of its own for the run
 	// alone; at start no run is under way, so whatever is left is swept.
 	runner := &hostexec.Runner{
@@ -1834,5 +1831,21 @@ func launchWith(exe, home string, askTimeout time.Duration) backend.Launch {
 		HookTimeout: askTimeout + hookMargin,
 		StatusLine:  backend.ShellQuote(exe) + " statusline",
 		Home:        home,
+	}
+}
+
+// reportDropped warns of each stored rule loading the policy took out. A rule
+// for a removed exec tool is dropped whatever its scope or command, so it is
+// told apart first: it may carry no command at all.
+func reportDropped(dropped []gate.Rule) {
+	for _, r := range dropped {
+		if action.LegacyExec(r.Tool) {
+			// The per-grant exec tools are gone (ADR-0074 point 5): what was
+			// remembered for one is asked again, and remembered on its host.
+			slog.Warn("dropped a remembered approval for a removed exec tool", "tool", r.Tool)
+			continue
+		}
+		// A scope from a later pao (ADR-0091): the command is asked again.
+		slog.Warn("dropped a remembered approval with a scope this pao does not know", "tool", r.Tool, "binary", r.Command.Binary, "scope", r.Scope)
 	}
 }
