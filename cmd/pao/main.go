@@ -193,8 +193,8 @@ func main() {
 	)
 	err := ctx.Run()
 	if err != nil && strings.HasPrefix(ctx.Command(), "run ") {
-		// Configuration and transport errors may include input values.
-		slog.Error("node failed to run")
+		// The node log excludes the error attribute, keeping the cause on stderr.
+		slog.Error("node failed to run", "error", err)
 		os.Exit(1)
 	}
 	ctx.FatalIfErrorf(err)
