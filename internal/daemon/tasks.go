@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -340,7 +341,7 @@ func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, s
 // session, and confirms it is gone (ADR-0037 point 3). It removes only a path
 // that is the agent's own: its working directory or something in it, or the
 // directory the coding-agent harness keeps for sessions started there. A path
-// it will not remove, a transcript that is not there, or one still there after
+// it will not remove, an unexpectedly missing transcript, or one still there after
 // removal, is an error, never passed over.
 func (o taskOneOffs) Forget(agent, transcript string) error {
 	if transcript == "" {
@@ -354,22 +355,26 @@ func (o taskOneOffs) Forget(agent, transcript string) error {
 	clean := filepath.Clean(transcript)
 	inWorkdir := strings.HasPrefix(clean, filepath.Clean(workdir)+string(filepath.Separator))
 	var own []string
-	locators := o.nb.locators
-	var provisioned []string
-	for _, f := range slices.Sorted(maps.Keys(locators)) {
-		path := locators[f](home, core.Profile{Name: agent, Workdir: workdir})
+	for _, name := range slices.Sorted(maps.Keys(o.nb.Backends)) {
+		adapter := o.nb.Backends[name]
+		tr, ok := adapter.(backend.Transcripter)
+		if !ok {
+			continue
+		}
+		path := tr.TranscriptDir(home, core.Profile{Name: agent, Workdir: workdir})
 		own = append(own, path)
-		if tmp := locators[f](home, core.Profile{Name: agent, Workdir: workdir}); tmp != path {
-			provisioned = append(provisioned, tmp)
+		if _, private := adapter.(backend.ProvisionedLogin); private && clean == path {
+			// Kill releases private state after checking ownership. Never
+			// delete a replacement session just because its name matches.
+			_, err := os.Lstat(clean)
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("private profile state still exists at %s", clean)
 		}
-	}
-	if slices.Contains(provisioned, clean) {
-		// Private profile state is removed with its owner record. Never delete
-		// a replacement session just because it has the same agent name.
-		if _, err := os.Lstat(clean); errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return errors.New("private profile state still exists")
 	}
 	if !slices.Contains(own, clean) && !inWorkdir {
 		return fmt.Errorf("%s is not the agent's own transcript (neither %s nor under its working directory), so it is not removed", clean, strings.Join(own, " nor "))

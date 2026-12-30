@@ -942,3 +942,52 @@ func TestTheOperatorDismissesACanceledTask(t *testing.T) {
 	_, err = n.client.DismissTask(ctx, "t-20991231-000000-000000")
 	assert.ErrorContains(t, err, "404")
 }
+
+func TestCodexSecretOneOffTranscript(t *testing.T) {
+	for _, survive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("survives=%t", survive), func(t *testing.T) {
+			confine := confineCodex(t)
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+			t.Setenv("PAO_TEST_REPORT_SECRET", "sk-TRANSCRIPT-CHECK")
+			seedSharedLogin(t, home, "shared-login")
+			writeCodexFixture(t, home, rolloutCLI)
+			no := false
+			n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *testConfig) {
+				rdir := filepath.Join(dir, "profiles")
+				require.NoError(t, os.MkdirAll(rdir, 0700))
+				body := strings.Replace(codexTemplate, "pattern: ready", "pattern: READY>", 1) + "share_login: true\n"
+				require.NoError(t, os.WriteFile(filepath.Join(rdir, "worker.yaml"), []byte(body), 0600))
+				cfg.Orchestrator.ProfilesDir = rdir
+				cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no, WorkspaceID: chatWorkspace, LoginOwner: "alice"}}
+				cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"temp"}}}
+			}, func(o *Options) { confine(o); o.DispatchEvery = 50 * time.Millisecond })
+			ctx := t.Context()
+			created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "worker", Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}, Attachments: task.Attachments{Secret: "report-api"}})
+			require.NoError(t, err)
+			var got local.TaskJSON
+			require.Eventually(t, func() bool { got, err = n.client.Task(ctx, created.ID); return err == nil && got.Assignee != "" }, 15*time.Second, 50*time.Millisecond)
+			files, err := filepath.Glob(filepath.Join(home, ".pao.codex", "launch-*", "live", "sessions", "rollout-*.jsonl"))
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			root := got.Transcript
+			require.Equal(t, filepath.Join(root, "live", "sessions"), filepath.Dir(files[0]))
+			if survive {
+				// Force the ownership check to fail. Forget must not bypass it.
+				require.NoError(t, os.WriteFile(filepath.Join(root, "owner"), []byte("different owner"), 0600))
+			}
+			_, err = n.client.CancelTask(ctx, created.ID, "")
+			require.NoError(t, err)
+			require.Eventually(t, func() bool { got, err = n.client.Task(ctx, created.ID); return err == nil && got.Removed }, 15*time.Second, 50*time.Millisecond)
+			if survive {
+				require.FileExists(t, files[0])
+				for m := n.next(t); !strings.Contains(m.Text, "secret's value may still be in it"); m = n.next(t) {
+				}
+			} else {
+				require.NoDirExists(t, root)
+				require.Contains(t, got.Log[len(got.Log)-1].Text, "its transcript was removed")
+			}
+		})
+	}
+}
