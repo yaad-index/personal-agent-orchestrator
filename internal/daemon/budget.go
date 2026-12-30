@@ -35,8 +35,8 @@ func (nb nodeBackends) newBudget(ctx context.Context, cfg *config.Config, layer 
 	if reader == nil {
 		reader = nb.accountReader
 	}
-	tell := func(text string) {
-		if err := tellOperators(ctx, layer, text); err != nil {
+	tell := func(kind, text string) {
+		if err := tellOperators(ctx, layer, core.NewNotice(kind), text); err != nil {
 			slog.Warn("could not tell the operator of a budget fault", "error", err)
 		}
 	}
@@ -44,14 +44,14 @@ func (nb nodeBackends) newBudget(ctx context.Context, cfg *config.Config, layer 
 		budget.WithRecheck(cfg.Orchestrator.Budget.Recheck), budget.WithNotifyAfter(cfg.Orchestrator.Budget.NotifyAfter),
 		budget.WithFigures(filepath.Join(cfg.Orchestrator.StateDir, budgetFiguresFile)), budget.WithNotices(
 			func(s budget.Status) {
-				tell(fmt.Sprintf("budget: account %q cannot be read (%s). The fault alone does not block dispatch, and running work is not stopped.", s.Account, s.Fault))
+				tell(core.NoticeBudgetUnknown, fmt.Sprintf("budget: account %q cannot be read (%s). The fault alone does not block dispatch, and running work is not stopped.", s.Account, s.Fault))
 			},
 			func(s budget.Status) {
 				if s.WeeklyOnly {
-					tell(fmt.Sprintf("budget: account %q reads again: week %.0f%% left.", s.Account, s.Figure.Week.Left))
+					tell(core.NoticeNode, fmt.Sprintf("budget: account %q reads again: week %.0f%% left.", s.Account, s.Figure.Week.Left))
 					return
 				}
-				tell(fmt.Sprintf("budget: account %q reads again: week %.0f%% left, five-hour %.0f%% left.", s.Account, s.Figure.Week.Left, s.Figure.FiveHour.Left))
+				tell(core.NoticeNode, fmt.Sprintf("budget: account %q reads again: week %.0f%% left, five-hour %.0f%% left.", s.Account, s.Figure.Week.Left, s.Figure.FiveHour.Left))
 			},
 		))
 	return book

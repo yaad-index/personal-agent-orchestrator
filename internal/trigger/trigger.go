@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
@@ -111,6 +112,9 @@ type Trigger struct {
 	// Notify, in place of a task, is a reminder: the message a firing sends
 	// its owner, with no agent and no task (ADR-0060 point 6).
 	Notify string `yaml:"notify,omitempty" json:"notify,omitempty"`
+	// Level is a reminder's notice level (ADR-0148 point 1): info, warn or
+	// error. "" is warn, since its owner asked for it.
+	Level string `yaml:"level,omitempty" json:"level,omitempty"`
 	// State is active or paused.
 	State string `yaml:"state" json:"state"`
 	// Created is when it was made; a schedule counts from it until it fires.
@@ -141,10 +145,22 @@ type definition struct {
 	Signal Signal `json:"signal"`
 	Task   Spec   `json:"task,omitzero"`
 	Notify string `json:"notify,omitempty"`
+	Level  string `json:"level,omitempty"`
 }
 
 func (t Trigger) definition() definition {
-	return definition{Owner: t.Owner, Signal: t.Signal, Task: t.Task, Notify: t.Notify}
+	return definition{Owner: t.Owner, Signal: t.Signal, Task: t.Task, Notify: t.Notify, Level: t.Level}
+}
+
+// Notice is the notice a reminder of t's is (ADR-0148): warn unless t sets
+// another level.
+func (t Trigger) Notice() core.Notice {
+	n := *core.NewNotice(core.NoticeReminder)
+	if t.Level != "" {
+		n.Level, _ = core.ParseNoticeLevel(t.Level)
+	}
+	n.Trigger, n.Owner = t.Name, t.Owner
+	return n
 }
 
 // Validate reports whether t is a whole trigger.
@@ -163,6 +179,14 @@ func (t Trigger) Validate() error {
 	}
 	if err := t.Signal.validate(); err != nil {
 		errs = append(errs, err)
+	}
+	if t.Level != "" {
+		if _, err := core.ParseNoticeLevel(t.Level); err != nil {
+			errs = append(errs, err)
+		}
+		if t.Notify == "" {
+			errs = append(errs, errors.New("level is a reminder's: a trigger with a task has none"))
+		}
 	}
 	if t.Notify != "" {
 		switch {

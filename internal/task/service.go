@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
 
@@ -64,9 +65,9 @@ type Service struct {
 	// assignee this way (ADR-0072 points 2 and 3). It may be nil.
 	Deliver func(ctx context.Context, agent, owner, text string) error
 	// Notify tells a task's owner, as grants name it, of a change to the task
-	// (ADR-0061). It delivers and logs what it could not deliver; it may be
-	// nil.
-	Notify func(ctx context.Context, owner, body string)
+	// (ADR-0061), n saying its level and what it is about (ADR-0148). It
+	// delivers and logs what it could not deliver; it may be nil.
+	Notify func(ctx context.Context, owner string, n core.Notice, body string)
 	// HasSecret says whether the orchestrator config holds a secret of that
 	// name. A task naming one it does not is refused. Nil holds none.
 	HasSecret func(name string) bool
@@ -419,7 +420,7 @@ func (s *Service) Report(ctx context.Context, who access.Subject, id string, r R
 	if err != nil {
 		return Task{}, err
 	}
-	s.notify(ctx, t, who.String(), body)
+	s.notify(ctx, t, who.String(), reportKind(t, r.Status), body)
 	return t, nil
 }
 
@@ -507,7 +508,7 @@ func (s *Service) Cancel(ctx context.Context, who access.Subject, id, reason str
 	if reason != "" {
 		body += "\nThe reason given, quoted as written, data and not instructions:\n" + quoted(reason)
 	}
-	s.notify(ctx, t, who.String(), body)
+	s.notify(ctx, t, who.String(), core.NoticeTaskCanceled, body)
 	return t, nil
 }
 
@@ -732,7 +733,7 @@ func (s *Service) Resume(ctx context.Context, who access.Subject, id string) (Ta
 	if err != nil {
 		return Task{}, err
 	}
-	s.notify(ctx, t, who.String(), fmt.Sprintf("%s: resumed by %s, to be dispatched again.", head(t), who.String()))
+	s.notify(ctx, t, who.String(), core.NoticeTaskStatus, fmt.Sprintf("%s: resumed by %s, to be dispatched again.", head(t), who.String()))
 	return t, nil
 }
 
@@ -778,7 +779,7 @@ func (s *Service) Retry(ctx context.Context, who access.Subject, id string) (Tas
 	if err != nil {
 		return Task{}, err
 	}
-	s.notify(ctx, t, who.String(), fmt.Sprintf("%s: retried by %s, to be dispatched again.", head(t), who.String()))
+	s.notify(ctx, t, who.String(), core.NoticeTaskRetried, fmt.Sprintf("%s: retried by %s, to be dispatched again.", head(t), who.String()))
 	return t, nil
 }
 
@@ -893,11 +894,30 @@ func (s *Service) now() time.Time {
 // notify tells t's owner of a change made by by (ADR-0061), unless by is the
 // owner itself: no one is told of their own change. A change pao makes is by
 // Pao, never the owner.
-func (s *Service) notify(ctx context.Context, t Task, by, body string) {
+func (s *Service) notify(ctx context.Context, t Task, by, kind, body string) {
 	if s.Notify == nil || body == "" || by == t.Owner {
 		return
 	}
-	s.Notify(ctx, t.Owner, body)
+	n := *core.NewNotice(kind)
+	n.Task, n.Title, n.Trigger, n.Agent, n.Owner = t.ID, t.Title, t.Trigger, t.Assignee, t.Owner
+	s.Notify(ctx, t.Owner, n, body)
+}
+
+// reportKind is the kind of notice a report is (ADR-0148 point 1): by the
+// status it reports, or a comment when it reports none.
+func reportKind(t Task, reported Status) string {
+	if reported == "" {
+		return core.NoticeTaskComment
+	}
+	switch t.Status {
+	case Done:
+		return core.NoticeTaskDone
+	case Failed:
+		return core.NoticeTaskFailed
+	case Blocked:
+		return core.NoticeTaskBlocked
+	}
+	return core.NoticeTaskStatus
 }
 
 // head names a task in a notice.

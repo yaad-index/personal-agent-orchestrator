@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ type IdentityCmd struct {
 	Add        SubjectAddCmd    `cmd:"" help:"Create a human subject."`
 	Operator   OperatorCmd      `cmd:"" help:"Flag a subject as acting as the operator, or clear the flag."`
 	Permission PermissionCmd    `cmd:"" help:"Set the base channel for notices, task results and gate questions, or go back to the first of theirs, privately."`
+	ChatLevel  ChatLevelCmd     `cmd:"" name:"chat-level" help:"Set the least level of pao's notices shown in a person's chat: info, warn or error (ADR-0148). Every notice is kept in their operational folder whatever it is."`
 	Tags       SubjectTagsCmd   `cmd:"" help:"Add or remove tags a subject carries, which bound what it may give (ADR-0068)."`
 	Skills     SubjectSkillsCmd `cmd:"" help:"Set a subject's own skills source, looked up before the node's for their agents, or remove it (ADR-0070)."`
 	Remove     SubjectRemoveCmd `cmd:"" help:"Delete a subject and every binding that resolves to it."`
@@ -127,6 +129,32 @@ func (c PermissionCmd) run(w io.Writer) error {
 		where = "the first of their channels, in their private conversation"
 	}
 	_, err = fmt.Fprintf(w, "pao reaches %s in %s\n", c.Name, where)
+	return err
+}
+
+// ChatLevelCmd sets the least level of pao's notices a person's chat shows
+// (ADR-0148 point 3).
+type ChatLevelCmd struct {
+	NodeFlags
+	Name  string `arg:"" help:"Subject."`
+	Level string `arg:"" optional:"" help:"info, warn or error. Left out, info: every notice."`
+}
+
+// Run implements identity chat-level.
+func (c ChatLevelCmd) Run() error { return c.run(os.Stdout) }
+
+func (c ChatLevelCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	if err := cl.SetChatLevel(ctx, c.Name, c.Level); err != nil {
+		return err
+	}
+	level := cmp.Or(c.Level, "info")
+	_, err = fmt.Fprintf(w, "%s's chat shows pao's notices at %s and above; every notice is kept in their operational folder\n", c.Name, level)
 	return err
 }
 

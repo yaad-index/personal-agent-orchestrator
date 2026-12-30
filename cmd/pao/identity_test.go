@@ -29,6 +29,8 @@ func TestIdentityCommandsCallTheirRoutes(t *testing.T) {
 			return PermissionCmd{NodeFlags: f, Name: "alice", Channel: "alice-team"}.run(b)
 		}, "PUT /v1/identity/subjects/alice/permission", "pao reaches alice in alice-team"},
 		{func(b *bytes.Buffer) error { return PermissionCmd{NodeFlags: f, Name: "alice"}.run(b) }, "PUT /v1/identity/subjects/alice/permission", "in the first of their channels, in their private conversation"},
+		{func(b *bytes.Buffer) error { return ChatLevelCmd{NodeFlags: f, Name: "alice", Level: "warn"}.run(b) }, "PUT /v1/identity/subjects/alice/chat-level", "alice's chat shows pao's notices at warn and above"},
+		{func(b *bytes.Buffer) error { return ChatLevelCmd{NodeFlags: f, Name: "alice"}.run(b) }, "PUT /v1/identity/subjects/alice/chat-level", "at info and above; every notice is kept in their operational folder"},
 		{func(b *bytes.Buffer) error {
 			return SubjectSkillsCmd{NodeFlags: f, Name: "alice", Dir: "/srv/skills/alice"}.run(b)
 		}, "PUT /v1/identity/subjects/alice/skills", "alice's skills come from /srv/skills/alice, then the node's"},

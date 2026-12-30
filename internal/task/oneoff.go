@@ -390,7 +390,7 @@ func (d *Dispatcher) assigneeGone(ctx context.Context, t Task) bool {
 	if n == 0 || failed {
 		return n > 0
 	}
-	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s: %s; it is dispatched afresh (attempt %d of %d).", head(t), why, n, d.MaxAttempts))
+	d.Svc.notify(ctx, t, Pao, core.NoticeTaskRetried, fmt.Sprintf("%s: %s; it is dispatched afresh (attempt %d of %d).", head(t), why, n, d.MaxAttempts))
 	return true
 }
 
@@ -432,7 +432,7 @@ func (d *Dispatcher) attemptFailed(ctx context.Context, id, agent, why string, s
 		return 0, false
 	}
 	if failed {
-		d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s: failed: %s, and pao gave up after %d attempts.", head(t), why, t.Attempts))
+		d.Svc.notify(ctx, t, Pao, core.NoticeTaskFailed, fmt.Sprintf("%s: failed: %s, and pao gave up after %d attempts.", head(t), why, t.Attempts))
 		d.Svc.changed()
 	}
 	return t.Attempts, failed

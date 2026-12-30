@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // FieldPriority names a change of a task's priority in its log: an edit
@@ -112,6 +113,6 @@ func (s *Service) SetPriority(ctx context.Context, who access.Subject, id, prior
 	}
 	s.mu.Unlock()
 	s.changed()
-	s.notify(ctx, t, who.String(), fmt.Sprintf("%s: %s changed its priority from %s to %s.", head(t), who, was, priority))
+	s.notify(ctx, t, who.String(), core.NoticeTaskEdited, fmt.Sprintf("%s: %s changed its priority from %s to %s.", head(t), who, was, priority))
 	return t, nil
 }

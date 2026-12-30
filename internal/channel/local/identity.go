@@ -17,6 +17,11 @@ type SubjectJSON struct {
 	Permission           string `json:"permission,omitempty"`
 	NotificationChannel  string `json:"notification_channel,omitempty"`
 	PermissionAskChannel string `json:"permission_ask_channel,omitempty"`
+	// ChatLevel is the least level of pao's notices shown in the subject's
+	// chat (ADR-0148): info, warn or error. Every notice is also written to
+	// OperationalDir, whatever its level.
+	ChatLevel      string `json:"chat_level"`
+	OperationalDir string `json:"operational_dir,omitempty"`
 	// Reaches is the effective base channel (ADR-0081):
 	// the permission channel while it is one of theirs, otherwise the first
 	// of theirs, privately; empty for none.
@@ -41,6 +46,11 @@ type TagsJSON struct {
 
 type operatorRequest struct {
 	Operator bool `json:"operator"`
+}
+
+// ChatLevelJSON is a subject's chat level: info, warn or error; "" is info.
+type ChatLevelJSON struct {
+	Level string `json:"level"`
 }
 
 type permissionRequest struct {
@@ -90,6 +100,9 @@ type IdentityAPI interface {
 	// channels, or with "" its private conversation (ADR-0058 point 6).
 	SetPermission(ctx context.Context, name, channel string) error
 	SetChannel(ctx context.Context, name, purpose, channel string) error
+	// SetChatLevel sets the least level of pao's notices the subject's chat
+	// shows (ADR-0148): info, warn or error.
+	SetChatLevel(ctx context.Context, name, level string) error
 	// ChangeTags changes the tags a subject carries and returns them
 	// (ADR-0068 point 7). Only this surface changes them.
 	ChangeTags(ctx context.Context, name string, change TagChangeJSON) ([]string, error)
@@ -120,6 +133,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/identity/subjects/{name}/operator", s.auth(s.setOperator))
 	mux.HandleFunc("PUT /v1/identity/subjects/{name}/permission", s.auth(s.setPermission))
 	mux.HandleFunc("PUT /v1/identity/subjects/{name}/channels/{purpose}", s.auth(s.setChannel))
+	mux.HandleFunc("PUT /v1/identity/subjects/{name}/chat-level", s.auth(s.setChatLevel))
 	mux.HandleFunc("PATCH /v1/identity/subjects/{name}/tags", s.auth(s.changeSubjectTags))
 	mux.HandleFunc("PUT /v1/identity/subjects/{name}/skills", s.auth(s.setSkills))
 	mux.HandleFunc("GET /v1/identity/bindings", s.auth(s.listBindings))
@@ -186,6 +200,19 @@ func (s *Server) setChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.identity.SetChannel(r.Context(), r.PathValue("name"), r.PathValue("purpose"), *req.Channel); err != nil {
+		writeError(w, tempStatus(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) setChatLevel(w http.ResponseWriter, r *http.Request) {
+	var req ChatLevelJSON
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad request body")
+		return
+	}
+	if err := s.identity.SetChatLevel(r.Context(), r.PathValue("name"), req.Level); err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
 	}
@@ -328,6 +355,11 @@ func (c *Client) SetOperator(ctx context.Context, name string, on bool) error {
 // SetChannel updates one route. An empty override follows the base.
 func (c *Client) SetChannel(ctx context.Context, name, purpose, channel string) error {
 	return c.do(ctx, http.MethodPut, "/v1/identity/subjects/"+url.PathEscape(name)+"/channels/"+url.PathEscape(purpose), permissionRequest{Channel: channel}, http.StatusNoContent, nil)
+}
+
+// SetChatLevel sets the least level of pao's notices a subject's chat shows.
+func (c *Client) SetChatLevel(ctx context.Context, name, level string) error {
+	return c.do(ctx, http.MethodPut, "/v1/identity/subjects/"+url.PathEscape(name)+"/chat-level", ChatLevelJSON{Level: level}, http.StatusNoContent, nil)
 }
 
 // SetPermission sets a subject's permission channel, or with "" its private

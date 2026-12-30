@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"os"
 	"path/filepath"
 	"strings"
@@ -404,4 +405,25 @@ func TestChannelOverridesSurviveReopenAndBaseChanges(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	base, notice, ask := s.Channels("user")
 	assert.Equal(t, []string{"dm", "news", "asks"}, []string{base, notice, ask})
+}
+
+// A person's chat level is info until they set it, and kept with them (ADR-0148
+// point 3).
+func TestAChatLevelIsInfoUntilSet(t *testing.T) {
+	s := open(t)
+	require.NoError(t, s.AddSubject("alice"))
+	assert.Equal(t, core.NoticeInfo, s.ChatLevel("alice"))
+	assert.Equal(t, core.NoticeInfo, s.ChatLevel("nobody"))
+	require.NoError(t, s.SetChannel("alice", "notification", "chat"))
+	require.NoError(t, s.SetChatLevel("alice", "warn"))
+	assert.Equal(t, core.NoticeWarn, s.ChatLevel("alice"))
+	subs, err := s.Subjects()
+	require.NoError(t, err)
+	assert.Equal(t, "warn", subs[0].ChatLevel)
+	assert.Equal(t, "chat", subs[0].NotificationChannel, "setting the level keeps the channels")
+	require.NoError(t, s.SetChatLevel("alice", "info"))
+	subs, _ = s.Subjects()
+	assert.Empty(t, subs[0].ChatLevel, "info is the default, stored as none")
+	assert.ErrorIs(t, s.SetChatLevel("alice", "loud"), ErrInvalid)
+	assert.ErrorIs(t, s.SetChatLevel("nobody", "warn"), ErrNoSubject)
 }

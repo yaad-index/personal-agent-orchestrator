@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // The names the gate judges a promotion by (ADR-0115 point 3). Promoting a
@@ -67,7 +68,7 @@ func (s *Service) promoteAs(ctx context.Context, who access.Subject, id, action 
 	if err != nil {
 		return Task{}, err
 	}
-	s.notify(ctx, t, who.String(), fmt.Sprintf("%s: promoted from a draft by %s, to be dispatched.", head(t), who.String()))
+	s.notify(ctx, t, who.String(), core.NoticeTaskStatus, fmt.Sprintf("%s: promoted from a draft by %s, to be dispatched.", head(t), who.String()))
 	return t, nil
 }
 

@@ -24,6 +24,7 @@ type fakeIdentity struct {
 
 	gotName, gotChannel, gotSender, gotSubject string
 	gotPurpose, gotPermission                  string
+	gotLevel                                   string
 	gotSkills                                  string
 	gotBind                                    BindingJSON
 }
@@ -61,6 +62,10 @@ func (f *fakeIdentity) SetChannel(ctx context.Context, n, purpose, ch string) er
 	f.gotPurpose = purpose
 	return f.SetPermission(ctx, n, ch)
 }
+func (f *fakeIdentity) SetChatLevel(_ context.Context, n, level string) error {
+	f.gotName, f.gotLevel = n, level
+	return f.err
+}
 func (f *fakeIdentity) SetPermission(_ context.Context, n, ch string) error {
 	f.gotName, f.gotPermission = n, ch
 	return f.err
@@ -96,6 +101,7 @@ func TestIdentityRoutesNeedTheBearerToken(t *testing.T) {
 	_, ts := newServer(t, &fakeLayer{}, WithIdentity(f))
 	for _, c := range [][2]string{
 		{"GET", "/v1/identity/subjects"}, {"POST", "/v1/identity/subjects"}, {"DELETE", "/v1/identity/subjects/a"}, {"PUT", "/v1/identity/subjects/a/permission"}, {"PUT", "/v1/identity/subjects/a/channels/notification"},
+		{"PUT", "/v1/identity/subjects/a/chat-level"},
 		{"PATCH", "/v1/identity/subjects/a/tags"}, {"GET", "/v1/identity/bindings"}, {"POST", "/v1/identity/bindings"}, {"DELETE", "/v1/identity/bindings?channel=c&sender=s"},
 	} {
 		for _, auth := range []string{"", "Bearer wrong"} {
@@ -124,6 +130,8 @@ func TestTheClientReachesEachIdentityOperation(t *testing.T) {
 	assert.Equal(t, "a b", f.gotName)
 	require.NoError(t, c.SetChannel(ctx, "bob", "permission-ask", "dm"))
 	assert.Equal(t, [3]string{"bob", "permission-ask", "dm"}, [3]string{f.gotName, f.gotPurpose, f.gotPermission})
+	require.NoError(t, c.SetChatLevel(ctx, "bob", "warn"))
+	assert.Equal(t, [2]string{"bob", "warn"}, [2]string{f.gotName, f.gotLevel})
 	require.NoError(t, c.SetPermission(ctx, "bob", "bob-team"))
 	assert.Equal(t, [2]string{"bob", "bob-team"}, [2]string{f.gotName, f.gotPermission})
 	require.NoError(t, c.SetPermission(ctx, "bob", ""))

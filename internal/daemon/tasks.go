@@ -524,8 +524,11 @@ type taskNoticeTo interface {
 // and otherwise to the operators, as for an operator owner, so a notice is
 // never lost to a stopped agent. What cannot be delivered is logged, never
 // written to the task, so a failed notice is not itself a change.
-func notifyOwner(to taskNoticeTo, operators operatorNotifier, notice func() string) func(ctx context.Context, owner, body string) {
-	return func(ctx context.Context, owner, body string) {
+//
+// To the operators it is a notice at its kind's level (ADR-0148), and at least
+// a warning when the owner agent could not be told.
+func notifyOwner(to taskNoticeTo, operators operatorNotifier, notice func() string) func(ctx context.Context, owner string, n core.Notice, body string) {
+	return func(ctx context.Context, owner string, n core.Notice, body string) {
 		label := notice()
 		text := label + " " + body
 		if s, err := access.ParseSubject(owner); err == nil && s.Kind == access.KindAgent {
@@ -537,10 +540,11 @@ func notifyOwner(to taskNoticeTo, operators operatorNotifier, notice func() stri
 				}
 				slog.Warn("could not deliver a task notice to its owner; telling the operators", "owner", owner, "error", err)
 				why = "which could not be told"
+				n.Level = max(n.Level, core.NoticeWarn)
 			}
 			text = fmt.Sprintf("%s For %s, %s: %s", label, owner, why, body)
 		}
-		if err := tellOperators(ctx, operators, text); err != nil {
+		if err := tellOperators(ctx, operators, &n, text); err != nil {
 			slog.Warn("could not deliver a task notice", "owner", owner, "error", err)
 		}
 	}

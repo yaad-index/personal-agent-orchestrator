@@ -1,0 +1,190 @@
+package comm
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/operational"
+)
+
+// levelLog is the operational folders with each person's chat level by name.
+type levelLog struct {
+	operational.Folders
+	levels map[string]core.NoticeLevel
+}
+
+func (l levelLog) ChatLevel(person string) core.NoticeLevel { return l.levels[person] }
+
+// filed is the notice texts in person's notices.jsonl, oldest first.
+func filed(t *testing.T, f operational.Folders, person string) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(f.Root, person, operational.NoticesFile))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	require.NoError(t, err)
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		out = append(out, line)
+	}
+	return out
+}
+
+func noticeOf(kind, text string) core.Message {
+	return core.Message{Sender: core.Pao, Text: text, Notice: core.NewNotice(kind)}
+}
+
+func operationalSetup(t *testing.T) (*Layer, levelLog, map[string]*convChannel) {
+	t.Helper()
+	l, _, chs := permissionSetup(t)
+	n := levelLog{Folders: operational.Folders{Root: filepath.Join(t.TempDir(), "operational")}, levels: map[string]core.NoticeLevel{}}
+	l.SetNoticeLog(n)
+	return l, n, chs
+}
+
+func TestAtTheDefaultChatLevelEveryNoticeGoesToChatAndTheFolder(t *testing.T) {
+	l, n, chs := operationalSetup(t)
+	_, err := l.NotifyOperators(context.Background(), noticeOf(core.NoticeTaskPickedUp, "picked up"))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"picked up"}}}, taken(chs), "chat is unchanged until the person sets a level")
+	got := filed(t, n.Folders, "alice")
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], `"level":"info","kind":"task-picked-up"`)
+	assert.Contains(t, got[0], `"text":"picked up"`)
+}
+
+func TestAtChatLevelWarnInfoStaysInTheFolderAndWarnAndErrorGoToBoth(t *testing.T) {
+	l, n, chs := operationalSetup(t)
+	n.levels["alice"] = core.NoticeWarn
+	ctx := context.Background()
+	for _, m := range []core.Message{
+		noticeOf(core.NoticeTaskPickedUp, "picked up"),
+		noticeOf(core.NoticeTaskDone, "done"),
+		noticeOf(core.NoticeTaskBlocked, "blocked"),
+		noticeOf(core.NoticeTaskFailed, "failed"),
+		noticeOf(core.NoticeReminder, "stretch"),
+	} {
+		_, err := l.NotifyOperators(ctx, m)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"blocked", "failed", "stretch"}}}, taken(chs), "a reminder, warn, still arrives")
+	got := filed(t, n.Folders, "alice")
+	require.Len(t, got, 5, "the folder keeps every level")
+	for i, want := range []string{"picked up", "done", "blocked", "failed", "stretch"} {
+		assert.Contains(t, got[i], `"text":"`+want+`"`)
+	}
+}
+
+func TestAnAgentsNoticeFollowsEachPersonsOwnChatLevel(t *testing.T) {
+	l, n, chs := operationalSetup(t)
+	// Bob's agent's notices reach the operators too, each by their own level.
+	n.levels["alice"] = core.NoticeError
+	_, err := l.NotifyAgent(context.Background(), "b", noticeOf(core.NoticeAgentFailed, "b failed"))
+	require.NoError(t, err)
+	_, err = l.NotifyAgent(context.Background(), "b", noticeOf(core.NoticeReminder, "stretch"))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"b failed"}}}, taken(chs), "the operator, at error, is shown only the error")
+	assert.Len(t, filed(t, n.Folders, "bob"), 2)
+	assert.Len(t, filed(t, n.Folders, "alice"), 2)
+}
+
+func TestANoticeHeldBackFromEveryChatIsNoError(t *testing.T) {
+	l, n, chs := operationalSetup(t)
+	n.levels["alice"] = core.NoticeError
+	_, err := l.NotifyAgent(context.Background(), "a", noticeOf(core.NoticeTaskDone, "done"))
+	require.NoError(t, err, "a notice in the folder alone is delivered")
+	assert.Empty(t, taken(chs))
+	assert.Len(t, filed(t, n.Folders, "alice"), 1)
+}
+
+func TestAPermissionAskAlwaysGoesToChat(t *testing.T) {
+	l, n, chs := operationalSetup(t)
+	n.levels["alice"] = core.NoticeError
+	_, err := l.AskAgent(context.Background(), "a", question)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"allow?"}}}, taken(chs))
+	assert.Empty(t, filed(t, n.Folders, "alice"), "a question is not a notice")
+}
+
+func TestAFailedWriteFallsBackToChatAndSaysSoOnce(t *testing.T) {
+	l, n, chs := operationalSetup(t)
+	n.levels["alice"] = core.NoticeError
+	// The folder's root is a file, so no folder can be made under it.
+	require.NoError(t, os.WriteFile(n.Root, []byte("in the way"), 0o600))
+	ctx := context.Background()
+	for _, text := range []string{"one", "two"} {
+		_, err := l.NotifyOperators(ctx, noticeOf(core.NoticeTaskPickedUp, text))
+		require.NoError(t, err)
+	}
+	got := taken(chs)["chat"]["op"]
+	require.Len(t, got, 3, "both notices whatever their level, and one message that the folder fails: %q", got)
+	assert.Equal(t, "one", got[0])
+	assert.Contains(t, got[1], "pao cannot write to your operational folder "+filepath.Join(n.Root, "alice"))
+	assert.Contains(t, got[1], "Every notice comes to this chat")
+	assert.Equal(t, "two", got[2])
+
+	// Once it writes again, the chat level holds again; a new failure is told
+	// anew.
+	require.NoError(t, os.Remove(n.Root))
+	_, err := l.NotifyOperators(ctx, noticeOf(core.NoticeTaskPickedUp, "three"))
+	require.NoError(t, err)
+	assert.Empty(t, taken(chs))
+	assert.Len(t, filed(t, n.Folders, "alice"), 1)
+	require.NoError(t, os.RemoveAll(n.Root))
+	require.NoError(t, os.WriteFile(n.Root, nil, 0o600))
+	_, err = l.NotifyOperators(ctx, noticeOf(core.NoticeTaskPickedUp, "four"))
+	require.NoError(t, err)
+	assert.Len(t, taken(chs)["chat"]["op"], 2)
+}
+
+func TestAMessageThatIsNoNoticeIsNeitherFiledNorHeldBack(t *testing.T) {
+	l, n, chs := operationalSetup(t)
+	n.levels["alice"] = core.NoticeError
+	_, err := l.NotifyOperators(context.Background(), core.Message{Sender: core.Pao, Text: "view paused"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"view paused"}}}, taken(chs))
+	assert.Empty(t, filed(t, n.Folders, "alice"))
+}
+
+// The channels no one owns, such as the local channel, are the node owner's:
+// they follow the owner's chat level, and the owner's folder keeps the notice
+// though no channel is theirs (ADR-0148).
+func TestTheLocalChannelFollowsTheNodeOwnersChatLevel(t *testing.T) {
+	l, n, chs := operationalSetup(t)
+	local := &recChannel{name: "local"}
+	l.AddChannel(local)
+	l.SetLocalPerson("olive")
+	n.levels["olive"] = core.NoticeWarn
+	took := func() []string {
+		local.mu.Lock()
+		defer local.mu.Unlock()
+		var out []string
+		for _, m := range local.got {
+			out = append(out, m.Text)
+		}
+		local.got = nil
+		return out
+	}
+	ctx := context.Background()
+	_, err := l.NotifyOperators(ctx, noticeOf(core.NoticeTaskDone, "done"))
+	require.NoError(t, err)
+	assert.Empty(t, took(), "info is below the owner's level")
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"done"}}}, taken(chs), "alice, at info, is shown it")
+	_, err = l.NotifyOperators(ctx, noticeOf(core.NoticeTaskFailed, "failed"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"failed"}, took())
+	taken(chs)
+	assert.Len(t, filed(t, n.Folders, "olive"), 2, "the owner's folder keeps both, though no channel is theirs")
+	assert.Len(t, filed(t, n.Folders, "alice"), 2, "each person's notice is written once")
+
+	_, err = l.NotifyOperators(ctx, core.Message{Sender: core.Pao, Text: "no notice"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"no notice"}, took(), "what is no notice still shows")
+}

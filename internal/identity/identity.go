@@ -18,6 +18,8 @@ import (
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 var (
@@ -64,6 +66,10 @@ type Subject struct {
 	// private delivery. Empty overrides follow the current base.
 	Permission                                string
 	NotificationChannel, PermissionAskChannel string
+	// ChatLevel is the least level of pao's notices shown in the subject's
+	// chat (ADR-0148 point 3): "" is info, every notice. Every notice is
+	// written to the subject's operational folder whatever it is.
+	ChatLevel string
 	// Tags are the tags the subject carries (ADR-0068 point 2), which bound
 	// what it may give. Only the operator surface changes them.
 	Tags []string
@@ -80,6 +86,7 @@ type record struct {
 	Permission           string    `json:"permission,omitempty"`
 	NotificationChannel  string    `json:"notification_channel,omitempty"`
 	PermissionAskChannel string    `json:"permission_ask_channel,omitempty"`
+	ChatLevel            string    `json:"chat_level,omitempty"`
 	Tags                 []string  `json:"tags,omitempty"`
 	Skills               string    `json:"skills,omitempty"`
 }
@@ -174,7 +181,7 @@ func (s *Store) Subjects() ([]Subject, error) {
 	err := s.db.View(func(tx *bolt.Tx) error {
 		return tx.Bucket(subjects).ForEach(func(k, v []byte) error {
 			r := parseRecord(v)
-			out = append(out, Subject{Name: string(k), Created: r.Created, Operator: r.Operator, Permission: r.Permission, NotificationChannel: r.NotificationChannel, PermissionAskChannel: r.PermissionAskChannel, Tags: r.Tags, Skills: r.Skills})
+			out = append(out, Subject{Name: string(k), Created: r.Created, Operator: r.Operator, Permission: r.Permission, NotificationChannel: r.NotificationChannel, PermissionAskChannel: r.PermissionAskChannel, ChatLevel: r.ChatLevel, Tags: r.Tags, Skills: r.Skills})
 			return nil
 		})
 	})
@@ -359,6 +366,41 @@ func (s *Store) SetChannel(name, purpose, channel string) error {
 		}
 		return b.Put([]byte(name), r.bytes())
 	})
+}
+
+// SetChatLevel sets the least level of pao's notices the subject's chat shows
+// (ADR-0148 point 3): info, warn or error, or "" for the default, info.
+func (s *Store) SetChatLevel(name, level string) error {
+	l, err := core.ParseNoticeLevel(level)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if l == core.NoticeInfo {
+		level = ""
+	}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(subjects)
+		v := b.Get([]byte(name))
+		if v == nil {
+			return ErrNoSubject
+		}
+		r := parseRecord(v)
+		r.ChatLevel = level
+		return b.Put([]byte(name), r.bytes())
+	})
+}
+
+// ChatLevel is the least level of pao's notices the subject's chat shows, read
+// afresh: info for a subject that set none, and for one that does not exist.
+func (s *Store) ChatLevel(name string) core.NoticeLevel {
+	var level core.NoticeLevel
+	_ = s.db.View(func(tx *bolt.Tx) error {
+		if v := tx.Bucket(subjects).Get([]byte(name)); v != nil {
+			level, _ = core.ParseNoticeLevel(parseRecord(v).ChatLevel)
+		}
+		return nil
+	})
+	return level
 }
 
 // SetSkills sets the subject's own skills source, or with "" removes it

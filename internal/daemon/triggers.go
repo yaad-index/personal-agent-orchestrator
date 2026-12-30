@@ -22,13 +22,18 @@ var _ local.TriggersAPI = triggersAPI{}
 // operator in each operator's private conversation, and an agent through
 // where pao tells of that agent, its user's permission channel (ADR-0058
 // point 6).
-func remindOwner(layer *comm.Layer, label func() string) func(ctx context.Context, owner access.Subject, text string) error {
-	return func(ctx context.Context, owner access.Subject, text string) error {
+//
+// A reminder is a notice at its trigger's level, warn by default (ADR-0148
+// point 1): it reaches chat unless the person set their chat level above it,
+// and is kept in their operational folder.
+func remindOwner(layer *comm.Layer, label func() string) func(ctx context.Context, owner access.Subject, n core.Notice, text string) error {
+	return func(ctx context.Context, owner access.Subject, n core.Notice, text string) error {
 		text = label() + " " + text
 		if owner.Kind != access.KindAgent {
-			return tellOperators(ctx, layer, text)
+			return tellOperators(ctx, layer, &n, text)
 		}
-		_, err := layer.NotifyAgent(ctx, owner.Name, core.Message{Sender: core.Pao, Text: text})
+		n.Agent = owner.Name
+		_, err := layer.NotifyAgent(ctx, owner.Name, core.Message{Sender: core.Pao, Text: text, Notice: &n})
 		return err
 	}
 }
