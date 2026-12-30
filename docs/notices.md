@@ -108,7 +108,7 @@ Every notice goes to chat until a write works again. If the folder fails again l
 
 ## Giving the folder to an agent
 
-The folder is an ordinary folder. Agents can't read it, since it is inside pao's state, unless a tag mounts it, read-only or read-write, like any other folder ([A tag's folders](permissions.md#a-tags-folders)). Then you can ask an agent to look for patterns in what happened:
+The folder is an ordinary folder. Agents can't read it, since it is inside pao's state, unless a tag mounts it, read-only ([A tag's folders](permissions.md#a-tags-folders)). A read-write mount of it is refused when the config loads: pao writes the logs and their locks there, and an agent must not be able to replace them. Then you can ask an agent to look for patterns in what happened:
 
 ```yaml
 # pao.yaml
@@ -118,4 +118,4 @@ tags:
       - {folder: /var/lib/pao/state/operational/alice, mode: ro, at: operational}
 ```
 
-An agent carrying `ops-review` reads `~/operational/notices.jsonl` and the rotated files beside it. `<state_dir>/operational` and the folders in it are the only part of pao's state a tag may mount. pao gives the folder no other special handling.
+An agent carrying `ops-review` reads `~/operational/notices.jsonl` and the rotated files beside it. `<state_dir>/operational` and the folders in it are the only part of pao's state a tag may mount, and only with `mode: ro`. pao gives the folder no other special handling.

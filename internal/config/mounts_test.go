@@ -201,6 +201,24 @@ func TestATagMayMountAnOperationalFolder(t *testing.T) {
 	}
 }
 
+// An operational folder is mounted read-only only: pao writes the logs and
+// their locks there with its own permissions (ADR-0148 point 5).
+func TestAnOperationalFolderMayNotBeMountedReadWrite(t *testing.T) {
+	for name, folder := range map[string]string{
+		"everyone's":   "DIR/state/operational",
+		"one person's": "DIR/state/operational/alice",
+	} {
+		dir := t.TempDir()
+		folder = strings.ReplaceAll(folder, "DIR", dir)
+		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  ops:\n    mounts:\n      - {folder: "+folder+", mode: rw}\n")
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
+		_, err := Load(filepath.Join(dir, "pao.yaml"))
+		if assert.Error(t, err, name) {
+			assert.Contains(t, err.Error(), "read-only only", name)
+		}
+	}
+}
+
 func TestTheLogsRotationIsANodeSettingWithDefaults(t *testing.T) {
 	assert.Equal(t, int64(10<<20), Logs{}.MaxSize())
 	assert.Equal(t, 5, Logs{}.Kept())
