@@ -19,6 +19,7 @@ func TestServiceLogin(t *testing.T) {
 	p.User, p.LoginOwner, p.Account, p.WorkspaceID = "alice", "alice", "work", "11111111-1111-4111-8111-111111111111"
 	dir := filepath.Join(home, ".codex")
 	target := filepath.Join(dir, "auth.json")
+	require.NoError(t, os.RemoveAll(dir), "no service login yet")
 	_, err := a.Command(p, l)
 	require.ErrorContains(t, err, "CODEX_HOME="+backend.ShellQuote(dir))
 	require.NoError(t, os.Mkdir(dir, 0700))
@@ -52,7 +53,7 @@ func TestServiceLogin(t *testing.T) {
 		other = q
 		other.LoginOwner = ""
 		_, err = a.Command(other, l)
-		require.ErrorContains(t, err, "private regular")
+		require.ErrorContains(t, err, "login_owner", "an agent has no login of its own")
 	}
 	require.NotEqual(t, links[0], links[1])
 	require.NoError(t, os.WriteFile(target+".new", []byte("rotated"), 0600))
@@ -75,7 +76,7 @@ func TestServiceLoginRefusesSubstitution(t *testing.T) {
 	p.Startup.Command = "codex" + chatLogin
 	p.User, p.LoginOwner, p.Account, p.WorkspaceID = "alice", "alice", "work", "11111111-1111-4111-8111-111111111111"
 	dir := filepath.Join(home, ".codex")
-	require.NoError(t, os.Mkdir(dir, 0700))
+	require.NoError(t, os.MkdirAll(dir, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("fixture"), 0600))
 	live := filepath.Join(p.Transcript.Path, "live")
 	require.NoError(t, os.MkdirAll(live, 0700))
@@ -110,7 +111,7 @@ func TestServiceLoginMatchesSessionBinds(t *testing.T) {
 	p.Startup.Command = "codex" + chatLogin
 	p.User, p.LoginOwner, p.Account, p.WorkspaceID = "alice", "alice", "work", "11111111-1111-4111-8111-111111111111"
 	dir := filepath.Join(home, ".codex")
-	require.NoError(t, os.Mkdir(dir, 0700))
+	require.NoError(t, os.MkdirAll(dir, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("synthetic"), 0600))
 	a := Adapter{}
 	_, err := a.Command(p, l)
@@ -145,17 +146,17 @@ func TestProvisionedLoginLifecycle(t *testing.T) {
 	home := t.TempDir()
 	a := Adapter{}
 	p, l := fixture(t, home)
-	p.Provisioned, p.ProvisionedLogin = true, true
+	p.ProvisionedLogin = true
 	p.Startup.Command = "codex" + chatLogin
 	p.User, p.LoginOwner, p.Account, p.WorkspaceID = "alice", "alice", "work", "11111111-1111-4111-8111-111111111111"
 	dir := filepath.Join(home, ".codex")
-	require.NoError(t, os.Mkdir(dir, 0700))
 	target := filepath.Join(dir, "auth.json")
 	require.NoError(t, os.WriteFile(target, []byte("synthetic-login"), 0600))
 	p.Transcript.Path = a.TranscriptDir(home, p)
-	_, err := a.Command(p, l)
+	noMCP := l
+	noMCP.MCPURL = ""
+	_, err := a.Command(p, noMCP)
 	require.Error(t, err)
-	l.MCPURL = "http://127.0.0.1:7433/mcp"
 	for _, option := range []string{"", editOption} {
 		p.Startup.Command = "codex" + chatLogin + option
 		start, err := a.Command(p, l)

@@ -5,11 +5,11 @@ This page takes a new node from nothing to an agent that answers you, first from
 ## What a node needs
 
 - **Linux**, with **tmux**: pao runs each agent in a session of its own tmux server.
-- Install each agent's CLI on the node user's PATH. This walkthrough uses Claude Code with a sign-in or [login token](credentials.md). For Codex, follow the [ChatGPT subscription setup](codex.md) or the [API key setup](multi-runtime.md#use-an-api-key).
-- **Unprivileged user namespaces**, for agents to run at all, but for a configured agent you set unconfined. Every agent runs sandboxed, and the sandbox needs them. Without them pao still starts, but it starts only a configured agent whose own file sets `unconfined: true` ([permissions.md](permissions.md#running-an-agent-outside-the-sandbox)).
+- Install each agent's CLI on the node user's PATH. This walkthrough uses Claude Code with a sign-in or [login token](credentials.md). For Codex, follow the [ChatGPT subscription setup](codex.md).
+- **Unprivileged user namespaces.** Every agent runs sandboxed, and the sandbox needs them. Without them pao still starts, but it starts no agent, and says why ([permissions.md](permissions.md)).
 - **git**, if a profile clones its working directory from a repository.
 
-Run pao as a user of its own. Every agent runs as that user, so whatever that user can reach outside an agent's sandbox, an agent set unconfined can reach too.
+Run pao as a user of its own. Every agent runs as that user, inside its sandbox.
 
 ## Installing
 
@@ -25,7 +25,7 @@ To build from source instead, you need the Go version `go.mod` names. The manage
 
 ## Configuring a node
 
-A node is one directory: its configuration `pao.yaml`, a `profiles` directory of templates and an `agents` directory of agents. pao keeps its own records in the state directory.
+A node is one directory: its configuration `pao.yaml` and a `profiles` directory of profiles. pao keeps its own records in the state directory, every agent's among them.
 
 ```yaml
 # pao.yaml
@@ -40,9 +40,9 @@ profile_defaults:
     disable: [AskUserQuestion, EnterPlanMode, ExitPlanMode]
 ```
 
-`node`, `profiles_dir`, `state_dir` and `token_env` are required. `agents_dir` is `agents` beside the file unless you name another. Turning those three Claude Code tools off is recommended for Claude agents reached through a chat, since each waits for an answer in the agent's terminal ([agents.md](agents.md#turning-an-agents-own-tools-off)).
+`node`, `profiles_dir`, `state_dir` and `token_env` are required. Turning those three Claude Code tools off is recommended for Claude agents reached through a chat, since each waits for an answer in the agent's terminal ([agents.md](agents.md#turning-an-agents-own-tools-off)).
 
-A template says how to run a backend. An agent names one template and holds what is its own ([agents.md](agents.md#templates-and-agents)):
+A profile says how to run a backend. Every agent is started from one ([agents.md](agents.md#profiles-and-agents)):
 
 ```yaml
 # profiles/claude-code.yaml
@@ -56,16 +56,9 @@ transcript:
 instructions: CLAUDE.md
 ```
 
-```yaml
-# agents/notes.yaml
-name: notes
-profile: claude-code
-user: alice                # every agent belongs to a person
-tags: [alice]              # its owner tag, the same person as user
-workdir: /srv/agents/notes
-```
+pao gives each agent started from it a working directory of its own and derives where Claude Code writes the agent's transcripts, in the agent's own home, so leave `workdir` and `transcript.path` out.
 
-Make the working directory before the agent starts. pao derives where Claude Code writes the agent's transcripts, in the agent's own home under the node user's `~/.pao.claude`, so leave `transcript.path` out.
+There is no agents directory: configuration names no agent. A `pao.yaml` that sets `agents_dir`, or an `agents/` directory beside it holding a `.yaml` file, is refused ([agents.md](agents.md#moving-from-agent-files)).
 
 Check the whole configuration before you run it:
 
@@ -73,7 +66,7 @@ Check the whole configuration before you run it:
 pao config check pao.yaml
 ```
 
-It loads everything a start would, and every profile as a spawn would, and says what it would refuse.
+It loads everything a start would, and every profile as a spawn would, and says what it would refuse. For this node it prints `ok: node "home"`, and a note that `claude-code` names no account, so no task's one-off starts from it. An agent you start yourself runs on the backend's own sign-in; add an account when you want tasks ([budget.md](budget.md)).
 
 ## Running it
 
@@ -98,22 +91,18 @@ At its first start pao adds the `owner` as a person and makes them an operator, 
 
 The command line talks to the running node, at `http://127.0.0.1:7744` unless you set `PAO_URL` or `--url`, with the token in `PAO_TOKEN` (or the variable `--token-env` names).
 
-The operator reaches an agent only by a grant. On a new node there is none, so give yourself every agent of the owner, by its owner tag:
+Start an agent from the profile and talk to it:
 
 ```sh
-pao access grant operator --tag alice
+pao spawn claude-code --name notes   # belongs to the node's owner
+pao agents                           # notes  -  running ...
+pao message notes "hello"            # one message, without waiting for the answer
+pao chat --to notes                  # a conversation on the node's local channel
 ```
 
-Then start the agent and talk to it:
+You reach an agent you started while it exists, with no grant. Give it tags at launch with `--tag`, each a tag `pao.yaml` defines ([tags.md](tags.md)). The **Agents** page of the UI starts one the same way.
 
-```sh
-pao agent start notes
-pao agents --all                 # notes  -  running ...
-pao message notes "hello"        # one message, without waiting for the answer
-pao chat --to notes              # a conversation on the node's local channel
-```
-
-A configured agent doesn't start when pao does: it starts at its first message, or with `pao agent start`. It then keeps running, across pao restarts too, until it is stopped. `pao attach notes --read-only` shows its terminal.
+The agent keeps running, across pao restarts too, until it is stopped. `pao agent stop notes` stops it, keeping its working directory, and it starts again at its next message or with `pao agent start notes`. `pao kill notes` ends it for good and keeps what its working directory holds as a harvest. `pao attach notes --read-only` shows its terminal.
 
 The management UI is at `http://127.0.0.1:7744/ui/`. Sign in with the operator's token. It acts as the operator, so keep it on localhost and reach it from elsewhere over an SSH tunnel ([ui.md](ui.md)).
 
@@ -146,7 +135,7 @@ pao identity invite alice
 
 It prints a secret once. Within its time, alice sends the bot privately `/register <secret>`. That binds her chat account to her, on that provider. An operator who knows the account's sender id can bind it directly with `pao identity bind bot <sender id> alice` instead.
 
-Last, make `notes` the channel's agent:
+Last, make `notes` the channel's agent. A channel's agent is set on the running agent, never in configuration:
 
 ```sh
 pao channel default chat notes
@@ -164,16 +153,15 @@ access.yaml               grants beyond ownership                      [pao]
 people/<name>/
   index.yaml              operator flag, one handle per provider, base channel, tags, skills   [you or pao]
   channels.yaml           this person's channels                       [pao or you]
-  routes.yaml             streams, standing bindings, default agents   [pao]
   trusted.yaml            remembered "always" answers                  [pao]
 ```
 
-A file pao writes starts with a comment saying so; edit it by hand and run `pao reload`, and a file that does not load is named and the last good configuration stays. A handle (a provider and an id) belongs to one person; a folder where two people share one is refused. A node that starts with the older state files (`identity.db`, `managed.yaml`, `grants.json`, `bindings.json`, `streams.json`, `channel-defaults.json`, `policy.json`) is imported into this layout once; the originals are left untouched, so a downgrade still reads them. Pending invitations are kept in `invites.db` in the state directory.
+Nothing in the folder names an agent: standing bindings, streams and a channel's agent are set on a running agent, from chat, the CLI or the UI, and pao keeps them in its state. A `bindings:` in `pao.yaml`, or a `routes.yaml` holding bindings, streams or defaults, is refused. A file pao writes starts with a comment saying so; edit it by hand and run `pao reload`, and a file that does not load is named and the last good configuration stays. A handle (a provider and an id) belongs to one person; a folder where two people share one is refused. A node that starts with the older state files (`identity.db`, `managed.yaml`, `grants.json`, `bindings.json`, `streams.json`, `channel-defaults.json`, `policy.json`) is imported into this layout once; the originals are left untouched, so a downgrade still reads them. Pending invitations are kept in `invites.db` in the state directory.
 
 ## Next
 
-- Add another Claude Code agent to this node, or sign it in with an account login token: [claude-code.md](claude-code.md).
+- Start another Claude Code agent on this node, or sign it in with an account login token: [claude-code.md](claude-code.md).
 - Give the agent tools: an MCP server's tools reach an agent through a tag it carries ([tags.md](tags.md)).
 - Decide what it may do unasked: its permission mode and the danger groups ([permissions.md](permissions.md)).
-- Start temporary agents from profiles, and give pao tasks and triggers ([agents.md](agents.md#launch-profiles), [tasks.md](tasks.md)).
+- Write more profiles, and give pao tasks and triggers ([agents.md](agents.md#launch-profiles), [tasks.md](tasks.md)).
 - Watch what each account has left ([budget.md](budget.md)).

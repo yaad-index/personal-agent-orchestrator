@@ -22,14 +22,14 @@ import (
 
 const paoHead = "# my node\nnode: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"
 
-// folderNode writes a node on the folder layout: pao.yaml, one agent a that is
-// op's, and the files given by relative path.
+// folderNode writes a node on the folder layout: pao.yaml, a template a,
+// and the files given by relative path.
 func folderNode(t *testing.T, files map[string]string) (pao, dir string) {
 	t.Helper()
 	dir = t.TempDir()
 	pao = filepath.Join(dir, "pao.yaml")
 	write(t, pao, paoHead+providerPool)
-	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, PeopleDir), 0o755))
 	for name, body := range files {
 		writeRaw(t, filepath.Join(dir, name), body)
@@ -48,7 +48,6 @@ func TestTheFolderLoadsPeopleWithTheirChannelsAndRoutes(t *testing.T) {
 	pao, _ := folderNode(t, map[string]string{
 		"people/op/index.yaml":    "operator: true\nhandles:\n  p1: \"42\"\ntags: [admin]\n",
 		"people/op/channels.yaml": "channels:\n  - id: 1\n    name: main\n    provider: p1\n    target: private\n",
-		"people/op/routes.yaml":   "streams:\n  a:\n    channel: main\ndefaults:\n  main: a\n",
 		"people/op/trusted.yaml":  "rules:\n  - tool: Bash\n    effect: allow\n    source: operator\n",
 		"people/alice/index.yaml": "handles:\n  p1: \"7\"\n",
 		"access.yaml":             "grants:\n  - subject: person:alice\n    kind: agent\n    name: a\n",
@@ -63,7 +62,7 @@ func TestTheFolderLoadsPeopleWithTheirChannelsAndRoutes(t *testing.T) {
 	assert.Equal(t, "42", op.Handles["p1"])
 	require.Len(t, op.Channels, 1)
 	assert.Equal(t, "op", op.Channels[0].Owner, "a channel in a person's file is theirs")
-	assert.Equal(t, "main", op.Routes.Streams["a"].Channel)
+	assert.Empty(t, op.Routes, "a person's routes name no agent")
 	require.Len(t, op.Trusted, 1)
 	require.Len(t, cfg.Access, 1)
 	// the folder's channels are the node's; managed.yaml is the original a downgrade reads
@@ -90,7 +89,7 @@ func TestARefusedFileIsNamedAndNothingOfTheFolderIsTaken(t *testing.T) {
 		}, "people/op/channels.yaml"},
 		"a person named badly":       {map[string]string{"people/Bad Name/index.yaml": "operator: true\n"}, "lowercase"},
 		"an unknown key":             {map[string]string{"people/op/index.yaml": "handle: x\n"}, "people/op/index.yaml"},
-		"a route of another's agent": {map[string]string{"people/alice/routes.yaml": "streams:\n  a:\n    channel: main\n"}, "these routes are alice's"},
+		"a route naming an agent":    {map[string]string{"people/alice/routes.yaml": "streams:\n  a:\n    channel: main\n"}, "configuration names no agent"},
 		"a bad remembered allow":     {map[string]string{"people/op/trusted.yaml": "rules:\n  - tool: Bash\n"}, "people/op/trusted.yaml"},
 		"a grant that is not formed": {map[string]string{"access.yaml": "grants:\n  - subject: nobody\n    kind: agent\n    name: a\n"}, "access.yaml"},
 		"a base channel not theirs":  {map[string]string{"people/op/index.yaml": "base_channel: main\n"}, "base_channel"},
@@ -147,9 +146,6 @@ func TestTheStoreWritesOneFileAndLeavesHandEditsAlone(t *testing.T) {
 	assert.Equal(t, "op", live.Current().Orchestrator.Channels[0].Owner)
 	assert.Equal(t, hand, read(t, filepath.Join(dir, "people/alice/index.yaml")), "a hand-edited file pao did not name is as it was")
 
-	res, err = s.Bind("op", Binding{Agent: "a", To: "private:op"})
-	require.NoError(t, err)
-	assert.True(t, res.Applied)
 	res, err = s.Trust("op", gate.Rule{Tool: "Bash", Effect: gate.EffectAllow, Source: "operator"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{filepath.Join(dir, "people/op/trusted.yaml")}, res.Written)
@@ -185,8 +181,6 @@ func TestTheStoreRefusesBeforeItWritesAnything(t *testing.T) {
 	_, err = s.AddHandle("alice", "nope", "1")
 	require.Error(t, err)
 	_, err = s.SetChannel("alice", Channel{ID: 1, Name: "c", Provider: "nope", Target: TargetPrivate})
-	require.Error(t, err)
-	_, err = s.Bind("op", Binding{Agent: "ghost", To: "private:op"})
 	require.Error(t, err)
 	_, err = s.AddHandle("ghost", "p1", "1")
 	require.ErrorIs(t, err, ErrNoPerson)
@@ -329,11 +323,12 @@ func TestImportMakesTheFolderAndKeepsTheOriginals(t *testing.T) {
 	for p, sum := range before {
 		assert.Equal(t, sum, after[p], "the original %s is untouched", p)
 	}
-	for _, f := range []string{"people/op/index.yaml", "people/op/channels.yaml", "people/op/routes.yaml", "people/op/trusted.yaml", "people/alice/index.yaml", "access.yaml"} {
+	for _, f := range []string{"people/op/index.yaml", "people/op/channels.yaml", "people/op/trusted.yaml", "people/alice/index.yaml", "access.yaml"} {
 		assert.Contains(t, rep.Written, filepath.Join(dir, f))
 	}
 	assert.Equal(t, len(rep.Written), strings.Count(strings.Join(logged, "\n"), "import: wrote"), "every file written is logged")
 	assert.Contains(t, strings.Join(logged, "\n"), "not carried", "what is dropped is said")
+	assert.NotContains(t, rep.Written, filepath.Join(dir, "people/op/routes.yaml"), "a binding, a stream and a channel's default name an agent: none is carried (ADR-0146)")
 	assert.Equal(t, 1, rep.Invites, "the live invitation moves to invites.db, the expired one does not")
 
 	cfg := mustLoad(t, pao)
@@ -348,9 +343,7 @@ func TestImportMakesTheFolderAndKeepsTheOriginals(t *testing.T) {
 	assert.Equal(t, map[string]string{"p1": "42"}, op.Handles, "one handle per provider")
 	assert.Equal(t, map[string]string{"p2": "7"}, byName["alice"].Handles, "a handle on no configured provider is left")
 	assert.Equal(t, "/skills", byName["alice"].Skills)
-	require.Len(t, op.Routes.Bindings, 1, "a binding of an agent that is gone is dropped")
-	assert.Equal(t, "a", op.Routes.Defaults["ui"])
-	assert.Equal(t, 2, op.Routes.Streams["a"].Level)
+	assert.Empty(t, op.Routes)
 	assert.Len(t, op.Trusted, 1)
 	assert.Len(t, cfg.Access, 1)
 	assert.True(t, cfg.Orchestrator.ManagedChannel("ui"))
@@ -443,13 +436,25 @@ func TestAFailedFirstImportIsRetriedAndKeepsTheOutstandingInvitations(t *testing
 	assert.ErrorIs(t, statErr, fs.ErrNotExist)
 }
 
-func TestAStreamLevelBelowZeroIsRefusedAtTheFolderBoundary(t *testing.T) {
-	pao, dir := legacyNode(t)
-	_, err := Loader{}.Import(pao, nil)
-	require.NoError(t, err)
-	snap := tree(t, dir)
-	_, err = NewStore(pao, Loader{}, nil).SetStream("op", "a", StreamRoute{Channel: "ui", Level: -1})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "below 0")
-	assert.Equal(t, snap, tree(t, dir), "nothing is written")
+// A person's route names an agent, and configuration names none (ADR-0146):
+// the folder refuses a binding, a stream or a channel's default in routes.yaml,
+// naming the file and the entry.
+func TestAPersonsRouteNamingAnAgentIsRefused(t *testing.T) {
+	for name, c := range map[string]struct{ routes, want string }{
+		"a binding": {"bindings:\n  - agent: a\n    to: private:op\n", `bindings[0]: agent "a": configuration names no agent (ADR-0146)`},
+		"a stream":  {"streams:\n  a:\n    channel: main\n", "streams.a: configuration names no agent (ADR-0146)"},
+		"a default": {"defaults:\n  main: a\n", `defaults.main: agent "a": configuration names no agent (ADR-0146)`},
+	} {
+		pao, dir := folderNode(t, map[string]string{
+			"people/op/index.yaml":    "operator: true\n",
+			"people/op/channels.yaml": "channels:\n  - id: 1\n    name: main\n    provider: p1\n    target: private\n",
+			"people/op/routes.yaml":   c.routes,
+		})
+		_, err := Load(pao)
+		require.Error(t, err, name)
+		assert.ErrorContains(t, err, filepath.Join(dir, "people", "op", "routes.yaml")+": "+c.want, name)
+	}
+	pao, _ := folderNode(t, map[string]string{"people/op/index.yaml": "operator: true\n", "people/op/routes.yaml": "bindings: []\nstreams: {}\ndefaults: {}\n"})
+	_, err := Load(pao)
+	assert.NoError(t, err, "empty routes name nothing")
 }

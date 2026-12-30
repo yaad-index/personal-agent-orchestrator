@@ -11,15 +11,15 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
-// errTemporaryAgent is a lifecycle command on a temporary agent that only the
-// temporary-agent commands may run: killing one destroys its workdir.
-var errTemporaryAgent = errors.New("a temporary agent")
+// errOneOff is a lifecycle command on a task's one-off, which has end only
+// (ADR-0121 point 3): killing it collects its workdir.
+var errOneOff = errors.New("a task's one-off")
 
-// temporaryAgentError is that refusal with its own words.
-type temporaryAgentError string
+// oneOffError is that refusal with its own words.
+type oneOffError string
 
-func (e temporaryAgentError) Error() string      { return string(e) }
-func (temporaryAgentError) Is(target error) bool { return target == errTemporaryAgent }
+func (e oneOffError) Error() string      { return string(e) }
+func (oneOffError) Is(target error) bool { return target == errOneOff }
 
 type follower interface{ Stop(name string) }
 
@@ -33,9 +33,6 @@ type lifecycle struct {
 	plane       core.SessionControl
 	reg         *registry.Registry
 	follow      follower
-	// profiles hands over a profile saved while the agent ran; nil where the
-	// node's profiles are not managed.
-	profiles *profileFiles
 }
 
 func (l lifecycle) find(name string) (core.Profile, registry.AgentView, error) {
@@ -88,13 +85,13 @@ func (l lifecycle) Restart(ctx context.Context, name string) error {
 
 // refuseOneOff refuses a lifecycle command on a task's one-off: it has end
 // only, and its home is collected when it ends (ADR-0121 point 3). An agent
-// the operator launched is started, stopped and restarted as a configured one
-// is, keeping its workdir.
+// the operator launched is started, stopped and restarted, keeping its
+// workdir.
 func refuseOneOff(name string, v registry.AgentView, verb string) error {
-	if v.Temp == nil || !v.Temp.Info.OneOff {
+	if !v.Info.OneOff {
 		return nil
 	}
-	return temporaryAgentError(fmt.Sprintf("%q is a task's one-off: it has end only, with `pao kill` (KillTemp between nodes), which collects its home, so it is not %s here", name, verb))
+	return oneOffError(fmt.Sprintf("%q is a task's one-off: it has end only, with `pao kill` (KillTemp between nodes), which collects its home, so it is not %s here", name, verb))
 }
 
 func (l lifecycle) restart(ctx context.Context, p core.Profile) error {
@@ -116,7 +113,7 @@ func (l lifecycle) restart(ctx context.Context, p core.Profile) error {
 }
 
 // restartSession starts a running agent's session again with what it carries
-// now, a temporary agent's too, in the working directory it has: nothing of
+// now, an agent's too, in the working directory it has: nothing of
 // it is removed, only its session is new. An agent with no session is left as
 // it is.
 func (l lifecycle) restartSession(ctx context.Context, name string) error {
@@ -140,15 +137,6 @@ func (l lifecycle) stopped(p core.Profile) error {
 		return err
 	}
 	l.follow.Stop(p.Name)
-	// A profile saved while the agent ran takes effect now that it has
-	// stopped, so its next start uses it.
-	if l.profiles != nil {
-		if next, ok := l.profiles.takePending(p.Name); ok {
-			if err := l.reg.Replace(next); err != nil {
-				return fmt.Errorf("apply the saved profile of %q: %w", p.Name, err)
-			}
-		}
-	}
 	return nil
 }
 
@@ -170,8 +158,8 @@ func (l lifecycle) resumable(name string) (core.Profile, error) {
 	if !ok || state != core.Running || l.session == nil {
 		return p, errors.New("resume requires a running agent")
 	}
-	if v, temporary := l.reg.TempOf(name); temporary {
-		if err := refuseOneOff(name, registry.AgentView{Temp: &v}, "restarted"); err != nil {
+	if v, ok := l.reg.TempOf(name); ok {
+		if err := refuseOneOff(name, registry.AgentView{Info: v.Info}, "restarted"); err != nil {
 			return p, err
 		}
 	}

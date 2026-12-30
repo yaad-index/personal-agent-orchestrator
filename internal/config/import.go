@@ -79,9 +79,6 @@ func (ld Loader) Import(path string, logf func(msg string, args ...any)) (Import
 	}
 	o := cfg.Orchestrator
 	im := &importer{root: root, cfg: cfg, logf: logf, people: map[string]*Person{}, users: map[string]string{}}
-	for _, p := range cfg.Profiles {
-		im.users[p.Name] = p.User
-	}
 	if err := im.collect(o); err != nil {
 		return rep, err
 	}
@@ -400,7 +397,7 @@ func (im *importer) keep(person, what string, add func(*Person)) {
 	trial := Person{Name: person}
 	add(&trial)
 	f := folder{people: []Person{trial}}
-	if err := checkRoutes(im.root, f, im.cfg.Orchestrator, im.users); err != nil {
+	if err := checkRoutes(im.root, f); err != nil {
 		im.logf("import: not carried", "entry", what, "why", err.Error())
 		return
 	}

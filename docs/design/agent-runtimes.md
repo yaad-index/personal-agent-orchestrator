@@ -1,5 +1,7 @@
 # Agent runtime capabilities
 
+> Since [ADR 0146](../../adr/0146-configured-agents-are-withdrawn.md) every agent starts from a profile; where these notes describe configured or temporary agents, they record the code as it was then.
+
 Design evidence for [#575](https://github.com/yaad-index/personal-agent-orchestrator/issues/575)
 and [ADR 0122](../../adr/0122-agent-runtime-through-the-backend-adapter.md).
 This describes the checkout at `aef5923`. Only Claude Code is registered.

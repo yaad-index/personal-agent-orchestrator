@@ -481,7 +481,6 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	p, l := fixture(t, home)
 	if modes != nil {
 		p.Mode = modes.mode
-		p.AssignedHome = modes.assigned
 		l.MCPURL = server.URL + "/mcp"
 		p.Workdir = filepath.Join(home, "work")
 		require.NoError(t, os.MkdirAll(p.Workdir, 0700))
@@ -682,7 +681,6 @@ class TestWork(unittest.TestCase):
 	defer func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() }()
 	if modes != nil && modes.mode.Confined() {
 		modes.policyDir = t.TempDir()
-		l.ManagedHooks = true
 		l.PolicyMounted = modes.policyMounted
 	}
 	ready := func(p core.Profile) bool { return a.Ready(p, l) }
@@ -709,7 +707,7 @@ class TestWork(unittest.TestCase):
 			t.Log(strings.ReplaceAll(pane, providerKey, "[redacted]"))
 		}
 	}()
-	if l.ManagedHooks {
+	if modes != nil && modes.mode.Confined() {
 		require.NoError(t, plane.Launch(ctx, p))
 		require.True(t, a.Ready(p, l))
 	} else {

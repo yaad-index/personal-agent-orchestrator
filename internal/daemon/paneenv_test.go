@@ -20,7 +20,7 @@ func TestAnAgentIsGivenNoneOfPaosOwnEnvironmentButWhatItNeedsToRun(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("PAO_TEST_LEAK", "from-pao")
 			t.Setenv("LC_TIME", "C")
-			n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+			n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 				if leftBefore {
 					// A server an earlier pao left, started with the whole
 					// environment, as one was before this change.
@@ -46,7 +46,7 @@ func TestServerEnvKeepsOnlyWhatItNames(t *testing.T) {
 }
 
 func TestTagEnvSessions(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Tags = map[string]config.Bundle{
 			"base":     {Env: map[string]string{"FOO": "bar", "ENDPOINT": "default"}},
 			"override": {Env: map[string]string{"ENDPOINT": "$HOME literal=a"}},

@@ -16,29 +16,29 @@ import (
 
 var claudeNotes = map[string]string{
 	"Sign in":                    "Agents can share the service user's CLI login or use [account login tokens](claude-code.md#2-choose-how-it-signs-in).",
-	"Use an existing project":    "Let pao assign the home and [mount a project by tag](permissions.md#a-tags-folders).",
+	"Use an existing project":    "[Mount a project by tag](permissions.md#a-tags-folders) into the agent's home.",
 	"Run unattended":             "Pao supplies the gate hook. Its rules and the agent's mode govern each call.",
 	"Edit and test":              "Authorize the file tools and shell commands the job needs.",
 	"Schedule an existing agent": "Use an account with enough budget headroom.",
-	"Start a temporary agent":    "[Profiles](agents.md#launch-profiles) support manual launches and scheduled one-offs, including checkout attachments and harvests.",
+	"Start from a profile":       "[Profiles](agents.md#launch-profiles) support manual launches and scheduled one-offs, including checkout attachments and harvests.",
 	"Grant tools and skills":     "Tags grant tools and list skills in the agent's instructions.",
 	"Carry memory between tasks": "A [memory folder](permissions.md#a-memory-folder) can persist native auto-memory across disposable agents.",
-	"Restrict built-in tools":    "Move any custom `--tools` startup option into [template settings](agents.md#turning-an-agents-own-tools-off).",
+	"Restrict built-in tools":    "Move any custom `--tools` startup option into [profile settings](agents.md#turning-an-agents-own-tools-off).",
 	"Follow a conversation":      "Pao reads project JSONL transcripts.",
 }
 var codexNotes = map[string]string{
-	"Sign in":                    "Sign in separately per home or [choose the service login](codex.md#share-your-native-login) for individual agents on the same account.",
+	"Sign in":                    "Every agent [shares the service user's ChatGPT login](codex.md#4-sign-in-and-start-the-agent) through an account with `login_owner` and `share_login: true`.",
 	"Use an existing project":    "Use the [same mount setup](codex.md#7-mount-an-existing-project). Keep private Codex state outside the project.",
-	"Run unattended":             "Confined agents use only the managed pao gate. Unconfined agents need native hook review.",
-	"Edit and test":              "Enable [patches](#allow-patches-in-a-configured-workspace) and [commands](#run-commands-in-a-configured-workspace). Authorize `apply_patch` and `Bash` separately. Confined commands use the agent's egress proxy.",
-	"Schedule an existing agent": "[Pin a named workspace](#schedule-work-for-research) before first launch. Match the budget reader to the account's limit windows.",
-	"Start a temporary agent":    "[Read-only reviewers](codex.md#read-only-launch-profiles) use a shared ChatGPT login and a managed gate in a confined workspace.",
-	"Grant tools and skills":     "Tags also apply. Allow [skill file reads](#read-tag-skills-in-a-configured-workspace) for the skills listed in `AGENTS.md`.",
-	"Carry memory between tasks": "A writable memory tag enables [native memory](codex.md#native-memory) automatically for configured agents. Use `--enable memories` for private memory. Extraction can require an idle restart. Disposable Codex profiles cannot hand off memory.",
+	"Run unattended":             "Agents use only the managed pao gate.",
+	"Edit and test":              "Enable [patches](#allow-patches) and [commands](#run-shell-commands). Authorize `apply_patch` and `Bash` separately. Confined commands use the agent's egress proxy.",
+	"Schedule an existing agent": "[Name a metered account](#schedule-work-for-research) on the profile. Match the budget reader to the account's limit windows.",
+	"Start from a profile":       "[Read-only reviewers](codex.md#read-only-reviewers) and one-offs need an operator launch or an operator-owned task. Agent-initiated spawns and harvest seeds are refused.",
+	"Grant tools and skills":     "Tags also apply. Allow [skill file reads](#read-tag-skills) for the skills listed in `AGENTS.md`.",
+	"Carry memory between tasks": "[Native memory](codex.md#native-memory) and memory mounts are refused. Hand work on through project files or a writable tag mount.",
 	"Restrict built-in tools":    "See [tool exclusions](#exclude-codex-tools). The default profile is read-only. Web search stays disabled.",
-	"Follow a conversation":      "Pao needs one identifiable primary conversation once transcripts appear. An ambiguous selection blocks delivery and adoption. Relaunch excludes previous sessions from delivery and keeps them for extraction only when memory is enabled in the same folder.",
+	"Follow a conversation":      "Pao needs one identifiable primary conversation once transcripts appear. An ambiguous selection blocks delivery and adoption. Relaunch excludes previous sessions from delivery.",
 }
-var workflows = []string{"Sign in", "Use an existing project", "Run unattended", "Edit and test", "Schedule an existing agent", "Start a temporary agent", "Grant tools and skills", "Carry memory between tasks", "Isolate settings", "Restrict built-in tools", "Compact context", "Follow a conversation", "Budget windows"}
+var workflows = []string{"Sign in", "Use an existing project", "Run unattended", "Edit and test", "Schedule an existing agent", "Start from a profile", "Grant tools and skills", "Carry memory between tasks", "Isolate settings", "Restrict built-in tools", "Compact context", "Follow a conversation", "Budget windows"}
 
 func (h harness) describe(workflow, name string, table backend.Table) string {
 	switch workflow {

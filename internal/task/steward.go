@@ -244,8 +244,8 @@ func (s *Service) edit(ctx context.Context, who access.Subject, id string, e Edi
 
 // Release takes a task back from its assignee to be dispatched afresh
 // (ADR-0072 point 4). Only a task with an assignee that is not paused is
-// released. The assignee is told to stop. A configured agent's task is open
-// again at once; a one-off's is open once dispatch has removed the one-off,
+// released. The assignee is told to stop. An operator-launched agent's task
+// is open again at once; a one-off's is open once dispatch has removed the one-off,
 // and is not dispatched before. The owner is told of a release someone else
 // made.
 func (s *Service) Release(ctx context.Context, who access.Subject, id, reason string) (Task, error) {

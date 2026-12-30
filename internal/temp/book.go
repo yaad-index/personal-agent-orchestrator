@@ -15,7 +15,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/statefile"
 )
 
-// Record is what pao keeps of a temporary agent while it exists, so that a
+// Record is what pao keeps of an agent while it exists, so that a
 // restart takes it back as it was (ADR-0093): its profile as it was built, and
 // what pao tracks of it beyond the profile.
 type Record struct {
@@ -28,9 +28,9 @@ type Record struct {
 	Info        registry.TempInfo `json:"info"`
 }
 
-// Book keeps the records of the node's temporary agents in one file in pao's
+// Book keeps the records of the node's agents in one file in pao's
 // state, readable by the node user alone. A nil Book keeps nothing, so no
-// temporary agent outlives a restart.
+// agent outlives a restart.
 type Book struct {
 	path string
 	mu   sync.Mutex
@@ -45,16 +45,16 @@ func LoadBook(path string) (*Book, error) {
 		return b, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("temporary agents: %w", err)
+		return nil, fmt.Errorf("agents: %w", err)
 	}
 	if err := json.Unmarshal(data, &b.m); err != nil {
-		return nil, fmt.Errorf("temporary agents: %s: %w", path, err)
+		return nil, fmt.Errorf("agents: %s: %w", path, err)
 	}
 	// Retired records cannot be adopted safely. The old runtime owns
 	// their private state and must finish harvesting before cutover.
 	for name, rec := range b.m {
-		if rec.Profile.Provisioned && rec.Info.Profile == "" {
-			return nil, fmt.Errorf("temporary agent %q uses a retired launch format: finish and harvest it with the previous version before upgrading", name)
+		if rec.Info.Profile == "" {
+			return nil, fmt.Errorf("agent %q uses a retired launch format: finish and harvest it with the previous version before upgrading", name)
 		}
 	}
 	if b.m == nil {
@@ -79,7 +79,7 @@ func (b *Book) putLocked(r Record) error {
 	next := maps.Clone(b.m)
 	next[r.Profile.Name] = r
 	if err := statefile.Write(b.path, next); err != nil {
-		return fmt.Errorf("keep the record of temporary agent %q: %w", r.Profile.Name, err)
+		return fmt.Errorf("keep the record of agent %q: %w", r.Profile.Name, err)
 	}
 	b.m = next
 	return nil
@@ -129,7 +129,7 @@ func (b *Book) drop(name string) error {
 	next := maps.Clone(b.m)
 	delete(next, name)
 	if err := statefile.Write(b.path, next); err != nil {
-		return fmt.Errorf("drop the record of temporary agent %q: %w", name, err)
+		return fmt.Errorf("drop the record of agent %q: %w", name, err)
 	}
 	b.m = next
 	return nil

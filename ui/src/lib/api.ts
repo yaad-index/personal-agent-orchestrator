@@ -78,13 +78,12 @@ export interface Agent {
   start_error?: string;
   flag: "active" | "idle" | "unused" | "stopped";
   last_activity?: string;
-  temporary: boolean;
   // user is the person the agent belongs to
   user?: string;
-  // launched_by is who launched a temporary agent ("operator" or
-  // "agent:<name>"); it reaches the agent while the agent exists
+  // launched_by is who launched the agent ("operator" or "agent:<name>");
+  // it reaches the agent while the agent exists
   launched_by?: string;
-  // answers names the channel a temporary agent answers in because it was
+  // answers names the channel an agent answers in because it was
   // launched onto it (ADR-0079)
   answers?: string;
   // one_off says a task launched the agent: it has end only, and its home
@@ -165,33 +164,6 @@ export interface Budget {
   headroom: boolean;
 }
 
-export interface Profile {
-  file: string;
-  // name is the agent the profile defines; empty for an invalid file.
-  name: string;
-  // template is the template the agent runs on (ADR-0065).
-  template?: string;
-  backend?: string;
-  tags: string[];
-  // status is "loaded", "restart_to_apply", "not_applied" or "invalid".
-  status: string;
-  running: boolean;
-  error?: string;
-}
-
-export interface ProfileFile extends Profile {
-  text: string;
-}
-
-export interface ProfileDraft {
-  name: string;
-  workdir: string;
-  // profile is the template the new agent runs on; empty for the node's only
-  // template a new agent can be made on.
-  profile: string;
-  tags: string[];
-}
-
 // Template is a template in the profiles directory, named by its file. The UI
 // reads templates; it does not write them.
 export interface Template {
@@ -201,8 +173,6 @@ export interface Template {
   account?: string;
   // error is why the file is no template the node would load.
   error?: string;
-  // drafts is set when the node can make a new agent's file on it.
-  drafts?: boolean;
 }
 
 export interface TemplateFile extends Template {
@@ -233,11 +203,6 @@ export interface Caveats {
 export const caveats = () => call<Caveats>("GET", "/v1/caveats");
 
 export const budget = () => call<Budget[]>("GET", "/v1/budget");
-export const profiles = () => call<Profile[]>("GET", "/v1/profiles");
-export const profile = (file: string) => call<ProfileFile>("GET", `/v1/profiles/${encodeURIComponent(file)}`);
-export const createProfile = (text: string) => call<Profile>("POST", "/v1/profiles", { text });
-export const saveProfile = (file: string, text: string) => call<Profile>("PUT", `/v1/profiles/${encodeURIComponent(file)}`, { text });
-export const draftProfile = (d: ProfileDraft) => call<{ text: string }>("POST", "/v1/profiles/draft", d);
 export const templates = () => call<Template[]>("GET", "/v1/templates");
 export const bundles = () => call<Bundle[]>("GET", "/v1/bundles");
 export const fences = () => call<{ rules: Fence[] }>("GET", "/v1/policy/rules").then((r) => r.rules);
@@ -492,8 +457,6 @@ export interface KillResult {
   workdir_kept: boolean;
   // not_collected is an end without a harvest, as asked (ADR-0092).
   not_collected?: boolean;
-  // workdir_retained is a directory left in place on purpose, not a failed removal.
-  workdir_retained?: boolean;
 }
 
 export const questions = () => call<Question[]>("GET", "/v1/questions");
@@ -524,7 +487,7 @@ export const tags = () => call<Tag[]>("GET", "/v1/tags");
 export const agentAction = (name: string, action: "start" | "stop" | "restart" | "resume") =>
   call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/${action}${action === "start" ? "?wait=false" : ""}`);
 // An empty channel leaves it to pao, which picks the node's only channel.
-// spawn starts a temporary agent; an empty user is the node's owner, whom the
+// spawn starts an agent from a profile; an empty user is the node's owner, whom the
 // operator acts for (ADR-0078). A seed, a harvest's id, makes its working
 // directory from that harvest; empty starts it fresh (ADR-0089). A mode is
 // the agent's own permission mode; empty sets none (ADR-0094).
@@ -539,16 +502,16 @@ export const spawn = (launchProfile: string, name: string, channel = "", user = 
     ...(seed ? { seed } : {}),
     ...(mode ? { mode } : {}),
   });
-// kill ends a temporary agent, harvesting it first; with collect false it is
+// kill ends an agent, harvesting it first; with collect false it is
 // ended with nothing kept (ADR-0092).
 export const kill = (name: string, collect = true) =>
   call<KillResult>("DELETE", `/v1/temp/${encodeURIComponent(name)}${collect ? "" : "?collect=false"}`);
 
-// collect harvests a stopped agent the operator launched without ending it:
+// collect harvests a stopped agent without ending it:
 // its home is copied and it stays as it is (ADR-0121 point 3).
 export const collect = (name: string) => call<Harvest>("POST", `/v1/temp/${encodeURIComponent(name)}/collect`);
 
-// A temporary agent a restart left behind (ADR-0084): pao has no record of it,
+// An agent a restart left behind (ADR-0084): pao has no record of it,
 // but its working directory is there, and its session may still run.
 export interface Left {
   name: string;
@@ -556,8 +519,6 @@ export interface Left {
   // Why a running session was not taken back: pao has no record of it, or the
   // agent's profile changed since it began.
   reason?: "no-record" | "not-verified";
-  // Whether ending it can first harvest its work.
-  collectable: boolean;
 }
 export const leftAgents = () => call<Left[]>("GET", "/v1/temp/left");
 
@@ -722,7 +683,7 @@ export interface Binding {
   to: string;
   level?: string;
   prefix?: string;
-  // "config" or "runtime"; a config binding is changed in the configuration
+  // always "runtime": configuration names no agent (ADR-0146)
   from?: string;
   // the channels a stdout binding's output reaches now, by name; set in a listing
   channels?: string[];
@@ -966,14 +927,11 @@ export interface Backend {
   launchProfiles: string[];
 }
 
-// BackendAgent is an agent on a backend: its template (a configured agent
-// here), the account it draws on, and for a
-// temporary agent, its profile.
+// BackendAgent is an agent on a backend: the account it draws on, and the
+// profile it was started from.
 export interface BackendAgent {
   name: string;
-  template?: string;
   account?: string;
-  temporary: boolean;
   profile?: string;
   state: string;
 }

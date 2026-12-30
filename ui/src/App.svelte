@@ -4,8 +4,6 @@
   import Login from "./pages/Login.svelte";
   import Node from "./pages/Node.svelte";
   import Profiles from "./pages/Profiles.svelte";
-  import ProfileEdit from "./pages/ProfileEdit.svelte";
-  import NewProfile from "./pages/NewProfile.svelte";
   import TemplateView from "./pages/TemplateView.svelte";
   import Tags from "./pages/Tags.svelte";
   import Skills from "./pages/Skills.svelte";
@@ -38,8 +36,6 @@
   // in: the pages.
   let phase: "checking" | "out" | "in" = $state("checking");
   let page = $state(location.hash.replace(/^#\//, "") || "agents");
-  // draft is a new profile's text, from the new-profile form to the editor.
-  let draft = $state("");
   // the page without its query, and the query
   let at = $derived(route(page));
 
@@ -48,7 +44,6 @@
       page = location.hash.replace(/^#\//, "") || "agents";
       menuOpen = false;
       refreshShell();
-      if (page !== "profiles/new") draft = "";
     };
     window.addEventListener("hashchange", onHash);
     session()
@@ -263,14 +258,6 @@
       {#key page}<LaunchProfileView name={decodeURIComponent(page.slice("launch-profiles/".length))} onLost={lost} />{/key}
     {:else if page === "profiles"}
       <Profiles onLost={lost} />
-    {:else if page === "profiles/new"}
-      {#if draft}
-        {#key draft}<ProfileEdit file="" {draft} onLost={lost} />{/key}
-      {:else}
-        <NewProfile onDraft={(t) => (draft = t)} onLost={lost} />
-      {/if}
-    {:else if page.startsWith("profiles/")}
-      {#key page}<ProfileEdit file={decodeURIComponent(page.slice("profiles/".length))} onLost={lost} />{/key}
     {:else if page.startsWith("templates/")}
       {#key page}<TemplateView name={decodeURIComponent(page.slice("templates/".length))} onLost={lost} />{/key}
     {:else}

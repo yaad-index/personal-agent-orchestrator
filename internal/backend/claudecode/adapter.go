@@ -26,8 +26,8 @@ const Name = "claude-code"
 //     settings, and CLAUDE_CODE_SYNC_SKILLS off, for skills synced from the
 //     account (ADR-0117 point 2). Slash commands stay on: the built-ins are how
 //     pao compacts an agent, and the profile's own skills load (points 1 and 4);
-//   - settings: --setting-sources project,local, so the user's settings file is
-//     not read, and CLAUDE_CODE_SYNC_PLUGINS off, for plugins synced from the
+//   - settings: --setting-sources "", so neither the user's settings file nor
+//     the agent directory's is read, and CLAUDE_CODE_SYNC_PLUGINS off, for plugins synced from the
 //     account;
 //   - memory: autoMemoryEnabled false.
 //
@@ -203,17 +203,13 @@ func (Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) 
 		// slash commands off (ADR-0117 points 1 and 2): see HomeHides.
 		env = append(env, envSyncSkills+"=0")
 	}
-	switch {
-	case p.Provisioned && inherits[backend.Settings]:
+	if inherits[backend.Settings] {
 		// A provisioned directory's settings are its source's, not the operator's
 		// (ADR-0033 point 1): only the user's own, which the profile inherits.
 		args = append(args, "--setting-sources", "user")
-	case p.Provisioned:
+	} else {
 		// No setting source at all: neither the user's nor any in the directory.
 		args = append(args, "--setting-sources", "")
-		env = append(env, envSyncPlugins+"=0")
-	case !inherits[backend.Settings]:
-		args = append(args, "--setting-sources", "project,local")
 		env = append(env, envSyncPlugins+"=0")
 	}
 	args = append(args, "--settings", string(sb))

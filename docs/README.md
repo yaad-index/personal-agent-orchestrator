@@ -7,12 +7,12 @@ These pages are how to set up, run and use a pao node, written from what the cod
 - [Getting started](getting-started.md): install pao, configure a node, run it, and reach an agent from the command line and from a chat.
 - [Concepts](concepts.md): the model in one page, with a link to the full page for each part.
 - [Set up Codex with a ChatGPT subscription](codex.md) walks through a writable agent on an existing node.
-- [Set up a Claude Code agent](claude-code.md) adds a configured Claude Code agent to a node you already run.
+- [Set up a Claude Code agent](claude-code.md) adds a Claude Code agent to a node you already run.
 - [Compare Claude Code and Codex](multi-runtime.md#compare-workflows) and set up both on one node.
 
 ## Setting up a node
 
-- [Agents and launch profiles](agents.md): configured agents, the templates they run on, and the profiles temporary agents are spawned from.
+- [Agents and launch profiles](agents.md): the profiles every agent is started from, and moving from agent files.
 - [Tags](tags.md): what a tag carries (tools, skills, folders, danger groups), who may put one on an agent, and the MCP servers tools come from.
 - [Permissions and confinement](permissions.md): permission modes, danger levels and groups, an agent's own files, its ssh and folders, and what confinement hides.
 - [Channels and people](channels.md): providers, channels and their owners, media and voice, and the file pao manages.
@@ -51,7 +51,7 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 | Native Codex memory across disposable workers | [backend comparison](multi-runtime.md#compare-workflows) | [#661](https://github.com/yaad-index/personal-agent-orchestrator/issues/661) |
 | Each agent confined under a uid of its own | [permissions](permissions.md) | [#514](https://github.com/yaad-index/personal-agent-orchestrator/issues/514) |
 | A person other than the operator steering pao from a channel they own | [channels](channels.md) | [#530](https://github.com/yaad-index/personal-agent-orchestrator/issues/530), [#524](https://github.com/yaad-index/personal-agent-orchestrator/issues/524) |
-| Liveness for a configured agent, and a quiet-hours notifier | [running](running.md) | [#522](https://github.com/yaad-index/personal-agent-orchestrator/issues/522), [#526](https://github.com/yaad-index/personal-agent-orchestrator/issues/526) |
+| Liveness for an agent, and a quiet-hours notifier | [running](running.md) | [#522](https://github.com/yaad-index/personal-agent-orchestrator/issues/522), [#526](https://github.com/yaad-index/personal-agent-orchestrator/issues/526) |
 | An agent fetching or quoting a message by id, and platform reactions | [channels](channels.md) | [#523](https://github.com/yaad-index/personal-agent-orchestrator/issues/523) |
 | A task's capability from its tags alone, and an external task manager | [tasks](tasks.md) | [#520](https://github.com/yaad-index/personal-agent-orchestrator/issues/520) |
 | Tasks owned by a person rather than an agent | [tasks](tasks.md) | [#476](https://github.com/yaad-index/personal-agent-orchestrator/issues/476) |

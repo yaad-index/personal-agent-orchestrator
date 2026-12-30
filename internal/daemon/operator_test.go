@@ -67,24 +67,13 @@ func TestTheOperatorReachesOnlyWhatItIsGrantedAndCanAlwaysGrantItselfIn(t *testi
 	require.NoError(t, n.client.AgentAction(ctx, "boss", "restart"))
 }
 
-func withoutGrantsFile(t *testing.T, ranBefore bool) func(string, string, *config.Config) {
-	return func(_, _ string, cfg *config.Config) {
+func withoutGrantsFile(t *testing.T, ranBefore bool) func(string, string, *testConfig) {
+	return func(_, _ string, cfg *testConfig) {
 		require.NoError(t, os.Remove(filepath.Join(cfg.Orchestrator.StateDir, grantsFile)))
 		if ranBefore {
 			require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, "messages.db"), nil, 0o600))
 		}
 	}
-}
-
-func TestANodeThatRanBeforeIsSeededSoItsOperatorKeepsItsAgents(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"boss": ""}, withoutGrantsFile(t, true))
-	ctx := context.Background()
-	gs, err := n.client.Grants(ctx, "")
-	require.NoError(t, err)
-	assert.Equal(t, local.GrantsJSON{Version: 1, Grants: []local.GrantJSON{{Subject: "operator", Kind: "agent", Tag: "alice"}, opTeam}}, gs, "explicit, listed grants, one for each tag the agents carry")
-	_, err = n.client.Post(ctx, "human", "still here", "name", "boss")
-	require.NoError(t, err)
-	assert.Equal(t, "echo: [human]: still here", n.next(t).Text)
 }
 
 func TestANodeThatNeverRanStartsWithNoGrantsTheOperatorIncluded(t *testing.T) {

@@ -12,10 +12,11 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
-// leftover makes the workdir a temporary agent named name left behind, holding
+// leftover makes the workdir an agent named name left behind, holding
 // one file the agent wrote.
 func leftover(t *testing.T, e *env, name string) string {
 	t.Helper()
@@ -69,13 +70,13 @@ func TestAKnownAgentsWorkdirIsNeverReclaimed(t *testing.T) {
 	e.spawn(t, "tmp-a")
 	reclaimed, err := e.m.reclaim(context.Background(), "tmp-a")
 	require.NoError(t, err)
-	assert.False(t, reclaimed, "a live temporary agent's")
-	require.NoError(t, e.reg.Add(core.Profile{Name: "conf"}))
-	leftover(t, e, "conf")
-	reclaimed, err = e.m.reclaim(context.Background(), "conf")
+	assert.False(t, reclaimed, "a live agent's")
+	require.NoError(t, e.reg.AddTemp(core.Profile{Name: "kept"}, registry.TempInfo{Profile: "researcher"}))
+	leftover(t, e, "kept")
+	reclaimed, err = e.m.reclaim(context.Background(), "kept")
 	require.NoError(t, err)
-	assert.False(t, reclaimed, "a configured agent's")
-	assert.FileExists(t, filepath.Join(e.prov.Dir("conf"), "notes.txt"))
+	assert.False(t, reclaimed, "a stopped registered agent's")
+	assert.FileExists(t, filepath.Join(e.prov.Dir("kept"), "notes.txt"))
 }
 
 func TestAWorkdirHarvestedOnlyInPartIsKept(t *testing.T) {
@@ -127,7 +128,7 @@ func (s *sessions) list(context.Context) ([]string, error) {
 	return out, nil
 }
 
-func TestTheOperatorEndsATemporaryAgentARestartLeftRunningAndItIsHarvested(t *testing.T) {
+func TestTheOperatorEndsAnAgentARestartLeftRunningAndItIsHarvested(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	ss := &sessions{live: map[string]bool{"test": true}}
 	e.m.Sessions = ss.list
@@ -146,7 +147,7 @@ func TestTheOperatorEndsATemporaryAgentARestartLeftRunningAndItIsHarvested(t *te
 	e.spawn(t, "test")
 }
 
-func TestOnlyTheOperatorEndsATemporaryAgentARestartLeftAndOnlyOneWithAWorkdir(t *testing.T) {
+func TestOnlyTheOperatorEndsAnAgentARestartLeftAndOnlyOneWithAWorkdir(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	ss := &sessions{live: map[string]bool{"test": true, "stray": true}}
 	e.m.Sessions = ss.list
@@ -155,7 +156,7 @@ func TestOnlyTheOperatorEndsATemporaryAgentARestartLeftAndOnlyOneWithAWorkdir(t 
 	_, err := e.m.Kill(context.Background(), KillRequest{Name: "test", Requester: access.Subject{Kind: access.KindAgent, Name: "boss"}})
 	require.ErrorIs(t, err, ErrNotFound, "an agent may not: no grant can name it")
 	_, err = e.m.Kill(context.Background(), KillRequest{Name: "stray", Requester: access.Operator})
-	require.ErrorIs(t, err, ErrNotFound, "a session with no temporary agent's workdir is not one pao spawned")
+	require.ErrorIs(t, err, ErrNotFound, "a session with no agent's workdir is not one pao spawned")
 	assert.NotContains(t, e.ev.all(), "kill:test")
 	assert.NotContains(t, e.ev.all(), "kill:stray")
 	assert.FileExists(t, filepath.Join(dir, "notes.txt"))
@@ -172,7 +173,7 @@ func TestTheOperatorsKillClearsAWorkdirWhoseSessionIsAlreadyGone(t *testing.T) {
 	assert.NoDirExists(t, dir)
 }
 
-func TestTheTemporaryAgentsARestartLeftAreListedWithWhetherTheyRun(t *testing.T) {
+func TestTheAgentsARestartLeftAreListedWithWhetherTheyRun(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Sessions = liveSessions("busy")
 	leftover(t, e, "gone")
@@ -180,7 +181,7 @@ func TestTheTemporaryAgentsARestartLeftAreListedWithWhetherTheyRun(t *testing.T)
 	e.spawn(t, "alive")
 	left, err := e.m.Left(context.Background())
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []Left{{Name: "gone", Collectable: true}, {Name: "busy", Running: true, Reason: ReasonNoRecord, Collectable: true}}, left, "not a known agent's")
+	assert.ElementsMatch(t, []Left{{Name: "gone"}, {Name: "busy", Running: true, Reason: ReasonNoRecord}}, left, "not a known agent's")
 }
 
 // The operator may end an agent a restart left without collecting it: its
@@ -252,11 +253,12 @@ func TestASessionARestartCouldNotTakeBackIsListedAndEnded(t *testing.T) {
 	_, err = e.m.Kill(context.Background(), KillRequest{Name: "stray", Requester: access.Operator})
 	require.ErrorIs(t, err, ErrNotFound, "ended, it is no longer one pao may end")
 
-	_, err = e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Operator, NoCollect: true})
+	res, err = e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Operator})
 	require.NoError(t, err)
 	assert.Contains(t, e.ev.all(), "kill:boss")
+	assert.False(t, res.NotCollected, "a registered agent's session is ended like any kill, with a harvest")
 	_, _, ok := e.reg.Lookup("boss")
-	assert.True(t, ok, "the agent stays registered, to start again with its current profile")
+	assert.False(t, ok, "and the agent is gone")
 	ss.live["boss"] = false
 
 	left, err = e.m.Left(context.Background())
@@ -276,72 +278,30 @@ func TestARunningAgentIsNotListedAsLeft(t *testing.T) {
 	assert.Empty(t, left)
 }
 
-// A leftover is not acted on once its agent runs again, even when the list was
-// not refreshed in between: the session then is a new one, not the one left.
-func TestAStaleLeftoverIsNotKilledAfterTheAgentRuns(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": launchYAML})
-	ss := &sessions{live: map[string]bool{"boss": true}}
-	e.m.Sessions = ss.list
-	e.m.Leave(map[string]string{"boss": ReasonNotVerified})
-	require.NoError(t, e.reg.SetState("boss", core.Running))
-
-	_, err := e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Operator})
-	require.ErrorIs(t, err, ErrNotFound)
-	assert.NotContains(t, e.ev.all(), "kill:boss")
-	assert.NotContains(t, e.ev.all(), "stop-follow:boss")
-}
-
-// The directory a configured agent's old session worked in cannot be
-// established, so ending it with a harvest is refused, and the session is left
-// as it was; the current profile's directory is never harvested in its place.
-func TestALeftConfiguredSessionIsNotHarvestedFromTheCurrentWorkdir(t *testing.T) {
-	e := newEnv(t, map[string]string{"researcher": launchYAML})
-	ss := &sessions{live: map[string]bool{"boss": true}}
-	e.m.Sessions = ss.list
-	e.m.Leave(map[string]string{"boss": ReasonNotVerified})
-
-	left, err := e.m.Left(context.Background())
-	require.NoError(t, err)
-	require.Len(t, left, 1)
-	assert.False(t, left[0].Collectable)
-
-	_, err = e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Operator})
-	require.ErrorIs(t, err, ErrCollectUnavailable)
-	assert.NotContains(t, e.ev.all(), "kill:boss", "the session is not touched")
-	list, err := e.store.List(access.Operator)
-	require.NoError(t, err)
-	assert.Empty(t, list, "nothing is harvested")
-
-	res, err := e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Operator, NoCollect: true})
-	require.NoError(t, err)
-	assert.True(t, res.NotCollected)
-	assert.True(t, res.WorkdirRetained, "its directory is left on purpose")
-	assert.False(t, res.WorkdirKept, "and was not a failed removal")
-}
-
-// An authorized owner, past access and the gate, ends a configured agent's
-// left session without collecting, though that end is the operator's alone for
-// a temporary workdir. The directory is left in place, and the report says so
-// rather than naming a removal failure or a path.
-func TestAnOwnerEndsALeftConfiguredSessionWithoutCollecting(t *testing.T) {
+// A registered agent whose left session could not be verified is ended like
+// any agent: its session is stopped and its work harvested, and whoever may
+// kill it, its owner included, may end it.
+func TestAnOwnerEndsALeftSessionOfARegisteredAgentWithAHarvest(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = allowAgents{}
 	ss := &sessions{live: map[string]bool{"boss": true}}
 	e.m.Sessions = ss.list
+	e.plane.atKill = func(p core.Profile) { ss.live[p.Name] = false }
 	e.m.Leave(map[string]string{"boss": ReasonNotVerified})
 
-	_, err := e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Agent("boss")})
-	require.ErrorIs(t, err, ErrCollectUnavailable)
+	_, err := e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Agent("boss"), NoCollect: true})
+	require.Error(t, err, "ending without collecting is the operator's alone")
+	assert.NotContains(t, e.ev.all(), "kill:boss")
 
-	res, err := e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Agent("boss"), NoCollect: true})
+	res, err := e.m.Kill(context.Background(), KillRequest{Name: "boss", Requester: access.Agent("boss")})
 	require.NoError(t, err)
-	assert.True(t, res.NotCollected)
-	assert.True(t, res.WorkdirRetained)
-	assert.False(t, res.WorkdirKept)
+	assert.False(t, res.NotCollected)
 	assert.Contains(t, e.ev.all(), "kill:boss")
+	list, err := e.store.List(access.Operator)
+	require.NoError(t, err)
+	assert.Len(t, list, 1, "its work is harvested")
 
-	require.NotNil(t, e.reports)
-	got := (*e.reports)[len(*e.reports)-1].text
-	assert.Contains(t, got, "left in place")
-	assert.NotContains(t, got, "kept at")
+	left, err := e.m.Left(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, left)
 }

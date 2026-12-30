@@ -23,12 +23,8 @@ var ErrNotFound = errors.New("agent not registered")
 // ErrRunning is returned when a change needs a stopped agent.
 var ErrRunning = errors.New("agent is running")
 
-// ErrNotTemporary is returned when a temporary-agent operation names an agent
-// that is not one. Agents declared in configuration are never removed.
-var ErrNotTemporary = errors.New("agent is not a temporary agent")
-
-// TempInfo is what pao tracks about a temporary agent beyond its profile
-// (ADR-0006 point 3).
+// TempInfo is what pao tracks about an agent beyond its profile (ADR-0006
+// point 3): every agent is started from a profile (ADR-0146).
 type TempInfo struct {
 	// Created is when the agent was spawned.
 	Created time.Time
@@ -61,12 +57,9 @@ type entry struct {
 	profile core.Profile
 	state   core.State
 
-	temp *TempInfo
-	// started anchors the unused threshold for the current configured run.
-	started time.Time
+	info TempInfo
 	// lastActive is the latest time a message reached the agent or the agent
-	// produced output. Adopted configured runs count as having received
-	// a message because their earlier deliveries are unknown.
+	// produced output.
 	lastActive time.Time
 	lastInput  time.Time
 	received   bool
@@ -93,41 +86,7 @@ func New() *Registry {
 	return &Registry{agents: make(map[string]*entry)}
 }
 
-// Add registers a profile in the Stopped state. A name may be registered once.
-func (r *Registry) Add(p core.Profile) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.agents[p.Name]; ok {
-		return fmt.Errorf("%w: %q", ErrDuplicate, p.Name)
-	}
-	p.Tags = slices.Clone(p.Tags)
-	r.agents[p.Name] = &entry{profile: p}
-	return nil
-}
-
-// Replace swaps a configured agent's profile for p, its new version, keeping
-// its place. Only a stopped agent's profile is replaced: a running agent keeps
-// the profile it started with until it stops. A temporary agent's profile is
-// its profile's and is never replaced.
-func (r *Registry) Replace(p core.Profile) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	e, ok := r.agents[p.Name]
-	switch {
-	case !ok:
-		return fmt.Errorf("%w: %q", ErrNotFound, p.Name)
-	case e.temp != nil:
-		return fmt.Errorf("%q is a temporary agent; its profile is its profile's", p.Name)
-	case e.state == core.Running:
-		return fmt.Errorf("%w: %q is running", ErrRunning, p.Name)
-	}
-	p.Tags = slices.Clone(p.Tags)
-	e.profile = p
-	return nil
-}
-
-// SetTags changes the tags the named agent carries, configured or temporary,
-// running or not, and returns the tags it carried before. What it carries is
+// SetTags changes the tags the named agent carries, running or not, and returns the tags it carried before. What it carries is
 // read afresh at each call, so the change applies from the agent's next call
 // on (ADR-0068 point 7).
 func (r *Registry) SetTags(name string, tags []string) ([]string, error) {
@@ -184,26 +143,21 @@ func (r *Registry) ByTag(tag string) []core.Profile {
 // or stops has no link left from an earlier run of pao, so its stale mark is
 // cleared.
 func (r *Registry) SetState(name string, s core.State) error {
-	return r.setState(name, s, false)
+	return r.setState(name, s)
 }
 
-// Adopt takes back an existing session. A configured run's prior deliveries
-// are unknown, so judge it by quiet time alone, using the recovered write
-// when available. Temporary agents retain their own activity records.
+// Adopt takes back an existing session. The agent keeps its own activity
+// record.
 func (r *Registry) Adopt(name string) error {
-	return r.setState(name, core.Running, true)
+	return r.setState(name, core.Running)
 }
 
-func (r *Registry) setState(name string, s core.State, adopted bool) error {
+func (r *Registry) setState(name string, s core.State) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.agents[name]
 	if !ok {
 		return fmt.Errorf("agent %q not registered", name)
-	}
-	if e.temp == nil && e.state != core.Running && s == core.Running {
-		e.started = time.Now()
-		e.received = adopted
 	}
 	e.state = s
 	e.stale = false
@@ -242,7 +196,7 @@ func (r *Registry) ClearStale(name string) bool {
 	return true
 }
 
-// AddTemp registers a temporary agent in the Stopped state. Its name must not
+// AddTemp registers an agent started from a profile, in the Stopped state. Its name must not
 // collide with any registered agent.
 func (r *Registry) AddTemp(p core.Profile, info TempInfo) error {
 	r.mu.Lock()
@@ -251,22 +205,17 @@ func (r *Registry) AddTemp(p core.Profile, info TempInfo) error {
 		return fmt.Errorf("%w: %q", ErrDuplicate, p.Name)
 	}
 	p.Tags = slices.Clone(p.Tags)
-	r.agents[p.Name] = &entry{profile: p, temp: &info, lastActive: info.Created}
+	r.agents[p.Name] = &entry{profile: p, info: info, lastActive: info.Created}
 	return nil
 }
 
-// Remove unregisters a temporary agent. It is the registry's half of an
-// explicit kill (ADR-0006 point 3): nothing calls it on a timer. An agent
-// declared in configuration is never removed.
+// Remove unregisters an agent. It is the registry's half of an explicit kill
+// (ADR-0006 point 3): nothing calls it on a timer.
 func (r *Registry) Remove(name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	e, ok := r.agents[name]
-	if !ok {
+	if _, ok := r.agents[name]; !ok {
 		return fmt.Errorf("agent %q not registered", name)
-	}
-	if e.temp == nil {
-		return fmt.Errorf("remove %q: %w", name, ErrNotTemporary)
 	}
 	delete(r.agents, name)
 	return nil
@@ -400,7 +349,7 @@ const (
 	FlagUnused Flag = "unused"
 )
 
-// TempView is a snapshot of one temporary agent.
+// TempView is a snapshot of one agent with its launch record.
 type TempView struct {
 	Profile      core.Profile
 	State        core.State
@@ -433,10 +382,10 @@ type AgentView struct {
 	Profile      core.Profile
 	State        core.State
 	LastActivity time.Time
-	started      time.Time
-	received     bool
-	// Temp is set for a temporary agent.
-	Temp *TempView
+	// Info is the agent's launch record.
+	Info TempInfo
+	// Received is whether any message has ever been delivered to the agent.
+	Received bool
 	// Stale says the agent was taken back after a restart and has not been
 	// seen on a link to this run of pao since: what pao offers it may be out
 	// of its reach until it is restarted. It is independent of the
@@ -450,14 +399,10 @@ func (v AgentView) Flag(now time.Time, th Thresholds) Flag {
 	if v.State != core.Running {
 		return FlagStopped
 	}
-	if v.Temp != nil {
-		return v.Temp.Flag(now, th)
-	}
-	return activityFlag(now, th, v.started, v.LastActivity, v.received)
+	return activityFlag(now, th, v.Info.Created, v.LastActivity, v.Received)
 }
 
-// All returns a snapshot of every registered agent, configured and temporary,
-// ordered by name.
+// All returns a snapshot of every registered agent, ordered by name.
 func (r *Registry) All() []AgentView {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -465,47 +410,37 @@ func (r *Registry) All() []AgentView {
 	for _, e := range r.agents {
 		p := e.profile
 		p.Tags = slices.Clone(p.Tags)
-		v := AgentView{Profile: p, State: e.state, Stale: e.stale,
-			LastActivity: e.lastActive, started: e.started, received: e.received}
-		if e.temp == nil && e.state == core.Running && v.LastActivity.IsZero() {
-			// Like temporary agents, use launch as the baseline until the first event.
-			v.LastActivity = e.started
-		}
-		if e.temp != nil {
-			v.Temp = &TempView{Profile: p, State: e.state, Info: *e.temp, LastActivity: e.lastActive, Received: e.received}
-		}
-		out = append(out, v)
+		out = append(out, AgentView{Profile: p, State: e.state, Stale: e.stale,
+			LastActivity: e.lastActive, Info: e.info, Received: e.received})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Profile.Name < out[j].Profile.Name })
 	return out
 }
 
-// TempOf returns a snapshot of the named temporary agent. ok is false for an
-// agent that is unknown or declared in configuration.
+// TempOf returns a snapshot of the named agent with its launch record. ok is
+// false for an unknown agent.
 func (r *Registry) TempOf(name string) (TempView, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	e, ok := r.agents[name]
-	if !ok || e.temp == nil {
+	if !ok {
 		return TempView{}, false
 	}
 	p := e.profile
 	p.Tags = slices.Clone(p.Tags)
-	return TempView{Profile: p, State: e.state, Info: *e.temp, LastActivity: e.lastActive, Received: e.received}, true
+	return TempView{Profile: p, State: e.state, Info: e.info, LastActivity: e.lastActive, Received: e.received}, true
 }
 
-// Temps returns a snapshot of every temporary agent, ordered by name.
+// Temps returns a snapshot of every agent with its launch record, ordered by
+// name.
 func (r *Registry) Temps() []TempView {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	var out []TempView
 	for _, e := range r.agents {
-		if e.temp == nil {
-			continue
-		}
 		p := e.profile
 		p.Tags = slices.Clone(p.Tags)
-		out = append(out, TempView{Profile: p, State: e.state, Info: *e.temp, LastActivity: e.lastActive, Received: e.received})
+		out = append(out, TempView{Profile: p, State: e.state, Info: e.info, LastActivity: e.lastActive, Received: e.received})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Profile.Name < out[j].Profile.Name })
 	return out

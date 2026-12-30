@@ -17,11 +17,9 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/statefile"
 )
 
-// Where a standing binding was set.
-const (
-	bindingFromConfig  = "config"
-	bindingFromRuntime = "runtime"
-)
+// bindingFromRuntime is where every standing binding is set: while the node
+// runs, as configuration names no agent (ADR-0146).
+const bindingFromRuntime = "runtime"
 
 // listedBinding is a standing binding and where it was set.
 type listedBinding struct {
@@ -29,16 +27,15 @@ type listedBinding struct {
 	From string
 }
 
-// bindingSet is the node's standing bindings (ADR-0029 points 3 and 8): those of
-// the config, and those set while the node runs, from chat or the operator
-// surface. The ones set while it runs are kept with the managed routes or in a state file, so they outlive a
-// restart. A config binding is not removed or set twice from outside the config.
+// bindingSet is the node's standing bindings (ADR-0029 points 3 and 8), set
+// while the node runs, from chat or the operator surface: configuration names
+// no agent (ADR-0146). They are kept with the managed routes or in a state
+// file, so they outlive a restart.
 type bindingSet struct {
-	path   string
-	save   func([]config.Binding) error
-	layer  *comm.Layer
-	known  config.BindingKnown
-	config []config.Binding
+	path  string
+	save  func([]config.Binding) error
+	layer *comm.Layer
+	known config.BindingKnown
 	// subject reports whether a subject exists, for a private destination.
 	subject func(name string) bool
 	// userOf is the user an agent belongs to, and owners whose each destination
@@ -62,7 +59,7 @@ func (s *bindingSet) persist(next []config.Binding) error {
 // such as one whose agent or group the config dropped, is dropped and said so in
 // the log.
 func (f routeFiles) loadBindingSet(path string, cfg *config.Config, layer *comm.Layer, subject func(string) bool, configured func(string) bool, userOf func(string) string) (*bindingSet, error) {
-	s := &bindingSet{path: path, layer: layer, config: cfg.Orchestrator.Bindings, subject: subject, known: knownFor(cfg, configured), userOf: userOf, owners: ownersOf(cfg)}
+	s := &bindingSet{path: path, layer: layer, subject: subject, known: knownFor(cfg, configured), userOf: userOf, owners: ownersOf(cfg)}
 	if f.edit != nil {
 		s.save = func(next []config.Binding) error {
 			return f.edit(func(m *config.Managed) { m.Routes.Bindings = &next })
@@ -143,9 +140,6 @@ func (s *bindingSet) add(b config.Binding) (config.Binding, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if slices.ContainsFunc(s.config, func(c config.Binding) bool { return c.Key() == b.Key() }) {
-		return config.Binding{}, translated{local.ErrConflict, fmt.Errorf("agent %q is already bound to %s by the config", b.Agent, b.To)}
-	}
 	if slices.ContainsFunc(s.runtime, func(r config.Binding) bool { return r.Key() == b.Key() }) {
 		return config.Binding{}, translated{local.ErrConflict, fmt.Errorf("agent %q is already bound to %s", b.Agent, b.To)}
 	}
@@ -158,8 +152,7 @@ func (s *bindingSet) add(b config.Binding) (config.Binding, error) {
 	return b, nil
 }
 
-// remove drops a binding set at runtime. A config binding is refused: it is the
-// config's to change. On an error nothing is changed.
+// remove drops a binding set at runtime. On an error nothing is changed.
 func (s *bindingSet) remove(agent, stream, to string) (config.Binding, error) {
 	if stream == "" {
 		stream = config.StreamStdout
@@ -171,9 +164,6 @@ func (s *bindingSet) remove(agent, stream, to string) (config.Binding, error) {
 	key := config.Binding{Agent: agent, Stream: stream, To: d.String()}.Key()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if slices.ContainsFunc(s.config, func(c config.Binding) bool { return c.Key() == key }) {
-		return config.Binding{}, translated{local.ErrConflict, fmt.Errorf("agent %q is bound to %s by the config: change it there", agent, d)}
-	}
 	i := slices.IndexFunc(s.runtime, func(r config.Binding) bool { return r.Key() == key })
 	if i < 0 {
 		return config.Binding{}, translated{local.ErrNotFound, fmt.Errorf("agent %q has no %s binding to %s", agent, stream, d)}
@@ -188,20 +178,15 @@ func (s *bindingSet) remove(agent, stream, to string) (config.Binding, error) {
 	return gone, nil
 }
 
-// list returns the standing bindings, of one agent when agent is not empty: the
-// config's first, then those set at runtime, each in the order it was set.
+// list returns the standing bindings, of one agent when agent is not empty,
+// each in the order it was set.
 func (s *bindingSet) list(agent string) []listedBinding {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []listedBinding
-	for _, set := range []struct {
-		bs   []config.Binding
-		from string
-	}{{s.config, bindingFromConfig}, {s.runtime, bindingFromRuntime}} {
-		for _, b := range set.bs {
-			if agent == "" || b.Agent == agent {
-				out = append(out, listedBinding{Binding: b, From: set.from})
-			}
+	for _, b := range s.runtime {
+		if agent == "" || b.Agent == agent {
+			out = append(out, listedBinding{Binding: b, From: bindingFromRuntime})
 		}
 	}
 	return out
@@ -227,7 +212,7 @@ func (s *bindingSet) apply() {
 }
 
 func (s *bindingSet) applyLocked() {
-	s.layer.SetBindings(standingBindings(append(slices.Clone(s.config), s.runtime...)))
+	s.layer.SetBindings(standingBindings(s.runtime))
 }
 
 // subjectExists reports whether the identity store has a subject of that name.

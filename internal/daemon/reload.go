@@ -13,7 +13,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
@@ -41,12 +40,6 @@ func (nb nodeBackends) checkLoaded(path string, cfg *config.Config) (*config.Con
 	if err := builtin.CheckChannels(path, cfg.Orchestrator); err != nil {
 		return nil, nil, err
 	}
-	if err := checkSkills(cfg); err != nil {
-		return nil, nil, err
-	}
-	if err := checkTranscripts(cfg, nb.formats); err != nil {
-		return nil, nil, err
-	}
 	notes, err := nb.CheckLaunchProfiles(cfg.Orchestrator)
 	if err != nil {
 		return nil, nil, err
@@ -56,54 +49,19 @@ func (nb nodeBackends) checkLoaded(path string, cfg *config.Config) (*config.Con
 	}
 	notes = append(notes, cfg.Orchestrator.Priorities.Notes()...)
 	notes = append(notes, cfg.Orchestrator.UntaggedSecretNotes()...)
-	for _, p := range cfg.Profiles {
-		if n := nb.Drivers().ProfileNote(p); n != "" {
-			notes = append(notes, fmt.Sprintf("agent %q: %s", p.Name, n))
-		}
-	}
 	templates, err := nb.LoadTemplates(cfg.Orchestrator.ProfilesDir)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(templates)) {
+		if err := nb.checkProfile(templates[name]); err != nil {
+			return nil, nil, fmt.Errorf("%s: template %q: %w", path, name, err)
+		}
 		if n := nb.ToolsNote(fmt.Sprintf("template %q", name), templates[name], cfg.Orchestrator); n != "" {
 			notes = append(notes, n)
 		}
 	}
 	return cfg, notes, nil
-}
-
-// checkSkills checks the skills the agents' tags carry against the node's
-// source (ADR-0070 point 3). A user's own source is on the subject record,
-// which the node holds while it runs, so an agent with a user is checked as
-// far as the node's source goes: that it reads as valid.
-func checkSkills(cfg *config.Config) error {
-	o := cfg.Orchestrator
-	for _, p := range cfg.Profiles {
-		if p.User == "" {
-			if err := o.CheckSkillNames(p, ""); err != nil {
-				return err
-			}
-			continue
-		}
-		if o.Skills != "" && len(o.SkillsOf(p.Tags)) > 0 {
-			if _, err := skills.Load(o.Skills); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// checkTranscripts refuses an agent whose transcript no reader in formats
-// reads. Nil formats are the built-in readers.
-func checkTranscripts(cfg *config.Config, formats transcriptReaders) error {
-	for _, p := range cfg.Profiles {
-		if _, ok := formats.lookup(p.Transcript.Format); !ok {
-			return fmt.Errorf("agent %q: unknown transcript format %q", p.Name, p.Transcript.Format)
-		}
-	}
-	return nil
 }
 
 // ErrRestartOnly is why a reload is refused when what it changes includes a
@@ -222,18 +180,13 @@ func (f reloadAPI) Reload(context.Context) (local.ReloadJSON, error) {
 	return local.ReloadJSON{Applied: r.Applied, Notes: r.Notes, Mounts: r.Mounts}, err
 }
 
-// CheckInjected reports an agent of cfg, or one a profile spawns, whose tags
-// give it two secrets for one variable: an agent its launch would refuse.
+// CheckInjected reports an agent a profile starts whose tags give it two
+// secrets for one variable: an agent its launch would refuse.
 // Tags given at a spawn or granted later are checked when they are used.
 func CheckInjected(cfg *config.Config) error { return compiledBackends().CheckInjected(cfg) }
 func (nb nodeBackends) CheckInjected(cfg *config.Config) error {
 	o := cfg.Orchestrator
 	check := egress.InjectionCheck(nb.Loader, o)
-	for _, p := range cfg.Profiles {
-		if err := check(p); err != nil {
-			return fmt.Errorf("agent %q: %w", p.Name, err)
-		}
-	}
 	set, err := nb.loadLaunchProfiles(o)
 	if err != nil {
 		return err

@@ -1,8 +1,6 @@
 package codex
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -25,12 +23,7 @@ func TestNativeExclusions(t *testing.T) {
 	for _, key := range []string{"features.shell_tool=false", "features.view_image=false", "tools.experimental_request_user_input.enabled=false", "tools.update_plan.enabled=false", "web_search=disabled"} {
 		require.Equal(t, 1, strings.Count(start.Command, " -c "+key), key)
 	}
-	home := filepath.Join(p.Transcript.Path, "live")
-	path := filepath.Join(home, "config.toml")
-	config, err := os.ReadFile(path)
-	require.NoError(t, err)
-	state := "\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
-	require.NoError(t, os.WriteFile(path, append(config, state...), 0600))
+	mountPolicy(t, p, &l)
 	require.True(t, a.Ready(p, l))
 	require.False(t, a.Ready(original, l))
 	p.Tools.Disable = &[]string{"web_search", "update_plan", "view_image", "exec_command", "request_user_input_async"}

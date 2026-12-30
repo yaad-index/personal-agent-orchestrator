@@ -82,7 +82,7 @@ func TestAnAgentThatLosesItsMemoryFolderIsRestarted(t *testing.T) {
 // (ADR-0116 point 5).
 func TestALostMemoryFolderPausesAOneOffAndRestartsAnyOtherAgent(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "conf"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "conf"}, registry.TempInfo{}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp"}, registry.TempInfo{}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "one"}, registry.TempInfo{OneOff: true}))
 	var paused, restarted, told []string
@@ -124,7 +124,7 @@ func TestALaunchProfileWithTwoMemoryFoldersIsRefusedAtLoad(t *testing.T) {
 // refused with the reason, and nothing of the agent is left (ADR-0116 point
 // 4).
 func TestASpawnsExtraTagsMayNotGiveASecondMemoryFolder(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := goodProfileYAML("fake")
@@ -143,7 +143,7 @@ func TestASpawnsExtraTagsMayNotGiveASecondMemoryFolder(t *testing.T) {
 // A task requesting tags with conflicting memory folders waits with a reason.
 func TestATaskWhoseOneOffWouldHoldTwoMemoryFoldersWaits(t *testing.T) {
 	no := false
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
@@ -171,7 +171,7 @@ func TestATaskWhoseOneOffWouldHoldTwoMemoryFoldersWaits(t *testing.T) {
 // An agent whose tags give it two memory folders does not start, whatever
 // formed them (ADR-0116 point 4).
 func TestAnAgentWithTwoMemoryFoldersDoesNotStart(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Tags = memoryTags()
 		delete(cfg.Orchestrator.Tags, "alice")
 		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "m1", "m2")
@@ -236,7 +236,7 @@ workdir:
 
 func TestCodexLaunchProfileMemoryRetag(t *testing.T) {
 	reg := registry.New()
-	p := core.Profile{Name: "worker", Backend: "codex", Provisioned: true, Tags: []string{"data"}}
+	p := core.Profile{Name: "worker", Backend: "codex", Tags: []string{"data"}}
 	require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 	o := config.Orchestrator{Tags: memoryTags()}
 	a := agentTagger{reg: reg, drivers: compiledBackends().Drivers(), memory: o.MemoryFolder, retag: func(string, []string) error { t.Fatal("unexpected write"); return nil }}
@@ -245,9 +245,6 @@ func TestCodexLaunchProfileMemoryRetag(t *testing.T) {
 	require.ErrorContains(t, err, "do not support memory mounts")
 	got, _, _ := reg.Lookup(p.Name)
 	assert.Equal(t, p.Tags, got.Tags)
-	p.Provisioned = false
-	require.NoError(t, a.drivers.CheckMemoryMount(p))
-	p.Provisioned = true
 	p.Backend = "claude-code"
 	require.NoError(t, a.drivers.CheckMemoryMount(p))
 }

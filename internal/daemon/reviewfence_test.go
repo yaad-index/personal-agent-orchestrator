@@ -131,7 +131,7 @@ func TestAReviewerUnderAPersonsIdentityNeverApprovesNorMergesUnasked(t *testing.
 	groups, policy := docsFence(t)
 	url, seen := codeHostUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *testConfig) {
 		require.NoError(t, os.MkdirAll(cfg.Orchestrator.StateDir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"), []byte(policy), 0o600))
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{

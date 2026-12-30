@@ -32,8 +32,6 @@ type defaultsAPI struct {
 	// and chanOf to the channel's name.
 	owners, chanOf map[string]string
 	resolve        func(core.Target) ([]core.Profile, error)
-	// logs returns the agents' log channels, by channel name; nil for none.
-	logs func() map[string]string
 	// by is who sets a default here: the operator surface's caller, the node's
 	// owner. Only a channel's owner sets its default, the operator included
 	// (ADR-0128 point 3), and only to an agent they reach (point 2).
@@ -69,23 +67,9 @@ func newDefaultsAPI(store *defaultagent.Store, chs []config.Channel, resolve fun
 	return a
 }
 
-// logChannel says why the channel at key has no agent if it is an agent's log
-// channel, or nil.
-func (a defaultsAPI) logChannel(key string) error {
-	if a.logs != nil {
-		if of, ok := a.logs()[a.chanOf[key]]; ok {
-			return translated{local.ErrBadRequest, fmt.Errorf("channel %q is agent %q's log channel, which takes no input, so it has no agent", a.chanOf[key], of)}
-		}
-	}
-	return nil
-}
-
 // notOwners says why agent may not be the agent of the channel at key, or nil
 // if it may: it must belong to the channel's owner.
 func (a defaultsAPI) notOwners(key, agent string) error {
-	if err := a.logChannel(key); err != nil {
-		return err
-	}
 	ps, err := a.resolve(core.Target{Kind: core.ByName, Value: agent})
 	if err != nil || len(ps) != 1 || ps[0].Name != agent {
 		return translated{local.ErrNotFound, fmt.Errorf("no agent %q", agent)}
@@ -196,9 +180,6 @@ func (a defaultsAPI) MayAnswer(channel, user string, takeOver bool) (bool, error
 	if !a.channels[channel] {
 		return false, nil
 	}
-	if err := a.logChannel(channel); err != nil {
-		return false, err
-	}
 	if owner := a.owners[channel]; user != owner {
 		return false, fmt.Errorf("channel %q is %s's, so the agent launched onto it answers there only if it is %s's too, and this one would be %s's: launch it as %s's, or onto a channel of %s's", channel, owner, owner, user, owner, user)
 	}
@@ -249,7 +230,7 @@ func (a defaultsAPI) Release(channel, agent string) {
 }
 
 // releaseGone gives back each channel a launched agent took and that agent is
-// gone: a temporary agent does not outlive a restart, so its kill never ran.
+// gone: an agent does not outlive a restart, so its kill never ran.
 // Then it clears every default left naming no agent of the node.
 func (a defaultsAPI) releaseGone() {
 	d := a.store.Document()

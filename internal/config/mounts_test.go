@@ -33,7 +33,7 @@ func TestAnAgentsMountsAreItsTagsUnionReadWriteWinning(t *testing.T) {
 func TestATagsMountsAreLoadedAndResolved(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  data:\n    mounts:\n      - {folder: /srv/data, mode: rw, concurrent: true}\n      - {folder: /srv/docs/, mode: ro}\n")
-	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 	cfg, err := Load(filepath.Join(dir, "pao.yaml"))
 	require.NoError(t, err)
 	assert.Equal(t, []TagMount{{Folder: "/srv/data", Mode: MountReadWrite, Concurrent: true}, {Folder: "/srv/docs", Mode: MountReadOnly}}, cfg.Orchestrator.Tags["data"].Mounts,
@@ -66,7 +66,7 @@ func TestATagsMountsAreChecked(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nsecrets:\n  - name: k\n    file: /srv/keys/token\ntags:\n  data:\n"+strings.ReplaceAll(c.tags, "DIR", dir))
-		write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 		_, err := Load(filepath.Join(dir, "pao.yaml"))
 		if assert.Error(t, err, name) {
 			assert.Contains(t, err.Error(), c.want, name)
@@ -94,7 +94,7 @@ func TestAMountsMemoryFolderIsChecked(t *testing.T) {
 		dir, mnt := t.TempDir(), t.TempDir()
 		require.NoError(t, os.Symlink(outside, filepath.Join(mnt, "out")))
 		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  data:\n"+strings.ReplaceAll(c.tags, "MNT", mnt))
-		write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 		_, err := Load(filepath.Join(dir, "pao.yaml"))
 		if assert.Error(t, err, name) {
 			assert.Contains(t, err.Error(), c.want, name)
@@ -107,7 +107,7 @@ func TestAMountsMemoryFolderIsLoaded(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(mnt, "in"), 0o755))
 	require.NoError(t, os.Symlink(filepath.Join(mnt, "in"), filepath.Join(mnt, "link")))
 	write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  mem:\n    mounts:\n      - {folder: "+mnt+", mode: rw, memory: ./notes/}\n  linked:\n    mounts:\n      - {folder: "+mnt+", mode: rw, memory: link/notes}\n  whole:\n    mounts:\n      - {folder: /srv/not-there, mode: rw, memory: .}\n")
-	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 	cfg, err := Load(filepath.Join(dir, "pao.yaml"))
 	require.NoError(t, err, "a link that stays inside the mount, and a mount not there yet, are fine")
 	o := cfg.Orchestrator
@@ -125,19 +125,18 @@ func TestAMountsMemoryFolderIsLoaded(t *testing.T) {
 	assert.EqualError(t, err, "tags mem, whole each name a memory folder, and an agent takes one memory folder at most: carry only one of them")
 }
 
-// An agent whose own tags give it two memory folders is refused at load
-// (ADR-0116 point 4).
-func TestAnAgentWithTwoMemoryFoldersIsRefusedAtLoad(t *testing.T) {
+// An agent whose own tags give it two memory folders is refused when the
+// profile it starts from is checked (ADR-0116 point 4).
+func TestAnAgentWithTwoMemoryFoldersIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pao.yaml")
 	writeRaw(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  m1:\n    mounts:\n      - {folder: /srv/m1, mode: rw, memory: mem}\n  m2:\n    mounts:\n      - {folder: /srv/m2, mode: rw, memory: mem}\n")
-	writeRaw(t, filepath.Join(dir, "profiles", "cc.yaml"), "backend: claude-code\nstartup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\n")
-	writeRaw(t, filepath.Join(dir, "agents", "a.yaml"), "name: a\nprofile: cc\ntags: [m2, m1]\ntranscript:\n  path: /t/a\n")
-	_, err := Load(path)
+	writeRaw(t, filepath.Join(dir, "profiles", "cc.yaml"), ccTemplate)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	_, err = ParseProfile([]byte(agentProfile+"tags: [m2, m1]\n"), cfg.Orchestrator)
 	require.ErrorContains(t, err, "tags m1, m2 each name a memory folder")
-
-	writeRaw(t, filepath.Join(dir, "agents", "a.yaml"), "name: a\nprofile: cc\ntags: [m1]\ntranscript:\n  path: /t/a\n")
-	_, err = Load(path)
+	_, err = ParseProfile([]byte(agentProfile+"tags: [m1]\n"), cfg.Orchestrator)
 	require.NoError(t, err, "one memory folder is fine")
 }
 

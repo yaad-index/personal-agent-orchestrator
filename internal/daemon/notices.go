@@ -25,7 +25,6 @@ const (
 	noticeAgentSkills    = "agent-skills:"
 	noticeConfig         = "config"
 	noticeEgress         = "egress"
-	noticeUnconfined     = "unconfined:"
 	noticeAgentToken     = "agent-token:"
 )
 
@@ -98,7 +97,7 @@ func atMostEvery(every time.Duration, now func() time.Time, f func()) func() {
 // known of each file is kept.
 func noteLaunchProfiles(s *notice.Store, dir string, set *launch.Set, err error) {
 	if err != nil {
-		s.Raise(noticeLaunchProfiles, fmt.Sprintf("The profiles could not be read, so no temporary agent or task one-off can be spawned: %v", err))
+		s.Raise(noticeLaunchProfiles, fmt.Sprintf("The profiles could not be read, so no agent or task one-off can be started: %v", err))
 		return
 	}
 	s.Clear(noticeLaunchProfiles)
@@ -127,7 +126,7 @@ func (nb nodeBackends) noticeProbe(s *notice.Store, orch orchestrator, profiles 
 		}
 		if o.ProfilesDir != "" {
 			if _, err := nb.LoadTemplates(o.ProfilesDir); err != nil {
-				s.Raise(noticeTemplates, fmt.Sprintf("The templates do not load, so no agent file can be created or saved: %v", err))
+				s.Raise(noticeTemplates, fmt.Sprintf("The templates do not load, so no agent can be started from them: %v", err))
 			} else {
 				s.Clear(noticeTemplates)
 			}

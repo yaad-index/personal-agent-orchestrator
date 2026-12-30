@@ -28,11 +28,9 @@ func sessionLabel(p core.Profile, marks ...string) string {
 // adoption is what pao found running when it started: the agents it took back
 // and the sessions it has no record of (ADR-0051 point 2).
 type adoption struct {
-	// adopted are the agents taken back as they were: configured ones, and
-	// temporary ones pao keeps a record of (ADR-0093).
+	// adopted are the agents taken back as they were: those pao keeps a
+	// record of (ADR-0093).
 	adopted []string
-	// temps are the adopted agents that are temporary.
-	temps []string
 	// tokenless are adopted agents whose token could not be restored: their calls
 	// to pao are refused until they are restarted.
 	tokenless []string
@@ -50,13 +48,12 @@ type adoption struct {
 }
 
 // adopter takes back the agents whose sessions outlived the last run of pao,
-// without starting them again: the configured agents, and the temporary agents
-// pao keeps a record of.
+// without starting them again: the agents pao keeps a record of.
 type adopter struct {
 	ready    func(core.Profile) bool
 	sessions func(ctx context.Context) ([]string, error)
-	// temps registers a recorded temporary agent again; ok is false for a
-	// name with no record. Nil knows no temporary agent.
+	// temps registers a recorded agent again; ok is false for a name with no
+	// record. Nil knows no agent.
 	temps interface {
 		Restore(name string) (p core.Profile, ok bool, err error)
 	}
@@ -75,29 +72,22 @@ type adopter struct {
 	}
 }
 
-func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, error) {
+func (a adopter) adopt(ctx context.Context) (adoption, error) {
 	live, err := a.sessions(ctx)
 	if err != nil {
 		return adoption{}, err
 	}
 	var out adoption
 	for _, name := range live {
-		var p core.Profile
-		if i := slices.IndexFunc(profiles, func(p core.Profile) bool { return p.Name == name }); i >= 0 {
-			p = profiles[i]
-		} else {
-			tp, ok, err := a.restore(name)
-			if err != nil {
-				// A recorded agent that cannot be taken back is left
-				// running, as one pao has no record of.
-				slog.Warn("a temporary agent could not be taken back, so its session is left running", "agent", name, "error", err)
-			}
-			if !ok {
-				out.leave(name, temp.ReasonNoRecord)
-				continue
-			}
-			p = tp
-			out.temps = append(out.temps, name)
+		p, ok, err := a.restore(name)
+		if err != nil {
+			// A recorded agent that cannot be taken back is left running, as
+			// one pao has no record of.
+			slog.Warn("an agent could not be taken back, so its session is left running", "agent", name, "error", err)
+		}
+		if !ok {
+			out.leave(name, temp.ReasonNoRecord)
+			continue
 		}
 		if a.resolve != nil {
 			rp, err := a.resolve(p)
@@ -132,7 +122,6 @@ func (a adopter) adopt(ctx context.Context, profiles []core.Profile) (adoption, 
 		out.stale = append(out.stale, name)
 	}
 	slices.Sort(out.adopted)
-	slices.Sort(out.temps)
 	slices.Sort(out.tokenless)
 	slices.Sort(out.unknown)
 	slices.Sort(out.cutOff)
@@ -163,7 +152,7 @@ func (o adoption) keep() map[string]bool {
 func (o adoption) notice() string {
 	var parts []string
 	if len(o.stale) > 0 {
-		parts = append(parts, fmt.Sprintf("Taken back after the restart, but its link to pao's tools was held by the old process, so a harness that does not open a new one reaches none of them until it is restarted: %s. Each is marked stale in pao agents --all until it is restarted or reaches pao again.", strings.Join(o.stale, ", ")))
+		parts = append(parts, fmt.Sprintf("Taken back after the restart, but its link to pao's tools was held by the old process, so a harness that does not open a new one reaches none of them until it is restarted: %s. Each is marked stale in pao agents until it is restarted or reaches pao again.", strings.Join(o.stale, ", ")))
 	}
 	if len(o.tokenless) > 0 {
 		parts = append(parts, fmt.Sprintf("Taken back after the restart without its token, so its calls to pao are refused until it is restarted: %s.", strings.Join(o.tokenless, ", ")))
@@ -172,14 +161,14 @@ func (o adoption) notice() string {
 		parts = append(parts, fmt.Sprintf("Taken back after the restart, but its network could not be served again, so it reaches nothing, its model included, until it is restarted: %s.", strings.Join(o.cutOff, ", ")))
 	}
 	if len(o.unknown) > 0 {
-		parts = append(parts, fmt.Sprintf("Running sessions pao could not take back, left running but listed under \"Left by a restart\" on the Agents page, where each can be ended (a temporary agent from an older pao, one that could not be taken back, or a configured agent whose session could not be verified as current is one): %s. A temporary agent is ended with pao kill <name>, which harvests it; a configured agent with pao kill --no-collect <name>, which keeps its working directory in place.", strings.Join(o.unknown, ", ")))
+		parts = append(parts, fmt.Sprintf("Running sessions pao could not take back, left running but listed under \"Left by a restart\" on the Agents page, where each can be ended (an agent from an older pao, or one that could not be taken back or verified, is one): %s. End one with pao kill <name>, which harvests it.", strings.Join(o.unknown, ", ")))
 	}
 	return strings.Join(parts, "\n")
 }
 
 func (o adoption) log() {
 	if len(o.adopted) > 0 {
-		slog.Info("took back agents still running from before", "agents", o.adopted, "temporary", o.temps)
+		slog.Info("took back agents still running from before", "agents", o.adopted)
 	}
 	if len(o.tokenless) > 0 {
 		slog.Warn("agents taken back without their token", "agents", o.tokenless)

@@ -77,12 +77,14 @@ func (m *modeTrial) wrap(t *testing.T, p core.Profile, pao string, start backend
 	rw, ro := Adapter{}.SessionBinds(p, m.home)
 	spec := confine.Spec{Socket: m.socket, Mask: []string{m.home}, Keep: append(rw, p.Workdir), ReadOnly: append(append(ro, pao), m.settings...), Forwards: []confine.Forward{m.mcp}}
 	if m.policyDir != "" {
-		require.NotNil(t, start.Policy)
+		require.NotNil(t, start.Project)
+		policy := start.Project.Policy
+		require.NotNil(t, policy)
 		spec.PidFile = filepath.Join(m.policyDir, "pid")
 		dir := filepath.Join(m.policyDir, "policy")
 		require.NoError(t, os.Mkdir(dir, 0700))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.Base(start.Policy.Path)), start.Policy.Data, 0600))
-		spec.Policy = &confine.Place{From: dir, At: filepath.Dir(start.Policy.Path)}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.Base(policy.Path)), policy.Data, 0600))
+		spec.Policy = &confine.Place{From: dir, At: filepath.Dir(policy.Path)}
 	}
 	if m.assigned {
 		require.NotNil(t, start.Project)

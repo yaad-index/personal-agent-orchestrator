@@ -2,6 +2,8 @@ package builtin
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +26,9 @@ type harness struct {
 	message                         string
 	meters                          map[string]reading
 	notes                           map[string]string
+	// signIn gives a profile the login its backend requires of every agent,
+	// creating any shared login it names in home; nil when none is needed.
+	signIn func(t *testing.T, p *core.Profile, home string)
 }
 
 type reading struct {
@@ -50,8 +55,22 @@ var contracts = map[string]harness{
 			"codex-subscription":        {line: `{"type":"event_msg","timestamp":"2026-01-01T00:00:00Z","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"used_percent":20},"secondary":{"window_minutes":10080,"used_percent":35}}}}`},
 			"codex-subscription-weekly": {weeklyOnly: true, line: `{"type":"event_msg","timestamp":"2026-01-01T00:00:00Z","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"window_minutes":10080,"used_percent":35}}}}`},
 		},
-		notes: codexNotes,
+		notes:  codexNotes,
+		signIn: codexSignIn,
 	},
+}
+
+// codexSignIn puts a codex profile on its owner's shared ChatGPT login, as
+// every codex agent is, with a synthetic login file in home.
+func codexSignIn(t *testing.T, p *core.Profile, home string) {
+	t.Helper()
+	p.Startup.Command = "codex -c forced_login_method=chatgpt"
+	p.ProvisionedLogin = true
+	p.User, p.LoginOwner = "operator", "operator"
+	p.Account, p.WorkspaceID = "work", "11111111-1111-4111-8111-111111111111"
+	dir := filepath.Join(home, ".codex")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("synthetic-login"), 0600))
 }
 
 func TestHarnessContract(t *testing.T) {
@@ -61,6 +80,9 @@ func TestHarnessContract(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := contracts[name]
 			p := core.Profile{Backend: name, Inherit: h.mustInherit, Startup: core.Startup{Command: h.command}, Transcript: core.Transcript{Format: h.format}}
+			if h.signIn != nil {
+				h.signIn(t, &p, t.TempDir())
+			}
 			require.NoError(t, table.Check(p))
 			for _, key := range h.cannotInherit {
 				require.Contains(t, backend.Categories, backend.Category(key))

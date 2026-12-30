@@ -1,5 +1,5 @@
-// Package workdir provisions the isolated working directory of a temporary
-// agent (ADR-0006 point 2). Each agent gets a directory of its own under one
+// Package workdir provisions the isolated working directory of an agent
+// (ADR-0006 point 2). Each agent gets a directory of its own under one
 // root, made from a source: a git clone or a set of pushed files. The
 // directory is created fresh, never reused, and is removed only by an explicit
 // call after the agent's outputs are harvested. Isolation here is separate

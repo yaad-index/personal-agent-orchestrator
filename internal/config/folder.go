@@ -353,80 +353,26 @@ func checkFolder(root string, f folder, o Orchestrator, providers map[string]boo
 	return nil
 }
 
-// checkRoutes holds each person's routes to the node's agents and channels, as
-// the node's own bindings are held. A binding follows only its owner's agents,
-// and an agent's stream and a channel's default are its person's own.
-func checkRoutes(root string, f folder, o Orchestrator, agents map[string]string) error {
-	k := BindingKnown{
-		Agent:    func(name string) bool { _, ok := agents[name]; return ok },
-		Groups:   map[string]bool{},
-		Channels: map[string]bool{},
-		Level:    o.Level,
-	}
-	owners := map[string]string{} // channel or group name -> owning person
-	for _, c := range o.Channels {
-		k.Channels[c.Name] = true
-		owners[c.Name] = c.Owner
-		for _, g := range c.Groups {
-			for _, n := range g.Names() {
-				k.Groups[n] = true
-				owners[n], owners["group:"+n] = c.Owner, c.Owner
-			}
-		}
-	}
-	seen := map[string]string{}
+// checkRoutes refuses a person's route that names an agent: a binding, a
+// stream or a channel's default. Configuration names no agent (ADR-0146
+// point 3); each is set on the running agent instead.
+func checkRoutes(root string, f folder) error {
+	const why = "configuration names no agent (ADR-0146); remove it and set it on the running agent from chat, the CLI or the UI"
 	for _, p := range f.people {
 		at := filepath.Join(root, PeopleDir, p.Name, routesFile)
-		for i := range p.Routes.Bindings {
-			b := &p.Routes.Bindings[i]
-			where := fmt.Sprintf("%s: bindings[%d]", at, i)
-			if err := CheckBinding(b, k); err != nil {
-				return fmt.Errorf("%s: %w", where, err)
-			}
-			if agents[b.Agent] != p.Name {
-				return fmt.Errorf("%s: agent %q is %s's, and these routes are %s's", where, b.Agent, agents[b.Agent], p.Name)
-			}
-			if err := CheckBindingOwner(*b, agents[b.Agent], o.Channels, o.Owner); err != nil {
-				return fmt.Errorf("%s: %w", where, err)
-			}
-			if prev, dup := seen[b.Key()]; dup {
-				return fmt.Errorf("%s: agent %q is already bound to %s, at %s", where, b.Agent, b.To, prev)
-			}
-			seen[b.Key()] = where
+		if len(p.Routes.Bindings) > 0 {
+			return fmt.Errorf("%s: bindings[0]: agent %q: %s", at, p.Routes.Bindings[0].Agent, why)
 		}
-		for _, agent := range slices.Sorted(maps.Keys(p.Routes.Streams)) {
-			st := p.Routes.Streams[agent]
-			switch {
-			case agents[agent] != p.Name:
-				return fmt.Errorf("%s: streams.%s: the agent is %s's, and these routes are %s's", at, agent, orNobody(agents[agent]), p.Name)
-			case st.Level < 0:
-				return fmt.Errorf("%s: streams.%s: level %d is below 0", at, agent, st.Level)
-			case !k.Channels[st.Channel]:
-				return fmt.Errorf("%s: streams.%s: no channel is named %q", at, agent, st.Channel)
-			case owners[st.Channel] != p.Name:
-				return fmt.Errorf("%s: streams.%s: channel %q is %s's", at, agent, st.Channel, orNobody(owners[st.Channel]))
-			}
+		if len(p.Routes.Streams) > 0 {
+			agent := slices.Sorted(maps.Keys(p.Routes.Streams))[0]
+			return fmt.Errorf("%s: streams.%s: %s", at, agent, why)
 		}
-		for _, ch := range slices.Sorted(maps.Keys(p.Routes.Defaults)) {
-			agent := p.Routes.Defaults[ch]
-			switch {
-			case !defaultKnown(k, ch):
-				return fmt.Errorf("%s: defaults.%s: no channel or group is named so", at, ch)
-			case owners[ch] != p.Name:
-				return fmt.Errorf("%s: defaults.%s: that channel is %s's", at, ch, orNobody(owners[ch]))
-			case agents[agent] != p.Name:
-				return fmt.Errorf("%s: defaults.%s: agent %q is %s's; a channel's agent is its owner's (ADR-0058 point 9)", at, ch, agent, orNobody(agents[agent]))
-			}
+		if len(p.Routes.Defaults) > 0 {
+			ch := slices.Sorted(maps.Keys(p.Routes.Defaults))[0]
+			return fmt.Errorf("%s: defaults.%s: agent %q: %s", at, ch, p.Routes.Defaults[ch], why)
 		}
 	}
 	return nil
-}
-
-func orNobody(s string) string {
-	if s == "" {
-		return "nobody"
-	}
-	return s
 }
 
 // header-carrying encodings of the folder's files.
@@ -499,13 +445,4 @@ func renderAccess(gs []grants.Entry) ([]byte, error) {
 		d.Grants = append(d.Grants, accessEntry{Subject: e.Subject, Kind: e.Kind, Name: e.Name, Tag: e.Tag})
 	}
 	return encodeFile(d)
-}
-
-// defaultKnown reports whether a defaults key names a channel, or a group as
-// group:<name>, which is how a group's default is kept.
-func defaultKnown(k BindingKnown, key string) bool {
-	if name, ok := strings.CutPrefix(key, "group:"); ok {
-		return k.Groups[name]
-	}
-	return k.Channels[key]
 }

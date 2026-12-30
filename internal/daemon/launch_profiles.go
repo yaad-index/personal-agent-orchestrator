@@ -45,7 +45,7 @@ func launchProfileOf(orch orchestrator, reg *registry.Registry, m *temp.Manager)
 		}
 		slices.Sort(v.Workdir.Files)
 		for _, a := range reg.All() {
-			if a.Temp != nil && a.Temp.Info.Profile == name {
+			if a.Info.Profile == name {
 				v.Agents = append(v.Agents, a.Profile.Name)
 			}
 		}

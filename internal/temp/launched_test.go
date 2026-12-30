@@ -135,8 +135,6 @@ func TestCollectRefusesARunningAgentAOneOffAndAnUnknownName(t *testing.T) {
 	require.ErrorIs(t, err, ErrBadRequest, "a task's one-off is collected when it ends")
 	_, err = e.m.Collect(context.Background(), "nobody", access.Operator)
 	require.ErrorIs(t, err, ErrNotFound)
-	_, err = e.m.Collect(context.Background(), "boss", access.Operator)
-	require.ErrorIs(t, err, ErrNotFound, "a configured agent has no pao-managed home to collect")
 	hs, _ := e.store.List(access.Operator)
 	assert.Empty(t, hs)
 }

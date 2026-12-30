@@ -61,15 +61,9 @@ func (l *Layer) SetBindings(bs []Binding) {
 	l.bindings = slices.Clone(bs)
 }
 
-// bindingsOf returns the agent's standing bindings of a stream. Its stdout
-// includes its log channel, unless that is paused.
+// bindingsOf returns the agent's standing bindings of a stream.
 func (l *Layer) bindingsOf(agent, stream string) []Binding {
 	var out []Binding
-	if stream == StreamStdout {
-		if b, ok := l.logBinding(agent); ok {
-			out = append(out, b)
-		}
-	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	for _, b := range l.bindings {

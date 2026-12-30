@@ -143,7 +143,7 @@ type Options struct {
 	Adapters adapter.Table
 	// Self is the pao binary an agent's pane runs to sandbox it behind the
 	// egress plane (ADR-0049). Empty means the node cannot sandbox: it starts
-	// only a configured agent whose own file sets unconfined.
+	// no agent.
 	Self string
 	// Version is the release this build is, which an agent's update compares
 	// with the one it asks for. Empty is unknown.
@@ -254,17 +254,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	proxy.Handles = handles.Handle
 	formats, keptDirs := nb.formats, nb.keptDirs
 	retirer := &agenthandle.Retirer{Ledger: handles, Upstreams: proxy}
-	if err := checkTranscripts(cfg, formats); err != nil {
-		return err
-	}
 
 	reg := registry.New()
-	configured := configuredIn(reg)
-	for _, p := range cfg.Profiles {
-		if err := reg.Add(p); err != nil {
-			return err
-		}
-	}
 
 	if err := os.MkdirAll(cfg.Orchestrator.StateDir, 0o700); err != nil {
 		return err
@@ -272,8 +263,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if err := conferralGate(cfg); err != nil {
 		return err
 	}
-	// A node that kept messages has run before; it is what an upgrade starts from.
-	ranBefore := exists(filepath.Join(cfg.Orchestrator.StateDir, "messages.db"))
 	store, err := msgstore.Open(filepath.Join(cfg.Orchestrator.StateDir, "messages.db"), cfg.Orchestrator.MessageWindow)
 	if err != nil {
 		return err
@@ -297,10 +286,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	warnUnknownOwners(ids, cfg.Orchestrator.Channels)
-	if err := checkOwnerTags(ids, cfg.Profiles); err != nil {
-		return err
-	}
-	warnSkillProblems(ids, cfg.Orchestrator, cfg.Profiles)
 	routes := routingFiles(cfg, opts.ConfigPath, nb.Loader)
 	defaults, err := routes.defaults()
 	if err != nil {
@@ -308,9 +293,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	grantStore, err := grants.Open(filepath.Join(cfg.Orchestrator.StateDir, grantsFile))
 	if err != nil {
-		return err
-	}
-	if err := nb.seedOperator(grantStore, ranBefore, cfg.Profiles); err != nil {
 		return err
 	}
 	// runOf finds the task a one-off works, once the tasks exist.
@@ -410,13 +392,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		Config: orch, Self: opts.Self, FromEnv: secretValues, SocketDir: sockDir, MCPSocket: mcpSock,
 		Backends: drivers, Logins: logins, KeptDirs: keptDirs, Mode: modeOf(reg, orch),
 		Carries: carried, SSHHosts: sshHostsIn(orch, carried), Unsandboxed: opts.Unsandboxed,
-		NoteUnconfined: func(agent string, unconfined bool) {
-			if !unconfined {
-				notices.Clear(noticeUnconfined + agent)
-				return
-			}
-			notices.Raise(noticeUnconfined+agent, fmt.Sprintf("Agent %s runs outside the sandbox, as its file sets unconfined: true: it sees pao's home and the node's whole network.", agent))
-		},
 	})
 	if err := egressPl.Sweep(); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
@@ -426,19 +401,15 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		slog.Warn("every agent runs outside the sandbox")
 		notices.Raise(noticeEgress, "Every agent of this node runs outside the sandbox: each sees pao's home and the node's whole network, and an agent in auto or skip mode is asked as in ask mode.")
 	case egressPl.SandboxError() != nil:
-		slog.Warn("this node cannot sandbox, so only a configured agent whose file sets unconfined is started", "reason", egressPl.SandboxError())
-		notices.Raise(noticeEgress, fmt.Sprintf("This node cannot sandbox (%v), so it starts only a configured agent whose own file sets unconfined: true, and no other agent, temporary agent or task one-off. Run pao where it can sandbox, which needs unprivileged user namespaces, to start them.", egressPl.SandboxError()))
+		slog.Warn("this node cannot sandbox, so it starts no agent", "reason", egressPl.SandboxError())
+		notices.Raise(noticeEgress, fmt.Sprintf("This node cannot sandbox (%v), so it starts no agent. Run pao where it can sandbox, which needs unprivileged user namespaces, to start them.", egressPl.SandboxError()))
 	}
 	// Launch, adoption and delivery must check the same effective exclusions.
 	backendReady := func(p core.Profile) bool {
 		if p.ProvisionedLogin && resolveProvisionedLogin(&p, orch()) != nil {
 			return false
 		}
-		if checkAssignedHome(p, false) != nil {
-			return false
-		}
 		l := launch().For(p)
-		l.ManagedHooks = !opts.Unsandboxed && !p.Unconfined
 		ms, memory, known := egressPl.HeldMounts(p.Name)
 		if !known {
 			o := orch()
@@ -452,9 +423,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		if egress.MemoryLaunch(&l, p, ms, memory) != nil {
 			return false
 		}
-		if p.Provisioned || l.ManagedHooks {
-			l.PolicyMounted = egressPl.PolicyCheck(p.Name)
-		}
+		l.PolicyMounted = egressPl.PolicyCheck(p.Name)
 		return drivers.Ready(p.WithToolDefaults(defaultTools()), l)
 	}
 	ctlOpts = append(ctlOpts,
@@ -483,11 +452,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 					return "", nil, err
 				}
 			}
-			// The node's profile defaults apply to every agent, a temporary one's
-			// included, where its profile does not give its own (#179).
+			// The node's profile defaults apply to every agent where its profile
+			// does not give its own (#179).
 			p = p.WithToolDefaults(defaultTools())
 			l := launch().For(p)
-			l.ManagedHooks = !opts.Unsandboxed && !p.Unconfined
 			if u := mcpURL.Load(); u != nil {
 				l.MCPURL = *u
 			}
@@ -539,10 +507,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return tokenFiles.Load(p.Name, command), append(env, "PAO_SESSION_LABEL="+label(p)), nil
 		}),
 		// A backend's start-up question, such as whether to trust the working
-		// directory, is answered for an agent the operator configured,
-		// whose workdir is the operator's own, and for a temporary agent, whose
-		// workdir's settings its adapter shuts out (ADR-0033). Any other agent's
-		// question is left for a person.
+		// directory, is answered for every agent: pao provisioned its workdir,
+		// whose settings its adapter shuts out (ADR-0033).
 		// A menu no prompt answers is put to the operator (ADR-0067 point 3),
 		// through the registry made with the gate's notifier below.
 		control.WithReady(backendReady),
@@ -551,9 +517,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		control.WithInputGlyphs(drivers.InputGlyphs),
 		control.WithAsk(func(ctx context.Context, q prompt.Question) error { return prompts.Ask(ctx, q) }),
 		control.WithPrompts(func(p core.Profile) []control.Prompt {
-			if !configured(p.Name) && !p.Provisioned {
-				return nil
-			}
 			var out []control.Prompt
 			for _, q := range drivers.Prompts(p) {
 				out = append(out, control.Prompt{About: q.About, Pattern: q.Pattern, Keys: q.Keys, Tries: q.Tries})
@@ -614,9 +577,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		if err != nil || !exists {
 			return err
 		}
-		if err := checkAssignedHome(p, false); err != nil {
-			return fmt.Errorf("check session home for %q: %w", p.Name, err)
-		}
 		return reuse(ctx, p)
 	}}
 	var rt core.AgentRuntime = node
@@ -625,12 +585,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// made before any agent is launched, so the plane's ask always finds it
 	prompts = prompt.NewPending(gateNotifier{layer: layer})
 	prompts.OnSettled(answeredAt(reg, time.Now))
-	// The agents' log channels, as their profiles name them now.
-	logChannels := logChannelsOf(reg, cfg.Orchestrator.Channels)
-	layer.SetLogChannels(logChannels)
 	// The layer routes by the defaults that belong to their channel's owner.
 	defaultsCtl := newDefaultsAPI(defaults, cfg.Orchestrator.Channels, router.Resolve)
-	defaultsCtl.logs = logChannels
 	defaultsCtl.by, defaultsCtl.auth = ownersOf(cfg).operatorSurface(), auth
 	layer.SetDefaults(defaultsCtl)
 	layer.SetOperatorAccess(func(p core.Profile) bool {
@@ -690,11 +646,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	defer output.shutdown()
 	node.output = output
-	// The node's profiles, read and written from the management UI (ADR-0047
-	// point 2); a profile saved while its agent runs is applied when it stops.
-	var profiles *profileFiles
+	// The node's templates, read from the management UI (ADR-0146).
+	var templates *templateFiles
 	if cfg.Orchestrator.ProfilesDir != "" {
-		profiles = nb.newProfileFiles(cfg.Orchestrator.AgentsDir, cfg.Orchestrator.ProfilesDir, cfg.Orchestrator, reg, nb.savedProfileCheck(reg, cfg.Orchestrator, ids))
+		templates = nb.newTemplateFiles(cfg.Orchestrator.ProfilesDir)
 	}
 	session := func(p core.Profile) (string, error) {
 		adapter, ok := drivers[p.Backend].(backend.Resumer)
@@ -728,7 +683,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 		return adapter.ResumeSession(p, l)
 	}
-	life := lifecycle{restartChat: restartChat{held: egressPl.HeldMounts, send: layer.AgentRestarted}, session: session, router: router, plane: rt, reg: reg, follow: rt.Output(), profiles: profiles}
+	life := lifecycle{restartChat: restartChat{held: egressPl.HeldMounts, send: layer.AgentRestarted}, session: session, router: router, plane: rt, reg: reg, follow: rt.Output()}
 	// A running agent that has gone quiet is watched for a menu (ADR-0067
 	// point 4), for as long as it is followed.
 	menuWatch, menuStall := opts.MenuWatch, opts.MenuStall
@@ -753,7 +708,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	streams := &streamControl{
-		logs:    logChannels,
 		formats: formats, resolve: nb.resolveTranscript,
 		layer: layer, reg: reg, views: output.views, level: cfg.Orchestrator.Level, saved: saved,
 		owners: func() *owners { o := ownersOf(cfg); return &o }(),
@@ -898,8 +852,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		Thresholds: tempThresholds(orch),
 		Gone:       retirer.Gone,
 	}
-	// Each temporary agent is kept on record while it exists, so a restart
-	// takes it back as it does a configured agent (ADR-0093).
+	// Each agent is kept on record while it exists, so a restart takes it
+	// back (ADR-0093).
 	if mgr.Book, err = temp.LoadBook(filepath.Join(cfg.Orchestrator.StateDir, "temps.json")); err != nil {
 		return err
 	}
@@ -910,7 +864,17 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	watch.formats = formats
 	watch.resolve = nb.resolveTranscript
 	streamOps := &streamAPI{auth: auth, streams: streams, watcher: watch, owners: ownersOf(cfg)}
-	standing, err := routes.loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), configured, userIn(reg))
+	standing, err := routes.loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), func(name string) bool {
+		_, _, ok := reg.Lookup(name)
+		return ok || mgr.Recorded(name)
+	}, func(agent string) string {
+		// The agents a restart takes back are registered after the bindings
+		// are loaded: their user is read from their record.
+		if u := userIn(reg)(agent); u != "" {
+			return u
+		}
+		return mgr.RecordedUser(agent)
+	})
 	if err != nil {
 		return err
 	}
@@ -945,13 +909,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 				return err
 			}
 			p, ok := set.Get(name)
-			if !ok && checkout == "" && set.ConfiguredOnly(name) {
-				for _, agent := range reg.All() {
-					if agent.Temp == nil && agent.Profile.TemplateName == name {
-						return nil
-					}
-				}
-			}
 			if !ok {
 				return errors.New("unknown or unavailable profile. Choose an available launch profile")
 			}
@@ -1017,10 +974,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		writer.CheckCandidate = func(ld config.Loader, next *config.Config) error {
 			candidate := nb
 			candidate.Loader = ld
-			if _, _, err := candidate.checkLoaded(opts.ConfigPath, next); err != nil {
-				return err
-			}
-			return checkOwnerTags(ids, next.Profiles)
+			_, _, err := candidate.checkLoaded(opts.ConfigPath, next)
+			return err
 		}
 		admin = &nodeadmin.Service{Store: writer, Gate: gt, Carries: carried,
 			TierOf:          func(tags []string) config.NodeTier { return orch().NodeTierOf(tags) },
@@ -1055,7 +1010,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 
 	var localOpts []local.Option
 
-	layer.SetCommands(chatCommands{nb: nb, prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, logs: layer, mode: gt.Mode, modes: agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)}, views: browserViews{handles: handles, upstreams: proxy}, owners: ownersOf(cfg)})
+	layer.SetCommands(chatCommands{nb: nb, prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, mode: gt.Mode, modes: agentModer{reg: reg, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)}, views: browserViews{handles: handles, upstreams: proxy}, owners: ownersOf(cfg)})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
@@ -1182,20 +1137,20 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		admin.Version = opts.Version
 		admin.LatestRelease = update.Latest
 	}
-	if profiles != nil {
-		localOpts = append(localOpts, local.WithProfiles(profiles))
+	if templates != nil {
+		localOpts = append(localOpts, local.WithProfiles(templates))
 	}
 	localOpts = append(localOpts, local.WithSkills(skillsView(orch, reg, ids, skillsRef)))
-	var files templateLister // a nil *profileFiles would be a non-nil one
-	if profiles != nil {
-		files = profiles
+	var files templateLister // a nil *templateFiles would be a non-nil one
+	if templates != nil {
+		files = templates
 	}
 	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, files, mgr)), local.WithLaunchProfile(launchProfileOf(orch, reg, mgr)))
 	modes := modeView(reg, orch, egressPl.ConfinedNow)
 	localOpts = append(localOpts, local.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
-	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, profiles: profiles, remode: mgr.Remode, view: modes}))
+	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, remode: mgr.Remode, view: modes}))
 	localOpts = append(localOpts, local.WithMounts(mounts))
-	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, profiles: profiles, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh,
+	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh,
 		announceMounts: egressPl.AnnounceMounts,
 		drivers:        nb.Drivers(),
 		memory:         memoryIn(orch),
@@ -1205,9 +1160,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// what is made from it once is made again here, and the operator is told
 	// what changed (point 6).
 	reloader := &Reloader{nb: nb,
-		Path:  opts.ConfigPath,
-		Live:  live,
-		Check: func(next *config.Config) error { return checkOwnerTags(ids, next.Profiles) },
+		Path: opts.ConfigPath,
+		Live: live,
 		// The channel layer, its scopes and its provider mappings are made
 		// once, at start.
 		Unapplied: unapplied,
@@ -1248,8 +1202,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 		}()
 	}
-	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), logs: logChannels, tagged: taggedBy(reg, mgr), reaches: layer.Reaches}),
-		local.WithDefaults(defaultsCtl), local.WithLogs(layer), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy),
+	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), tagged: taggedBy(reg, mgr), reaches: layer.Reaches}),
+		local.WithDefaults(defaultsCtl), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy),
 		local.WithMount("/mcp", mcpHandler),
 		// The management UI (ADR-0047), on this same listener: its session is the
 		// operator's, opened with the operator token.
@@ -1266,17 +1220,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if table == nil {
 		table = builtin.Table()
 	}
-	shared := egress.SharedLogins{
-		Term: term, Tasks: tasks, Tell: notifyOperator,
-		WithLaunchLock: life.router.WithLaunchLock,
-		StopSession:    life.stopSharedSession,
-		Label:          func(p core.Profile) string { return sessionLabel(p) },
-	}
-	if err := shared.Load(ctx, cfg.Orchestrator.StateDir, cfg.Profiles); err != nil {
-		return fmt.Errorf("apply shared login choices: %w", err)
-	}
-	if profiles != nil {
-		profiles.loginChange = func(p core.Profile, apply func() error) error { return shared.Change(ctx, p, apply) }
+	shared := egress.SharedLogins{Term: term, Tasks: tasks, Tell: notifyOperator, StopSession: life.stopSharedSession}
+	if err := shared.Load(ctx, cfg.Orchestrator.StateDir); err != nil {
+		return fmt.Errorf("withdraw the shared logins of agent files: %w", err)
 	}
 	// Agents still running from before this start are taken back before any
 	// channel can route to them (ADR-0051 point 2), and the tokens of agents not
@@ -1291,7 +1237,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		resolve:  nb.resolveTranscript,
 		running:  reg.Adopt,
 		egress:   egressPl,
-	}.adopt(ctx, cfg.Profiles)
+	}.adopt(ctx)
 	if err != nil {
 		return fmt.Errorf("take back running agents: %w", err)
 	}
@@ -1327,12 +1273,12 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if ls := mounts.startupLeftovers(); len(ls) > 0 {
 		notifyOperator(fmt.Sprintf("pao found %d mount leftover(s) that no live agent owns: `pao mounts list` shows them and `pao mounts clean` removes them.", len(ls)))
 	}
-	// An agent with a handle that the node no longer has, configured or kept
+	// An agent with a handle that the node no longer has, registered or kept
 	// on record, was removed while pao was not running: its per-agent state is
 	// dropped too. Then waiting handles are tried, now and from time to time.
 	retirer.Sweep(func(agent string) bool {
 		_, _, registered := reg.Lookup(agent)
-		return registered || configured(agent) || mgr.Recorded(agent)
+		return registered || mgr.Recorded(agent)
 	})
 	go retirer.Run(ctx)
 	go egress.KeepSecretsInStep(ctx, secrets, fileSecrets, carried)
@@ -1343,7 +1289,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if channelConfig != nil {
 		channelConfig.providers = adapters
 	}
-	// Every channel is known now: the temporary agents taken back are bound to
+	// Every channel is known now: the agents taken back are bound to
 	// their channels again. Then each channel a launched agent took is given
 	// back if that agent is gone, and only then, so one taken back keeps the
 	// channel it answers on (ADR-0093).
@@ -1442,7 +1388,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	go triggers.Run(budgetCtx, triggerEvery)
 	go skillsRef.run(budgetCtx)
-	slog.Info("pao serving", "node", cfg.Orchestrator.Node, "listen", ln.Addr().String(), "agents", len(cfg.Profiles))
+	slog.Info("pao serving", "node", cfg.Orchestrator.Node, "listen", ln.Addr().String(), "agents", len(reg.All()))
 	// The node also updates its own build itself, outside any agent's
 	// confinement (#952). Once the node serves and has reported any update
 	// it was installed by, it looks for a newer release on its schedule; a

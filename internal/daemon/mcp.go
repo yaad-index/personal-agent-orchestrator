@@ -44,12 +44,9 @@ func (o mcpOps) Agents() []mcpsrv.AgentInfo {
 		if info.Tags == nil {
 			info.Tags = []string{}
 		}
-		if a.Temp != nil {
-			info.Temporary = true
-			info.Profile = a.Temp.Info.Profile
-			info.Channel = a.Temp.Info.Channel
-			info.Flag = string(a.Temp.Flag(now, thresholdsOf(o.thresholds)))
-		}
+		info.Profile = a.Info.Profile
+		info.Channel = a.Info.Channel
+		info.Flag = string(a.Flag(now, thresholdsOf(o.thresholds)))
 		out = append(out, info)
 	}
 	return out
@@ -73,16 +70,10 @@ func (o mcpOps) Spawn(ctx context.Context, who access.Subject, rec, name, channe
 	return p.Name, err
 }
 
-func (o mcpOps) Kill(ctx context.Context, who access.Subject, name string, endOnly bool) (mcpsrv.KillInfo, error) {
-	res, err := o.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: who, EndOnly: endOnly})
+func (o mcpOps) Kill(ctx context.Context, who access.Subject, name string) (mcpsrv.KillInfo, error) {
+	res, err := o.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: who})
 	if err != nil {
 		return mcpsrv.KillInfo{}, err
-	}
-	if res.WorkdirRetained {
-		return mcpsrv.KillInfo{
-			WorkdirRetained: true,
-			Summary:         "the session was ended without a harvest; the working directory was left in place",
-		}, nil
 	}
 	m := res.Harvest
 	summary := m.Summary()

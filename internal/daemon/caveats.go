@@ -75,7 +75,7 @@ func (c caveatSource) nodeCaveats() []local.CaveatJSON {
 		out = append(out, local.CaveatJSON{
 			Key:    "cannot-confine",
 			Title:  "This node cannot sandbox agents",
-			Means:  fmt.Sprintf("This node cannot sandbox (%v), so it starts only a configured agent whose own file sets unconfined: true, and no other agent, temporary agent or task one-off.", c.cannotConfine),
+			Means:  fmt.Sprintf("This node cannot sandbox (%v), so it starts no agent.", c.cannotConfine),
 			Remedy: "Run pao where it can sandbox, which needs unprivileged user namespaces, and restart it.",
 		})
 	}
@@ -97,7 +97,7 @@ func (c caveatSource) agentCaveats(a registry.AgentView) []local.CaveatJSON {
 			Key:    "unconfined",
 			Title:  "Runs unconfined",
 			Means:  "Its session was not started in the sandbox, so it sees every file the node's user sees, pao's state included, and nothing holds its network traffic to its own proxy.",
-			Remedy: "Take unconfined out of its file and restart it: every other agent starts in the sandbox where the node can sandbox; otherwise the gate is its only control.",
+			Remedy: "Run the node where it can sandbox, without running every agent outside the sandbox, and restart it: until then the gate is its only control.",
 		})
 	}
 	switch c.mode(a.Profile.Name) {

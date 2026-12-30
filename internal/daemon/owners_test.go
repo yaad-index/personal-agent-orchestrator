@@ -40,7 +40,7 @@ func newOwnedBindings(t *testing.T, saved ...config.Binding) ownedBindings {
 	dir := t.TempDir()
 	reg := registry.New()
 	for _, p := range []core.Profile{{Name: "bee", User: "alice"}, {Name: "hive", User: "alice"}, {Name: "wasp", User: "bob"}} {
-		require.NoError(t, reg.Add(p))
+		require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 	}
 	st, err := msgstore.Open(filepath.Join(dir, "m.db"), 100)
 	require.NoError(t, err)
@@ -54,14 +54,13 @@ func newOwnedBindings(t *testing.T, saved ...config.Binding) ownedBindings {
 			{Name: "chat", Owner: "alice", Groups: []config.Group{{ID: "-5", Name: "team", Members: config.MembersOperators}}},
 			{Name: "bchat", Owner: "bob", Groups: []config.Group{{ID: "-6", Name: "crew", Members: config.MembersOperators}}},
 		}},
-		Profiles: []core.Profile{{Name: "bee", User: "alice"}, {Name: "hive", User: "alice"}, {Name: "wasp", User: "bob"}},
 	}
 	if len(saved) > 0 {
 		b, err := json.Marshal(saved)
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "bindings.json"), b, 0o600))
 	}
-	set, err := (routeFiles{}).loadBindingSet(filepath.Join(dir, "bindings.json"), cfg, layer, func(n string) bool { return n == "alice" || n == "bob" }, profilesIn(cfg), userIn(reg))
+	set, err := (routeFiles{}).loadBindingSet(filepath.Join(dir, "bindings.json"), cfg, layer, func(n string) bool { return n == "alice" || n == "bob" }, isAgentIn(map[string]string{"bee": "alice", "hive": "alice", "wasp": "bob"}), userIn(reg))
 	require.NoError(t, err)
 	auth := access.Matrix{Grants: grantsOf{
 		"operator":   {{Subject: access.Operator, Kind: access.ResourceAgent, Name: "bee"}, {Subject: access.Operator, Kind: access.ResourceAgent, Name: "wasp"}},
@@ -147,41 +146,6 @@ func TestASavedBindingOfAnAgentNotItsDestinationOwnersIsDropped(t *testing.T) {
 	got := o.api.set.list("")
 	require.Len(t, got, 1)
 	assert.Equal(t, "bee", got[0].Agent)
-}
-
-type pausedLogs map[string]bool
-
-func (p pausedLogs) PauseLog(agent string, pause bool) error {
-	p[agent] = pause
-	return nil
-}
-
-// An agent's log channel is a view control: the operator's on every channel, and
-// its owner's on theirs (ADR-0128 point 2).
-func TestALogChannelIsPausedByItsOwnerOrTheOperator(t *testing.T) {
-	profiles := map[string]core.Profile{
-		"wasp": {Name: "wasp", User: "bob", LogChannel: "blog"},
-		"bee":  {Name: "bee", User: "alice", LogChannel: "alog"},
-	}
-	logs := pausedLogs{}
-	c := chatCommands{
-		auth: access.Matrix{Grants: grantsOf{"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Tag: "any"}, {Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}, {Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "bee"}}}},
-		profiles: func(n string) (core.Profile, core.State, bool) {
-			p, ok := profiles[n]
-			return p, core.Running, ok
-		},
-		logs:   logs,
-		owners: owners{channels: []config.Channel{{Name: "blog", Owner: "bob"}, {Name: "alog", Owner: "alice"}}, node: "alice"},
-	}
-	ctx := context.Background()
-	require.NoError(t, c.Log(ctx, bobPerson, "wasp", "pause"), "bob's agent, on bob's log channel")
-	assert.True(t, logs["wasp"])
-	assert.Error(t, c.Log(ctx, bobPerson, "bee", "pause"), "an agent bob reaches whose log channel is alice's")
-	assert.Error(t, c.Log(ctx, command.By{Person: "carol"}, "wasp", "resume"), "someone who reaches nothing")
-	require.NoError(t, c.Log(ctx, aliceOperator, "wasp", "resume"), "the operator's, on every channel")
-	assert.False(t, logs["wasp"])
-	_, paused := logs["bee"]
-	assert.False(t, paused)
 }
 
 // A channel whose owner changes keeps no binding, stream or default of its

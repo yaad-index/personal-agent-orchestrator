@@ -9,10 +9,10 @@ A command that talks to the node reaches it at `http://127.0.0.1:7744` by defaul
 ```sh
 export PAO_URL=http://127.0.0.1:7744
 export PAO_TOKEN="$(cat /etc/pao/token)"
-pao agents --all
+pao agents
 ```
 
-`pao agents --all` shows recovery instructions for a missing ChatGPT
+`pao agents` shows recovery instructions for a missing ChatGPT
 login or a failed Codex startup login check. Run the displayed command
 as the node user and retry the start to clear the failure. A blank
 diagnostic does not confirm that a session is still valid. Codex handles
@@ -26,7 +26,7 @@ refresh and pao does not poll the provider.
 |---|---|
 | `pao version` | Print the build version. |
 | `pao run <config>` | Run the node. |
-| `pao config check <config>` | Check the configuration, every template, agent and profile, and every channel's options, as a start would. |
+| `pao config check <config>` | Check the configuration, every profile, and every channel's options, as a start would. It refuses agent files and `agents_dir`, which are withdrawn ([agents.md](agents.md#moving-from-agent-files)). |
 | `pao config migrate-profiles <config> [--apply] [--name source=profile] [--assign trigger/<name>=<profile>] [--rollback <backup>]` | Convert sources to profiles and cut over ([Migrating legacy launches](#migrating-legacy-launches)). Plans only without `--apply`. |
 | `pao config migrate-workflows <config> [--apply] [--name profile=basic] [--rollback <backup>]` | Reduce profiles that carry a workflow to provider-model pairs, moving what they carried to tags and skills ([Reducing profiles](#reducing-profiles-to-provider-model-pairs)). Plans only without `--apply`. |
 | `pao config sync <config> [--branch b] [--no-reload]` | For a configuration folder that is a git working tree: fetch, validate the new tip in a scratch checkout, fast-forward the folder to it, and reload the node ([running](running.md#a-configuration-folder-in-git)). |
@@ -40,20 +40,19 @@ refresh and pao does not poll the provider.
 | `pao reload` | Read the configuration again and put it in effect without a restart ([running](running.md#reloading-the-configuration)). |
 | `pao mounts list [--agent <name>]` | List the folders tags mount into running agents, the changes waiting for an agent's restart, and the leftovers no live agent owns ([tags](tags.md#mount-changes-and-cleanup)). |
 | `pao mounts clean [--yes]` | Remove the leftovers, after showing them and asking unless `--yes`; never what is in a folder ([tags](tags.md#mount-changes-and-cleanup)). |
-| `pao agents [--all]` | List the temporary agents, and with `--all` the configured ones too. |
-| `pao agent start\|stop\|restart <name>` | Start, stop or restart a configured agent, or a temporary agent you launched. A stopped agent starts again at its next message. A task's one-off has end only. |
+| `pao agents` | List every agent, with its status flags. |
+| `pao agent start\|stop\|restart <name>` | Start, stop or restart an agent. A stopped agent starts again at its next message. A task's one-off has end only. |
 | `pao agent tags <name> --add <tag> --remove <tag>` | Change the tags an agent carries, from its next call. |
 | `pao agent mode <name> [ask\|auto\|skip\|plan]` | Show or set an agent's permission mode, from its next call. |
-| `pao spawn <profile> [--tag <tag>...]` | Start a temporary agent from a profile. |
-| `pao kill <name> [--no-collect]` | End a temporary agent, harvesting it first unless `--no-collect`. |
-| `pao collect <name>` | Harvest a stopped temporary agent you launched without ending it: its working directory is copied and it stays, to start again. |
+| `pao spawn <profile> [--name <name>] [--tag <tag>...]` | Start an agent from a profile, with its tags. |
+| `pao kill <name> [--no-collect]` | End an agent, harvesting it first unless `--no-collect`. |
+| `pao collect <name>` | Harvest a stopped agent you launched without ending it: its working directory is copied and it stays, to start again. |
 | `pao message <agent> <text>` | Send one message as the operator, without waiting for the answer. |
 | `pao chat --to <agent>` | Talk to agents on the node's local channel. |
 | `pao watch <agent>` | Follow an agent's output. |
 | `pao attach <agent> [--read-only]` | Attach to an agent's terminal on this node. |
 | `pao view pause\|resume <agent>`, `pao view backtrack --level <n> <agent>` | Hold an agent's output back from the view, let it through, or show its recent past again at a higher level. |
-| `pao log pause\|resume <agent>` | Stop or start sending an agent's output to its log channel. |
-| `pao harvests list\|show\|cat\|rm` | Read and delete what killed temporary agents left. |
+| `pao harvests list\|show\|cat\|rm` | Read and delete what killed agents left. |
 
 **Channels and output.**
 
@@ -122,20 +121,20 @@ pao config migrate-workflows pao.yaml --name reviewer=codex-reviews --apply
 
 ## Chat commands
 
-In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot sees only commands addressed to it). `/pao help` lists the ones you may run. A person who is not an operator may message an agent they reach and ask for a file. While they own a channel they may also steer it: `stream`, `bind`, `unbind`, `bindings`, `view` and `log`, each on a channel of theirs and for agents they reach. The rest are the operator's ([channels.md](channels.md), "A channel's owner steers it").
+In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot sees only commands addressed to it). `/pao help` lists the ones you may run. A person who is not an operator may message an agent they reach and ask for a file. While they own a channel they may also steer it: `stream`, `bind`, `unbind`, `bindings` and `view`, each on a channel of theirs and for agents they reach. The rest are the operator's ([channels.md](channels.md), "A channel's owner steers it").
 
 | Command | What it does |
 |---|---|
 | `/pao <agent> <message>`, `/pao tag <tag> <message>` | Message one agent, or every agent with a tag. |
 | `/pao agents` | List the agents you may reach. |
-| `/pao spawn <profile> [--tag <tag>...] [name] [--take-over] [--seed <harvest\|latest>]` | Start a temporary agent that answers on this channel. |
-| `/pao kill <agent> [--no-collect]` | End a temporary agent. |
+| `/pao spawn <profile> [--tag <tag>...] [name] [--take-over] [--seed <harvest\|latest>]` | Start an agent that answers on this channel. |
+| `/pao kill <agent> [--no-collect]` | End an agent, harvesting it first unless `--no-collect`. |
 | `/pao mode <agent> [ask\|auto\|skip\|plan]` | Show or set an agent's permission mode. |
 | `/pao allow\|always\|deny <question>` | Answer a gate question. The question's buttons do the same. |
 | `/pao choose <question> <option>\|leave\|stop` | Answer a menu an agent waits on. |
 | `/pao file <agent> <path>` | Get a file from an agent's working directory. |
 | `/pao browser <agent>` | Get a short-lived link to an agent's browser view. |
 | `/pao stream`, `bind`, `unbind`, `bindings` | Send an agent's output somewhere, and list where it goes. |
-| `/pao view <agent> pause\|resume`, `/pao log <agent> pause\|resume` | Hold or release an agent's output, or its log channel. |
+| `/pao view <agent> pause\|resume` | Hold or release an agent's output. |
 
 Two more are not `/pao` commands: `/register <secret>` answers an invitation, and `/claim <token>` makes a conversation a channel defined in the UI, or gives a channel the owner the UI named ([channels.md](channels.md), "Claiming a channel").

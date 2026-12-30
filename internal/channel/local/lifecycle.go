@@ -6,7 +6,7 @@ import (
 	"net/url"
 )
 
-// LifecycleAPI lets the operator start, stop and restart configured agents.
+// LifecycleAPI lets the operator start, stop and restart agents.
 type LifecycleAPI interface {
 	// Start brings the agent up if it is not running. On ErrNotReady the agent
 	// exists and was not ready in time.
@@ -67,7 +67,7 @@ func (s *Server) agentAction(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// AgentAction runs "start", "stop" or "restart" on a configured agent.
+// AgentAction runs "start", "stop" or "restart" on an agent.
 func (c *Client) AgentAction(ctx context.Context, name, action string) error {
 	return c.do(ctx, http.MethodPost, "/v1/agents/"+url.PathEscape(name)+"/"+url.PathEscape(action), nil, http.StatusNoContent, nil)
 }

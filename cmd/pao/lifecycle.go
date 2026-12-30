@@ -10,14 +10,14 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 )
 
-// AgentCmd groups the commands that bring a configured agent up and down, and
+// AgentCmd groups the commands that bring an agent up and down, and
 // change the tags an agent carries and its permission mode.
 type AgentCmd struct {
-	Start   AgentStartCmd   `cmd:"" help:"Start a configured agent now, without waiting for a message."`
-	Stop    AgentStopCmd    `cmd:"" help:"Stop a configured agent; its next message starts it again."`
+	Start   AgentStartCmd   `cmd:"" help:"Start a stopped agent now, without waiting for a message."`
+	Stop    AgentStopCmd    `cmd:"" help:"Stop an agent without ending it; its next message starts it again."`
 	Restart AgentRestartCmd `cmd:"" help:"Restart an agent with a fresh conversation or use --resume to continue it."`
 	Tags    AgentTagsCmd    `cmd:"" help:"Add or remove tags an agent carries, from its next call on, without a restart (ADR-0068)."`
-	Workdir AgentWorkdirCmd `cmd:"" help:"Print the working directory of a configured agent on this node."`
+	Workdir AgentWorkdirCmd `cmd:"" help:"Print the working directory of an agent on this node."`
 	Mode    AgentModeCmd    `cmd:"" help:"Show an agent's permission mode, or set it to ask, auto, skip or plan, from its next call on (ADR-0094, ADR-0104)."`
 }
 
@@ -69,7 +69,7 @@ func agentAction(f NodeFlags, w io.Writer, name, action string) error {
 }
 
 // AgentTagsCmd changes the tags an agent carries while it runs (ADR-0068
-// point 7). A configured agent's file is rewritten, so the change outlasts a
+// point 7). The agent's record is rewritten, so the change outlasts a
 // restart; a task the agent works that needs a removed tag is paused.
 type AgentTagsCmd struct {
 	NodeFlags
@@ -109,7 +109,7 @@ func (c AgentTagsCmd) run(w io.Writer) error {
 // AgentWorkdirCmd prints the path resolved by the running node.
 type AgentWorkdirCmd struct {
 	NodeFlags
-	Name string `arg:"" help:"Configured agent on this node."`
+	Name string `arg:"" help:"Agent on this node."`
 }
 
 // Run implements agent workdir.
@@ -140,7 +140,7 @@ func (c AgentWorkdirCmd) run(w io.Writer) error {
 }
 
 // AgentModeCmd shows or sets an agent's own permission mode (ADR-0094 point
-// 6). A configured agent's file is rewritten, so the mode outlasts a restart.
+// 6). The agent's record is rewritten, so the mode outlasts a restart.
 type AgentModeCmd struct {
 	NodeFlags
 	Name string `arg:"" help:"Agent whose mode to show or set, on this node."`

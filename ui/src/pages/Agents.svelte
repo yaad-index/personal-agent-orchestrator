@@ -29,7 +29,7 @@
     return `${days} ${days === 1 ? "day" : "days"} ago`;
   }
 
-  // temporary agents a restart left behind, which pao ends on the operator's word
+  // agents a restart left behind, which pao ends on the operator's word
   let left: Left[] = $state([]);
   let tagDefs: Bundle[] = $state.raw([]);
   let rules: Fence[] = $state.raw([]);
@@ -180,7 +180,7 @@
     collect ? "What it made is kept as a harvest first, then its working directory is removed." : "Its working directory is removed and nothing it made is kept. This can't be undone.";
 
   function ended(name: string, res: KillResult) {
-    if (res.not_collected) return `${name} ended without collecting. Nothing it made was kept${res.workdir_retained ? "; its working directory was left in place" : res.workdir_kept ? "; its working directory could not be removed, so it was kept" : ""}.`;
+    if (res.not_collected) return `${name} ended without collecting. Nothing it made was kept${res.workdir_kept ? "; its working directory could not be removed, so it was kept" : ""}.`;
     return `${name} ended. Its results are kept as harvest ${res.harvest.id}${res.harvest.complete ? "" : " (incomplete: its working directory was kept)"}.`;
   }
 
@@ -193,7 +193,7 @@
     });
   }
 
-  // A stopped agent the operator launched is collected without ending it:
+  // A stopped agent is collected without ending it:
   // its home is copied as a harvest, and it stays to start again.
   const collectHome = (a: Agent) =>
     run(a.name + "collect", async () => {
@@ -202,19 +202,13 @@
       return `${a.name} collected as harvest ${h.id}${h.complete ? "" : " (incomplete)"}. It is still here, stopped.`;
     });
 
-  // A session left by a restart: a workdir pao made is harvested then removed
-  // as for any temporary agent. Any other, a configured agent's, keeps its
-  // working directory, and cannot be collected, as the directory its old
-  // session worked in is not known.
+  // A session left by a restart: its working directory is harvested then
+  // removed, or removed with nothing kept, as for any agent.
   function endLeft(l: Left, collect = true) {
-    const what = !l.collectable
-      ? "Its working directory is kept; nothing is collected or removed."
-      : fate(collect);
-    if (!confirm(`End ${l.name}${collect ? "" : " without collecting"}?${l.running ? " Its session is stopped." : ""} ${what}`)) return;
+    if (!confirm(`End ${l.name}${collect ? "" : " without collecting"}?${l.running ? " Its session is stopped." : ""} ${fate(collect)}`)) return;
     run(l.name + (collect ? "kill" : "drop"), async () => {
       const res = await kill(l.name, collect);
       seedKey++;
-      if (!l.collectable) return `${l.name} ended. Nothing was collected, and its working directory was kept.`;
       return ended(l.name, res);
     });
   }
@@ -319,7 +313,7 @@
                 {#if a.last_activity}
                   <time class="text-xs opacity-70" datetime={a.last_activity} title={new Date(a.last_activity).toLocaleString()}>Last activity {ago(a.last_activity)}</time>
                 {/if}
-                {#if a.one_off}<span class="text-xs">temporary</span>{/if}
+                {#if a.one_off}<span class="text-xs">one-off</span>{/if}
                 {#if a.answers}<span class="text-xs">answers in {a.answers}</span>{/if}
                 {#if a.mode && a.mode !== "ask"}<span class="text-xs">{a.mode} mode</span>{/if}
                 {#if a.stale}<span class="d-badge d-badge-sm d-badge-warning">stale link</span>{/if}
@@ -409,7 +403,7 @@
               {#if a.mode_from?.length}<span class="text-xs opacity-70">{modeNote(a.mode, a.mode_from)}</span>{/if}
               {#if a.mode_unconfined}<span class="text-xs text-warning">{unconfinedNote}</span>{/if}
             </div>
-            {#if a.builtin_tools}<BuiltinToolsLine tools={a.builtin_tools} own={a.temporary ? "its profile" : "its template"} />{/if}
+            {#if a.builtin_tools}<BuiltinToolsLine tools={a.builtin_tools} own="its profile" />{/if}
             <div class="flex flex-wrap items-center gap-1">
               <a class="d-btn d-btn-xs d-btn-ghost" href={"#/watch/" + encodeURIComponent(a.name)}>Watch</a>
               {#if !a.one_off}
@@ -428,15 +422,11 @@
                   <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => act(a, "stop")}>Stop</button>
                 {:else}
                   <button class="d-btn d-btn-xs d-btn-primary" disabled={!!busy} onclick={() => act(a, "start")}>Start</button>
-                  {#if a.temporary}
-                    <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => collectHome(a)}>Collect</button>
-                  {/if}
+                  <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => collectHome(a)}>Collect</button>
                 {/if}
               {/if}
-              {#if a.temporary}
-                <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => end(a)}>End</button>
-                <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => end(a, false)}>End without collect</button>
-              {/if}
+              <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => end(a)}>End</button>
+              <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => end(a, false)}>End without collect</button>
               <button class="d-btn d-btn-xs d-btn-ghost ms-auto" disabled={!!busy} aria-expanded={tagging === a.name} onclick={() => editTags(a)}>
                 {tagging === a.name ? "Close" : "Edit tags"}
               </button>
@@ -466,17 +456,15 @@
     <div class="d-card d-card-border bg-base-100">
       <div class="d-card-body gap-2 p-4">
         <h2 class="text-sm font-semibold">Left by a restart</h2>
-        <p class="text-sm opacity-70">Sessions from before pao last started that pao could not take back. They take no messages, and their names can't be started again until they are ended. Ending one stops its session; a temporary agent's work can be collected first as a harvest, while a configured agent's working directory is always kept.</p>
+        <p class="text-sm opacity-70">Sessions from before pao last started that pao could not take back. They take no messages, and their names can't be started again until they are ended. Ending one stops its session; its work can be collected first as a harvest.</p>
         <ul class="flex flex-col gap-1">
           {#each left as l (l.name)}
             <li class="flex flex-wrap items-center gap-2">
               <span class="wrap-any font-medium">{l.name}</span>
               <span class={["d-badge d-badge-sm", l.running ? "d-badge-warning" : "d-badge-ghost"]}>{l.running ? "still running" : "stopped"}</span>
               {#if l.reason}<span class="d-badge d-badge-sm d-badge-outline">{l.reason === "not-verified" ? "could not be verified as the current session" : "no record"}</span>{/if}
-              {#if l.collectable}
-                <button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={!!busy} onclick={() => endLeft(l)}>{busy === l.name + "kill" ? "Ending…" : "End and harvest"}</button>
-              {/if}
-              <button class={["d-btn d-btn-xs d-btn-ghost text-error", !l.collectable && "ms-auto"]} disabled={!!busy} onclick={() => endLeft(l, false)}>{busy === l.name + "drop" ? "Ending…" : l.collectable ? "End without collect" : "End"}</button>
+              <button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={!!busy} onclick={() => endLeft(l)}>{busy === l.name + "kill" ? "Ending…" : "End and harvest"}</button>
+              <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => endLeft(l, false)}>{busy === l.name + "drop" ? "Ending…" : "End without collect"}</button>
             </li>
           {/each}
         </ul>

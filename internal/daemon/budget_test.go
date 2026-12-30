@@ -54,7 +54,7 @@ func budgetOf(t *testing.T, n *node, account string) local.BudgetJSON {
 func TestTheNodeReadsItsAccountsAndTellsTheOperatorOfAFault(t *testing.T) {
 	yes, no := true, false
 	r := &switchReader{}
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Accounts = []config.Account{
 			{Name: "sub", Metered: &yes, Reader: "claude-subscription", Credentials: "/unused"},
 			{Name: "local", Metered: &no},
@@ -93,7 +93,7 @@ func TestTheNodeReadsItsAccountsAndTellsTheOperatorOfAFault(t *testing.T) {
 
 func TestAnAccountWithNoReaderInThisBuildIsAFaultAtStart(t *testing.T) {
 	yes := true
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "elsewhere"}}
 	})
 	sub := budgetOf(t, n, "sub")
@@ -132,7 +132,7 @@ func TestAnAccountWithNoReaderInThisBuildIsToldToTheOperatorAtStart(t *testing.T
 func TestARateLimitedReadKeepsTheFigureAndTellsNoOne(t *testing.T) {
 	yes := true
 	r := &switchReader{}
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription", Credentials: "/unused"}}
 		cfg.Orchestrator.Budget = config.Budget{Poll: 20 * time.Millisecond, MaxStale: time.Hour}
 	}, func(o *Options) { o.BudgetReader = func(config.Account) (budget.Reader, error) { return r, nil } })
@@ -172,7 +172,7 @@ func (r *flakyReader) count() int { r.mu.Lock(); defer r.mu.Unlock(); return r.r
 func TestAReadThatFailsFourTimesThenReadsTellsNoOne(t *testing.T) {
 	yes := true
 	r := &flakyReader{fails: 4}
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription", Credentials: "/unused"}}
 		cfg.Orchestrator.Budget = config.Budget{Poll: 20 * time.Millisecond, MaxStale: time.Hour, Recheck: 20 * time.Millisecond, NotifyAfter: 5}
 	}, func(o *Options) { o.BudgetReader = func(config.Account) (budget.Reader, error) { return r, nil } })
@@ -211,7 +211,7 @@ func TestTheNodeRechecksAFailedReadWithoutWaitingForThePoll(t *testing.T) {
 	r := &switchReader{}
 	// Failing from the first read: a read that succeeds is next due an hour on.
 	r.fail(errors.New("usage endpoint refused the login's token (HTTP 401)"))
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription", Credentials: "/unused"}}
 		cfg.Orchestrator.Budget = config.Budget{Poll: time.Hour, MaxStale: time.Hour, Recheck: 20 * time.Millisecond, NotifyAfter: 3}
 	}, func(o *Options) { o.BudgetReader = func(config.Account) (budget.Reader, error) { return r, nil } })
@@ -226,7 +226,7 @@ func TestTheNodeRechecksAFailedReadWithoutWaitingForThePoll(t *testing.T) {
 func TestASubscriptionsFigureIsTakenFromItsAgentsReports(t *testing.T) {
 	yes := true
 	var state string
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription"}}
 		cfg.Profiles[0].Account = "sub"
 		state = cfg.Orchestrator.StateDir
@@ -262,7 +262,7 @@ func TestASubscriptionsFigureIsTakenFromItsAgentsReports(t *testing.T) {
 // operator is told of (ADR-0110 point 7).
 func TestCallsWithNoLimitsAreAFaultTheOperatorIsToldOf(t *testing.T) {
 	yes := true
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription"}}
 		cfg.Profiles[0].Account = "sub"
 	})

@@ -586,7 +586,7 @@ func (s *Service) Pause(id, tag string) (Task, bool, error) {
 }
 
 // RunOf returns the task a one-off agent is working, the run it was started
-// for, and whether there is one. A configured agent has none: whatever it is
+// for, and whether there is one. Any other agent has none: whatever it is
 // given, its session is not the task's alone (ADR-0062 point 2). A run is
 // never over, so only the open folder is read: the gate asks on every call.
 func (s *Service) RunOf(agent string) (Task, bool) {
@@ -664,9 +664,9 @@ type LostRun struct {
 // PauseRunsOn pauses each task agent is working, not yet over, that carries
 // one of lost, a tag agent no longer carries (ADR-0068 point 7, ADR-0060
 // point 4). A one-off's run keeps its assignee until the dispatcher removes
-// the one-off, as PauseRun leaves it; a configured agent's task is taken back
-// from it, since nothing removes a configured agent, and is dispatched again
-// only once the operator resumes it.
+// the one-off, as PauseRun leaves it; an operator-launched agent's task is
+// taken back from it, since nothing removes that agent, and is dispatched
+// again only once the operator resumes it.
 func (s *Service) PauseRunsOn(agent string, lost []string) ([]LostRun, error) {
 	return s.pauseAssignments(agent, func(t Task) (string, string) {
 		for _, tag := range t.Tags {

@@ -264,7 +264,7 @@ func TestAWatchEndsWhenTheOperatorStopsItAndTheNodeFreesIt(t *testing.T) {
 
 func TestAWatchCannotBeUsedToTellWhichAgentsExist(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "bee", Tags: []string{"t"}, Transcript: core.Transcript{Format: claudecode.Format, Path: "/nonexistent"}}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "bee", Tags: []string{"t"}, Transcript: core.Transcript{Format: claudecode.Format, Path: "/nonexistent"}}, registry.TempInfo{}))
 	w := newWatcher(reg, time.Millisecond)
 
 	// A watch that was wrongly admitted would follow the transcript until its context

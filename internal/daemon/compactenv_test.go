@@ -33,8 +33,8 @@ func (paneTerm) SendKeys(context.Context, string, ...string) error              
 func compactTestEnv(t *testing.T, state core.State) (compactEnv, *registry.Registry) {
 	t.Helper()
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a", Blocking: `(?m)^\s*❯ `}))
-	require.NoError(t, reg.Add(core.Profile{Name: "b"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a", Blocking: `(?m)^\s*❯ `}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "b"}, registry.TempInfo{}))
 	require.NoError(t, reg.SetState("a", state))
 	require.NoError(t, reg.SetState("b", state))
 	quiet := gate.NotifyFunc(func(context.Context, string) error { return nil })

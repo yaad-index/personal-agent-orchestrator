@@ -1,19 +1,16 @@
 # Set up a Codex agent with a ChatGPT subscription
 
-Add a configured agent called `research` to an existing Linux pao node.
-It can edit files and run tests in one trusted project. You can chat with
-it, schedule work for it and attach to its terminal. Claude Code is optional.
-For a Claude Code agent, see [Set up a Claude Code agent](claude-code.md).
+Start a Codex agent called `research` on an existing Linux pao node.
+It can edit files and run tests in its working directory or a project
+mounted by tag. You can chat with it, schedule work for it and attach to
+its terminal. Claude Code is optional. For a Claude Code agent, see
+[Set up a Claude Code agent](claude-code.md).
 
-This guide uses native ChatGPT login without an API key. Automatic
-directory assignment requires a build with the optional working directory
-field. For older builds that require both paths, use the
-[explicit paths](multi-runtime.md#explicit-paths-for-older-builds).
-Configured agents use the interactive Codex terminal. For a disposable reviewer, see [read-only profiles](#read-only-launch-profiles).
+Every Codex agent uses the node user's own ChatGPT login, shared through
+a named account. API billing and a login per agent are not supported.
 [Compare workflows with Claude Code](multi-runtime.md#compare-workflows).
-For separately billed API use, see [the API template](multi-runtime.md#use-an-api-key).
 
-## 1. Check the node and choose a project
+## 1. Check the node
 
 Run these checks as the Linux user that runs pao, with the service's
 `HOME` and `PATH`. Run the remaining commands from the node directory
@@ -37,27 +34,49 @@ the confined home and enables `features.code_mode_host`. Shell access still
 requires the profile to opt in. Each agent runs in embedded mode
 (`--no-daemon`) so its launch overrides apply to its own session.
 
-The example assumes the pao owner is `alice`. Leave the working directory
-blank to let pao create the agent home on first launch. For an existing
-project, mount it under that home with a tag. Start with an empty home
-for this walkthrough. The example uses ask mode until step 6.
-[Add the project mount](#7-mount-an-existing-project) after switching
-to auto or skip.
+The example assumes the pao owner is `alice`. pao makes the agent's
+working directory on first launch. For an existing project,
+[mount it with a tag](#7-mount-an-existing-project). Codex trusts the
+working directory and can load settings, instructions, skills and MCP
+servers from it. A build can execute code in the project, including
+changes just made by the agent. Keep secrets out of the project. The
+example uses ask mode until step 6.
 
-If you specify a working directory yourself, create it first and use
-its real absolute path. Review the project and parent directories.
-Codex trusts the project and can load settings, instructions,
-skills and MCP servers.
-A build can execute code in the project, including changes just made
-by the agent. Keep secrets out of the project.
+## 2. Add the account
 
-## 2. Add the template
+Every Codex agent signs in with one file-backed ChatGPT login under the
+Linux service user's `$HOME/.codex`. If you already use that login in a
+terminal, keep it. The adapter uses this fixed location even if your
+interactive shell sets `CODEX_HOME`.
+
+Add this entry to the `accounts` list in `pao.yaml`. Substitute your
+[workspace ID](multi-runtime.md#assign-named-chatgpt-accounts) and the
+PAO user whose agents may use the login. Choose the budget reader
+matching your plan.
+
+```yaml
+accounts:
+  - name: personal
+    login_owner: alice
+    workspace_id: 11111111-1111-4111-8111-111111111111
+    metered: true
+    reader: codex-subscription
+```
+
+A node has one `login_owner`. Only agents that belong to that person can
+start from a Codex profile: the operator's agents belong to the node's
+`owner` unless the launch names another `--user`. A change to `accounts:`
+takes a restart of the [pao service](running.md).
+
+## 3. Add the profile
 
 Save this as `profiles/codex.yaml` in the node's profiles directory.
-If the name is taken, use a new filename and match its stem in step 3.
+If the name is taken, use a new filename and match its stem in step 4.
 
 ```yaml
 # profiles/codex.yaml
+account: personal
+share_login: true
 backend: codex
 tools:
   disable: []
@@ -71,134 +90,34 @@ transcript:
   format: codex
 ```
 
-Keep `-c forced_login_method=chatgpt` immediately after `codex`. A bare
-`codex` startup command selects API billing in pao. The subscription
-profile fails if its native login is unavailable.
+A Codex profile must name an account with `login_owner` and
+`workspace_id`, set `share_login: true` and start with
+`codex -c forced_login_method=chatgpt`. `pao config check` refuses one
+that doesn't.
 
 - For edits without shell commands, remove `--enable shell_tool`.
-- For the default read-only profile, remove both `--sandbox workspace-write`
+- For the read-only workspace, remove both `--sandbox workspace-write`
   and `--enable shell_tool`.
 - `disable: []` replaces node-wide tool exclusions, including the Claude
   defaults in the starter config. Review [Codex exclusions](multi-runtime.md#exclude-codex-tools)
   before clearing any restrictions your node requires.
 
-## 3. Create the agent
+## 4. Sign in and start the agent
 
-For a private login without a pinned workspace or scheduling, leave
-`account` unset. If you need a pinned workspace or
-budget-gated scheduling, [configure a named account](multi-runtime.md#assign-named-chatgpt-accounts)
-before first launch.
-
-For a shared login, [configure the account](#share-your-native-login)
-and set `account: personal` in the template before creating the agent.
-
-Choose **one** of these paths.
-
-- **UI.** Check the configuration and restart the [pao service](running.md)
-  to load the template. Open **New agent**, select `codex`, enter
-  `research` and leave **Working directory** blank. Review the owner
-  and tags. If the account names you as its login owner, the draft
-  offers `# share_login: true`. Leave it commented for a private login.
-  Remove the leading `#` and space only if you trust this agent with
-  write access to the service login, settings and history. Save the agent.
-- **Files.** Save the following YAML as `agents/research.yaml`. Pao
-  derives the transcript path from the assigned agent home.
-
-```yaml
-# agents/research.yaml
-name: research
-profile: codex
-user: alice
-tags: [alice]
-mode: ask
-```
-
-Run `pao config check pao.yaml` before each service restart. Confirm
-the agent appears in the configuration. If the operator lacks access,
-grant it for this agent on the running node.
+Start the agent from the profile, from the CLI or with **Start an agent**
+on the **Agents** page:
 
 ```sh
-pao access grant operator --agent research
+pao spawn codex --name research --mode ask
 ```
 
-## 4. Choose the login
+Give its tags at launch with `--tag`. The operator reaches an agent it
+started without a grant.
 
-### Share your native login
-
-For your own configured agents, including scheduled work, use one
-file-backed ChatGPT login under the Linux service user's `$HOME/.codex`.
-If you already use that login in a terminal, keep it. The adapter uses
-this fixed location even if your interactive shell sets `CODEX_HOME`.
-
-Before the first start, add this entry to the `accounts` list in
-`pao.yaml`. Substitute your [workspace ID](multi-runtime.md#assign-named-chatgpt-accounts)
-and PAO user. Choose the budget reader matching your plan.
-
-```yaml
-accounts:
-  - name: personal
-    login_owner: alice
-    workspace_id: 11111111-1111-4111-8111-111111111111
-    metered: true
-    reader: codex-subscription
-```
-
-Set `account: personal` in the Codex template or each participating
-agent file. The account selects a budget and workspace. To use the
-service login, set both of these fields in the individual agent file
-at setup, alongside its name, profile and tags.
-
-```yaml
-user: alice
-share_login: true
-```
-
-Leave `share_login` out for agents with their own login, even on the
-same account. Scheduled work uses the agent's selection. A failed
-private sign-in stops startup without switching to the service login.
-A shared agent cannot start with a different owner or an account
-without `login_owner`.
-
-Check the configuration and restart pao. Start each agent in its own
-assigned home. If the login is missing, follow the printed command once
-as the service user. Pao preserves
-an existing private login and refuses to replace it with a link.
-
-To withdraw access, remove `share_login` in the agent editor and save.
-For a hand-edited file, restart pao so it reads the change. Remove agent
-opt-ins before removing the account’s `login_owner`. Pao records the
-authorized session labels in `shared-logins.json` in the node state
-directory. It stops matching sessions and pauses work already assigned
-to those agents before adoption. Only the operator can resume that work.
-Unassigned tasks have no login yet and remain eligible for other agents
-by tag. Pause the schedule too if you want to stop future firings.
-
-Withdrawal leaves the operator’s login and other agents intact. Use a
-fresh workdir for a private login. Pao refuses to treat the old link as
-a private login. Keep the old history private.
-
-**Only enable this for agents you trust with your account.** Each agent
-has its own tmux session, settings and transcripts. Pao links its
-`auth.json` to the service login. Codex needs the parent directory
-writable to renew credentials, so the Codex process can access the service
-user's entire `.codex` directory, including history. Logging out affects
-all agents using it. Simultaneous renewal can interrupt a turn. Stop
-affected agents, check their last edits and login status, and sign in
-again if required before restarting. Pao does not retry edits or switch
-to API billing. A monthly sign-in interval is still unverified.
-
-### Use a private login
-
-Omit `share_login` for separate sign-in per workdir. In either mode, run
-
-```sh
-pao agent start research
-```
-
-When a private login is missing, the first start prepares the directory and
-stops with a login command. The **Agents** page also shows it under
-**Sign-in help**. Run the exact command as the service user in a private
-terminal. Keep any workspace option pao supplied.
+If the service login is missing, startup stops with a login command. The
+**Agents** page also shows it under **Sign-in help**. Run the exact command
+as the service user in a private terminal, keeping the workspace option
+pao supplied, then start the agent again with `pao agent start research`.
 
 When startup leaves the agent stopped with a login problem, pao sends
 a private notice to the node operators, including for a start triggered
@@ -207,48 +126,54 @@ help**. It omits the login command and provider output. Repeated starts
 during the same outage give one notice per agent until a launch succeeds
 or the daemon restarts.
 
-On the node, run `pao agent workdir research` or expand **Working directory**
-on the agent card to find the project folder. Add the agent's role to
-`AGENTS.md` there. If the project uses `AGENTS.override.md`, set
-`instructions` to that filename instead. Keep `CODEX_HOME` from the
-login command separate. It holds private Codex state.
-
-Pao supplies the MCP connection automatically. In a confined auto or
-skip session with an assigned home and an empty `.codex` directory,
-the driver provides a read-only `.codex/config.toml` inside the session.
-If the directory already contains files, pao preserves them and passes
-the connection on the command line.
-
 Complete the [device login](https://developers.openai.com/codex/auth/)
 yourself and check that status reports ChatGPT. Keep the one-time code
 private. For a browser on the same host, omit `--device-auth`.
 
-Codex reuses this private login across restarts. It may require you to
-sign in again. Keep the directory private (0700) and `auth.json` private
-(0600). Processes running as the same Linux user can read credentials.
-Never copy the login file between agents or paste it into chat.
+**Only run agents you trust with your account.** Each agent has its own
+tmux session, settings and transcripts. Pao links its `auth.json` to the
+service login. Codex needs the parent directory writable to renew
+credentials, so the Codex process can access the service user's entire
+`.codex` directory, including history. Logging out affects all agents
+using it. Simultaneous renewal can interrupt a turn. Stop affected
+agents, check their last edits and login status, and sign in again if
+required before restarting. Pao does not retry edits or switch to API
+billing. Keep `auth.json` private (0600) and never copy it or paste it
+into chat.
+
+To withdraw the login, remove `login_owner` from the account and restart
+pao. Pao records the authorized session labels in `shared-logins.json` in
+the node state directory. It stops matching sessions and pauses work
+already assigned to those agents before adoption. Only the operator can
+resume that work. Pause schedules too if you want to stop future firings.
+
+On the node, run `pao agent workdir research` or expand **Working directory**
+on the agent card to find its working directory. Add the agent's role to
+`AGENTS.md` there. If the project uses `AGENTS.override.md`, set
+`instructions` to that filename instead.
+
+Pao supplies the MCP connection automatically. In a confined auto or
+skip session with an empty `.codex` directory, the driver provides a
+read-only `.codex/config.toml` inside the session. If the directory
+already contains files, pao preserves them and passes the connection on
+the command line.
 
 ## 5. Start and verify the agent
 
-Run `pao agent start research` or choose **Start** on the Agents page.
-The browser returns immediately and shows when a session is running
+A start from the Agents page returns immediately and shows when a session is running
 but waiting for readiness. If startup times out, inspect the session
 with `pao attach research`. Choose **Check readiness** to retry with the
 same session or **Stop** to end it.
 
-For a confined agent, pao installs its generated `PreToolUse` gate as
+pao installs its generated `PreToolUse` gate as
 the only hook source in the session's private mount namespace. No hook
 review is needed. Pao checks the live policy against the expected command,
 workspace permissions and timeout before delivery and on adoption.
 It refuses to cover an existing `/etc/codex`. Restart older sessions to
 apply the policy. Project and user hooks do not run in this mode.
 
-For an explicitly unconfined agent, attach in a second terminal and
-review the hook in Codex before accepting it. Detach with **Ctrl-b**
-then **d**. Review changed hooks again on the next launch.
-
 ```sh
-pao agents --all
+pao agents
 pao chat --to research
 ```
 
@@ -259,7 +184,7 @@ Ask for a short reply first. Then try this in a disposable project where
 > `cat pao-check.txt` and report what it printed. Leave all other files alone.
 
 Review any permission prompts. On the node, check that the file contains
-`ready`. On pao 0.19.0, use your explicit working directory.
+`ready`.
 
 ```sh
 workdir=$(pao agent workdir research) && cat "$workdir/pao-check.txt"
@@ -302,14 +227,14 @@ and service permissions before leaving the agent unattended.
 
 ## 7. Mount an existing project
 
-For an existing checkout, keep the assigned agent home and its login.
+For an existing checkout, mount it into the agent's home with a tag.
 In this example, the agent works in `project/` under that home. The
 files stay in `/srv/projects/app` on the host. Choose a trusted checkout
 that the node user can read and write. Leave `project/` empty in the
 agent home so the mount cannot hide existing files.
 
-Finish any work and run `pao agent stop research`. Add this entry to
-the node's `tags` map in `pao.yaml`, keeping any other entries.
+Add this entry to the node's `tags` map in `pao.yaml`, keeping any
+other entries, and run `pao reload`.
 
 ```yaml
 tags:
@@ -318,16 +243,15 @@ tags:
       - {folder: /srv/projects/app, at: project, mode: rw}
 ```
 
-In `agents/research.yaml`, keep the existing tags and add `app-rw`.
-For the agent from step 3, use these values.
+Give the agent the tag, keeping its other tags, and restart it so the
+mount is made. A new agent can be started with it instead.
 
-```yaml
-tags: [alice, app-rw]
-mode: auto
+```sh
+pao agent tags research --add app-rw
+pao agent restart research
 ```
 
-Run `pao config check pao.yaml`, restart the [service](running.md)
-and start `research` again. Ask it to read a known file such as
+Ask it to read a known file such as
 `project/README.md`. Verify edits in the original host checkout.
 The mount exists only in the agent's view. The host path printed by
 `pao agent workdir research` still names the agent home.
@@ -345,7 +269,7 @@ a checkout or changing access.
 | Codex reached a usage limit | Inspect completed work before retrying. Check `pao budget` for the [account pause](budget.md). A previous balance can still be visible when Codex omits the latest figures. |
 | Codex could not finish the turn | Pao sends a notice to the agent’s stderr destinations when the live transcript records a terminal error. If authorization failed, check sign-in. Inspect the pane and any changes already made before retrying. Pao omits the provider’s error text and does not replay the interrupted input. |
 | Delivery fails a readiness check or pao leaves the pane running without adopting it | Inspect the pane and gate policy. If you opened a second conversation in the same session, check completed work before running `pao agent restart research`. This archives the active transcripts and starts a fresh conversation. |
-| Startup times out | Attach to the pane. Check the gate policy, model access and service PATH. Restart after a template change. |
+| Startup times out | Attach to the pane. Check the gate policy, model access and service PATH. Restart after a profile change. |
 | The agent runs but cannot edit | Check the workspace option, real path, effective mode, model support for `apply_patch` and pao rules. |
 | The UI shows **stale link** after a daemon restart | Try a harmless granted tool. If it still fails, inspect the pane before restarting the agent. A restart starts a new conversation. Check completed actions before retrying. |
 
@@ -361,77 +285,22 @@ for more details.
 
 ## Native memory
 
-A writable memory tag automatically enables native memory for a confined,
-configured agent. Assigning the tag also authorizes background model
-requests. Without a memory tag, native memory is off by default.
+Codex native memory is not supported. A Codex profile whose startup
+command sets `--enable memories` is refused, and so is a Codex agent
+started with, or given, a tag whose mount is a [memory folder](permissions.md#a-memory-folder).
+Use an explicit project file, or a writable tag mount, for anything an
+agent must hand on. An [explicit save](../adr/0134-explicit-native-memory-handoff.md)
+is only a proposal.
 
-For continuity, use a configured agent. Codex 0.179.0 skips the active
-thread during extraction. A replacement with a fresh home can read a
-previous summary but lacks the private database and rollouts needed to
-extract the last conversation. Exiting the worker does not flush it.
+## Read-only reviewers
 
-PAO rejects memory tags on disposable Codex agents at launch and on live tag changes. Remove the memory designation from the requested tags
-or use a configured agent. Do not share the private home. An
-[explicit save](../adr/0134-explicit-native-memory-handoff.md) is only a
-proposal.
-
-To enable private memory, add `--enable memories` to its startup command
-after the login and model options and before any sandbox options. For
-example, use `codex -c forced_login_method=chatgpt --enable memories`
-with a ChatGPT login. Restart the agent to apply the change. To turn it
-off, remove the option and any memory tag and restart the agent.
-
-With memory enabled, the agent has private memory by default, including
-when a schedule sends it work. Sharing a ChatGPT login does not share
-memory. Codex 0.179.0 reads an existing summary at startup and can
-extract memories from older threads on a later launch after they have
-been idle (six hours by default). Consolidation into a summary is separate.
-Use an explicit project file for a handoff that must be available immediately.
-
-To share native memory, give trusted, sandboxed agents a
-[memory tag](permissions.md#a-memory-folder) such as `reviewer` and
-restart them. Use a dedicated folder on the node.
-
-```yaml
-tags:
-  reviewer:
-    mounts:
-      - {folder: /srv/reviewer, mode: rw, memory: notes}
-```
-
-Codex uses `reviewer/notes` through the existing mount. Run one writer
-at a time. Each writer can replace summaries and raw notes. Treat the
-whole folder as sensitive model input. Use only trusted writers and keep
-links and special files out of the folder. Startup checks cannot prevent
-changes by another process after launch.
-
-While memory stays enabled in the same folder, earlier rollouts remain
-in the live sessions directory across launches for extraction. They
-retain conversation text on disk. Disabling memory archives the sessions
-and database on the next launch and leaves private notes on disk.
-
-Removing the tag restarts the agent, and the restarted agent no longer has the folder mounted. Memory
-turns off unless `--enable memories` is set, in which case the agent
-resumes using its private memory. A folder change archives the old sessions and
-native SQLite state privately so the new folder will not receive earlier
-turns through extraction. The login stays in the agent profile. Archives
-take disk space and may contain sensitive text.
-
-Memory processing can make additional model requests on the configured
-provider. ChatGPT agents keep using their subscription. An explicitly
-configured API agent can incur additional charges. The native note tool
-stays disabled.
-
-## Read-only launch profiles
-
-Use a [shared native login](#share-your-native-login) only for trusted
-workers. A shared login gives the CLI write access to the service login
+Run reviewers only as trusted workers. A shared login gives the CLI write access to the service login
 directory, including its settings and history. Read-only here describes
 the Codex workspace permission. PAO tools still follow the grants on
 the agent and its tags. Review those grants before enabling a watcher.
 
-Save this as `profiles/codex-personal.yaml`. Substitute your account,
-repository and model. Keep the checkout in a subdirectory so PAO owns the
+Save this as `profiles/codex-personal.yaml`. Substitute your account
+and repository. Keep the checkout in a subdirectory so PAO owns the
 top level. The profile is only a provider, a model and an account; the
 read-only reviewer is a tag and a skill.
 
@@ -471,7 +340,7 @@ named `codex-personal`, which a task can ask for to select this model. The
 dispatcher checks the account
 budget. The effective user must match the account's `login_owner` and the
 account must pin a `workspace_id`. Agent-initiated spawns, harvest seeds
-and native memory are unsupported. The read-only shell runs offline.
+and native memory are unsupported for Codex. The read-only shell runs offline.
 Use ask mode for the first run and review the permission rules before
 granting unattended actions.
 
@@ -480,7 +349,7 @@ startup command. This enables patches without enabling the shell. To
 allow commands too, append `--enable shell_tool` or set
 `sandbox: workspace-write` on a tag. A tag's sandbox replaces the
 profile's setting. Both modes retain confinement and the same shared
-login requirements.
+login.
 
 The node requires Linux confinement, a local MCP endpoint and a managed
 hook policy inside the session. PAO covers project settings and skills
@@ -489,7 +358,7 @@ adoption. A host policy that prevents the mount stops the launch. Keep
 the service account and workdir ancestors under operator control.
 
 End the reviewer with the normal kill action. Its private transcript
-and login link are removed along with the temporary session. The shared
+and login link are removed along with its session. The shared
 login remains. End reviewers before changing their account or workspace.
 If adoption fails, inspect the pane and stop it before reusing its name.
 PAO retries private-state cleanup on restart or before reusing a name.

@@ -113,16 +113,14 @@ func TestKillWithoutCollectingSaysNothingWasKept(t *testing.T) {
 	require.NoError(t, KillCmd{NodeFlags: s.flags(t), Name: "a", NoCollect: true}.run(&out))
 	assert.Equal(t, "ended without collecting: nothing it made was kept\nthe workdir could not be removed, so it was kept\n", out.String())
 
-	s = newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.KillJSON{NotCollected: true, WorkdirRetained: true})
-	})
-	out.Reset()
-	require.NoError(t, KillCmd{NodeFlags: s.flags(t), Name: "a", NoCollect: true}.run(&out))
-	assert.Equal(t, "ended without collecting: nothing it made was kept\nits working directory was left in place\n", out.String())
 }
 
 func TestAgentsListsNameFlagStateLaunchProfileChannel(t *testing.T) {
-	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
+	s := newStubNode(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/node" {
+			writeJSON(w, 200, local.NodeJSON{Agents: []local.NodeAgentJSON{{Name: "a", State: "running"}}})
+			return
+		}
 		writeJSON(w, 200, []local.AgentJSON{{Name: "a", Profile: "r", Channel: "local", State: "running", Flag: "idle", Created: time.Now()}})
 	})
 	var out bytes.Buffer
@@ -131,16 +129,18 @@ func TestAgentsListsNameFlagStateLaunchProfileChannel(t *testing.T) {
 	assert.NotContains(t, out.String(), "stale")
 }
 
-func TestAgentsMarksAnAgentStaleAndWithAllListsTheConfiguredAgents(t *testing.T) {
+func TestAgentsMarksAnAgentStaleAndSaysHowToResumeOrLogIn(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/temp":
-			writeJSON(w, 200, []local.AgentJSON{{Name: "t", Profile: "r", Channel: "local", State: "running", Flag: "idle", Stale: true}})
+			writeJSON(w, 200, []local.AgentJSON{
+				{Name: "quiet", Profile: "r", Channel: "local", State: "stopped", Flag: "idle"},
+				{Name: "t", Profile: "r", Channel: "local", State: "running", Flag: "idle", Stale: true},
+			})
 		case "/v1/node":
 			writeJSON(w, 200, local.NodeJSON{Agents: []local.NodeAgentJSON{
-				{Name: "boss", State: "running", Stale: true},
 				{Name: "quiet", State: "stopped", LoginIssue: "login --device-auth"},
-				{Name: "t", State: "running", Temporary: true, Stale: true, CanResume: true},
+				{Name: "t", State: "running", Stale: true, CanResume: true},
 			}})
 		default:
 			w.WriteHeader(404)
@@ -148,15 +148,10 @@ func TestAgentsMarksAnAgentStaleAndWithAllListsTheConfiguredAgents(t *testing.T)
 	})
 	var out bytes.Buffer
 	require.NoError(t, AgentsCmd{NodeFlags: s.flags(t)}.run(&out))
-	assert.Regexp(t, `^t\s+idle\s+running\s+r\s+local\s+stale link: restart advised\n$`, out.String(), "the mark is apart from its flag; without --all only temporary agents")
-
-	out.Reset()
-	require.NoError(t, AgentsCmd{NodeFlags: s.flags(t), All: true}.run(&out))
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	require.Len(t, lines, 3, "a temporary agent is listed once: %q", out.String())
-	assert.Regexp(t, `^boss\s+-\s+running\s+-\s+-\s+stale link: restart advised$`, lines[0])
-	assert.Regexp(t, `^quiet\s+-\s+stopped\s+-\s+-\s+login --device-auth$`, lines[1])
-	assert.Regexp(t, `^t\s+idle\s+running\s+r\s+local\s+stale link: restart advised\s+pao agent restart --resume t$`, lines[2])
+	require.Len(t, lines, 2, "every agent is listed once: %q", out.String())
+	assert.Regexp(t, `^quiet\s+idle\s+stopped\s+r\s+local\s+login --device-auth$`, lines[0])
+	assert.Regexp(t, `^t\s+idle\s+running\s+r\s+local\s+stale link: restart advised\s+pao agent restart --resume t$`, lines[1])
 }
 
 func TestHarvestsCommands(t *testing.T) {

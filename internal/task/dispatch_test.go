@@ -504,7 +504,7 @@ func TestAFailedOrCanceledTaskIsRetriedToOpenByTheOperatorAndRunsAgain(t *testin
 	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "handed out again")
 }
 
-func TestAConfiguredAgentsFailedOrCanceledTaskIsRetriedThoughItsAssigneeStaysRecorded(t *testing.T) {
+func TestAnOperatorLaunchedAgentsFailedOrCanceledTaskIsRetriedThoughItsAssigneeStaysRecorded(t *testing.T) {
 	for _, end := range []string{"failed", "canceled"} {
 		t.Run(end, func(t *testing.T) {
 			fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
@@ -521,7 +521,7 @@ func TestAConfiguredAgentsFailedOrCanceledTaskIsRetriedThoughItsAssigneeStaysRec
 			}
 			require.NoError(t, err)
 			d.Pass(ctx)
-			require.Equal(t, "bee", get(t, s, tk.ID).Assignee, "a configured assignee stays recorded")
+			require.Equal(t, "bee", get(t, s, tk.ID).Assignee, "an operator-launched assignee stays recorded")
 
 			got, err := s.Retry(ctx, access.Operator, tk.ID)
 			require.NoError(t, err)

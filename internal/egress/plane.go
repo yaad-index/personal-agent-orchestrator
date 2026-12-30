@@ -6,7 +6,6 @@ package egress
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -29,8 +28,8 @@ import (
 // Plane puts every agent behind the credential-injection plane
 // (ADR-0049): where the node can sandbox, its pane runs sandboxed, its only
 // way out is its own proxy, and a secret configured for injection reaches it
-// as a placeholder. Where the node cannot, only a configured agent whose own
-// file sets unconfined is started (ADR-0130 point 2), behind an open egress.
+// as a placeholder. Where the node cannot, no agent is started (ADR-0146
+// point 4).
 type Plane struct {
 	drv  *proxy.Driver
 	self string
@@ -38,9 +37,6 @@ type Plane struct {
 	why error
 	// off runs every agent outside the sandbox: Options.Unsandboxed, for tests.
 	off bool
-	// noteUnconfined is told when an agent starts, whether it runs outside the
-	// sandbox by its own file's say; nil tells no one.
-	noteUnconfined func(agent string, unconfined bool)
 	// mask and keep are the node's paths hidden from, and kept for, every
 	// confined agent; listen is pao's MCP address, forwarded to mcpSock.
 	mask, keep      []string
@@ -109,7 +105,7 @@ func (e *Plane) SetListen(addr string) {
 
 // errCannotSandbox refuses an agent on a node that cannot sandbox it, whose
 // config does not run agents outside the sandbox.
-var errCannotSandbox = errors.New("this node cannot sandbox it: only a configured agent whose own file sets unconfined: true runs outside the sandbox; run pao where it can sandbox, which needs unprivileged user namespaces")
+var errCannotSandbox = errors.New("this node cannot sandbox it, and no agent runs outside the sandbox; run pao where it can sandbox, which needs unprivileged user namespaces")
 
 // ErrUnconfined is returned by register for a task-agent that runs without the
 // plane because the node cannot confine it.
@@ -152,7 +148,6 @@ type Options struct {
 	Mode                       func(string) core.Mode
 	Carries, SSHHosts          func(string) []string
 	Unsandboxed                bool
-	NoteUnconfined             func(string, bool)
 }
 
 // NewPlane builds the node's confinement plane and checks sandbox availability.
@@ -161,21 +156,20 @@ func NewPlane(opts Options) *Plane {
 	home, _ := os.UserHomeDir()
 	drivers := opts.Backends
 	e := &Plane{
-		home:           home,
-		pass:           drivers.Pass,
-		kept:           opts.KeptDirs,
-		mode:           opts.Mode,
-		off:            opts.Unsandboxed,
-		noteUnconfined: opts.NoteUnconfined,
-		login:          opts.Logins.rule,
-		direct:         opts.Logins.directHosts,
-		binds:          func(p core.Profile) ([]string, []string) { return drivers.HomeBinds(p, home) },
-		harness:        func(p core.Profile) (backend.HarnessHome, bool, error) { return drivers.HarnessHome(p, home) },
-		hides:          func(p core.Profile) []string { return drivers.HomeHides(p, home) },
-		unconfined:     drivers.CheckUnconfined,
-		ssh:            SSHFor(opts.Config, self),
-		mounts:         NewTagMounts(opts.Config),
-		secrets:        o.Secrets,
+		home:       home,
+		pass:       drivers.Pass,
+		kept:       opts.KeptDirs,
+		mode:       opts.Mode,
+		off:        opts.Unsandboxed,
+		login:      opts.Logins.rule,
+		direct:     opts.Logins.directHosts,
+		binds:      func(p core.Profile) ([]string, []string) { return drivers.HomeBinds(p, home) },
+		harness:    func(p core.Profile) (backend.HarnessHome, bool, error) { return drivers.HarnessHome(p, home) },
+		hides:      func(p core.Profile) []string { return drivers.HomeHides(p, home) },
+		unconfined: drivers.CheckUnconfined,
+		ssh:        SSHFor(opts.Config, self),
+		mounts:     NewTagMounts(opts.Config),
+		secrets:    o.Secrets,
 		drv: &proxy.Driver{
 			Carries:  opts.Carries,
 			SSHHosts: opts.SSHHosts,
@@ -255,43 +249,27 @@ func (e *Plane) Register(agent string) error {
 // a placeholder for each secret pao injects, put in at its egress while it
 // carries one of the secret's tags (ADR-0109). Every agent, whatever its mode,
 // is sandboxed behind its own proxy with a default-deny view of pao's home
-// (ADR-0130 point 3), but a configured agent whose own file sets unconfined,
-// which runs behind an open egress that only its https reaches, and is asked
-// as in ask mode in auto or skip mode. A profile requiring settings refuses an
-// unconfined start. Where the node cannot sandbox, no other agent starts.
+// (ADR-0130 point 3, ADR-0146 point 4). Where the node cannot sandbox, no
+// agent starts. A node set to run every agent outside the sandbox runs each
+// behind an open egress that only its https reaches, asked as in ask mode in
+// auto or skip mode, and a profile requiring settings refuses such a start.
 func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string, error) {
 	command, env := start.Command, start.Env
 	policy := start.Project != nil && start.Project.Policy != nil
-	if policy && !p.Provisioned {
-		return "", nil, errors.New("agent settings: system policy requires a provisioned project")
-	}
-	if start.Policy != nil {
-		if policy || p.Provisioned || p.Unconfined || e.off {
-			return "", nil, errors.New("agent settings: configured policy requires a confined configured session")
-		}
-		policy = true
-	}
 	auto := e.mode != nil && e.mode(p.Name).Confined()
 	e.mu.Lock()
 	delete(e.confined, p.Name)
 	task := e.pending[p.Name]
 	listen := e.listen
 	e.mu.Unlock()
-	if p.Unconfined && (p.Provisioned || task) {
-		return "", nil, fmt.Errorf("agent %q is a temporary agent, which is never unconfined", p.Name)
-	}
-	// Every agent is sandboxed where the node can sandbox, whatever its mode,
-	// but one whose file sets unconfined. Where the node cannot, no other is
-	// started.
-	unconfined := p.Unconfined || e.off
+	// Every agent is sandboxed where the node can sandbox, whatever its mode.
+	// Where the node cannot, none is started.
+	unconfined := e.off
 	if !unconfined && e.why != nil {
 		return "", nil, fmt.Errorf("agent %q is not started: %w (%v)", p.Name, errCannotSandbox, e.why)
 	}
 	if !task && auto && unconfined {
 		slog.Warn("an agent in auto or skip mode runs unconfined, so it is asked as in ask mode", "agent", p.Name)
-	}
-	if e.noteUnconfined != nil && !task {
-		e.noteUnconfined(p.Name, p.Unconfined && !e.off)
 	}
 	var ms []config.Mount
 	if e.mounts != nil {
@@ -315,7 +293,7 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 		if hasOwn {
 			linkShown(p.Name, own.Shown)
 		}
-		if p.Provisioned && start.Project != nil {
+		if start.Project != nil {
 			return "", nil, errors.New("agent settings: a provisioned project requires a confined settings mount")
 		}
 		if err := refuseUnconfined(p, ms); err != nil {
@@ -384,17 +362,11 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 		return "", nil, err
 	}
 	spec.Socket = eg.Socket
-	if err := e.privateHome(&spec, p, task, ms); err != nil {
+	if err := e.privateHome(&spec); err != nil {
 		_ = e.drv.Close(p.Name)
 		return "", nil, fmt.Errorf("private home: %w", err)
 	}
-	if start.Policy != nil {
-		if err := placePolicy(&spec, start.Policy); err != nil {
-			_ = e.drv.Close(p.Name)
-			return "", nil, fmt.Errorf("agent policy: %w", err)
-		}
-	}
-	if start.Project != nil && (p.Provisioned || (auto && p.AssignedHome)) {
+	if start.Project != nil {
 		placed, err := e.placeSettings(&spec, p, start.Project, ms)
 		if err != nil {
 			_ = e.drv.Close(p.Name)
@@ -620,38 +592,11 @@ func (e *Plane) HeldMounts(agent string) ([]config.Mount, string, bool) {
 }
 
 // privateHome never persists the root: startup files and mount points must
-// be fresh on each launch. Configured agents keep only tool caches between
-// sessions. Provisioned agents lose everything here when the run ends.
-func (e *Plane) privateHome(s *confine.Spec, p core.Profile, task bool, ms []config.Mount) error {
+// be fresh on each launch, and the agent loses everything here when the run
+// ends.
+func (e *Plane) privateHome(s *confine.Spec) error {
 	s.Home = filepath.Clean(e.home)
-	if err := os.Mkdir(filepath.Join(filepath.Dir(s.Socket), "home"), 0700); err != nil {
-		return err
-	}
-	if p.Provisioned || task {
-		return nil
-	}
-	id := fmt.Sprintf("%x", sha256.Sum256([]byte(p.User+"\x00"+p.Name)))
-	root := filepath.Join(filepath.Dir(e.drv.Dir), "agent-caches", id)
-	reserved := slices.Concat(s.Keep, s.ReadOnly, s.Hide, e.keep, []string{p.Workdir, e.self, filepath.Dir(s.Socket), filepath.Join(e.inbox, p.Name), filepath.Join(e.runSecrets, p.Name)})
-	for _, pl := range s.Places {
-		reserved = append(reserved, pl.At)
-	}
-	for _, m := range ms {
-		reserved = append(reserved, mountPoint(s.Home, m))
-	}
-	for _, name := range []string{".cache", "go"} {
-		target := filepath.Join(s.Home, name)
-		// Never cover a kept path (for example a checkout under ~/go/src).
-		if slices.ContainsFunc(reserved, func(path string) bool { return under(target, path) || under(path, target) }) {
-			continue
-		}
-		source := filepath.Join(root, name)
-		if err := os.MkdirAll(source, 0700); err != nil {
-			return err
-		}
-		s.Places = append(s.Places, confine.Place{From: source, At: target, Write: true})
-	}
-	return nil
+	return os.Mkdir(filepath.Join(filepath.Dir(s.Socket), "home"), 0700)
 }
 
 // homeView hides pao's home from a sandboxed agent but for what is bound
@@ -721,15 +666,6 @@ func (e *Plane) placeSettings(spec *confine.Spec, p core.Profile, settings *back
 	if err != nil {
 		return false, err
 	}
-	if !p.Provisioned {
-		entries, err := os.ReadDir(at)
-		if err != nil {
-			return false, err
-		}
-		if len(entries) != 0 {
-			return false, nil
-		}
-	}
 	from := filepath.Join(filepath.Dir(spec.Socket), "settings")
 	if err := os.Mkdir(from, 0700); err != nil {
 		return false, err
@@ -743,15 +679,12 @@ func (e *Plane) placeSettings(spec *confine.Spec, p core.Profile, settings *back
 		}
 	}
 	if policy := settings.Policy; policy != nil {
-		if !p.Provisioned {
-			return false, errors.New("project policy requires a provisioned project")
-		}
 		if err := placePolicy(spec, policy); err != nil {
 			return false, err
 		}
 	}
 	spec.Places = append(spec.Places, confine.Place{From: from, At: at})
-	if p.Provisioned && len(settings.ProvisionedMasks) > 0 {
+	if len(settings.ProvisionedMasks) > 0 {
 		empty := filepath.Join(filepath.Dir(spec.Socket), "empty-settings")
 		if err := os.Mkdir(empty, 0700); err != nil {
 			return false, err
@@ -988,7 +921,7 @@ func placePolicy(spec *confine.Spec, policy *backend.SystemPolicy) error {
 
 // ShellAccess is available only behind the node's private network namespace.
 func (e *Plane) ShellAccess(p core.Profile) ([]string, []string) {
-	if e.off || p.Unconfined {
+	if e.off {
 		return nil, nil
 	}
 	return e.drv.ShellAccess(p.Name, e.rulesFor(p))

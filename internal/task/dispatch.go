@@ -23,7 +23,7 @@ type Candidate struct {
 	Tags    []string
 	Account string
 	Budget  core.BudgetRule
-	// Running says its session is up. A stopped configured agent is still a
+	// Running says its session is up. A stopped agent is still a
 	// candidate: delivering to it starts it, as routing does.
 	Running bool
 }

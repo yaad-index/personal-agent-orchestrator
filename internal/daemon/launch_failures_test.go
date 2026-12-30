@@ -41,16 +41,14 @@ func launchFailureClient(t *testing.T, dir string, set *launch.Set) *local.Clien
 	return &local.Client{URL: ts.URL, Token: "test"}
 }
 
-func TestConfiguredOnlyProfileExplainsWhyItCannotLaunch(t *testing.T) {
+func TestAProfileItsBackendRefusesExplainsWhyItCannotLaunch(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "existing.yaml"), []byte(codexTemplate), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ok.yaml"), []byte(goodProfileYAML("ok")), 0600))
 	o := config.Orchestrator{ProfilesDir: dir}
 	set, err := compiledBackends().loadLaunchProfiles(o)
 	require.NoError(t, err)
-	require.True(t, set.ConfiguredOnly("existing"))
-	require.NoError(t, set.Err())
-	require.Empty(t, set.Failed())
+	require.Len(t, set.Failed(), 1)
 	client := launchFailureClient(t, dir, set)
 	profiles, err := client.LaunchProfiles(t.Context())
 	require.NoError(t, err)
@@ -60,22 +58,9 @@ func TestConfiguredOnlyProfileExplainsWhyItCannotLaunch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, failed, 1)
 	assert.Equal(t, "existing.yaml", failed[0].File)
-	assert.Contains(t, failed[0].Error, "configured agents only")
-	assert.Contains(t, failed[0].Error, "require share_login")
+	assert.Contains(t, failed[0].Error, "share_login")
+	assert.NotContains(t, failed[0].Error, "configured")
 	assert.NotContains(t, failed[0].Error, dir)
-
-	// A template explicitly requesting a fresh workdir remains a config error.
-	fresh := codexTemplate + "workdir:\n  files: {README.md: hello}\n"
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "fresh.yaml"), []byte(fresh), 0600))
-	set, err = compiledBackends().loadLaunchProfiles(o)
-	require.NoError(t, err)
-	require.ErrorContains(t, set.Err(), "fresh.yaml")
-	assert.False(t, set.ConfiguredOnly("fresh"))
-	require.Len(t, set.Failed(), 1)
-	failed, err = launchFailureClient(t, dir, set).LaunchProfileFailures(t.Context())
-	require.NoError(t, err)
-	require.Len(t, failed, 2)
-	assert.ElementsMatch(t, []string{"existing.yaml", "fresh.yaml"}, []string{failed[0].File, failed[1].File})
 }
 
 func TestLaunchProfileFailureReasons(t *testing.T) {

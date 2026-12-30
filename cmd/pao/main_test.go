@@ -49,15 +49,30 @@ const oldProfile = "name: a\nuser: op\ntags: [team]\nbackend: claude-code\nworkd
 func TestConfigCheckRunsAgainstALoadableConfig(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "agents"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "pao.yaml"), []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "a.yaml"), []byte("name: a\nprofile: cc\nuser: op\ntranscript:\n  path: /tmp/t\n"), 0o600))
-
 	assert.NoError(t, ConfigCheckCmd{Path: filepath.Join(dir, "pao.yaml")}.Run())
+}
 
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "b.yaml"), []byte("name: a\nprofile: cc\nuser: op\ntranscript:\n  path: /tmp/t\n"), 0o600))
-	assert.Error(t, ConfigCheckCmd{Path: filepath.Join(dir, "pao.yaml")}.Run(), "a duplicate agent name fails the check")
+func TestConfigCheckRefusesAgentFilesAndSaysWhy(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "agents"), 0o755))
+	path := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "a.yaml"), []byte("name: a\nprofile: cc\nuser: op\n"), 0o600))
+
+	var out strings.Builder
+	err := ConfigCheckCmd{Path: path}.run(&out)
+	require.Error(t, err, "nothing is migrated silently")
+	assert.ErrorContains(t, err, "agent files are withdrawn")
+	assert.ErrorContains(t, err, "every agent is started from a profile")
+	assert.ErrorContains(t, err, filepath.Join(dir, "agents", "a.yaml"))
+	assert.Empty(t, out.String(), "no ok line")
+
+	require.NoError(t, os.Remove(filepath.Join(dir, "agents", "a.yaml")))
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nagents_dir: agents\nstate_dir: state\ntoken_env: PAO_TOKEN\n"), 0o600))
+	assert.ErrorContains(t, ConfigCheckCmd{Path: path}.Run(), "agents_dir is set", "the setting itself is refused, empty or not")
 }
 
 func TestAnOldProfileFailsTheCheck(t *testing.T) {
@@ -173,33 +188,6 @@ func TestEveryRunnableCommandIsInTheTree(t *testing.T) {
 	}
 }
 
-func TestConfigCheckLooksUpSkillsInTheNodesSource(t *testing.T) {
-	dir := t.TempDir()
-	src := filepath.Join(dir, "skills")
-	require.NoError(t, os.MkdirAll(src, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(src, "shelve.md"), []byte("# shelve\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills:\n  - {name: shelve, file: shelve.md, description: d}\n"), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "pao.yaml"), []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nskills: skills\n"+
-		"tags:\n  books:\n    skills: [shelve]\n  lights:\n    skills: [lights]\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\ninstructions: CLAUDE.md\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
-	agent := func(tags, user string) {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "a.yaml"), []byte("name: a\nprofile: cc\ntags: ["+tags+"]\nuser: "+user+"\ntranscript:\n  path: /tmp/t\n"), 0o600))
-	}
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "agents"), 0o755))
-	path := filepath.Join(dir, "pao.yaml")
-
-	agent("books, op", "op")
-	assert.NoError(t, ConfigCheckCmd{Path: path}.Run())
-	agent("alice, lights", "alice")
-	assert.NoError(t, ConfigCheckCmd{Path: path}.Run(), "a user's own source is on the record the node holds, so it may have it")
-
-	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills: [oops"), 0o600))
-	assert.ErrorContains(t, ConfigCheckCmd{Path: path}.Run(), "index.yaml", "the node's source must read as valid, user or not")
-	agent("alice", "alice")
-	assert.NoError(t, ConfigCheckCmd{Path: path}.Run(), "unless no agent carries a skill")
-}
-
 func TestConfigCheckChecksTheLaunchProfiles(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "skills")
@@ -268,36 +256,35 @@ func TestDocumentedRuntimeUpgrade(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
 		require.NoError(t, os.WriteFile(path, []byte(body), 0600))
 	}
-	check := func(want string) {
+	check := func(want ...string) {
 		t.Helper()
 		var out strings.Builder
 		require.NoError(t, (ConfigCheckCmd{Path: filepath.Join(dir, "pao.yaml")}).run(&out))
-		require.Contains(t, out.String(), want)
+		for _, w := range want {
+			require.Contains(t, out.String(), w)
+		}
 	}
+	// The documented node names no agent: pao.yaml and profiles only, and
+	// every agent is started from a profile (ADR-0146).
 	base := example("getting-started", "pao.yaml")
 	write("pao.yaml", base)
-	for _, file := range []string{"profiles/claude-code.yaml", "agents/notes.yaml"} {
-		write(file, example("getting-started", file))
-	}
-	check("1 agent profile(s)")
-	write("agents/research.yaml", example("multi-runtime", "agents/research.yaml"))
-	write("profiles/codex.yaml", example("multi-runtime", "profiles/codex.yaml"))
-	check("2 agent profile(s)")
+	write("profiles/claude-code.yaml", example("getting-started", "profiles/claude-code.yaml"))
+	check(`ok: node "home"`, `note: profile "claude-code" (`, "names no account")
 	write("pao.yaml", base+example("multi-runtime", "subscription accounts in pao.yaml"))
-	write("profiles/codex.yaml", "account: work\n"+example("multi-runtime", "profiles/codex.yaml"))
-	write("agents/research.yaml", "account: personal\n"+example("multi-runtime", "agents/research.yaml"))
-	check("2 agent profile(s)")
-	write("agents/research.yaml", example("multi-runtime", "agents/research.yaml"))
-	write("pao.yaml", base+example("multi-runtime", "additions to pao.yaml"))
-	write("profiles/codex.yaml", example("agents", "profiles/codex.yaml"))
-	check("2 agent profile(s)")
+	write("profiles/codex.yaml", example("multi-runtime", "profiles/codex.yaml"))
+	check(`ok: node "home"`)
+	write("pao.yaml", base+example("multi-runtime", "subscription accounts in pao.yaml")+example("multi-runtime", "additions to pao.yaml"))
+	check(`ok: node "home"`)
+	// The agent files the docs once showed are refused, never read.
+	write("agents/notes.yaml", "name: notes\nprofile: claude-code\n")
+	var out strings.Builder
+	err := (ConfigCheckCmd{Path: filepath.Join(dir, "pao.yaml")}).run(&out)
+	require.ErrorContains(t, err, "agent files are withdrawn: every agent is started from a profile")
 }
 
-func TestConfigCheckRefusesAnAgentGivenTwoSecretsForOneVariable(t *testing.T) {
+func TestConfigCheckRefusesTwoSecretsForOneVariable(t *testing.T) {
 	dir := t.TempDir()
-	for _, d := range []string{"profiles", "agents"} {
-		require.NoError(t, os.MkdirAll(filepath.Join(dir, d), 0o755))
-	}
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
 	path := filepath.Join(dir, "pao.yaml")
 	conf := func(secrets string) {
 		require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+
@@ -306,23 +293,9 @@ func TestConfigCheckRefusesAnAgentGivenTwoSecretsForOneVariable(t *testing.T) {
 	token := func(name, tags string) string {
 		return "  - name: " + name + "\n    env: PAO_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "\n    tags: [" + tags + "]\n    inject:\n      hosts: [api.github.com]\n      env: GH_TOKEN\n"
 	}
-	agent := func(name, tags string) {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", name+".yaml"), []byte("name: "+name+"\nprofile: cc\nuser: op\ntags: ["+tags+"]\ntranscript:\n  path: /tmp/t\n"), 0o600))
-	}
 	check := func() error { return ConfigCheckCmd{Path: path}.run(io.Discard) }
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
 	conf(token("tok-a", "user-a") + token("tok-b", "user-b"))
-	agent("a", "user-a")
-	agent("b", "user-b")
-	agent("c", "")
-
-	require.NoError(t, check(), "one variable, one secret for each agent")
-
-	agent("c", "user-a, user-b")
-	err := check()
-	assert.ErrorContains(t, err, `agent "c"`)
-	assert.ErrorContains(t, err, "GH_TOKEN")
-	agent("c", "")
+	require.NoError(t, check(), "one variable, one secret for each tag")
 
 	conf(token("tok-a", "user-a") + token("tok-b", "user-a, user-b"))
 	assert.ErrorContains(t, check(), `secrets "tok-a" and "tok-b" both set GH_TOKEN for the same agents`, "one tag gives the variable twice")

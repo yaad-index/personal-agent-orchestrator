@@ -12,7 +12,7 @@ import (
 
 func TestAddAndLookup(t *testing.T) {
 	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "a", Tags: []string{"x"}}))
+	add(t, r, core.Profile{Name: "a", Tags: []string{"x"}})
 
 	p, st, ok := r.Lookup("a")
 	require.True(t, ok)
@@ -23,16 +23,10 @@ func TestAddAndLookup(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestAddRejectsDuplicate(t *testing.T) {
-	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "a"}))
-	assert.Error(t, r.Add(core.Profile{Name: "a"}))
-}
-
 func TestAddCopiesTags(t *testing.T) {
 	r := New()
 	tags := []string{"x"}
-	require.NoError(t, r.Add(core.Profile{Name: "a", Tags: tags}))
+	add(t, r, core.Profile{Name: "a", Tags: tags})
 	tags[0] = "mutated"
 
 	p, _, _ := r.Lookup("a")
@@ -41,9 +35,9 @@ func TestAddCopiesTags(t *testing.T) {
 
 func TestByTagOrderedByName(t *testing.T) {
 	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "b", Tags: []string{"x"}}))
-	require.NoError(t, r.Add(core.Profile{Name: "a", Tags: []string{"x", "y"}}))
-	require.NoError(t, r.Add(core.Profile{Name: "c", Tags: []string{"y"}}))
+	add(t, r, core.Profile{Name: "b", Tags: []string{"x"}})
+	add(t, r, core.Profile{Name: "a", Tags: []string{"x", "y"}})
+	add(t, r, core.Profile{Name: "c", Tags: []string{"y"}})
 
 	var names []string
 	for _, p := range r.ByTag("x") {
@@ -55,7 +49,7 @@ func TestByTagOrderedByName(t *testing.T) {
 
 func TestSetState(t *testing.T) {
 	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "a"}))
+	add(t, r, core.Profile{Name: "a"})
 	require.NoError(t, r.SetState("a", core.Running))
 
 	_, st, _ := r.Lookup("a")
@@ -65,8 +59,8 @@ func TestSetState(t *testing.T) {
 
 func TestAStaleMarkHoldsUntilTheLinkIsNewOrTheStateChanges(t *testing.T) {
 	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "a"}))
-	require.NoError(t, r.Add(core.Profile{Name: "b"}))
+	add(t, r, core.Profile{Name: "a"})
+	add(t, r, core.Profile{Name: "b"})
 	assert.False(t, r.Stale("a"), "no agent starts stale")
 
 	r.MarkStale("a")
@@ -92,43 +86,31 @@ func TestAStaleMarkHoldsUntilTheLinkIsNewOrTheStateChanges(t *testing.T) {
 
 func TestAddTempAndRemove(t *testing.T) {
 	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "static"}))
 	created := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 	require.NoError(t, r.AddTemp(core.Profile{Name: "tmp", Tags: []string{"x"}}, TempInfo{Created: created, Channel: "local", Profile: "r"}))
 
 	_, _, ok := r.Lookup("tmp")
-	require.True(t, ok, "a temporary agent is a first-class registered agent")
+	require.True(t, ok, "an agent started from a profile is a first-class registered agent")
 	assert.Len(t, r.ByTag("x"), 1, "and is addressable by tag")
 
 	require.NoError(t, r.Remove("tmp"))
 	_, _, ok = r.Lookup("tmp")
 	assert.False(t, ok)
 	assert.Empty(t, r.ByTag("x"))
-}
-
-func TestAddTempRejectsAnyNameCollision(t *testing.T) {
-	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "static"}))
-	require.NoError(t, r.AddTemp(core.Profile{Name: "tmp"}, TempInfo{}))
-	assert.Error(t, r.AddTemp(core.Profile{Name: "static"}, TempInfo{}), "over a configured agent")
-	assert.Error(t, r.AddTemp(core.Profile{Name: "tmp"}, TempInfo{}), "over another temporary agent")
-	assert.Error(t, r.Add(core.Profile{Name: "tmp"}), "a configured agent over a temporary one")
-}
-
-func TestRemoveNeverRemovesAConfiguredAgent(t *testing.T) {
-	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "static"}))
-	err := r.Remove("static")
-	require.ErrorIs(t, err, ErrNotTemporary)
-	_, _, ok := r.Lookup("static")
-	assert.True(t, ok)
-
 	assert.Error(t, r.Remove("missing"))
 }
 
-func TestTempsListsOnlyTemporaryAgentsByName(t *testing.T) {
+func TestRemoveRemovesAnyAgentEvenARunningOne(t *testing.T) {
 	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "static"}))
+	add(t, r, core.Profile{Name: "a"})
+	require.NoError(t, r.SetState("a", core.Running))
+	require.NoError(t, r.Remove("a"))
+	_, _, ok := r.Lookup("a")
+	assert.False(t, ok)
+}
+
+func TestTempsListsEveryAgentByName(t *testing.T) {
+	r := New()
 	require.NoError(t, r.AddTemp(core.Profile{Name: "b"}, TempInfo{Channel: "local"}))
 	require.NoError(t, r.AddTemp(core.Profile{Name: "a"}, TempInfo{Profile: "r"}))
 
@@ -203,9 +185,8 @@ func TestZeroThresholdsNeverFlag(t *testing.T) {
 	assert.Equal(t, FlagActive, v.Flag(created.Add(1000*time.Hour), Thresholds{}))
 }
 
-func TestTempOfFindsOnlyTemporaryAgents(t *testing.T) {
+func TestTempOfFindsEveryAgent(t *testing.T) {
 	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "static"}))
 	require.NoError(t, r.AddTemp(core.Profile{Name: "tmp", Tags: []string{"x"}}, TempInfo{Channel: "local", Profile: "r"}))
 
 	v, ok := r.TempOf("tmp")
@@ -215,25 +196,22 @@ func TestTempOfFindsOnlyTemporaryAgents(t *testing.T) {
 	again, _ := r.TempOf("tmp")
 	assert.Equal(t, []string{"x"}, again.Profile.Tags, "a snapshot does not alias the registry")
 
-	_, ok = r.TempOf("static")
-	assert.False(t, ok, "a configured agent is not a temporary one")
 	_, ok = r.TempOf("missing")
 	assert.False(t, ok)
 }
 
-func TestAllListsEveryAgentByNameWithTempDetail(t *testing.T) {
+func TestAllListsEveryAgentByNameWithItsLaunchRecord(t *testing.T) {
 	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "b", Tags: []string{"x"}}))
+	require.NoError(t, r.AddTemp(core.Profile{Name: "b", Tags: []string{"x"}}, TempInfo{Profile: "q"}))
 	require.NoError(t, r.AddTemp(core.Profile{Name: "a"}, TempInfo{Channel: "local", Profile: "r"}))
 	require.NoError(t, r.SetState("b", core.Running))
 
 	got := r.All()
 	require.Len(t, got, 2)
 	assert.Equal(t, "a", got[0].Profile.Name)
-	require.NotNil(t, got[0].Temp)
-	assert.Equal(t, "r", got[0].Temp.Info.Profile)
+	assert.Equal(t, "r", got[0].Info.Profile)
 	assert.Equal(t, "b", got[1].Profile.Name)
-	assert.Nil(t, got[1].Temp, "a configured agent has no temporary detail")
+	assert.Equal(t, "q", got[1].Info.Profile)
 	assert.Equal(t, core.Running, got[1].State)
 
 	got[1].Profile.Tags[0] = "mutated"
@@ -241,32 +219,9 @@ func TestAllListsEveryAgentByNameWithTempDetail(t *testing.T) {
 	assert.Empty(t, New().All())
 }
 
-func TestAStoppedConfiguredAgentsProfileIsReplaced(t *testing.T) {
+func TestSetTagsChangesARunningOrStoppedAgentAtOnce(t *testing.T) {
 	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "a", Tags: []string{"old"}}))
-	tags := []string{"new"}
-	require.NoError(t, r.Replace(core.Profile{Name: "a", Tags: tags}))
-	p, state, ok := r.Lookup("a")
-	require.True(t, ok)
-	assert.Equal(t, []string{"new"}, p.Tags)
-	assert.Equal(t, core.Stopped, state)
-	tags[0] = "changed"
-	p, _, _ = r.Lookup("a")
-	assert.Equal(t, []string{"new"}, p.Tags, "the registry keeps its own copy")
-
-	require.NoError(t, r.SetState("a", core.Running))
-	assert.ErrorIs(t, r.Replace(core.Profile{Name: "a"}), ErrRunning, "a running agent keeps the profile it started with")
-	p, _, _ = r.Lookup("a")
-	assert.Equal(t, []string{"new"}, p.Tags)
-
-	assert.ErrorIs(t, r.Replace(core.Profile{Name: "nobody"}), ErrNotFound)
-	require.NoError(t, r.AddTemp(core.Profile{Name: "t"}, TempInfo{}))
-	assert.Error(t, r.Replace(core.Profile{Name: "t"}), "a temporary agent's profile is its profile's")
-}
-
-func TestSetTagsChangesARunningOrTemporaryAgentAtOnce(t *testing.T) {
-	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "a", Tags: []string{"x", "y"}}))
+	add(t, r, core.Profile{Name: "a", Tags: []string{"x", "y"}})
 	require.NoError(t, r.SetState("a", core.Running))
 	before, err := r.SetTags("a", []string{"y", "z"})
 	require.NoError(t, err)
@@ -334,67 +289,57 @@ func TestRecoveredSetsTheCallsStillRunningAndTheLastWrite(t *testing.T) {
 	assert.False(t, r.ActivityKnown("gone"))
 }
 
-func TestConfiguredActivityFollowsEachRun(t *testing.T) {
+func TestActivityIsJudgedFromTheLaunchRecord(t *testing.T) {
+	created := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
 	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "bee"}))
+	require.NoError(t, r.AddTemp(core.Profile{Name: "bee"}, TempInfo{Created: created}))
 	view := func() AgentView { return r.All()[0] }
 	th := DefaultThresholds
-	assert.Equal(t, FlagStopped, view().Flag(time.Now(), th))
+	assert.Equal(t, FlagStopped, view().Flag(created, th))
 	require.NoError(t, r.SetState("bee", core.Running))
-	start := view().LastActivity
-	require.False(t, start.IsZero())
-	r.Touch("bee", start.Add(9*time.Minute), false)
-	assert.Equal(t, FlagActive, view().Flag(start.Add(10*time.Minute-time.Nanosecond), th))
-	assert.Equal(t, FlagUnused, view().Flag(start.Add(10*time.Minute), th))
-	r.Touch("bee", start.Add(11*time.Minute), true)
-	require.NoError(t, r.SetState("bee", core.Running))
-	last := start.Add(12 * time.Minute)
+	assert.Equal(t, created, view().LastActivity, "launch is the baseline until the first event")
+	r.Touch("bee", created.Add(9*time.Minute), false)
+	assert.Equal(t, FlagActive, view().Flag(created.Add(10*time.Minute-time.Nanosecond), th))
+	assert.Equal(t, FlagUnused, view().Flag(created.Add(10*time.Minute), th))
+	r.Touch("bee", created.Add(11*time.Minute), true)
+	assert.True(t, view().Received)
+	last := created.Add(12 * time.Minute)
 	r.Touch("bee", last, false)
 	assert.Equal(t, last, view().LastActivity)
 	assert.Equal(t, FlagActive, view().Flag(last.Add(30*time.Minute-time.Nanosecond), th))
 	assert.Equal(t, FlagIdle, view().Flag(last.Add(30*time.Minute), th))
 	require.NoError(t, r.SetState("bee", core.Stopped))
 	assert.Equal(t, FlagStopped, view().Flag(last.Add(time.Hour), th))
-	require.NoError(t, r.SetState("bee", core.Running))
-	assert.Equal(t, FlagUnused, view().Flag(last.Add(time.Hour), th))
 }
 
-func TestActivitySharesThresholdsAcrossAgentKinds(t *testing.T) {
+func TestAnAdoptedAgentKeepsItsOwnActivityRecord(t *testing.T) {
+	created := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
 	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "configured"}))
-	require.NoError(t, r.SetState("configured", core.Running))
-	start := r.All()[0].LastActivity
-	require.NoError(t, r.AddTemp(core.Profile{Name: "temporary"}, TempInfo{Created: start}))
-	th := Thresholds{UnusedAfter: time.Minute, IdleAfter: 2 * time.Minute}
-	at := start.Add(time.Minute)
-	assert.Equal(t, FlagStopped, r.All()[1].Flag(at, th))
-	require.NoError(t, r.SetState("temporary", core.Running))
-	for _, a := range r.All() {
-		assert.Equal(t, FlagUnused, a.Flag(at, th))
-		r.Touch(a.Profile.Name, at, true)
-	}
-	for _, a := range r.All() {
-		assert.Equal(t, FlagActive, a.Flag(at, th))
-		assert.Equal(t, FlagIdle, a.Flag(at.Add(th.IdleAfter), th))
-		assert.Equal(t, FlagActive, a.Flag(at.Add(th.IdleAfter), DefaultThresholds))
-	}
-}
-
-func TestAdoptedConfiguredAgentUsesQuietTime(t *testing.T) {
-	r := New()
-	require.NoError(t, r.Add(core.Profile{Name: "bee"}))
+	require.NoError(t, r.AddTemp(core.Profile{Name: "bee"}, TempInfo{Created: created}))
 	require.NoError(t, r.Adopt("bee"))
-	adopted := r.All()[0].LastActivity
 	th := DefaultThresholds
-	assert.Equal(t, FlagActive, r.All()[0].Flag(adopted.Add(th.UnusedAfter), th))
-	assert.Equal(t, FlagIdle, r.All()[0].Flag(adopted.Add(th.IdleAfter), th))
-	last := adopted.Add(-time.Minute)
-	r.Recovered("bee", nil, last)
 	v := r.All()[0]
+	assert.Equal(t, core.Running, v.State)
+	assert.False(t, v.Received, "taking a session back delivers nothing")
+	assert.Equal(t, FlagUnused, v.Flag(created.Add(th.UnusedAfter), th))
+
+	last := created.Add(time.Hour)
+	r.Touch("bee", created.Add(time.Minute), true)
+	r.Recovered("bee", nil, last)
+	v = r.All()[0]
 	assert.Equal(t, last, v.LastActivity)
-	assert.Equal(t, FlagActive, v.Flag(adopted.Add(11*time.Minute), th))
+	assert.Equal(t, FlagActive, v.Flag(last.Add(th.IdleAfter-time.Nanosecond), th))
 	assert.Equal(t, FlagIdle, v.Flag(last.Add(th.IdleAfter), th))
-	require.NoError(t, r.SetState("bee", core.Stopped))
-	require.NoError(t, r.SetState("bee", core.Running))
-	assert.Equal(t, FlagUnused, r.All()[0].Flag(adopted.Add(time.Hour), th))
+}
+
+func TestAddTempRejectsAnyNameCollision(t *testing.T) {
+	r := New()
+	require.NoError(t, r.AddTemp(core.Profile{Name: "tmp"}, TempInfo{}))
+	assert.ErrorIs(t, r.AddTemp(core.Profile{Name: "tmp"}, TempInfo{}), ErrDuplicate)
+}
+
+// add registers p with an empty launch record.
+func add(t *testing.T, r *Registry, p core.Profile) {
+	t.Helper()
+	require.NoError(t, r.AddTemp(p, TempInfo{}))
 }

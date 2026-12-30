@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"sync"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
@@ -32,30 +30,6 @@ func (h *nodeRuntime) Sessions(ctx context.Context) ([]string, error) {
 	return h.sessions(ctx)
 }
 
-// A fresh launch may create the two assigned components under the node's
-// state directory. A surviving pane must still have its private home.
-// Check the parent first so a replaced homes link cannot redirect mkdir.
-func checkAssignedHome(p core.Profile, create bool) error {
-	if !p.AssignedHome {
-		return nil
-	}
-	for _, path := range []string{filepath.Dir(p.Workdir), p.Workdir} {
-		if create {
-			if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
-				return err
-			}
-		}
-		fi, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		if !fi.IsDir() || fi.Mode().Perm()&0077 != 0 {
-			return fmt.Errorf("expected a private agent directory at %q", path)
-		}
-	}
-	return nil
-}
-
 // Launch attaches output before starting the process. Adoption calls Follow
 // directly, so it neither writes skills nor runs the startup command again.
 func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
@@ -70,9 +44,6 @@ func (h *nodeRuntime) Launch(ctx context.Context, p core.Profile) error {
 	p, err := h.nb.resolveTranscript(p)
 	if err != nil {
 		return err
-	}
-	if err := checkAssignedHome(p, true); err != nil {
-		return fmt.Errorf("agent %q: %w", p.Name, err)
 	}
 	if err := h.nb.Drivers().BindTranscript(p); err != nil {
 		return fmt.Errorf("agent %q: %w", p.Name, err)

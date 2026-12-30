@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
@@ -11,17 +10,13 @@ import (
 )
 
 // agentModer reads and sets an agent's own permission mode while it runs, from
-// the operator's surface alone (ADR-0094 point 6). A configured agent's file
-// is rewritten, so a restart keeps the mode; a temporary agent's record is, so
-// a restart takes it back with it. The gate reads the mode afresh at each
+// the operator's surface alone (ADR-0094 point 6). The agent's record is
+// rewritten, so a restart takes it back with it. The gate reads the mode afresh at each
 // call, so a change applies from the agent's next one, and a question already
 // pending stays as it was put.
 type agentModer struct {
 	reg *registry.Registry
-	// profiles rewrites a configured agent's file; nil where the node has no
-	// agents directory.
-	profiles *profileFiles
-	// remode keeps a temporary agent's new mode in its record before it
+	// remode keeps an agent's new mode in its record before it
 	// applies; nil keeps none.
 	remode func(name string, mode core.Mode) error
 	// view is the agent's mode as the operator is shown it.
@@ -44,21 +39,9 @@ func (a agentModer) SetAgentMode(ctx context.Context, name, mode string) (local.
 	if _, _, ok := a.reg.Lookup(name); !ok {
 		return local.AgentModeJSON{}, translated{local.ErrNotFound, fmt.Errorf("no agent %q", name)}
 	}
-	if _, temp := a.reg.TempOf(name); temp {
-		if a.remode != nil {
-			if err := a.remode(name, m); err != nil {
-				return local.AgentModeJSON{}, err
-			}
-		}
-	} else {
-		if a.profiles == nil {
-			return local.AgentModeJSON{}, translated{local.ErrBadRequest, errors.New("this node has no agents directory to write the change to")}
-		}
-		if _, err := a.profiles.SetMode(name, m); err != nil {
-			if errors.Is(err, local.ErrNotFound) {
-				return local.AgentModeJSON{}, translated{local.ErrNotFound, err}
-			}
-			return local.AgentModeJSON{}, translated{local.ErrBadRequest, err}
+	if a.remode != nil {
+		if err := a.remode(name, m); err != nil {
+			return local.AgentModeJSON{}, err
 		}
 	}
 	if err := a.reg.SetMode(name, m); err != nil {

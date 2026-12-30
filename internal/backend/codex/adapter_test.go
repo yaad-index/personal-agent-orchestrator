@@ -17,14 +17,47 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 )
 
+// testWorkspace is a synthetic ChatGPT workspace id.
+const testWorkspace = "11111111-1111-4111-8111-111111111111"
+
+// fixture is a codex agent as every agent now is: started from a profile on
+// the shared ChatGPT login of its owner, with pao's MCP project. The login
+// itself is a synthetic file in the given home.
 func fixture(t *testing.T, home string) (core.Profile, backend.Launch) {
 	t.Helper()
 	t.Setenv("HOME", home)
+	login := filepath.Join(home, ".codex")
+	require.NoError(t, os.MkdirAll(login, 0700))
+	if _, err := os.Lstat(filepath.Join(login, "auth.json")); os.IsNotExist(err) {
+		require.NoError(t, os.WriteFile(filepath.Join(login, "auth.json"), []byte("synthetic-login"), 0600))
+	}
 	wd := t.TempDir()
 	p := core.Profile{Name: "probe", Backend: Name, Workdir: wd, Inherit: []string{"mcp", "skills", "instructions", "settings"},
-		Startup:    core.Startup{Command: "codex --model gpt-5.4", ReadyPattern: "for shortcuts", ReadyTimeout: 8 * time.Second},
+		ProvisionedLogin: true, User: "alice", LoginOwner: "alice", Account: "work", WorkspaceID: testWorkspace,
+		Startup:    core.Startup{Command: "codex" + chatLogin + " --model gpt-5.4", ReadyPattern: "for shortcuts", ReadyTimeout: 8 * time.Second},
 		Transcript: core.Transcript{Format: Name, Path: Adapter{}.TranscriptDir(home, core.Profile{Workdir: wd})}}
-	return p, backend.Launch{Home: home, MCPServer: "pao", Hook: "false", HookTimeout: 10 * time.Second}
+	return p, backend.Launch{Home: home, MCPServer: "pao", MCPURL: "http://127.0.0.1:7433/mcp", Hook: "false", HookTimeout: 10 * time.Second}
+}
+
+// mountPolicy marks the gate's managed policy for p as mounted, as the
+// egress plane does for a running agent; a launch with a different gate then
+// is not ready until its own policy is.
+func mountPolicy(t *testing.T, p core.Profile, l *backend.Launch) {
+	t.Helper()
+	policy, err := managedPolicy(p, *l)
+	require.NoError(t, err)
+	l.PolicyMounted = func(want backend.SystemPolicy) bool {
+		return want.Path == policy.Path && string(want.Data) == string(policy.Data)
+	}
+}
+
+// fakeCodex puts a codex on PATH whose login status succeeds, so a launch
+// command runs past the login check.
+func fakeCodex(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\nexit 0\n"), 0700))
+	return bin
 }
 
 func TestTerminalTurnError(t *testing.T) {
@@ -81,11 +114,11 @@ func TestAdapter(t *testing.T) {
 		q.Startup.Command = cmd
 		require.Error(t, table.Check(q))
 	}
+	noMCP := l
+	noMCP.MCPURL = ""
+	_, err = a.Command(p, noMCP)
+	require.ErrorContains(t, err, "confined MCP project", "every agent needs pao's MCP project")
 	q := p
-	q.Provisioned = true
-	_, err = table.Command(q, l)
-	require.Error(t, err)
-	q = p
 	q.Name = "other"
 	_, err = table.Command(q, l)
 	require.Error(t, err)
@@ -187,10 +220,11 @@ func TestWorkspaceEditOptIn(t *testing.T) {
 	p.Startup.Command += editOption
 	s, err := table.Command(p, l)
 	require.NoError(t, err)
-	require.Contains(t, s.Command, "--sandbox workspace-write --ask-for-approval never")
+	require.Contains(t, s.Command, "--sandbox workspace-write ")
+	require.Contains(t, s.Command, "--ask-for-approval never")
 	require.Contains(t, s.Command, `default_tools_approval_mode=\"approve\"`)
 	cmd := exec.Command("sh", "-c", s.Command)
-	cmd.Env = []string{"OPENAI_API_KEY=fixture", "PAO_MCP_URL=http://localhost"}
+	cmd.Env = []string{"PATH=" + fakeCodex(t) + ":/usr/bin:/bin", "CODEX_HOME=" + t.TempDir(), "PAO_MCP_URL=http://localhost"}
 	output, err := cmd.CombinedOutput()
 	require.Error(t, err)
 	require.Contains(t, string(output), "missing agent token")
@@ -208,23 +242,19 @@ func TestWorkspaceEditOptIn(t *testing.T) {
 	hooks, err := os.ReadFile(filepath.Join(home, "hooks.json"))
 	require.NoError(t, err)
 	require.Contains(t, string(hooks), editHookEnv+"=1 false || exit 2")
-	require.False(t, a.Ready(p, l))
-	// Synthetic state exercises adoption only, never passed to the CLI.
-	state := "\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
-	require.NoError(t, os.WriteFile(path, append(config, state...), 0600))
+	require.False(t, a.Ready(p, l), "not ready until its gate's policy is mounted")
+	mountPolicy(t, p, &l)
 	require.True(t, a.Ready(p, l))
 	require.False(t, a.Ready(readonly, l))
 	_, err = table.Command(readonly, l)
 	require.NoError(t, err)
-	require.False(t, a.Ready(readonly, l), "changing write access requires review")
+	require.False(t, a.Ready(readonly, l), "changing write access needs the new gate's policy")
 	config, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Contains(t, string(config), `sandbox_mode = "read-only"`)
-	require.NoError(t, os.WriteFile(path, append(config, state...), 0600))
+	mountPolicy(t, readonly, &l)
+	require.True(t, a.Ready(readonly, l))
 	require.False(t, a.Ready(p, l))
-	p.Provisioned = true
-	_, err = table.Command(p, l)
-	require.Error(t, err)
 }
 
 func TestPatchHook(t *testing.T) {
@@ -267,6 +297,11 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	unsafe.Workdir = l.Home
 	unsafe.Transcript.Path = a.TranscriptDir(l.Home, unsafe)
 	_, err := a.Command(unsafe, l)
+	require.ErrorContains(t, err, "overlaps the service login directory")
+	unsafe.Workdir = filepath.Join(l.Home, ".pao.codex")
+	require.NoError(t, os.MkdirAll(unsafe.Workdir, 0700))
+	unsafe.Transcript.Path = a.TranscriptDir(l.Home, unsafe)
+	_, err = a.Command(unsafe, l)
 	require.ErrorContains(t, err, "dedicated")
 	start, err := table.Command(p, l)
 	require.NoError(t, err)
@@ -286,8 +321,7 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	hooks, err := os.ReadFile(filepath.Join(home, "hooks.json"))
 	require.NoError(t, err)
 	require.Contains(t, string(hooks), shellHookEnv+"="+backend.ShellQuote(p.Workdir))
-	state := "\n[hooks.state.\"" + filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" + strings.Repeat("a", 64) + "\"\n"
-	require.NoError(t, os.WriteFile(path, append(cfg, state...), 0600))
+	mountPolicy(t, p, &l)
 	require.True(t, a.Ready(p, l))
 	require.False(t, a.Ready(edit, l))
 	require.False(t, a.Ready(read, l))
@@ -295,12 +329,12 @@ func TestWorkspaceShellOptIn(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, start.Command, "default_permissions=pao-read")
 	require.Contains(t, start.Command, `default_tools_approval_mode=\"approve\"`)
-	require.False(t, a.Ready(read, l), "switching to read-only commands needs fresh hook review")
+	require.False(t, a.Ready(read, l), "switching to read-only commands needs the new gate's policy")
 	cfg, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Contains(t, string(cfg), `"`+p.Workdir+`" = "read"`)
 	require.NotContains(t, string(cfg), `= "write"`)
-	require.NoError(t, os.WriteFile(path, append(cfg, state...), 0600))
+	mountPolicy(t, read, &l)
 	require.True(t, a.Ready(read, l))
 	require.False(t, a.Ready(p, l))
 	require.False(t, a.Ready(edit, l))
@@ -346,33 +380,27 @@ func TestToolOutputText(t *testing.T) {
 	}
 }
 
-func TestAssignedHomeMCPSettings(t *testing.T) {
+func TestProjectMCPSettings(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	l.MCPURL = "http://127.0.0.1:2345/mcp"
 	t.Setenv(backend.EnvAgentToken, "never-store-me")
-	for _, assigned := range []bool{false, true} {
-		p.AssignedHome = assigned
-		for _, option := range []string{"", editOption} {
-			p.Startup.Command = "codex" + option
-			s, err := Adapter{}.Command(p, l)
-			require.NoError(t, err)
-			require.Contains(t, s.Command, "mcp_servers.pao")
-			if !assigned {
-				require.Nil(t, s.Project)
-				continue
-			}
-			require.NotNil(t, s.Project)
-			require.Equal(t, ".codex", s.Project.Dir)
-			require.NotContains(t, s.Project.Command, "mcp_servers.")
-			require.NotContains(t, s.Project.Command, "never-store-me")
-			data := string(s.Project.Files["config.toml"])
-			require.Contains(t, data, `[mcp_servers.pao]`)
-			require.Contains(t, data, l.MCPURL)
-			require.Contains(t, data, `bearer_token_env_var = "PAO_AGENT_TOKEN"`)
-			require.Contains(t, data, "required = true")
-			require.Equal(t, option != "", strings.Contains(data, `default_tools_approval_mode = "approve"`))
-			require.NotContains(t, data, "never-store-me")
-		}
+	for _, option := range []string{"", editOption} {
+		p.Startup.Command = "codex" + chatLogin + option
+		s, err := Adapter{}.Command(p, l)
+		require.NoError(t, err)
+		require.Contains(t, s.Command, "mcp_servers.pao")
+		require.NotNil(t, s.Project, "every agent is given its project settings")
+		require.Equal(t, ".codex", s.Project.Dir)
+		require.NotNil(t, s.Project.Policy)
+		require.NotContains(t, s.Project.Command, "mcp_servers.")
+		require.NotContains(t, s.Project.Command, "never-store-me")
+		data := string(s.Project.Files["config.toml"])
+		require.Contains(t, data, `[mcp_servers.pao]`)
+		require.Contains(t, data, l.MCPURL)
+		require.Contains(t, data, `bearer_token_env_var = "PAO_AGENT_TOKEN"`)
+		require.Contains(t, data, "required = true")
+		require.Equal(t, option != "", strings.Contains(data, `default_tools_approval_mode = "approve"`))
+		require.NotContains(t, data, "never-store-me")
 	}
 }
 
@@ -451,7 +479,6 @@ func TestTerminalLimitRequiresTurnIdentity(t *testing.T) {
 
 func TestLaunchProfileGateRequiresExactLivePolicy(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
-	p.Provisioned = true
 	l.Hook = "pao hook --agent=\"reviewer\""
 	require.False(t, managedGateReady(p, l))
 	policy, err := managedPolicy(p, l)
@@ -469,26 +496,6 @@ func TestLaunchProfileGateRequiresExactLivePolicy(t *testing.T) {
 	require.False(t, managedGateReady(p, l))
 	l.Hook = "other hook"
 	require.False(t, managedGateReady(p, l))
-}
-
-func TestConfiguredGateNeedsTheLivePolicyOrNativeReview(t *testing.T) {
-	p, l := fixture(t, t.TempDir())
-	l.ManagedHooks = true
-	a := Adapter{}
-	s, err := a.Command(p, l)
-	require.NoError(t, err)
-	require.NotNil(t, s.Policy)
-	require.Nil(t, s.Project)
-	require.False(t, a.Ready(p, l))
-	l.PolicyMounted = func(want backend.SystemPolicy) bool {
-		return want.Path == s.Policy.Path && string(want.Data) == string(s.Policy.Data)
-	}
-	require.True(t, a.Ready(p, l))
-	l.HookTimeout += time.Second
-	require.False(t, a.Ready(p, l))
-	l.HookTimeout -= time.Second
-	l.ManagedHooks = false
-	require.False(t, a.Ready(p, l))
 }
 
 func TestShellProxyPolicy(t *testing.T) {
@@ -520,14 +527,11 @@ func TestShellProxyPolicy(t *testing.T) {
 		require.NotContains(t, start.Command+string(cfg), "fixture-placeholder")
 		require.NotContains(t, string(cfg), "allow_local_binding")
 		l.Loopback = true
-		for _, unconfined := range []bool{false, true} {
-			p.Unconfined = unconfined
-			_, err = (Adapter{}).Command(p, l)
-			require.NoError(t, err)
-			cfg, err = os.ReadFile(filepath.Join(p.Transcript.Path, "live", "config.toml"))
-			require.NoError(t, err)
-			require.Equal(t, !unconfined, strings.Contains(string(cfg), "enabled = true\nallow_local_binding = true"))
-		}
+		_, err = (Adapter{}).Command(p, l)
+		require.NoError(t, err)
+		cfg, err = os.ReadFile(filepath.Join(p.Transcript.Path, "live", "config.toml"))
+		require.NoError(t, err)
+		require.Contains(t, string(cfg), "enabled = true\nallow_local_binding = true")
 	}
 }
 

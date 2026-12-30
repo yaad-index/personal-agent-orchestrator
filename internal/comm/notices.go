@@ -87,9 +87,7 @@ func (l *Layer) operatorsPrivately(agent string, m core.Message, purpose deliver
 	if l.unscoped {
 		var out []target
 		for _, ch := range l.Channels() {
-			if !l.isLog(ch) {
-				out = append(out, target{kind: toPrivate, at: origin{channel: ch}, agent: agent})
-			}
+			out = append(out, target{kind: toPrivate, at: origin{channel: ch}, agent: agent})
 		}
 		return out
 	}
@@ -110,7 +108,7 @@ func (l *Layer) operatorsPrivately(agent string, m core.Message, purpose deliver
 func (l *Layer) unowned(agent string) []target {
 	var out []target
 	for _, ch := range l.Channels() {
-		if _, scoped := l.scopes[ch]; !scoped && !l.isLog(ch) {
+		if _, scoped := l.scopes[ch]; !scoped {
 			out = append(out, target{kind: toPrivate, at: origin{channel: ch}, agent: agent})
 		}
 	}
@@ -133,7 +131,7 @@ func (l *Layer) operatorOwners() []string {
 // (ADR-0081), and whether they set it. It is the channel they set (their
 // permission channel, ADR-0058 point 6) while it is still one of theirs.
 // Otherwise it is the first of their channels in the configuration's order, a
-// private one before a group's, never a log channel; pao's message goes there
+// private one before a group's; pao's message goes there
 // to them privately, never into a group they did not choose. It is false for a
 // person with no channel pao can show a message in.
 func (l *Layer) Reaches(person string) (channel string, set, ok bool) {
@@ -173,10 +171,10 @@ func (l *Layer) deliveryChannel(person string, purpose deliveryPurpose) (channel
 }
 
 // ownChannel reports whether ch is a channel of person's that can show pao's
-// message: registered, theirs, and not a log channel.
+// message: registered and theirs.
 func (l *Layer) ownChannel(person, ch string) bool {
 	s, ok := l.scopes[ch]
-	return ok && s.Owner == person && l.HasChannel(ch) && !l.isLog(ch)
+	return ok && s.Owner == person && l.HasChannel(ch)
 }
 
 // reachTarget is where pao's message m about agent goes for person: their one
@@ -267,9 +265,6 @@ func (l *Layer) notifyOperators(ctx context.Context, m core.Message, channels []
 	m.Kind = core.MessageSystemEvent
 	var targets []target
 	for _, ch := range channels {
-		if l.isLog(ch) {
-			continue // a press there would not be taken
-		}
 		targets = append(targets, target{kind: toPrivate, at: origin{channel: ch}})
 	}
 	stored, err := l.store.Add(m)
@@ -289,7 +284,7 @@ func (l *Layer) AgentRestarted(ctx context.Context, agent, text string) error {
 		if !ok {
 			own, _ = l.DefaultAgent(ch)
 		}
-		if l.isLog(ch) || (own != agent && ch != bound) {
+		if own != agent && ch != bound {
 			continue
 		}
 		if scope, scoped := l.scopes[ch]; scoped {
@@ -306,9 +301,7 @@ func (l *Layer) AgentRestarted(ctx context.Context, agent, text string) error {
 	}
 	for _, b := range l.bindingsOf(agent, StreamStdout) {
 		for _, at := range l.resolve(b.To) {
-			if !l.isLog(at.channel) {
-				r.targets = append(r.targets, target{kind: toBinding, at: at, dest: b.To.String()})
-			}
+			r.targets = append(r.targets, target{kind: toBinding, at: at, dest: b.To.String()})
 		}
 	}
 	if len(r.targets) == 0 {

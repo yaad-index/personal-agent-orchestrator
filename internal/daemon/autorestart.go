@@ -71,7 +71,7 @@ var errWaiting = errors.New("waiting for a safe restart")
 
 func (a *autoRestart) safe(ctx context.Context, p core.Profile) bool {
 	e, n := a.env, p.Name
-	return ctx.Err() == nil && a.orch().AutoRestart.Allows(n) && e.reg.Stale(n) && e.reg.ActivityKnown(n) &&
+	return ctx.Err() == nil && a.orch().AutoRestart.Allows(p.TemplateName) && e.reg.Stale(n) && e.reg.ActivityKnown(n) &&
 		!e.reg.Calling(n) && !e.GateAsked(n) && !e.MenuAsked(n) && !e.Blocked(ctx, n) && a.idle(ctx, p)
 }
 
@@ -122,10 +122,13 @@ func (a *autoRestart) run(ctx context.Context) {
 	}
 }
 
+// pass tries every running agent with a stale tool connection whose profile
+// allows it (ADR-0146 point 5). A task's one-off has no restart (ADR-0121
+// point 3), so it is not tried.
 func (a *autoRestart) pass(ctx context.Context, waiting map[string]time.Time) {
 	for _, v := range a.env.reg.All() {
 		n := v.Profile.Name
-		if !v.Stale || v.Temp != nil || v.State != core.Running || !a.orch().AutoRestart.Allows(n) {
+		if !v.Stale || v.Info.OneOff || v.State != core.Running || !a.orch().AutoRestart.Allows(v.Profile.TemplateName) {
 			delete(waiting, n)
 			continue
 		}

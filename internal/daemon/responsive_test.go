@@ -327,7 +327,7 @@ func TestConfiguredAgentSilenceAfterTranscriptRecovery(t *testing.T) {
 	reg := registry.New()
 	path := filepath.Join(t.TempDir(), "t.jsonl")
 	p := core.Profile{Name: "a", Transcript: core.Transcript{Path: path, Format: "calls"}}
-	require.NoError(t, reg.Add(p))
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 	require.NoError(t, os.WriteFile(path, []byte("call long\n"), 0o600))
 	now := time.Now().Add(time.Hour)
 	r := taskResponsiveness{asking: func() []string { return nil }, reg: reg, after: 30 * time.Minute, now: func() time.Time { return now }}

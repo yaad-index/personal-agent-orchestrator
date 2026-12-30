@@ -215,7 +215,7 @@ func (l *Layer) ownConversation(user, ch string, chosen bool) []origin {
 }
 
 // mayCarryFiles reports whether at is a place for user's files: on a channel
-// of the user's that is not a log channel and can carry a file, in the user's
+// of the user's that can carry a file, in the user's
 // own private conversation or a group every reader of may see m.
 func (l *Layer) mayCarryFiles(user string, at origin, m core.Message) bool {
 	if !l.ownChannel(user, at.channel) || at.conversation == "" {

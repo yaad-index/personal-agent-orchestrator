@@ -61,13 +61,13 @@ func TestAPausedRunStopsItsOneOffAndAResumeDispatchesItAfresh(t *testing.T) {
 
 func TestOnlyARunningOneOffsRunIsPaused(t *testing.T) {
 	ctx := context.Background()
-	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"configured"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"standing"}, Account: "sub", Running: true}}}
 	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
-	d, s := oneOffDispatcher(t, opGrants("r", "configured", "nowhere"), fleet, headroomOf{"sub": true}, o)
+	d, s := oneOffDispatcher(t, opGrants("r", "standing", "nowhere"), fleet, headroomOf{"sub": true}, o)
 	var warned []string
 	d.Warn = func(text string) { warned = append(warned, text) }
 
-	onAgent := create(t, s, access.Operator, "configured")
+	onAgent := create(t, s, access.Operator, "standing")
 	done := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool {
 		return get(t, s, onAgent.ID).Assignee == "bee" && get(t, s, done.ID).Assignee != ""
@@ -117,10 +117,10 @@ func TestATaskTakenBackFromItsOneOffHasNoRunToPause(t *testing.T) {
 
 func TestRunOfIsTheTaskAOneOffWasStartedForWhileItRuns(t *testing.T) {
 	ctx := context.Background()
-	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"configured"}, Account: "sub", Running: true}}}
+	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"standing"}, Account: "sub", Running: true}}}
 	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
-	d, s := oneOffDispatcher(t, opGrants("r", "configured"), fleet, headroomOf{"sub": true}, o)
-	onAgent := create(t, s, access.Operator, "configured")
+	d, s := oneOffDispatcher(t, opGrants("r", "standing"), fleet, headroomOf{"sub": true}, o)
+	onAgent := create(t, s, access.Operator, "standing")
 	run := create(t, s, access.Operator, "r")
 	passUntil(t, d, func() bool { return get(t, s, onAgent.ID).Assignee == "bee" && get(t, s, run.ID).Assignee != "" })
 
@@ -128,7 +128,7 @@ func TestRunOfIsTheTaskAOneOffWasStartedForWhileItRuns(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, run.ID, got.ID)
 	_, ok = s.RunOf("bee")
-	assert.False(t, ok, "a configured agent's session is not its task's alone")
+	assert.False(t, ok, "an operator-launched agent's session is not its task's alone")
 
 	_, err := s.Report(ctx, access.Agent("writer-a"), run.ID, Report{Status: Done})
 	require.NoError(t, err)

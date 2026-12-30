@@ -47,7 +47,7 @@ func TestADraftNeedsOnlyADescription(t *testing.T) {
 	assert.ErrorIs(t, err, ErrBadRequest, "a live task still needs the whole shape")
 }
 
-// TestADraftIsNeverDispatched pins ADR-0115 points 1 and 4: no configured
+// TestADraftIsNeverDispatched pins ADR-0115 points 1 and 4: no standing
 // agent, no one-off and no budget-exempt priority picks it up, whole or not,
 // and it reaches no agent. Promoted, it is dispatched as any open task is.
 func TestADraftIsNeverDispatched(t *testing.T) {

@@ -57,7 +57,7 @@ func TestManagedAssignmentSurvivesBothRestarts(t *testing.T) {
 		defaults, err := files.defaults()
 		require.NoError(t, err)
 		reg := registry.New()
-		require.NoError(t, reg.Add(core.Profile{Name: "worker", User: owner}))
+		require.NoError(t, reg.AddTemp(core.Profile{Name: "worker", User: owner}, registry.TempInfo{}))
 		probe := &assignedSession{}
 		router := route.New(reg, probe, probe)
 		life := lifecycle{reg: reg, router: router, plane: probe, follow: probe}
@@ -145,7 +145,7 @@ func TestManagedRoutingPreservesIndependentLevelsAndClears(t *testing.T) {
 	require.NoError(t, streams.set("bee", savedStream{Channel: "mine", Level: 3, Viewer: operatorViewer}))
 	r := newBindingRig(t)
 	open := func(f routeFiles) *bindingSet {
-		s, err := f.loadBindingSet(r.path(), r.cfg, r.layer, func(string) bool { return true }, profilesIn(r.cfg), usersIn(r.cfg))
+		s, err := f.loadBindingSet(r.path(), r.cfg, r.layer, func(string) bool { return true }, isAgentIn(rigAgents), usersIn(rigAgents))
 		require.NoError(t, err)
 		return s
 	}

@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -63,18 +62,6 @@ func TestTheTagRegistryRejects(t *testing.T) {
 	}
 }
 
-func TestATagMayNotReuseAnAgentsName(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "pao.yaml")
-	writeRaw(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+upstreamsConf+"tags:\n  notes:\n    tools: [ha__TurnOn]\n")
-	writeRaw(t, filepath.Join(dir, "profiles", "cc.yaml"), "backend: claude-code\nstartup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\n")
-	writeRaw(t, filepath.Join(dir, "agents", "notes.yaml"), "name: notes\nprofile: cc\ntranscript:\n  path: /t\n")
-	_, err := Load(path)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tags.notes")
-	assert.Contains(t, err.Error(), "may not reuse an agent's name")
-}
-
 func TestATagsGroupsReachTheGateAfterTheNodesOnTheToolAsTheGateNamesIt(t *testing.T) {
 	path, err := channelsConfig(t, upstreamsConf+`gate:
   groups:
@@ -117,8 +104,6 @@ func TestATagWithAnExecBlockCarriesTheExecToolAndAnotherMayListIt(t *testing.T) 
 	assert.Equal(t, []string{"ops"}, cfg.Orchestrator.BundlesOf("exec"))
 	assert.Equal(t, []string{"ops", "web1-pkg"}, cfg.Orchestrator.ExecToolTags())
 
-	_, err = loadNode(t, fmt.Sprintf(grantConf, "a"))
-	assert.ErrorContains(t, err, "tags.a", "a tag may not reuse agent a's name")
 }
 
 func TestOnlyTheTagsRegistryDefinesATag(t *testing.T) {

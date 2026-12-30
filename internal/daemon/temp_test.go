@@ -42,7 +42,7 @@ tools: [Read]
 
 func startTempNode(t *testing.T, profiles map[string]string, thresholds config.Temp, optFns ...func(*Options)) *node {
 	t.Helper()
-	return startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
+	return startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		for name, body := range profiles {
@@ -87,7 +87,7 @@ func TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested(t *testing.
 	info, found := nodeAgent(t, n, "tmp-a")
 	require.True(t, found)
 	assert.Equal(t, "fake", info.Profile)
-	assert.Empty(t, info.Workdir)
+	assert.Equal(t, filepath.Join(n.stateDir, "temp", "tmp-a"), info.Workdir, "every agent's workdir is shown")
 	a, ok := agentByName(t, n, "tmp-a")
 	require.True(t, ok)
 	assert.Equal(t, "fake", a.Profile)
@@ -240,12 +240,8 @@ func TestSpawnAndKillErrorsHaveTheRightStatus(t *testing.T) {
 	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	status(err, "409")
 
-	_, err = n.client.Kill(ctx, "boss", false)
-	status(err, "404")
 	_, err = n.client.Kill(ctx, "missing", false)
 	status(err, "404")
-	_, ok := agentByName(t, n, "boss")
-	assert.False(t, ok, "a configured agent is not listed as temporary and is not killable here")
 	_, err = n.client.HarvestFile(ctx, "no-such-id", "x")
 	status(err, "404")
 }
@@ -339,7 +335,7 @@ func TestASpawnWhoseLaunchProfileNamesAnAccountTheNodeLacksIsRefused(t *testing.
 		return strings.Replace(goodProfileYAML(name), "backend: claude-code\n", "backend: claude-code\naccount: "+account+"\n", 1)
 	}
 	no := false
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		for name, account := range map[string]string{"known": "local", "unknown": "elsewhere"} {

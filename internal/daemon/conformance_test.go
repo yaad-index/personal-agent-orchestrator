@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,33 +19,33 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
-// Only the CLI is simulated. The fixture writes the reviewed-hook marker
-// in the disposable home and emits the wire format of a completed reply.
-// The opt-in CLI contract separately checks native review and real rollouts.
+// Only the CLI is simulated. Every codex agent signs in with its owner's
+// shared ChatGPT login (ADR-0146), linked into its private home. The fixture
+// checks that link and the pinned workspace, and emits the wire format of a
+// completed reply. The gate is the managed policy the sandbox mounts, so the
+// agents run confined. The opt-in CLI contract separately checks real rollouts.
 const rolloutCLI = `#!/bin/sh
 set -eu
 cd "$CODEX_HOME"
-if [ -f auth.json ]; then
-  read -r agent workspace < auth.json
-  test "$agent" = "$PAO_AGENT"
-  test -z "${OPENAI_API_KEY:-}"
-  case "$*" in *"forced_chatgpt_workspace_id=$workspace"*) ;; *) exit 1 ;; esac
-  case "$*" in *"login status") exit 0 ;; esac
-  grep -Fq "forced_chatgpt_workspace_id = \"$workspace\"" config.toml
-fi
+test -L auth.json
+test "$(cat auth.json)" = shared-login
+test -z "${OPENAI_API_KEY:-}"
+workspace=$(sed -n 's/^forced_chatgpt_workspace_id = "\(.*\)"$/\1/p' config.toml)
+test -n "$workspace"
+case "$*" in *"forced_chatgpt_workspace_id=$workspace"*) ;; *) exit 1 ;; esac
+case "$*" in *"login status") exit 0 ;; esac
 case "$PAO_AGENT:$*" in
   east:*features.view_image=false*) ;;
   east:*|west:*features.view_image=false*) exit 1 ;;
 esac
 test -s hooks.json
 grep -Fq "projects.\"$OLDPWD\"" config.toml
-if ! grep -q trusted_hash config.toml; then
-  printf '\n[hooks.state."%s/hooks.json:pre_tool_use:0:0"]\ntrusted_hash = "sha256:%064d"\n' "$CODEX_HOME" 0 >> config.toml
-fi
 mkdir -p sessions
 id=$(printf "00000000-0000-7000-8000-%012d" "$$")
 rollout=sessions/rollout-$id.jsonl
@@ -57,6 +58,11 @@ while IFS= read -r line; do
 done
 `
 
+// chatWorkspace is a synthetic ChatGPT workspace id.
+const chatWorkspace = "11111111-1111-4111-8111-111111111111"
+
+// configureRollout lays out p as a codex agent in its own workdir under
+// home, with the transcript directory codex requires.
 func configureRollout(t *testing.T, home string, p *core.Profile) {
 	p.Backend = "codex"
 	p.Workdir = filepath.Join(home, p.Name)
@@ -67,6 +73,80 @@ func configureRollout(t *testing.T, home string, p *core.Profile) {
 	p.Transcript.Path = builtin.Table().TranscriptDirs()[p.Backend](home, *p)
 }
 
+// chatAgent makes p a codex agent as every one now is (ADR-0146): alice's,
+// on her shared ChatGPT login (share_login) under an account named for the
+// agent, pinned to p.WorkspaceID or chatWorkspace, and the shared login is
+// seeded in home. Given a node's orchestrator, the account is added to it
+// and p works in the workdir pao gives the agent it launched.
+func chatAgent(t *testing.T, home string, o *config.Orchestrator, p *core.Profile) {
+	t.Helper()
+	if o == nil {
+		configureRollout(t, home, p)
+	} else {
+		p.Backend = "codex"
+		p.Workdir = filepath.Join(o.StateDir, "temp", p.Name)
+		require.NoError(t, os.MkdirAll(p.Workdir, 0700))
+		p.Inherit = []string{"instructions", "mcp", "skills", "settings"}
+		p.Transcript.Format = p.Backend
+		p.Transcript.Path = builtin.Table().TranscriptDirs()[p.Backend](home, *p)
+	}
+	if p.WorkspaceID == "" {
+		p.WorkspaceID = chatWorkspace
+	}
+	if o != nil {
+		unmetered := false
+		o.Accounts = append(o.Accounts, config.Account{Name: p.Name, WorkspaceID: p.WorkspaceID, LoginOwner: "alice", Metered: &unmetered})
+	}
+	p.Startup.Command = "codex -c forced_login_method=chatgpt"
+	p.ProvisionedLogin, p.User, p.LoginOwner, p.Account = true, "alice", "alice", p.Name
+	seedSharedLogin(t, home, "shared-login")
+}
+
+// recordAgents records cfg's agents as launched, as the harness does, but
+// with the shared login each was launched on, which pao checks again before
+// it takes one back. It hands the profiles back for the test to use.
+func recordAgents(t *testing.T, cfg *testConfig) []core.Profile {
+	t.Helper()
+	book := map[string]temp.Record{}
+	for _, p := range cfg.Profiles {
+		require.NoError(t, os.MkdirAll(filepath.Join(cfg.Orchestrator.StateDir, "temp", p.Name), 0o700))
+		template := p.TemplateName
+		if template == "" {
+			template = "writer"
+		}
+		book[p.Name] = temp.Record{LoginOwner: p.LoginOwner, WorkspaceID: p.WorkspaceID, Profile: p, Info: registry.TempInfo{
+			Created: time.Now(), Channel: "local", Profile: template, Launcher: "operator",
+		}}
+	}
+	data, err := json.Marshal(book)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, "temps.json"), data, 0o600))
+	ps := cfg.Profiles
+	cfg.Profiles = nil
+	return ps
+}
+
+// seedSharedLogin writes the service user's native Codex login, which
+// share_login links into each agent's home.
+func seedSharedLogin(t *testing.T, home, content string) string {
+	t.Helper()
+	dir := filepath.Join(home, ".codex")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(content), 0600))
+	return dir
+}
+
+// confineCodex is the option that runs a node's agents confined: a codex
+// agent's gate is the policy the sandbox mounts, so it is never ready outside.
+func confineCodex(t *testing.T) func(*Options) {
+	t.Helper()
+	confine, ok := confining(t)
+	if !ok {
+		t.Skip("codex agents run confined, which requires user namespaces")
+	}
+	return confine
+}
+
 // Add a profile fixture here for each runtime. All sessions share a node,
 // including a second rollout writer to catch cross-session selection.
 func TestRuntimeConformance(t *testing.T) {
@@ -74,31 +154,30 @@ func TestRuntimeConformance(t *testing.T) {
 		"alpha": "11111111-1111-4111-8111-111111111111",
 		"beta":  "22222222-2222-4222-8222-222222222222",
 	}
-	fixtures := map[string]func(*testing.T, string, *core.Profile){
-		"fake": func(_ *testing.T, _ string, p *core.Profile) {
+	fixtures := map[string]func(*testing.T, string, *config.Orchestrator, *core.Profile){
+		"fake": func(_ *testing.T, _ string, _ *config.Orchestrator, p *core.Profile) {
 			p.Backend = "fake"
 			for _, c := range backend.Categories {
 				p.Inherit = append(p.Inherit, string(c))
 			}
 		},
-		"legacy": func(*testing.T, string, *core.Profile) {}, // unchanged Claude profile
-		"east":   configureRollout,
-		"west":   configureRollout,
+		"legacy": func(*testing.T, string, *config.Orchestrator, *core.Profile) {}, // unchanged Claude profile
+		"east":   chatAgent,
+		"west":   chatAgent,
 	}
+	// Two more codex agents on the same shared login, each pinned to its
+	// own workspace.
 	for name, id := range workspaces {
-		fixtures[name] = func(t *testing.T, home string, p *core.Profile) {
-			configureRollout(t, home, p)
-			p.Startup.Command = "codex -c forced_login_method=chatgpt"
-			p.Account, p.WorkspaceID = name, id
-			dir := filepath.Join(p.Transcript.Path, "live")
-			require.NoError(t, os.MkdirAll(dir, 0700))
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(name+" "+id+"\n"), 0600))
+		fixtures[name] = func(t *testing.T, home string, o *config.Orchestrator, p *core.Profile) {
+			p.WorkspaceID = id
+			chatAgent(t, home, o, p)
 		}
 	}
 	agents := map[string]string{}
 	for name := range fixtures {
 		agents[name] = ""
 	}
+	confine := confineCodex(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -112,23 +191,20 @@ func TestRuntimeConformance(t *testing.T) {
 	secret := rand.Text()
 	path := filepath.Join(home, "source")
 	require.NoError(t, os.WriteFile(path, []byte(secret), 0600))
-	n := startNodeWith(t, agents, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, agents, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.ProfileDefaults.Tools.Disable = &[]string{"view_image"}
-		unmetered := false
-		for name, id := range workspaces {
-			cfg.Orchestrator.Accounts = append(cfg.Orchestrator.Accounts, config.Account{Name: name, WorkspaceID: id, Metered: &unmetered})
-		}
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "private", File: path, Tags: []string{"east"}}}
 		for i := range cfg.Profiles {
 			p := &cfg.Profiles[i]
 			p.Tags = append(p.Tags, p.Name)
 			p.Startup.ReadyTimeout = 3 * time.Second
-			fixtures[p.Name](t, home, p)
+			fixtures[p.Name](t, home, &cfg.Orchestrator, p)
 			if p.Name != "east" {
 				p.Tools.Disable = &[]string{}
 			}
 		}
-	})
+		recordAgents(t, cfg)
+	}, confine)
 	ctx := t.Context()
 	exchange := func(round string) {
 		t.Helper()
@@ -143,6 +219,10 @@ func TestRuntimeConformance(t *testing.T) {
 		}
 		for len(expected) > 0 {
 			msg := n.next(t)
+			// An agent launched onto a chat announces its restart there.
+			if msg.Sender == "pao" && strings.HasPrefix(msg.Text, "Agent restarted with a fresh session.") {
+				continue
+			}
 			require.Contains(t, expected, msg.Sender)
 			require.Equal(t, expected[msg.Sender], msg.Text)
 			delete(expected, msg.Sender)
@@ -197,19 +277,21 @@ func TestRuntimeConformance(t *testing.T) {
 }
 
 func TestAdoptionRejectsReplacedGate(t *testing.T) {
+	confine := confineCodex(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
-	t.Setenv("OPENAI_API_KEY", "synthetic")
 	writeCodexFixture(t, home, rolloutCLI)
-	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
-		configureRollout(t, home, &cfg.Profiles[0])
-	})
+	var p core.Profile
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *testConfig) {
+		chatAgent(t, home, &cfg.Orchestrator, &cfg.Profiles[0])
+		p = recordAgents(t, cfg)[0]
+	}, confine)
 	ctx := t.Context()
 	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
 	pid := panePID(t, n, "research")
 	token := agentToken(t, n, "research")
-	hooks := filepath.Join(n.cfg.Profiles[0].Transcript.Path, "live", "hooks.json")
+	hooks := filepath.Join(p.Transcript.Path, "live", "hooks.json")
 	original, err := os.ReadFile(hooks)
 	require.NoError(t, err)
 	n.stop(t)
@@ -228,32 +310,41 @@ func TestAdoptionRejectsReplacedGate(t *testing.T) {
 	require.NotEqual(t, pid, panePID(t, n, "research"))
 }
 
+// A launched agent whose tools.disable names a tool its runtime does not
+// have is refused before any session starts: pao does not take it back at
+// start, and says why.
 func TestRuntimeConformanceRejectsUnsupportedTools(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	n := startNodeWith(t, map[string]string{"blocked": ""}, func(_, _ string, cfg *config.Config) {
-		configureRollout(t, home, &cfg.Profiles[0])
+	logs := &lockedBuffer{}
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	n := startNodeWith(t, map[string]string{"blocked": ""}, func(_, _ string, cfg *testConfig) {
+		chatAgent(t, home, &cfg.Orchestrator, &cfg.Profiles[0])
 		cfg.Orchestrator.ProfileDefaults.Tools.Disable = &[]string{"Bash"}
+		recordAgents(t, cfg)
 	})
-	err := n.client.AgentAction(t.Context(), "blocked", "start")
-	require.ErrorContains(t, err, "tools.disable")
+	require.Contains(t, logs.String(), `tools.disable names \"Bash\"`)
+	require.Error(t, n.client.AgentAction(t.Context(), "blocked", "start"))
 	require.False(t, tmuxHasSession(t, n, "blocked"))
 }
 
 func TestFailedTurnReachesAgentStderr(t *testing.T) {
+	confine := confineCodex(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
-	t.Setenv("OPENAI_API_KEY", "synthetic")
 	cli := strings.Replace(rolloutCLI, "  n=$((n+1))", `  n=$((n+1))
   if [ "$n" = 1 ]; then
     echo '{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":null,"error":{"message":"private diagnostic","codex_error_info":"unauthorized"}}}' >> "$rollout"
     continue
   fi`, 1)
 	writeCodexFixture(t, home, cli)
-	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
-		configureRollout(t, home, &cfg.Profiles[0])
-	})
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *testConfig) {
+		chatAgent(t, home, &cfg.Orchestrator, &cfg.Profiles[0])
+		recordAgents(t, cfg)
+	}, confine)
 	post := func(text string) {
 		rep, err := n.client.Post(t.Context(), "human", text, "name", "research")
 		require.NoError(t, err)
@@ -271,22 +362,19 @@ func TestFailedTurnReachesAgentStderr(t *testing.T) {
 }
 
 func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
+	confine := confineCodex(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
 	writeCodexFixture(t, home, "#!/bin/sh\necho private-diagnostic >&2\nexit 7\n")
+	// The shared login is there but signed out: the native status check
+	// fails, and the operator is told where to sign in again.
 	var dir string
-	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
-		p := &cfg.Profiles[0]
-		configureRollout(t, home, p)
-		p.Startup.Command = "codex -c forced_login_method=chatgpt"
-		p.Account, p.WorkspaceID = "personal", "11111111-1111-4111-8111-111111111111"
-		metered := false
-		cfg.Orchestrator.Accounts = []config.Account{{Name: p.Account, WorkspaceID: p.WorkspaceID, Metered: &metered}}
-		dir = filepath.Join(p.Transcript.Path, "live")
-		require.NoError(t, os.MkdirAll(dir, 0700))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("{}"), 0600))
-	}, func(o *Options) { o.DispatchEvery = 100 * time.Millisecond })
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *testConfig) {
+		chatAgent(t, home, &cfg.Orchestrator, &cfg.Profiles[0])
+		dir = seedSharedLogin(t, home, "{}")
+		recordAgents(t, cfg)
+	}, confine, func(o *Options) { o.DispatchEvery = 100 * time.Millisecond })
 	err := n.client.AgentAction(t.Context(), "research", "start")
 	require.ErrorContains(t, err, "ChatGPT login")
 	require.ErrorContains(t, err, dir)
@@ -316,7 +404,7 @@ func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
 	// launch makes the next failure worth reporting again.
 	require.ErrorContains(t, n.client.AgentAction(t.Context(), "research", "start"), "ChatGPT login")
 	writeCodexFixture(t, home, rolloutCLI)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("research "+n.cfg.Profiles[0].WorkspaceID+"\n"), 0600))
+	seedSharedLogin(t, home, "shared-login")
 	require.NoError(t, n.client.AgentAction(t.Context(), "research", "start"))
 	require.NoError(t, n.client.AgentAction(t.Context(), "research", "stop"))
 	select {
@@ -336,94 +424,6 @@ func TestSubscriptionLoginFailureReachesOperator(t *testing.T) {
 	require.False(t, tmuxHasSession(t, n, "research"))
 }
 
-func TestAssignedHomeLaunch(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("OPENAI_API_KEY", rand.Text())
-	writeCodexFixture(t, home, rolloutCLI)
-	var dir string
-	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
-		template := core.Profile{Backend: "codex", Inherit: []string{"instructions", "mcp", "settings", "skills"},
-			Startup:    core.Startup{Command: "codex --sandbox workspace-write", ReadyPattern: "READY>", ReadyTimeout: 3 * time.Second},
-			Transcript: core.Transcript{Format: "codex"}}
-		p, err := config.ParseAgent([]byte("name: research\nuser: alice\nprofile: cx\ntags: [team, alice]\n"), config.Templates{"cx": template}, cfg.Orchestrator)
-		require.NoError(t, err)
-		dir = p.Workdir
-		require.NoDirExists(t, dir)
-		cfg.Profiles[0] = p
-	})
-	ctx := t.Context()
-	a, ok := nodeAgent(t, n, "research")
-	require.True(t, ok)
-	require.Equal(t, dir, a.Workdir)
-	require.NoDirExists(t, dir)
-	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
-	require.DirExists(t, dir)
-	marker := filepath.Join(dir, "project.txt")
-	require.NoError(t, os.WriteFile(marker, []byte("kept"), 0600))
-	n.restartInPlace(t)
-	a, ok = nodeAgent(t, n, "research")
-	require.True(t, ok)
-	require.Equal(t, dir, a.Workdir)
-	require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
-	data, err := os.ReadFile(marker)
-	require.NoError(t, err)
-	require.Equal(t, "kept", string(data))
-	rep, err := n.client.Post(ctx, "human", "ping", "name", "research")
-	require.NoError(t, err)
-	require.Empty(t, rep.Results[0].Error)
-	require.Equal(t, "echo: [human]: ping", n.next(t).Text)
-	require.NoError(t, n.client.AgentAction(ctx, "research", "stop"))
-}
-
-func TestAssignedHomeMounts(t *testing.T) {
-	confine, ok := confining(t)
-	if !ok {
-		t.Skip("requires user namespaces")
-	}
-	home, project, bin := t.TempDir(), t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	t.Setenv("OPENAI_API_KEY", "synthetic")
-	probe := `test "$(ls -d "$HOME"/.pao.codex/*/live)" = "$CODEX_HOME"
-grep -Fq "url = \"$PAO_MCP_URL\"" .codex/config.toml
-grep -Fq 'bearer_token_env_var = "PAO_AGENT_TOKEN"' .codex/config.toml
-if grep -Fq "$PAO_AGENT_TOKEN" .codex/config.toml; then exit 1; fi
-test ! -w .codex/config.toml
-case "$*" in *mcp_servers.*) exit 1 ;; esac
-test "$(ls -d ../*)" = "../${PWD##*/}"
-echo "$PWD" > "mounted/$PAO_AGENT"
-`
-	cli := strings.Replace(rolloutCLI, `cd "$CODEX_HOME"`, probe+`cd "$CODEX_HOME"`, 1)
-	writeCodexFixture(t, bin, cli)
-	dirs := map[string]string{}
-	n := startNodeWith(t, map[string]string{"north": "", "south": ""}, func(_, _ string, cfg *config.Config) {
-		cfg.Orchestrator.Tags = map[string]config.Bundle{"team": {Mounts: []config.TagMount{{Folder: project, Mode: config.MountReadWrite, At: "mounted", Concurrent: true}}}}
-		template := core.Profile{Backend: "codex", Inherit: []string{"instructions", "mcp", "settings", "skills"},
-			Startup:    core.Startup{Command: "codex --sandbox workspace-write --enable shell_tool", ReadyPattern: "READY>", ReadyTimeout: 4 * time.Second},
-			Transcript: core.Transcript{Format: "codex"}}
-		for i, agent := range cfg.Profiles {
-			p, err := config.ParseAgent([]byte("name: "+agent.Name+"\nuser: alice\nprofile: cx\ntags: [team, alice]\nmode: auto\n"), config.Templates{"cx": template}, cfg.Orchestrator)
-			require.NoError(t, err)
-			dirs[p.Name] = p.Workdir
-			cfg.Profiles[i] = p
-		}
-	}, confine)
-	require.NotEqual(t, dirs["north"], dirs["south"])
-	for name, dir := range dirs {
-		require.NoError(t, n.client.AgentAction(t.Context(), name, "start"))
-		got, err := os.ReadFile(filepath.Join(project, name))
-		require.NoError(t, err)
-		require.Equal(t, dir+"\n", string(got))
-		require.NoFileExists(t, filepath.Join(dir, "mounted", name))
-		require.NoFileExists(t, filepath.Join(dir, ".codex", "config.toml"))
-	}
-	for name := range dirs {
-		require.NoError(t, n.client.AgentAction(t.Context(), name, "stop"))
-	}
-}
-
 func TestReportedTurnFailureAfterAdoption(t *testing.T) {
 	checkReportedFailure(t, false)
 }
@@ -434,17 +434,18 @@ func TestReportedTurnFailureDuringDowntime(t *testing.T) {
 
 func checkReportedFailure(t *testing.T, offline bool) {
 	t.Helper()
+	confine := confineCodex(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
-	t.Setenv("OPENAI_API_KEY", "synthetic")
 	writeCodexFixture(t, home, rolloutCLI)
-	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
-		configureRollout(t, home, &cfg.Profiles[0])
-	})
+	var p core.Profile
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *testConfig) {
+		chatAgent(t, home, &cfg.Orchestrator, &cfg.Profiles[0])
+		p = recordAgents(t, cfg)[0]
+	}, confine)
 	ctx := t.Context()
 	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
-	p := n.cfg.Profiles[0]
 	files, err := filepath.Glob(filepath.Join(p.Transcript.Path, "live", "sessions", "rollout-*.jsonl"))
 	require.NoError(t, err)
 	require.Len(t, files, 1)
@@ -484,19 +485,20 @@ func checkReportedFailure(t *testing.T, offline bool) {
 }
 
 func TestAmbiguousRolloutBlocksDeliveryAndAdoption(t *testing.T) {
+	confine := confineCodex(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
-	t.Setenv("OPENAI_API_KEY", "synthetic")
 	writeCodexFixture(t, home, rolloutCLI)
-	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
-		configureRollout(t, home, &cfg.Profiles[0])
-	})
+	var p core.Profile
+	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *testConfig) {
+		chatAgent(t, home, &cfg.Orchestrator, &cfg.Profiles[0])
+		p = recordAgents(t, cfg)[0]
+	}, confine)
 	ctx := t.Context()
 	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
 	pid := panePID(t, n, "research")
 	token := agentToken(t, n, "research")
-	p := n.cfg.Profiles[0]
 	const id = "00000000-0000-7000-8000-000000000000"
 	extra := filepath.Join(p.Transcript.Path, "live", "sessions", "rollout-"+id+".jsonl")
 	meta := `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"` + p.Workdir + `","source":"cli"}}` + "\n"
@@ -511,6 +513,7 @@ func TestAmbiguousRolloutBlocksDeliveryAndAdoption(t *testing.T) {
 	require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
 	require.NotEqual(t, pid, panePID(t, n, "research"))
 	require.NoFileExists(t, extra)
+	require.Contains(t, n.next(t).Text, "Agent restarted with a fresh session.")
 	rep, err = n.client.Post(ctx, "human", "fresh", "name", "research")
 	require.NoError(t, err)
 	require.Len(t, rep.Results, 1)
@@ -533,8 +536,10 @@ func (r *taskSelection) LocateTranscript(string) (string, error) {
 // A valid private rollout can coexist with the selected launch. The
 // terminal event belongs only to the selection, even with the same turn ID.
 func TestReportedTurnUsesSelectedSession(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	p := core.Profile{Name: "worker"}
-	configureRollout(t, t.TempDir(), &p)
+	chatAgent(t, home, nil, &p)
 	const old = "00000000-0000-7000-8000-000000000001"
 	const active = "00000000-0000-7000-8000-000000000002"
 	const turn = "00000000-0000-7000-8000-000000000003"
@@ -593,154 +598,8 @@ func TestReportedTurnUsesSelectedSession(t *testing.T) {
 	}
 }
 
-func TestWithdrawSharedLoginBeforeAdoption(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
-	writeCodexFixture(t, home, rolloutCLI)
-	n := startNodeWith(t, map[string]string{"research": ""}, func(_, _ string, cfg *config.Config) {
-		p := &cfg.Profiles[0]
-		configureRollout(t, home, p)
-		p.Startup.Command = "codex -c forced_login_method=chatgpt"
-		p.Account, p.WorkspaceID, p.LoginOwner = "personal", "11111111-1111-4111-8111-111111111111", "alice"
-		metered := false
-		cfg.Orchestrator.Accounts = []config.Account{{Name: p.Account, WorkspaceID: p.WorkspaceID, LoginOwner: p.LoginOwner, Metered: &metered}}
-		dir := filepath.Join(home, ".codex")
-		require.NoError(t, os.MkdirAll(dir, 0700))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("research "+p.WorkspaceID+"\n"), 0600))
-	})
-	ctx := t.Context()
-	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
-	pid := panePID(t, n, "research")
-	n.stop(t)
-	n.runAt(t, strings.TrimPrefix(n.url, "http://"))
-	require.Equal(t, pid, panePID(t, n, "research"))
-	token := agentToken(t, n, "research")
-	n.stop(t)
-	store := &task.Store{Root: filepath.Join(n.stateDir, "tasks")}
-	now := time.Now().UTC()
-	for i, status := range []task.Status{task.Assigned, task.Running} {
-		id := []string{"t-20261220-123456-a45678", "t-20261220-123456-b45678"}[i]
-		require.NoError(t, store.Put(task.FolderOpen, task.Task{ID: id, Title: "test", Description: "check", Done: "checked", Owner: "operator", Tags: []string{"team"}, Assignee: "research", Status: status, Created: now, Updated: now}))
-	}
-	n.cfg.Profiles[0].LoginOwner = ""
-	n.runAt(t, strings.TrimPrefix(n.url, "http://"))
-	require.False(t, tmuxHasSession(t, n, "research"))
-	require.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, token))
-	all, err := store.In(task.FolderOpen)
-	require.NoError(t, err)
-	require.Len(t, all, 2)
-	for _, entry := range all {
-		require.Equal(t, task.Paused, entry.Task.Status)
-		require.Empty(t, entry.Task.Assignee)
-		require.Contains(t, entry.Task.Log[len(entry.Task.Log)-1].Text, "shared login withdrawn")
-	}
-	require.FileExists(t, filepath.Join(home, ".codex", "auth.json"))
-	require.Error(t, n.client.AgentAction(ctx, "research", "start"))
-	require.False(t, tmuxHasSession(t, n, "research"))
-}
-
-func TestWithdrawSharedLoginOnProfileSave(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
-	writeCodexFixture(t, home, rolloutCLI)
-	n := startNodeWith(t, nil, func(dir, _ string, cfg *config.Config) {
-		o := &cfg.Orchestrator
-		o.ProfilesDir = filepath.Join(dir, "profiles")
-		o.AgentsDir = filepath.Join(dir, "agents")
-		require.NoError(t, os.MkdirAll(o.ProfilesDir, 0700))
-		require.NoError(t, os.WriteFile(filepath.Join(o.ProfilesDir, "chat.yaml"), []byte(`backend: codex
-account: work
-inherit: [instructions, mcp, skills, settings]
-startup:
-  command: codex -c forced_login_method=chatgpt
-  ready_pattern: READY>
-  ready_timeout: 3s
-transcript:
-  format: codex
-`), 0600))
-		metered := false
-		const workspace = "11111111-1111-4111-8111-111111111111"
-		o.Accounts = []config.Account{{Name: "work", WorkspaceID: workspace, LoginOwner: "alice", Metered: &metered}}
-		login := filepath.Join(home, ".codex")
-		require.NoError(t, os.MkdirAll(login, 0700))
-		require.NoError(t, os.WriteFile(filepath.Join(login, "auth.json"), []byte("research "+workspace+"\n"), 0600))
-	})
-	ctx := t.Context()
-	const text = "name: research\nprofile: chat\nuser: alice\ntags: [team, alice]\n"
-	_, err := n.client.CreateProfile(ctx, text+"share_login: true\n")
-	require.NoError(t, err)
-	require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
-	require.True(t, tmuxHasSession(t, n, "research"))
-	saved, err := n.client.SaveProfile(ctx, "research.yaml", text)
-	require.NoError(t, err)
-	require.False(t, saved.Running)
-	require.Contains(t, n.next(t).Text, "Shared login withdrawn for research")
-	require.False(t, tmuxHasSession(t, n, "research"))
-	require.Error(t, n.client.AgentAction(ctx, "research", "start"))
-}
-
 func writeCodexFixture(t *testing.T, dir, cli string) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "codex"), []byte(cli), 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "codex-code-mode-host"), []byte("#!/bin/sh\nexit 1\n"), 0700))
-}
-
-// A saved profile takes effect during restart, after the old session stops.
-// Exercise the actual namespace and writer claim, not just the registry view.
-func TestRestartAppliesSavedMountTags(t *testing.T) {
-	confine, ok := confining(t)
-	if !ok {
-		t.Skip("requires user namespaces")
-	}
-	home, project, bin := t.TempDir(), t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	t.Setenv("OPENAI_API_KEY", "synthetic")
-	require.NoError(t, os.WriteFile(filepath.Join(project, "marker"), nil, 0600))
-	probe := `if test -f mounted/marker; then
-  echo "$PAO_AGENT" >> mounted/visits
-fi
-`
-	writeCodexFixture(t, bin, strings.Replace(rolloutCLI, `cd "$CODEX_HOME"`, probe+`cd "$CODEX_HOME"`, 1))
-	n := startNodeWith(t, map[string]string{"seed": ""}, func(dir, _ string, cfg *config.Config) {
-		o := &cfg.Orchestrator
-		o.ProfilesDir = filepath.Join(dir, "profiles")
-		o.AgentsDir = filepath.Join(dir, "agents")
-		require.NoError(t, os.MkdirAll(o.ProfilesDir, 0700))
-		require.NoError(t, os.WriteFile(filepath.Join(o.ProfilesDir, "cx.yaml"), []byte(`backend: codex
-inherit: [instructions, mcp, settings, skills]
-startup:
-  command: codex --sandbox workspace-write --enable shell_tool
-  ready_pattern: READY>
-  ready_timeout: 4s
-transcript:
-  format: codex
-`), 0600))
-		o.Tags = map[string]config.Bundle{"home-rw": {Mounts: []config.TagMount{{Folder: project, Mode: config.MountReadWrite, At: "mounted"}}}}
-	}, confine)
-	ctx := t.Context()
-	plain := "name: north\nuser: alice\nprofile: cx\ntags: [team, alice]\nmode: auto\n"
-	tagged := strings.Replace(plain, "[team, alice]", "[team, alice, home-rw]", 1)
-	_, err := n.client.CreateProfile(ctx, plain)
-	require.NoError(t, err)
-	require.NoError(t, n.client.AgentAction(ctx, "north", "start"))
-	visits := filepath.Join(project, "visits")
-	require.NoFileExists(t, visits)
-	_, err = n.client.SaveProfile(ctx, "north.yaml", tagged)
-	require.NoError(t, err)
-	require.NoError(t, n.client.AgentAction(ctx, "north", "restart"))
-	got, err := os.ReadFile(visits)
-	require.NoError(t, err)
-	require.Equal(t, "north\n", string(got))
-	_, err = n.client.SaveProfile(ctx, "north.yaml", plain)
-	require.NoError(t, err)
-	require.NoError(t, n.client.AgentAction(ctx, "north", "restart"))
-	_, err = n.client.CreateProfile(ctx, strings.Replace(tagged, "north", "south", 1))
-	require.NoError(t, err)
-	require.NoError(t, n.client.AgentAction(ctx, "south", "start"))
-	got, err = os.ReadFile(visits)
-	require.NoError(t, err)
-	require.Equal(t, "north\nsouth\n", string(got))
 }

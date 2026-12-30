@@ -80,7 +80,7 @@ func TestATaskWhoseOneOffAsksTheOperatorGivesUpItsTriggersTurn(t *testing.T) {
 	assert.NotContains(t, killed, "operator writer-a", "the parked one-off is never removed for waiting")
 }
 
-func TestAConfiguredAssigneeAskingTheOperatorKeepsItsTriggersTurn(t *testing.T) {
+func TestAnOperatorLaunchedAssigneeAskingTheOperatorKeepsItsTriggersTurn(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{
 		{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true},
 		{Profile: "writer", Name: "wasp", Tags: []string{"r"}, Account: "sub", Running: true},
@@ -146,7 +146,7 @@ func TestATaskWhoseOneOffStoppedAnsweringIsGivenBack(t *testing.T) {
 	passUntil(t, d, func() bool { return get(t, s, second.ID).Assignee == "writer-d" })
 }
 
-func TestIdleConfiguredAgentLosesItsBlockedTask(t *testing.T) {
+func TestIdleOperatorLaunchedAgentLosesItsBlockedTask(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
 	d.MaxAttempts = 2

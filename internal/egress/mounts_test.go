@@ -92,13 +92,13 @@ func TestAMountNeverHidesWhatIsAlreadyInTheHome(t *testing.T) {
 	assert.Contains(t, err.Error(), "not a folder")
 }
 
-// An agent that would run unconfined does not start carrying a mount tag, and
-// says which (point 5).
+// On a node running every agent outside the sandbox, an agent does not start
+// carrying a mount tag, and is told which (point 5).
 func TestAnUnconfinedAgentCarryingAMountTagDoesNotStart(t *testing.T) {
 	tm := NewTagMounts(fixed(mountConfig()))
 	assert.NoError(t, refuseUnconfined(core.Profile{Name: "a"}, tm.Of([]string{"plain"})))
 	err := refuseUnconfined(core.Profile{Name: "a"}, tm.Of([]string{"docs", "data-rw", "data-ro"}))
-	assert.EqualError(t, err, `agent "a" carries data-ro, data-rw, docs, which mounts folders only into a sandboxed agent, and it would run unconfined: drop unconfined or the tag`)
+	assert.EqualError(t, err, `agent "a" carries data-ro, data-rw, docs, which mounts folders only into a sandboxed agent, and this node runs every agent outside the sandbox: drop the tag`)
 }
 
 // One agent at a time holds a folder read-write, unless every tag that mounts
@@ -178,8 +178,9 @@ func TestAnAgentWithNoHomeDoesNotStartCarryingAMountTag(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(wd, "docs"))
 	assert.NotContains(t, e.mounts.held, "nohome", "a refused agent holds nothing")
 
-	_, _, err = e.wrap(core.Profile{Name: "loose", Workdir: t.TempDir(), Unconfined: true, Tags: []string{"docs"}}, "claude", nil)
-	assert.ErrorContains(t, err, "drop unconfined or the tag", "an unconfined agent has no sandbox to mount into")
+	e.off = true
+	_, _, err = e.wrap(core.Profile{Name: "loose", Workdir: t.TempDir(), Tags: []string{"docs"}}, "claude", nil)
+	assert.ErrorContains(t, err, "outside the sandbox: drop the tag", "on a node running agents unconfined there is no sandbox to mount into")
 	assert.NoDirExists(t, filepath.Join(wd, "docs"))
 	assert.NotContains(t, e.mounts.held, "nohome", "a refused agent holds nothing")
 }

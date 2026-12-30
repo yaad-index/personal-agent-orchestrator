@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
@@ -40,8 +41,8 @@ func TestRestartRequiresFinalTurnEndAfterInput(t *testing.T) {
 
 func TestAutomaticResume(t *testing.T) {
 	reg := registry.New()
-	p := core.Profile{Name: "agent"}
-	require.NoError(t, reg.Add(p))
+	p := core.Profile{Name: "agent", TemplateName: "writer"}
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{Profile: "writer"}))
 	require.NoError(t, reg.Adopt(p.Name))
 	reg.MarkStale(p.Name)
 	reg.Recovered(p.Name, nil, time.Now())
@@ -60,11 +61,11 @@ func TestAutomaticResume(t *testing.T) {
 	resume := func(core.Profile) (string, error) { return "conversation", nil }
 	a.life.session = resume
 	pass()
-	cfg.AutoRestart = config.AutoRestart{Enabled: true, Agents: map[string]bool{"agent": false}}
+	cfg.AutoRestart = config.AutoRestart{Enabled: true, Profiles: map[string]bool{"writer": false}}
 	pass()
 	require.Empty(t, notices)
 	cfg.AutoRestart.Enabled = false
-	cfg.AutoRestart.Agents["agent"] = true
+	cfg.AutoRestart.Profiles["writer"] = true
 	a.life.session = nil
 	pass()
 	require.True(t, reg.Stale("agent"))
@@ -105,6 +106,33 @@ func TestAutomaticResume(t *testing.T) {
 	require.Equal(t, []string{"kill agent", "launch agent"}, probe.events)
 	require.Equal(t, "conversation", probe.launched.ResumeID)
 	require.Len(t, notices, 2)
+}
+
+// A task's one-off is never resumed automatically: it has end only (ADR-0121
+// point 3), whatever its profile's switch says.
+func TestAutomaticResumeSkipsAOneOff(t *testing.T) {
+	reg := registry.New()
+	p := core.Profile{Name: "task-1", TemplateName: "writer"}
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{Profile: "writer", OneOff: true}))
+	require.NoError(t, reg.Adopt(p.Name))
+	reg.MarkStale(p.Name)
+	reg.Recovered(p.Name, nil, time.Now())
+	probe := &restartProbe{}
+	cfg := config.Orchestrator{AutoRestart: config.AutoRestart{Enabled: true, Profiles: map[string]bool{"writer": true}}}
+	var notices []string
+	gates := gate.NewPending(gate.NotifyFunc(func(context.Context, string) error { return nil }))
+	a := autoRestart{execs: &execer{}, life: lifecycle{reg: reg, plane: probe, router: route.New(reg, probe, nil)},
+		env:   compactEnv{reg: reg, gates: gates, menus: prompt.NewPending(nil), work: &sync.Map{}},
+		tasks: &task.Service{Store: &task.Store{Root: t.TempDir()}},
+		orch:  func() config.Orchestrator { return cfg }, tell: func(s string) { notices = append(notices, s) },
+		idle: func(context.Context, core.Profile) bool { return true }}
+	a.life.session = func(core.Profile) (string, error) { return "conversation", nil }
+	waiting := map[string]time.Time{p.Name: time.Now().Add(-time.Second)}
+	for range 3 {
+		a.pass(t.Context(), waiting)
+	}
+	assert.Empty(t, probe.events)
+	assert.Empty(t, notices)
 }
 
 func TestRestartTranscriptTail(t *testing.T) {

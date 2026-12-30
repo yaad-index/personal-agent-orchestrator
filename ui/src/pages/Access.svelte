@@ -314,7 +314,7 @@
   const agentSubjects = $derived(
     [...new Set([...grantList.map((g) => g.subject), ...agents.map((a) => a.launched_by ?? "")].filter((s) => s.startsWith("agent:")))].sort(),
   );
-  // the temporary agents a subject launched, which it reaches while they exist
+  // the agents a subject launched, which it reaches while they exist
   const launchedBy = (subject: string) => agents.filter((a) => a.launched_by === subject).map((a) => a.name);
   const sendersOf = (name: string) => senders.filter((b) => b.subject === name);
   const invitesOf = (name: string) => invites.filter((i) => i.subject === name);

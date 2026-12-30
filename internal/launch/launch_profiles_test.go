@@ -68,8 +68,6 @@ func TestInstantiateFillsNameWorkdirAndTranscript(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "tmp-a", p.Name)
-	assert.True(t, p.Provisioned)
-	assert.False(t, r.Provisioned)
 	assert.Equal(t, "/srv/pao/temp/tmp-a", p.Workdir)
 	assert.Equal(t, "/srv/pao/temp/tmp-a/.transcripts", p.Transcript.Path, "an empty transcript path is derived from the workdir by the backend")
 	assert.Equal(t, "run-agent --name 'tmp-a' --allow 'Read,Grep' --dir '/srv/pao/temp/tmp-a'", p.Startup.Command)

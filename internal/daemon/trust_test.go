@@ -11,8 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
 // trustingAgent writes a fake backend that first asks whether to trust its folder,
@@ -40,7 +38,7 @@ exec cat
 
 func TestATrustQuestionIsAnsweredForAConfiguredAgentAndForATemporaryOneWithItsSettingsShutOut(t *testing.T) {
 	script := trustingAgent(t)
-	n := startNodeWith(t, map[string]string{"bee": "sh " + script}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": "sh " + script}, func(dir, _ string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "cloned.yaml"), []byte(tempProfileYAML(script, "cloned", "READY>", "claude-code")), 0o600))

@@ -65,11 +65,7 @@ func (f fakeOps) Spawn(_ context.Context, who access.Subject, profile, name, cha
 	f.rec("spawn", who, args...)
 	return f.spawnName, f.spawnErr
 }
-func (f fakeOps) Kill(_ context.Context, who access.Subject, name string, endOnly bool) (KillInfo, error) {
-	if endOnly {
-		f.rec("kill", who, name, "end_only")
-		return f.kill, f.killErr
-	}
+func (f fakeOps) Kill(_ context.Context, who access.Subject, name string) (KillInfo, error) {
 	f.rec("kill", who, name)
 	return f.kill, f.killErr
 }
@@ -100,8 +96,8 @@ func (f fakeOps) HarvestFile(who access.Subject, id, path string) ([]byte, error
 
 var sampleOps = fakeOps{
 	agents: []AgentInfo{
-		{Name: "boss", Tags: []string{"lead"}, Backend: "harness", State: "running"},
-		{Name: "tmp-a", Tags: []string{"temp", "research"}, Backend: "harness", State: "stopped", Temporary: true, Profile: "r", Channel: "local", Flag: "idle"},
+		{Name: "boss", Tags: []string{"lead"}, Backend: "harness", State: "running", Profile: "lead", Channel: "local", Flag: "active"},
+		{Name: "tmp-a", Tags: []string{"temp", "research"}, Backend: "harness", State: "stopped", Profile: "r", Channel: "local", Flag: "idle"},
 	},
 	profiles: []LaunchProfileInfo{{Name: "researcher", Description: "reads and reports"}},
 }
@@ -198,8 +194,8 @@ func TestTheOperatorSeesEverything(t *testing.T) {
 
 	agents := call[agentsOut](t, cs, "list_agents")
 	assert.Equal(t, []string{"boss", "tmp-a"}, names(agents.Agents))
+	assert.Equal(t, "lead", agents.Agents[0].Profile, "every agent says the profile it was started from")
 	tmp := agents.Agents[1]
-	assert.True(t, tmp.Temporary)
 	assert.Equal(t, "idle", tmp.Flag)
 	assert.Equal(t, "local", tmp.Channel)
 	assert.Equal(t, []string{"temp", "research"}, tmp.Tags)
@@ -399,21 +395,19 @@ func TestSpawnAndKillRunAsTheResolvedSubject(t *testing.T) {
 	k := structured[KillInfo](t, ag, "kill_agent", map[string]any{"name": "tmp-a"})
 	assert.Equal(t, "tmp-a-1", k.HarvestID)
 	assert.Equal(t, "harvested 2", k.Summary)
-	_ = structured[KillInfo](t, ag, "kill_agent", map[string]any{"name": "cfg", "end_only": true})
 	_ = structured[spawnOutput](t, ag, "spawn_agent", map[string]any{"profile": "r"})
 	_ = structured[spawnOutput](t, ag, "spawn_agent", map[string]any{"profile": "r", "seed": "latest"})
 
 	assert.Equal(t, []opCall{
 		{"spawn", access.Operator, []string{"r", "tmp-a", "local"}},
 		{"kill", access.Agent("boss"), []string{"tmp-a"}},
-		{"kill", access.Agent("boss"), []string{"cfg", "end_only"}},
 		{"spawn", access.Agent("boss"), []string{"r", "", ""}},
 		{"spawn", access.Agent("boss"), []string{"r", "", "", "seed=latest"}},
 	}, calls, "each call reaches the operation as the subject its connection resolved to: the surface decides nothing, the operation does")
 }
 
 func TestARefusedSpawnOrKillIsAToolErrorThatSaysWhatTheOperationSaid(t *testing.T) {
-	ops := fakeOps{spawnErr: errors.New("request denied: no thanks"), killErr: errors.New("no such temporary agent")}
+	ops := fakeOps{spawnErr: errors.New("request denied: no thanks"), killErr: errors.New("no agent you may reach")}
 	cs := connect(t, serve(t, ops, NewOperatorResolver("tok")), "tok")
 
 	failed, text := toolText(t, cs, "spawn_agent", map[string]any{"profile": "r"})
@@ -421,7 +415,7 @@ func TestARefusedSpawnOrKillIsAToolErrorThatSaysWhatTheOperationSaid(t *testing.
 	assert.Contains(t, text, "no thanks", "a refusal by the gate reaches the caller with its reason")
 	failed, text = toolText(t, cs, "kill_agent", map[string]any{"name": "x"})
 	assert.True(t, failed)
-	assert.Contains(t, text, "no such temporary agent")
+	assert.Contains(t, text, "no agent you may reach")
 }
 
 func TestAnAgentThatIsNotReadyIsStillNamed(t *testing.T) {

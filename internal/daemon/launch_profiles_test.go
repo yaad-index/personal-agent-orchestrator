@@ -68,7 +68,7 @@ func TestLaunchProfileShowsRuntimeAndWorkdirSettings(t *testing.T) {
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "r-2", Backend: "claude-code"}, registry.TempInfo{Profile: "researcher"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "r-1", Backend: "claude-code"}, registry.TempInfo{Profile: "researcher"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "s-1", Backend: "claude-code"}, registry.TempInfo{Profile: "scribe"}))
-	require.NoError(t, reg.Add(core.Profile{Name: "notes", Backend: "claude-code"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "notes", Backend: "claude-code"}, registry.TempInfo{}))
 	get := launchProfileOf(fixed(o), reg, m)
 
 	got, err := get("researcher")

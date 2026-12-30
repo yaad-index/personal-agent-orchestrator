@@ -29,7 +29,7 @@ func noticeKeys(ns []local.NoticeJSON) []string {
 
 func TestALaunchProfileThatFailsToLoadIsANoticeUntilItIsFixed(t *testing.T) {
 	var rdir, script string
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, s string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, s string, cfg *testConfig) {
 		rdir, script = filepath.Join(dir, "profiles"), s
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte("backend: claude-code\nstartup: {command: oops}\n"), 0o600))
@@ -180,29 +180,23 @@ func TestTheProbeLooksAtTheSkillsSourceInEffect(t *testing.T) {
 	assert.Empty(t, s.List(), "a node with no skills source has no source that fails to read")
 }
 
-// TestANodeThatCannotSandboxSaysSoAndNamesEachAgentSetUnconfined pins the
-// standing notices of the sandbox: the node's, saying it starts only an agent
-// set unconfined, and one for each agent that is.
-func TestANodeThatCannotSandboxSaysSoAndNamesEachAgentSetUnconfined(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"loose": "", "careful": ""}, func(dir, script string, cfg *config.Config) {
+// TestANodeThatCannotSandboxSaysSoAndStartsNoAgent pins the standing notice of
+// the sandbox: a node that cannot sandbox starts no agent (ADR-0146 point 4).
+func TestANodeThatCannotSandboxSaysSoAndStartsNoAgent(t *testing.T) {
+	n := startNodeWith(t, map[string]string{"careful": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodProfileYAML("fake"), "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
-		for i := range cfg.Profiles {
-			cfg.Profiles[i].Unconfined = cfg.Profiles[i].Name == "loose"
-		}
 	}, func(o *Options) { o.NoticeProbe, o.Unsandboxed = -1, false })
 	ctx := context.Background()
-	require.NoError(t, n.client.AgentAction(ctx, "loose", "start"))
-	assert.ErrorContains(t, n.client.AgentAction(ctx, "careful", "start"), "this node cannot sandbox it", "an agent on defaults is not started")
+	assert.ErrorContains(t, n.client.AgentAction(ctx, "careful", "start"), "this node cannot sandbox it", "an agent taken back is not started")
 	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
-	assert.ErrorContains(t, err, "this node cannot sandbox it", "nor a temporary agent")
+	assert.ErrorContains(t, err, "this node cannot sandbox it", "nor a new one")
 
 	got, err := n.client.Notices(ctx)
 	require.NoError(t, err)
-	require.Equal(t, []string{noticeEgress, noticeUnconfined + "loose"}, noticeKeys(got))
-	assert.Contains(t, got[0].Text, "starts only a configured agent whose own file sets unconfined: true")
+	require.Equal(t, []string{noticeEgress}, noticeKeys(got))
+	assert.Contains(t, got[0].Text, "so it starts no agent")
 	assert.Contains(t, got[0].Text, "no pao binary to confine with", "and says why it cannot")
-	assert.Contains(t, got[1].Text, "Agent loose runs outside the sandbox")
 }

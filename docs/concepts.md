@@ -13,15 +13,13 @@ A *person* is someone pao knows: a name, the chat accounts bound to them, the ta
 
 ## Agents
 
-An *agent* is a backend, such as Claude Code, running in a tmux session that pao drives: pao types what is sent to it, follows its transcript for what it says, and stands between it and every tool it calls. There are three kinds ([agents.md](agents.md)):
+An *agent* is a backend, such as Claude Code, running in a tmux session that pao drives: pao types what is sent to it, follows its transcript for what it says, and stands between it and every tool it calls ([agents.md](agents.md)).
 
-- A **configured agent** is a file in the agents directory. The operator starts, stops and restarts it, and it keeps its conversation until it is restarted.
-- A **temporary agent** is spawned from a profile, by the operator, by a chat command or by another agent. It lives until its kill, which keeps what is in its working directory as a *harvest*. A later launch can continue from a harvest.
-- A **one-off** is a temporary agent pao spawns to work one task, and kills when the task is over.
+Every agent is started from a *profile*: from the Agents page, a task, a channel, the CLI or pao's MCP tool, by the operator or by another agent. A profile defines how an agent runs, including startup, readiness, transcript format and an optional source for a fresh working directory. What is the agent's own, its name, tags, person and mode, is given when it is started. Configuration names no agent.
 
-A *profile* defines how an agent runs, including startup, readiness, transcript format and an optional source for a fresh working directory. Launchers supply all tags.
+An agent can be stopped and started again, keeping its working directory, and lives until its kill, which keeps what is in its working directory as a *harvest*. A later launch can continue from a harvest. A **one-off** is the agent pao starts to work one task, and kills when the task is over.
 
-Agents outlive a pao restart: pao takes each one back when it starts again ([running.md](running.md)). A restart of the tmux server or the host ends them.
+Agents outlive a pao restart: pao keeps a record of each and takes it back when it starts again ([running.md](running.md)). A restart of the tmux server or the host ends their sessions.
 
 ## Channels
 
@@ -31,7 +29,7 @@ pao is reached from chat ([channels.md](channels.md)):
 - A **channel** is one conversation on a provider, a private chat or a group or a topic, and the one person it belongs to. pao acts only on a message in that conversation from that person, and records everything else as rejected.
 - A channel's **default agent** answers it, and the channel shows that agent's words and pao's own.
 - The **local channel** is the node's own: `pao chat`, `pao message` and the UI talk to agents through it.
-- An agent's output can also be **bound** to more places, such as a group or a log channel (`pao bindings`, the Output routing page).
+- An agent's output can also be **bound** to more places, such as a group or a person's private chat (`pao bindings`, `/pao bind`, the Output routing page).
 
 Notifications and permission asks follow each person's base channel by default. The operator can [choose a separate channel](channels.md) for either in the person view.
 
@@ -46,7 +44,7 @@ A **tag** is how anything is given to an agent ([tags.md](tags.md)). A tag's bun
 - **danger groups**, which raise the level of what it gives;
 - a **mode**, which an agent carrying the tag can't be looser than.
 
-An agent *carries* tags: a configured agent the ones in its file, a temporary agent its spawn's, a one-off its task's. A tag named after a person is that person's *owner tag* and marks the agent as theirs. `pao agent tags` changes what a running agent carries, from its next call.
+An agent *carries* tags: the ones it was started with, or for a one-off its task's. A tag named after a person is that person's *owner tag* and marks the agent as theirs. `pao agent tags` changes what a running agent carries, from its next call.
 
 A **grant** lets a subject, the operator, a person who is not the operator (`person:<name>`) or an agent, reach agents (by name or by a tag they carry) or tools (by a tag, or one of pao's own tools by its name). `pao access grant` and the People page's Access tab set them. An agent may give another agent only tags it holds: it carries the tag and has a grant reaching agents that carry it.
 
@@ -60,7 +58,7 @@ Every tool call an agent makes goes through pao's gate before it runs ([permissi
 - An agent's own working directory and inbox are its own: its file tools run there unasked.
 - A question goes to the operator, on their channel and on the Approvals page. "Always" remembers an allow, which the Approvals page can take back. An unanswered question is denied after `gate.ask_timeout`.
 
-**The sandbox** is the fence behind the gate. A sandboxed agent sees only its own working directory and what it needs to run, and reaches the network only through its own proxy. Every agent runs sandboxed, whatever its mode, unless its own file sets `unconfined: true` ([permissions.md](permissions.md#running-an-agent-outside-the-sandbox)). A node that cannot sandbox starts only agents set so.
+**The sandbox** is the fence behind the gate. A sandboxed agent sees only its own working directory and what it needs to run, and reaches the network only through its own proxy. Every agent runs sandboxed, whatever its mode ([permissions.md](permissions.md)). A node that cannot sandbox starts no agent.
 
 ## Tasks and triggers
 

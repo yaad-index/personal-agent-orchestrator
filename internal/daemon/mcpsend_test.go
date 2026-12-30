@@ -59,7 +59,7 @@ func sendOps(t *testing.T, auth access.Authorizer) (mcpOps, *sink) {
 	t.Helper()
 	reg := registry.New()
 	for name, tags := range map[string][]string{"a": {"team"}, "b": {"team", "secret"}, "c": {"other"}} {
-		require.NoError(t, reg.Add(core.Profile{Name: name, Tags: tags}))
+		require.NoError(t, reg.AddTemp(core.Profile{Name: name, Tags: tags}, registry.TempInfo{}))
 	}
 	store, err := msgstore.Open(filepath.Join(t.TempDir(), "m.db"), 100)
 	require.NoError(t, err)
@@ -194,8 +194,8 @@ func (everyoneRoutes) Allow(access.Subject, access.Action, access.Resource) bool
 
 func TestAnAgentSendsMarkdownAndTheOperatorSendsPlainText(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a", Tags: []string{"team"}}))
-	require.NoError(t, reg.Add(core.Profile{Name: "b", Tags: []string{"team"}}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a", Tags: []string{"team"}}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "b", Tags: []string{"team"}}, registry.TempInfo{}))
 	store, err := msgstore.Open(filepath.Join(t.TempDir(), "m.db"), 100)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })

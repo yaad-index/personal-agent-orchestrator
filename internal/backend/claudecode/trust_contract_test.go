@@ -79,9 +79,8 @@ func TestContractTrustQuestion(t *testing.T) {
 				return out
 			}))
 			prof := core.Profile{
-				Name:        fmt.Sprintf("trust%d", i),
-				Workdir:     dir,
-				Provisioned: true,
+				Name:    fmt.Sprintf("trust%d", i),
+				Workdir: dir,
 				Startup: core.Startup{
 					Command:      bin,
 					ReadyPattern: `for shortcuts|bypass permissions|Try "`,

@@ -11,7 +11,7 @@ import (
 func TestATagsLaunchToolsAndSandboxAreLoadedAndMerged(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  review:\n    launch_tools: [Grep, Glob]\n    sandbox: read-only\n  edit:\n    loopback: true\n    launch_tools: [Glob, Edit]\n    sandbox: workspace-write\n  plain: {}\n")
-	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 	cfg, err := Load(filepath.Join(dir, "pao.yaml"))
 	require.NoError(t, err)
 	o := cfg.Orchestrator
@@ -34,7 +34,7 @@ func TestATagsLaunchToolsAndSandboxAreChecked(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  t:\n"+c.tags)
-		write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 		_, err := Load(filepath.Join(dir, "pao.yaml"))
 		if assert.Error(t, err, name) {
 			assert.Contains(t, err.Error(), c.want, name)
@@ -55,7 +55,7 @@ tags:
   extra:
     env: {FOO: "$HOME=literal", OTHER: value}
 `)
-	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	o := cfg.Orchestrator

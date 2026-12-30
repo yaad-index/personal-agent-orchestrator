@@ -1,7 +1,7 @@
-// Package temp runs the lifecycle of temporary agents (ADR-0006): spawning one
+// Package temp runs the lifecycle of agents (ADR-0006): spawning one
 // from a profile into an isolated workdir on a named channel, and killing one,
-// which always harvests its outputs before anything is destroyed. A temporary
-// agent is otherwise an ordinary registered agent, so everything else (routing,
+// which always harvests its outputs before anything is destroyed. An agent is
+// otherwise an ordinary registered agent, so everything else (routing,
 // the mirror, the message model) reaches it unchanged.
 //
 // The operator may do anything here. An agent asking is a different subject:
@@ -37,9 +37,9 @@ import (
 )
 
 var (
-	// ErrNotFound is returned for an agent that is unknown, is not a temporary
-	// agent, or that the requester may not act on. They are indistinguishable.
-	ErrNotFound = errors.New("no temporary agent you may reach")
+	// ErrNotFound is returned for an agent that is unknown, or that the
+	// requester may not act on. They are indistinguishable.
+	ErrNotFound = errors.New("no agent you may reach")
 	// ErrDenied is returned when the approval gate refused an agent's request.
 	ErrDenied = errors.New("request denied")
 	// ErrBadRequest is returned for a request that is malformed: a bad name, or
@@ -103,7 +103,7 @@ type Follower interface {
 // agent.
 type Surface func(ctx context.Context, who access.Subject, text string)
 
-// Manager spawns and kills temporary agents. All fields but Auth, Follow,
+// Manager spawns and kills agents. All fields but Auth, Follow,
 // Surface, Locate and Now are required.
 type Manager struct {
 	Registry *registry.Registry
@@ -169,14 +169,14 @@ type Manager struct {
 	// workdir: called after the agent is stopped and before its workdir is
 	// harvested, so the harvest takes it (ADR-0064 point 7).
 	EndRuns func(ctx context.Context, agent string)
-	// Gone is told each temporary agent whose record is dropped, the agent gone
+	// Gone is told each agent whose record is dropped, the agent gone
 	// for good; nil tells no one.
 	Gone func(agent string)
 	// Sessions lists the agents that have a session on the node's multiplexer,
 	// so a workdir a session from before a restart still works in is never
 	// reclaimed (ADR-0084). Nil lists none.
 	Sessions func(ctx context.Context) ([]string, error)
-	// Book keeps a record of each temporary agent while it exists, so a
+	// Book keeps a record of each agent while it exists, so a
 	// restart takes it back (ADR-0093). Nil keeps none.
 	Book *Book
 	// Thresholds gives what flags idle and unused agents, read at each use
@@ -192,7 +192,7 @@ type Manager struct {
 	unadopted map[string]string
 }
 
-// SpawnRequest asks for a temporary agent.
+// SpawnRequest asks for an agent.
 type SpawnRequest struct {
 	// Profile names the profile to spawn from.
 	Profile string
@@ -229,7 +229,7 @@ type SpawnRequest struct {
 	OneOff bool
 }
 
-// KillRequest asks for a temporary agent to be torn down.
+// KillRequest asks for an agent to be torn down.
 type KillRequest struct {
 	Name      string
 	Requester access.Subject
@@ -240,11 +240,6 @@ type KillRequest struct {
 	// removed and nothing of it is kept (ADR-0092). Only the operator may ask
 	// it, as only the operator may delete a harvest.
 	NoCollect bool
-	// EndOnly ends the session a restart could not take back of a configured
-	// agent, and nothing more: no harvest, and no directory removed. It is not
-	// NoCollect, which deletes a temporary workdir: a temporary agent, running
-	// or left, is refused before anything is stopped or removed.
-	EndOnly bool
 	// Transcript is the path of the backend's transcript of the run. When set,
 	// it is copied into the harvest for audit, before the workdir and any
 	// private home go; a copy that fails is logged and does not stop the kill.
@@ -260,16 +255,12 @@ type KillResult struct {
 	// NotCollected is true when the agent was ended without a harvest, as
 	// asked: Harvest is then empty.
 	NotCollected bool
-	// WorkdirRetained is true when the agent's working directory was left in
-	// place on purpose, as it is the agent's own and not pao's to remove: not a
-	// failed removal, and not at a path pao can name.
-	WorkdirRetained bool
 	// TranscriptErr is why the transcript asked to be kept was not; nil when it
 	// was kept or none was asked for.
 	TranscriptErr error
 }
 
-// Status is one temporary agent as the operator sees it.
+// Status is one agent as the operator sees it.
 type Status struct {
 	Name    string
 	Profile string
@@ -349,7 +340,7 @@ func (m *Manager) denied(tool string, detail map[string]string) error {
 	return nil
 }
 
-// Spawn creates a temporary agent from a profile and brings it up. It returns
+// Spawn creates an agent from a profile and brings it up. It returns
 // the agent's profile.
 //
 // If the agent does not become ready, it stays registered with its session left
@@ -604,7 +595,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 
 	if _, err := m.Starter.Ensure(ctx, prof); err != nil {
 		if _, notReady := control.AsReadinessError(err); notReady {
-			return prof, fmt.Errorf("temporary agent %q is registered but not ready; its session is left running to inspect, and killing it removes it: %w", name, err)
+			return prof, fmt.Errorf("agent %q is registered but not ready; its session is left running to inspect, and killing it removes it: %w", name, err)
 		}
 		// The launch failed outright: take back everything, session included.
 		_ = m.Plane.Kill(ctx, prof)
@@ -669,7 +660,7 @@ func (m *Manager) answers(req SpawnRequest, channel, user string) (bool, error) 
 }
 
 // nodeOwner is the node's owner, the user the operator acts for. The owner is
-// the operator's own word in the config, as an agent file's user is.
+// the operator's own word in the config.
 func (m *Manager) nodeOwner() (string, error) {
 	owner := ""
 	if m.NodeOwner != nil {
@@ -739,7 +730,7 @@ func (m *Manager) Collect(ctx context.Context, name string, requester access.Sub
 	return manifest, nil
 }
 
-// Kill tears a temporary agent down. The order is the point:
+// Kill tears an agent down. The order is the point:
 //
 //  1. the agent's session is stopped, so nothing writes while its workdir is
 //     copied and the control plane's own record is final;
@@ -757,26 +748,11 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 	defer lock.Unlock()
 
 	view, ok := m.Registry.TempOf(req.Name)
-	if req.EndOnly {
-		if ok {
-			return KillResult{}, fmt.Errorf("%w: %q is a temporary agent; ending it without a harvest is the operator's", ErrBadRequest, req.Name)
-		}
-		p, left := m.leftSession(req.Name)
-		if !left {
-			return KillResult{}, ErrNotFound
-		}
-		return m.killLeftSession(ctx, req, p)
-	}
 	if !ok {
-		// A configured agent whose session a restart could not take back is
-		// ended by whoever may kill it, its owner included.
-		if p, left := m.leftSession(req.Name); left {
-			return m.killLeftSession(ctx, req, p)
-		}
 		if req.NoCollect && req.Requester.Kind != access.KindOperator {
 			return KillResult{}, errNoCollectOperator()
 		}
-		// A temporary agent a restart left running is pao's to end, for the
+		// An agent a restart left running is pao's to end, for the
 		// operator alone: its tags went with the process that spawned it, so
 		// no grant can name it (ADR-0084).
 		if req.Requester.Kind != access.KindOperator {
@@ -867,9 +843,7 @@ func errNoCollectOperator() error {
 // report is what the requester of a kill is told of it.
 func (m *Manager) report(name string, res KillResult) string {
 	text := res.Summary()
-	if res.WorkdirRetained {
-		text += "\nits working directory was left in place"
-	} else if res.WorkdirKept {
+	if res.WorkdirKept {
 		text += "\nthe workdir was kept at " + m.Workdirs.Dir(name)
 	}
 	return text
@@ -884,7 +858,7 @@ func (r KillResult) Summary() string {
 	return r.Harvest.Summary()
 }
 
-// List returns every temporary agent with its status flag, ordered by name.
+// List returns every agent with its status flag, ordered by name.
 func (m *Manager) List() []Status {
 	th := registry.DefaultThresholds
 	if m.Thresholds != nil {
@@ -940,7 +914,7 @@ func (m *Manager) forget(name string) {
 		}
 	}
 	if err := m.Book.drop(name); err != nil {
-		slog.Warn("the record of an ended temporary agent could not be dropped", "agent", name, "error", err)
+		slog.Warn("the record of an ended agent could not be dropped", "agent", name, "error", err)
 		return
 	}
 	if m.Gone != nil {
@@ -948,22 +922,30 @@ func (m *Manager) forget(name string) {
 	}
 }
 
-// Recorded reports whether name is a temporary agent pao keeps a record of:
+// Recorded reports whether name is an agent pao keeps a record of:
 // one that exists, or that a restart can take back.
 func (m *Manager) Recorded(name string) bool {
 	_, ok := m.Book.get(name)
 	return ok
 }
 
-// Retag keeps a temporary agent's changed tags in its record, so a restart
+// RecordedUser is the user of the agent pao keeps a record of under name,
+// empty for a name with no record. It reads the record, so it answers before
+// a restart has taken the agent back.
+func (m *Manager) RecordedUser(name string) string {
+	rec, _ := m.Book.get(name)
+	return rec.Profile.User
+}
+
+// Retag keeps an agent's changed tags in its record, so a restart
 // takes it back with the tags it carries now, never ones taken from it. It is
 // called before the change applies: a change that cannot be kept is refused.
-// A configured agent, or a name with no record, is left as it is.
+// A name with no record is left as it is.
 func (m *Manager) Retag(name string, tags []string) error {
 	return m.Book.retag(name, tags)
 }
 
-// Remode keeps a temporary agent's new permission mode in its record, so a
+// Remode keeps an agent's new permission mode in its record, so a
 // restart takes it back with it (ADR-0094 point 6).
 func (m *Manager) Remode(name string, mode core.Mode) error {
 	return m.Book.remode(name, mode)

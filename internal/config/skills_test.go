@@ -55,8 +55,6 @@ func TestATemplateNamesItsInstructionsFileInsideTheWorkdir(t *testing.T) {
 		_, err := ParseTemplate([]byte(compactable + "instructions: " + bad + "\n"))
 		assert.ErrorContains(t, err, "must be a file inside the working directory", bad)
 	}
-	_, err = ParseInstance([]byte("name: a\nprofile: cc\ninstructions: CLAUDE.md\n"))
-	assert.Error(t, err, "the instructions file is the template's, not the agent's")
 }
 
 func TestATagNamesItsSkills(t *testing.T) {
@@ -94,23 +92,14 @@ func TestTheNodesSourceIsResolvedAgainstTheConfig(t *testing.T) {
 }
 
 func TestAnAgentWithSkillsNeedsATemplateThatNamesAnInstructionsFile(t *testing.T) {
-	dir, path := skillsNode(t, "")
-	writeRaw(t, filepath.Join(dir, "agents", "a.yaml"), "name: a\nprofile: cc\ntags: [lights]\ntranscript:\n  path: /t/a\n")
-	writeRaw(t, filepath.Join(dir, "agents", "b.yaml"), "name: b\nprofile: plain\ntags: [none]\ntranscript:\n  path: /t/b\n")
-	_, err := Load(path)
-	require.NoError(t, err, "no skills on a plain template is fine")
-
-	writeRaw(t, filepath.Join(dir, "agents", "b.yaml"), "name: b\nprofile: plain\ntags: [books]\ntranscript:\n  path: /t/b\n")
-	_, err = Load(path)
-	assert.ErrorContains(t, err, "its tags carry skills (lights, shelve), but its template names no instructions file", "refused at load")
-
-	templates, err := LoadTemplates(filepath.Join(dir, "profiles"))
-	require.NoError(t, err)
-	o := Orchestrator{Tags: map[string]Bundle{"books": {Skills: []string{"shelve"}}}}
-	_, err = ParseAgent([]byte("name: c\nprofile: plain\ntags: [books]\ntranscript:\n  path: /t/c\n"), templates, o)
-	assert.ErrorContains(t, err, "names no instructions file", "refused as an agent saved from the UI is checked")
-	_, err = ParseAgent([]byte("name: c\nprofile: cc\nuser: op\ntags: [books]\ntranscript:\n  path: /t/c\n"), templates, o)
-	assert.NoError(t, err)
+	o := Orchestrator{Tags: map[string]Bundle{"books": {Skills: []string{"shelve", "lights"}}}}
+	agent := func(tags, extra string) error {
+		_, err := ParseProfile([]byte("name: c\ntags: ["+tags+"]\n"+compactable+"  path: /t/c\n"+extra), o)
+		return err
+	}
+	require.NoError(t, agent("none", ""), "no skills on a plain template is fine")
+	assert.ErrorContains(t, agent("books", ""), "its tags carry skills (lights, shelve), but its template names no instructions file", "refused as the node checks the profile an agent starts from")
+	assert.NoError(t, agent("books", "instructions: CLAUDE.md\n"))
 }
 
 func TestASkillIsLookedUpInTheUsersSourceThenTheNodes(t *testing.T) {

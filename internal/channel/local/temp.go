@@ -33,7 +33,7 @@ var (
 	ErrBusy = errors.New("busy")
 )
 
-// AgentJSON is one temporary agent as listed.
+// AgentJSON is one agent as listed.
 type AgentJSON struct {
 	Name         string    `json:"name"`
 	Profile      string    `json:"profile"`
@@ -54,12 +54,9 @@ type KillJSON struct {
 	// NotCollected is an end without a harvest, as asked (ADR-0092): Harvest
 	// is then empty.
 	NotCollected bool `json:"not_collected,omitempty"`
-	// WorkdirRetained is a working directory left in place on purpose, as a
-	// configured agent's is: not a failed removal.
-	WorkdirRetained bool `json:"workdir_retained,omitempty"`
 }
 
-// SpawnRequestJSON asks for a temporary agent.
+// SpawnRequestJSON asks for an agent started from a profile.
 type SpawnRequestJSON struct {
 	Profile string `json:"profile"`
 	Name    string `json:"name"`
@@ -85,21 +82,18 @@ type SpawnRequestJSON struct {
 	Seed string `json:"seed,omitempty"`
 }
 
-// LeftJSON is a temporary agent a restart left behind (ADR-0084): pao has no
+// LeftJSON is an agent a restart left behind (ADR-0084): pao has no
 // record of it, but its workdir is there, and its session may still run. The
 // operator's kill ends it and harvests its workdir.
 //
 // It is also a session of any agent that a restart could not take back: one
-// pao has no record of, or one of an agent whose profile changed since the
-// session began. Reason says which.
+// pao has no record of, or one it could not verify. Reason says which.
 type LeftJSON struct {
 	Name    string `json:"name"`
 	Running bool   `json:"running"`
 	// Reason is "no-record" or "not-verified" for a session still running,
 	// empty for a workdir whose session is gone.
 	Reason string `json:"reason,omitempty"`
-	// Collectable is whether ending it can first harvest its work.
-	Collectable bool `json:"collectable"`
 }
 
 // SpawnJSON is the answer to a spawn.
@@ -107,18 +101,18 @@ type SpawnJSON struct {
 	Name string `json:"name"`
 }
 
-// TempAPI is the operator's temporary-agent surface. The server calls it on
+// TempAPI is the operator's surface for starting and ending agents. The server calls it on
 // behalf of the operator, the only caller the bearer token identifies.
 type TempAPI interface {
 	// Spawn returns the agent's name; on ErrNotReady it still returns the name.
 	Spawn(ctx context.Context, req SpawnRequestJSON) (string, error)
-	// Kill ends a temporary agent, harvesting it first unless noCollect.
+	// Kill ends an agent, harvesting it first unless noCollect.
 	Kill(ctx context.Context, name string, noCollect bool) (KillJSON, error)
 	// Collect harvests a stopped agent the operator launched without ending
 	// it (ADR-0121 point 3).
 	Collect(ctx context.Context, name string) (harvest.Manifest, error)
 	Agents() []AgentJSON
-	// Left lists the temporary agents a restart left behind on this node.
+	// Left lists the agents a restart left behind on this node.
 	Left(ctx context.Context) ([]LeftJSON, error)
 	Harvests(ctx context.Context) ([]harvest.Manifest, error)
 	// Lineage lists this node's harvests of agents spawned from profile,
@@ -129,7 +123,7 @@ type TempAPI interface {
 	DeleteHarvest(ctx context.Context, id string) error
 }
 
-// WithTemp serves the temporary-agent routes.
+// WithTemp serves the routes that start and end agents.
 func WithTemp(t TempAPI) Option { return func(s *Server) { s.temp = t } }
 
 func (s *Server) registerTemp(mux *http.ServeMux) {
@@ -335,7 +329,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, want int
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// Spawn asks the node for a temporary agent and returns its name. When the
+// Spawn asks the node for an agent started from a profile and returns its name. When the
 // agent was created but did not become ready, the name comes back with the
 // error, so it can be inspected or killed.
 func (c *Client) Spawn(ctx context.Context, profile, name, channel string, tags ...string) (string, error) {
@@ -372,7 +366,7 @@ func (c *Client) SpawnAs(ctx context.Context, sr SpawnRequestJSON) (string, erro
 	return body.Name, fmt.Errorf("%d: %s", resp.StatusCode, body.Error)
 }
 
-// Kill tears a temporary agent down and returns what was harvested, or, with
+// Kill tears an agent down and returns what was harvested, or, with
 // noCollect, ends it with nothing kept (ADR-0092).
 func (c *Client) Kill(ctx context.Context, name string, noCollect bool) (KillJSON, error) {
 	var out KillJSON
@@ -392,7 +386,7 @@ func (c *Client) Collect(ctx context.Context, name string) (harvest.Manifest, er
 	return out, err
 }
 
-// Agents lists the temporary agents.
+// Agents lists the agents.
 func (c *Client) Agents(ctx context.Context) ([]AgentJSON, error) {
 	var out []AgentJSON
 	err := c.do(ctx, http.MethodGet, "/v1/temp", nil, http.StatusOK, &out)

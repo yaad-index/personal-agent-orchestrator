@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -45,7 +44,7 @@ func deniedIn(t *testing.T, argsFile string) []string {
 func TestTheNodesDefaultToolsReachEveryAgentThatDoesNotGiveItsOwn(t *testing.T) {
 	interactive := []string{"AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}
 	none := []string{}
-	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *testConfig) {
 		cfg.Orchestrator.ProfileDefaults.Tools = core.Tools{Disable: &interactive}
 		for i := range cfg.Profiles {
 			if cfg.Profiles[i].Name == "b" {
@@ -72,7 +71,7 @@ func TestTheNodesDefaultToolsReachEveryAgentThatDoesNotGiveItsOwn(t *testing.T) 
 func TestTheNodeShowsWhatEachAgentAndLaunchProfileHasOfItsBuiltinTools(t *testing.T) {
 	interactive := []string{"AskUserQuestion", "Bash(rm *)"}
 	keep := []string{"Read"}
-	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *testConfig) {
 		cfg.Orchestrator.ProfileDefaults.Tools = core.Tools{Disable: &interactive}
 		for i := range cfg.Profiles {
 			if cfg.Profiles[i].Name == "b" {

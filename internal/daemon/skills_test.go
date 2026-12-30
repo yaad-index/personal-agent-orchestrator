@@ -1,10 +1,8 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,47 +47,6 @@ func skillDir(t *testing.T, names ...string) string {
 
 func skilled(name, user string, tags ...string) core.Profile {
 	return core.Profile{Name: name, User: user, Tags: tags, Instructions: "CLAUDE.md", Transcript: core.Transcript{Format: "claude-code"}}
-}
-
-func TestAnAgentSavedWhileTheNodeRunsHasItsSkillsLookedUpInItsUsersSourceThenTheNodes(t *testing.T) {
-	o := config.Orchestrator{
-		Skills: skillDir(t, "shelve"),
-		Tags:   map[string]config.Bundle{"books": {Skills: []string{"shelve", "lights"}}},
-	}
-	check := compiledBackends().savedProfileCheck(registry.New(), o, sourced{"alice": skillDir(t, "lights"), "bob": ""})
-
-	assert.NoError(t, check(skilled("a", "alice", "alice", "books")), "lights from alice's own, shelve from the node's")
-	err := check(skilled("b", "bob", "bob", "books"))
-	assert.ErrorContains(t, err, `skill "lights", which is in no skills source it looks in (the node's `, "bob keeps none: the node's alone")
-	assert.ErrorContains(t, check(skilled("c", "", "books")), `skill "lights"`, "no user: the node's alone")
-	assert.NoError(t, check(skilled("d", "bob", "bob")), "no skills, nothing to look up")
-
-	broken := sourced{"alice": t.TempDir()}
-	assert.ErrorContains(t, compiledBackends().savedProfileCheck(registry.New(), o, broken)(skilled("a", "alice", "alice", "books")), "index.yaml",
-		"a source whose index does not read: a save is refused, since what it holds cannot be checked")
-}
-
-func TestANodeStartingWarnsOfAnAgentsMissingSkillsAndDoesNotRefuseIt(t *testing.T) {
-	var logged bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
-
-	o := config.Orchestrator{
-		Skills: skillDir(t, "shelve"),
-		Tags:   map[string]config.Bundle{"books": {Skills: []string{"shelve", "lights"}}},
-	}
-	warnSkillProblems(sourced{"alice": t.TempDir()}, o, []core.Profile{
-		skilled("a", "alice", "alice", "books"),
-		skilled("b", "", "books"),
-		skilled("c", "", "none"),
-	})
-	out := logged.String()
-	assert.Contains(t, out, "agent=a")
-	assert.Contains(t, out, "index.yaml", "alice's source has no index")
-	assert.Contains(t, out, "agent=b")
-	assert.Contains(t, out, `skill \"lights\"`)
-	assert.NotContains(t, out, "agent=c")
 }
 
 func TestSkillsAreCheckedAgainstLaunchTags(t *testing.T) {
@@ -246,7 +203,7 @@ func TestAnAgentsSkillsAreThereBeforeItsBackendStarts(t *testing.T) {
 		t.Skip("bash not installed")
 	}
 	var wd string
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *testConfig) {
 		wd = filepath.Join(dir, "bee-wd")
 		require.NoError(t, os.MkdirAll(wd, 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(wd, "CLAUDE.md"), []byte("# Bee\n"), 0o600))
@@ -274,7 +231,7 @@ func TestAnAgentsSkillsAreThereBeforeItsBackendStarts(t *testing.T) {
 func running(t *testing.T, p core.Profile) *registry.Registry {
 	t.Helper()
 	reg := registry.New()
-	require.NoError(t, reg.Add(p))
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 	require.NoError(t, reg.SetState(p.Name, core.Running))
 	return reg
 }
@@ -364,7 +321,7 @@ func TestOnlyARunningAgentOfThisNodeIsRefreshed(t *testing.T) {
 	p := skilled("a", "", "books")
 	p.Workdir = t.TempDir()
 	reg := registry.New()
-	require.NoError(t, reg.Add(p))
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 	r, _, _ := refresher(o, sourced{}, reg)
 	r.refresh(context.Background(), "a")
 	assert.NoDirExists(t, filepath.Join(p.Workdir, ".pao"), "stopped: its next start delivers")
@@ -422,7 +379,7 @@ func TestARunningAgentHearsOfAChangeToASource(t *testing.T) {
 		t.Skip("bash not installed")
 	}
 	var wd, src string
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *testConfig) {
 		wd = filepath.Join(dir, "bee-wd")
 		require.NoError(t, os.MkdirAll(wd, 0o755))
 		script := filepath.Join(dir, "listens.sh")
@@ -459,26 +416,22 @@ func TestATagAddedToARunningAgentBringsItsSkillsAtOnce(t *testing.T) {
 		t.Skip("bash not installed")
 	}
 	no := false
-	var wd string
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
-		wd = filepath.Join(dir, "b-wd")
-		require.NoError(t, os.MkdirAll(wd, 0o755))
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *testConfig) {
 		script := filepath.Join(dir, "listens.sh")
 		require.NoError(t, os.WriteFile(script, []byte("#!/bin/bash\necho \"READY>\"\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$WD/heard\"; done\n"), 0o700))
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.ProfilesDir = filepath.Join(dir, "profiles")
-		cfg.Orchestrator.AgentsDir = filepath.Join(dir, "agents")
 		cfg.Orchestrator.Skills = skillDir(t, "shelve", "water")
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"team": {Skills: []string{"shelve"}}, "garden": {Skills: []string{"water"}}}
 		require.NoError(t, os.MkdirAll(cfg.Orchestrator.ProfilesDir, 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.ProfilesDir, "listen.yaml"), []byte("backend: claude-code\naccount: local\ninstructions: CLAUDE.md\n"+
-			"startup:\n  command: \"env WD="+wd+" bash "+script+"\"\n"+
-			"  ready_pattern: READY>\n  ready_timeout: 10s\ntranscript:\n  format: claude-code\n"), 0o600))
+			"startup:\n  command: \"env WD={workdir} bash "+script+"\"\n"+
+			"  ready_pattern: READY>\n  ready_timeout: 10s\ntranscript:\n  format: claude-code\nworkdir:\n  files:\n    README.md: hello\n"), 0o600))
 	}, func(o *Options) { o.SkillsEvery = time.Hour })
 	ctx := context.Background()
-	_, err := n.client.CreateProfile(ctx, "name: b\nprofile: listen\nuser: alice\ntags: [team, alice]\nworkdir: "+wd+"\ntranscript:\n  path: "+filepath.Join(n.dir, "transcripts", "b.jsonl")+"\n")
+	_, err := n.client.Spawn(ctx, "listen", "b", "", "team")
 	require.NoError(t, err)
-	require.NoError(t, n.client.AgentAction(ctx, "b", "start"))
+	wd := filepath.Join(n.stateDir, "temp", "b")
 	require.FileExists(t, filepath.Join(wd, ".pao", "skills", "shelve.md"))
 
 	_, err = n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"garden"}})
@@ -525,7 +478,7 @@ func TestAStoppedAgentsSkillsStateIsForgotten(t *testing.T) {
 // wiring of forget: a stopped agent's told-once state is dropped, so the same
 // problem at its next start is told again.
 func TestAProblemIsToldAgainAfterTheAgentIsStoppedAndStarted(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Skills = skillDir(t, "shelve")
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"team": {Skills: []string{"shelve", "lights"}}}
 		cfg.Profiles[0].Workdir = filepath.Join(dir, "bee-wd")
@@ -632,34 +585,4 @@ func TestATagTakenAwayStaysListedUntilTheRestart(t *testing.T) {
 	assert.Contains(t, got, "`docs/ref/`", "still mounted until its next start")
 	assert.Contains(t, got, "- `vault/`: read-write\n")
 	assert.Contains(t, got, "Your memory is kept in `vault/.memory/`")
-}
-
-func TestSkillsRejectReplacedAssignedHome(t *testing.T) {
-	d := skillDeliverer{ids: sourced{}, o: fixed(config.Orchestrator{
-		Skills: skillDir(t, "shelve"),
-		Tags:   map[string]config.Bundle{"books": {Skills: []string{"shelve"}, Mounts: []config.TagMount{{Folder: t.TempDir(), At: "library"}}}},
-	})}
-	for _, parent := range []bool{false, true} {
-		p := skilled("reader", "alice", "books")
-		p.AssignedHome = true
-		p.Workdir = filepath.Join(t.TempDir(), "homes", "reader")
-		require.NoError(t, checkAssignedHome(p, true))
-		path := p.Workdir
-		if parent {
-			path = filepath.Dir(path)
-		}
-		require.NoError(t, os.Rename(path, path+".old"))
-		target := t.TempDir()
-		require.NoError(t, os.Symlink(target, path))
-		if parent {
-			require.NoError(t, os.Mkdir(p.Workdir, 0700))
-		}
-		sums, problems := d.deliver(p, true)
-		require.Nil(t, sums)
-		require.Len(t, problems, 1)
-		require.Contains(t, problems[0], "private agent directory")
-		entries, err := os.ReadDir(p.Workdir)
-		require.NoError(t, err)
-		require.Empty(t, entries)
-	}
 }

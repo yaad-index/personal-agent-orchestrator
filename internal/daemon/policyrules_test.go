@@ -17,7 +17,7 @@ import (
 func TestTheNodeListsThePolicyFilesDenyAndAskRulesAndNoTagsGroups(t *testing.T) {
 	url, _ := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		require.NoError(t, os.MkdirAll(cfg.Orchestrator.StateDir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.StateDir, "policy.json"), []byte(`[
 			{"tool":"pao.search__query","match":"(?i)fridge","effect":"deny","source":"config"},

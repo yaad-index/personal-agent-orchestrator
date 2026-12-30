@@ -228,11 +228,7 @@
               {#if b.level}<span class="d-badge d-badge-sm d-badge-ghost">level {b.level}</span>{/if}
               {#if b.prefix}<span class="d-badge d-badge-sm d-badge-ghost">as {b.prefix}</span>{/if}
             </div>
-            {#if b.from === "config"}
-              <span class="d-badge d-badge-sm d-badge-outline" title="Set in the configuration file, and changed there">config</span>
-            {:else}
-              <button class="d-btn d-btn-ghost d-btn-xs text-error" disabled={busy} onclick={() => remove(b)}>Remove</button>
-            {/if}
+            <button class="d-btn d-btn-ghost d-btn-xs text-error" disabled={busy} onclick={() => remove(b)}>Remove</button>
           </li>
         {/each}
       </ul>

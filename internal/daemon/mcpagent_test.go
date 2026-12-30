@@ -324,7 +324,7 @@ func TestAnAgentsMCPSessionsEndWithItsSession(t *testing.T) {
 // node: with every grant allowed, what an agent carries is what bounds the
 // tags it may give a task.
 func TestAnAgentGivesATaskOnlyTagsItCarries(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodProfileYAML("fake"), "@@SCRIPT@@", script)), 0o600))

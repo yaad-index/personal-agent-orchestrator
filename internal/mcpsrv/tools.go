@@ -22,11 +22,10 @@ type AgentInfo struct {
 	Tags    []string `json:"tags" jsonschema:"the tags the agent carries"`
 	Backend string   `json:"backend" jsonschema:"the coding-agent harness that runs it"`
 	State   string   `json:"state" jsonschema:"running or stopped"`
-	// Temporary agents also say where they came from and how they are doing.
-	Temporary bool   `json:"temporary" jsonschema:"whether it is a temporary agent"`
-	Profile   string `json:"profile,omitempty" jsonschema:"the profile a temporary agent was spawned from"`
-	Channel   string `json:"channel,omitempty" jsonschema:"the channel a temporary agent's stream is bound to"`
-	Flag      string `json:"flag,omitempty" jsonschema:"a temporary agent's status: active, idle or unused"`
+	// Where it came from and how it is doing.
+	Profile string `json:"profile,omitempty" jsonschema:"the profile the agent was started from"`
+	Channel string `json:"channel,omitempty" jsonschema:"the channel the agent's stream is bound to at launch"`
+	Flag    string `json:"flag,omitempty" jsonschema:"the agent's status: active, idle, unused or stopped"`
 }
 
 // LaunchProfileInfo is one profile as a tool reports it.
@@ -43,9 +42,6 @@ type KillInfo struct {
 	Files       int    `json:"files" jsonschema:"how many files were harvested"`
 	Bytes       int64  `json:"bytes" jsonschema:"how many bytes were harvested"`
 	Summary     string `json:"summary" jsonschema:"a readable report of what was harvested"`
-	// WorkdirRetained is true when the agent was ended without a harvest and its
-	// directory left in place on purpose.
-	WorkdirRetained bool `json:"workdir_retained,omitempty" jsonschema:"true if the agent was ended without a harvest and its working directory was left in place"`
 }
 
 // FileInfo is one harvested file.
@@ -70,7 +66,7 @@ type HarvestInfo struct {
 }
 
 // The names the gate judges pao's actions by, one per tool. Spawning and killing
-// are judged where the temporary-agent manager acts, by these same names.
+// are judged where the agent manager acts, by these same names.
 const (
 	ActionList               = "pao.list"
 	ActionListLaunchProfiles = "pao.list_profiles"
@@ -149,17 +145,17 @@ func GateRules(server string, proxied ...upstream.Tool) []gate.Rule {
 // of a caller take its subject, and the operation decides what that subject may
 // do, exactly as for the other surfaces: this package never decides for them.
 type Operations interface {
-	// Agents lists every registered agent, configured and temporary.
+	// Agents lists every registered agent.
 	Agents() []AgentInfo
 	// LaunchProfiles lists the installed profiles.
 	LaunchProfiles() ([]LaunchProfileInfo, error)
-	// Spawn creates a temporary agent and returns its name. When the agent was
+	// Spawn starts an agent from a profile and returns its name. When the agent was
 	// created but did not become ready it returns the name with the error. A
 	// seed, a harvest's id or "latest", makes its workdir from that harvest of
 	// the profile's lineage; empty starts it fresh (ADR-0089).
 	Spawn(ctx context.Context, who access.Subject, profile, name, channel string, tags []string, seed string) (string, error)
-	// Kill tears a temporary agent down, harvesting first.
-	Kill(ctx context.Context, who access.Subject, name string, endOnly bool) (KillInfo, error)
+	// Kill tears an agent down, harvesting first.
+	Kill(ctx context.Context, who access.Subject, name string) (KillInfo, error)
 	// Harvests lists the harvests who may read.
 	Harvests(who access.Subject) ([]HarvestInfo, error)
 	// Harvest returns one harvest, with its files, if who may read it.
@@ -197,12 +193,12 @@ type listLaunchProfilesOutput struct {
 func (s *Server) addTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_agents",
-		Description: "List the agents pao runs: configured and temporary, with name, tags, state and, for a temporary agent, its profile, channel and status flag. Only agents you may see are listed.",
+		Description: "List the agents pao runs, each with its name, tags, state, the profile it was started from, its channel and its status flag. Only agents you may see are listed.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.listAgents)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_profiles",
-		Description: "List the profiles a temporary agent can be spawned from.",
+		Description: "List the profiles an agent can be started from.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.listLaunchProfiles)
 
@@ -216,17 +212,17 @@ func (s *Server) addTools(srv *mcp.Server) {
 	destructive := true
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "spawn_agent",
-		Description: "Start a temporary agent from a profile, in a fresh isolated working directory or one continuing a harvest of the profile's, with its stream bound to a channel. It carries exactly the requested tags, each of which must be one your own access reaches. Returns its name. Spawning is gated: you may be asked to wait for the operator.",
+		Description: "Start an agent from a profile, in a fresh isolated working directory or one continuing a harvest of the profile's, with its stream bound to a channel. It carries exactly the requested tags, each of which must be one your own access reaches. Returns its name. Spawning is gated: you may be asked to wait for the operator.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.spawnAgent)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "kill_agent",
-		Description: "Tear a temporary agent down. Its outputs are harvested first and the harvest id is returned; nothing the agent made is lost. Killing is gated: you may be asked to wait for the operator.",
+		Description: "Tear an agent down. Its outputs are harvested first and the harvest id is returned; nothing the agent made is lost. Killing is gated: you may be asked to wait for the operator.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive},
 	}, s.killAgent)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_harvests",
-		Description: "List the harvests of killed temporary agents that you may read, newest first.",
+		Description: "List the harvests of killed agents that you may read, newest first.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.listHarvests)
 	mcp.AddTool(srv, &mcp.Tool{
@@ -269,15 +265,14 @@ func withName(name string, err error) error {
 }
 
 type killInput struct {
-	Name    string `json:"name" jsonschema:"the temporary agent to kill"`
-	EndOnly bool   `json:"end_only,omitempty" jsonschema:"end a configured agent's left session without harvesting it; its working directory stays in place. Refused for a temporary agent."`
+	Name string `json:"name" jsonschema:"the agent to kill"`
 }
 
 func (s *Server) killAgent(ctx context.Context, req *mcp.CallToolRequest, in killInput) (*mcp.CallToolResult, KillInfo, error) {
 	if in.Name == "" {
 		return nil, KillInfo{}, errors.New("a name is required")
 	}
-	res, err := s.ops.Kill(ctx, subject(req), in.Name, in.EndOnly)
+	res, err := s.ops.Kill(ctx, subject(req), in.Name)
 	return nil, res, err
 }
 

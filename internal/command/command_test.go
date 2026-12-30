@@ -57,12 +57,6 @@ func (f *fakeOps) View(_ context.Context, by By, agent, action string) error {
 	return f.err
 }
 
-func (f *fakeOps) Log(_ context.Context, by By, agent, action string) error {
-	f.by = append(f.by, by)
-	f.calls = append(f.calls, "log|"+agent+"|"+action)
-	return f.err
-}
-
 func (f *fakeOps) Decide(_ context.Context, id, decision, reason string) error {
 	f.calls = append(f.calls, "decide|"+id+"|"+decision+"|"+reason)
 	return f.err
@@ -246,8 +240,6 @@ func TestViewAndDecide(t *testing.T) {
 	for text, want := range map[string]string{
 		"/pao view coder pause":            "view|coder|pause",
 		"/pao view coder resume":           "view|coder|resume",
-		"/pao log coder pause":             "log|coder|pause",
-		"/pao log coder resume":            "log|coder|resume",
 		"/pao allow q3":                    "decide|q3|allow|",
 		"/pao always q3":                   "decide|q3|always|",
 		"/pao always q3 any":               "decide|q3|always|any",
@@ -261,7 +253,7 @@ func TestViewAndDecide(t *testing.T) {
 		assert.Equal(t, []string{want}, ops.calls, "%q", text)
 		assert.NotEmpty(t, res.Reply)
 	}
-	for _, text := range []string{"/pao view coder", "/pao view coder stop", "/pao log coder", "/pao log coder stop", "/pao allow", "/pao allow q3 because", "/pao always", "/pao always q3 any more", "/pao deny", "/pao choose p2", "/pao choose p2 2 3"} {
+	for _, text := range []string{"/pao view coder", "/pao view coder stop", "/pao allow", "/pao allow q3 because", "/pao always", "/pao always q3 any more", "/pao deny", "/pao choose p2", "/pao choose p2 2 3"} {
 		ops := &fakeOps{}
 		res := Run(context.Background(), ops, operator, text)
 		assert.Empty(t, ops.calls, "%q", text)
@@ -296,7 +288,7 @@ func TestAgents(t *testing.T) {
 // operator surface reports it.
 func TestFailureIsTheOperationsOwnWords(t *testing.T) {
 	ops := &fakeOps{err: errors.New(`no agent "coder"`)}
-	for _, text := range []string{"/pao stream coder", "/pao view coder pause", "/pao log coder pause", "/pao allow q1", "/pao agents"} {
+	for _, text := range []string{"/pao stream coder", "/pao view coder pause", "/pao allow q1", "/pao agents"} {
 		assert.Equal(t, `no agent "coder"`, Run(context.Background(), ops, operator, text).Reply, "%q", text)
 	}
 }
@@ -309,6 +301,17 @@ func TestOnlyTheOperatorAnswersAMenu(t *testing.T) {
 		Run(context.Background(), ops, other, text)
 		assert.Empty(t, ops.calls, "%q from someone else reaches nothing", text)
 	}
+}
+
+// Log channels are withdrawn, and with them the command that paused one: log
+// is no command word, so it is read as an agent's name.
+func TestLogIsNoCommand(t *testing.T) {
+	ops := &fakeOps{}
+	got := Run(context.Background(), ops, operator, "/pao log coder pause")
+	require.NotNil(t, got.Address)
+	assert.Equal(t, core.Target{Kind: core.ByName, Value: "log"}, *got.Address)
+	assert.Empty(t, ops.calls)
+	assert.NotContains(t, Help(operator), Prefix+" log ")
 }
 
 func TestOperatorCommandsRefusedAsUnknown(t *testing.T) {
@@ -336,7 +339,7 @@ func TestAnOwnerIsOfferedAChannelsSteeringAndNotTheOperatorsCommands(t *testing.
 		}
 		assert.Contains(t, help, usage(s), "an owner's help lists %q", s.word)
 	}
-	for _, text := range []string{"/pao stream coder", "/pao bind coder group:team", "/pao unbind coder group:team", "/pao bindings", "/pao view coder pause", "/pao log coder pause", "/pao file coder a.txt"} {
+	for _, text := range []string{"/pao stream coder", "/pao bind coder group:team", "/pao unbind coder group:team", "/pao bindings", "/pao view coder pause", "/pao file coder a.txt"} {
 		ops := &fakeOps{}
 		Run(context.Background(), ops, owner, text)
 		require.Len(t, ops.calls, 1, text)
@@ -544,8 +547,8 @@ func TestKill(t *testing.T) {
 	assert.Equal(t, "scout is killed; its outputs are harvested as h2\nharvested 1 file(s)\nthe workdir was kept",
 		Run(context.Background(), ops, operator, "/pao kill scout").Reply)
 
-	ops = &fakeOps{err: errors.New(`"coder" is not a temporary agent`)}
-	assert.Equal(t, `"coder" is not a temporary agent`, Run(context.Background(), ops, operator, "/pao kill coder").Reply)
+	ops = &fakeOps{err: errors.New(`no agent you may reach`)}
+	assert.Equal(t, `no agent you may reach`, Run(context.Background(), ops, operator, "/pao kill coder").Reply)
 
 }
 
@@ -558,10 +561,6 @@ func TestKillWithoutCollecting(t *testing.T) {
 
 	ops = &fakeOps{killed: Killed{NotCollected: true, WorkdirKept: true}}
 	assert.Equal(t, "scout is ended without collecting; nothing it made was kept\nthe workdir could not be removed, so it was kept",
-		Run(context.Background(), ops, operator, "/pao kill scout --no-collect").Reply)
-
-	ops = &fakeOps{killed: Killed{NotCollected: true, WorkdirRetained: true}}
-	assert.Equal(t, "scout is ended without collecting; nothing it made was kept\nits working directory was left in place",
 		Run(context.Background(), ops, operator, "/pao kill scout --no-collect").Reply)
 
 	for _, text := range []string{"/pao kill scout --collect", "/pao kill scout --no-collect x", "/pao kill"} {

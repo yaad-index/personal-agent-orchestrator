@@ -49,24 +49,22 @@ func TestTheMCPEndpointListsTheNodesAgentsAndLaunchProfilesToTheOperator(t *test
 	raw, _ := json.Marshal(res.StructuredContent)
 	var agents struct {
 		Agents []struct {
-			Name      string   `json:"name"`
-			Tags      []string `json:"tags"`
-			State     string   `json:"state"`
-			Temporary bool     `json:"temporary"`
-			Profile   string   `json:"profile"`
-			Channel   string   `json:"channel"`
-			Flag      string   `json:"flag"`
+			Name    string   `json:"name"`
+			Tags    []string `json:"tags"`
+			State   string   `json:"state"`
+			Profile string   `json:"profile"`
+			Channel string   `json:"channel"`
+			Flag    string   `json:"flag"`
 		} `json:"agents"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &agents))
 	require.Len(t, agents.Agents, 2)
 	boss, tmp := agents.Agents[0], agents.Agents[1]
-	assert.Equal(t, "boss", boss.Name, "a configured agent")
-	assert.False(t, boss.Temporary)
+	assert.Equal(t, "boss", boss.Name, "an agent taken back stopped")
+	assert.Equal(t, "writer", boss.Profile)
 	assert.Equal(t, "stopped", boss.State)
-	assert.Empty(t, boss.Flag)
-	assert.Equal(t, "tmp-a", tmp.Name, "and the temporary agent spawned over the other surface")
-	assert.True(t, tmp.Temporary)
+	assert.Equal(t, "stopped", boss.Flag)
+	assert.Equal(t, "tmp-a", tmp.Name, "and the agent spawned over the other surface")
 	assert.Equal(t, "fake", tmp.Profile)
 	assert.Equal(t, "local", tmp.Channel)
 	assert.Equal(t, "running", tmp.State)
@@ -171,13 +169,11 @@ func TestMCPRefusalsCarryTheOperationsOwnWords(t *testing.T) {
 
 	for tool, args := range map[string]map[string]any{
 		"spawn_agent":  {"profile": "nope"},
-		"kill_agent":   {"name": "boss"}, // a configured agent is not a temporary one
+		"kill_agent":   {"name": "ghost"}, // no such agent
 		"read_harvest": {"id": "no-such-id", "path": "x"},
 	} {
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
 		require.NoError(t, err, tool)
 		assert.True(t, res.IsError, tool)
 	}
-	_, ok := agentByName(t, n, "boss")
-	assert.False(t, ok)
 }

@@ -1,13 +1,13 @@
 # Agents and profiles
 
-An agent is a backend, such as Claude Code, running in a tmux session that pao drives. A *configured* agent is a file you write and start and stop yourself. A *temporary* agent is spawned from a profile and ends with its kill, which harvests what it made. A *one-off* is a temporary agent pao spawns to work one task. This page is how each is written. What an agent may do is in [permissions.md](permissions.md), and what it carries in [tags.md](tags.md).
+An agent is a backend, such as Claude Code, running in a tmux session that pao drives. Every agent is started from a profile: from the **Agents** page, a task, a channel, the CLI (`pao spawn`) or pao's MCP tool. There is one kind of agent. A *one-off* is the agent pao starts to work one task, and it differs only in having end only. This page is how profiles are written and agents started. What an agent may do is in [permissions.md](permissions.md), and what it carries in [tags.md](tags.md).
 
-## Templates and agents
+## Profiles and agents
 
-A profile is a template, never an agent (ADR-0065). A template, a file in `profiles_dir` named by its file, holds how to run a backend: the backend, its start-up command and model, the ready pattern, the transcript format, the tools turned off, the inherited environment, egress and a default account. An agent is a file in `agents_dir` (default `agents`, beside the config) that names one template and holds what is its own: its name, its tags, its working directory and transcript path, its `user`, its log channel, message prefix, budget and levels, and an account if it differs from the template's.
+A profile is a file in `profiles_dir`, named by its file. It holds how to run a backend: the backend, its start-up command and model, the ready pattern, the transcript format, the tools turned off, the inherited environment, egress, a default account and where a new agent's working directory comes from. It is never an agent (ADR-0065): a profile that sets anything of one agent's own, a `name`, `tags`, a `workdir` path, a `user` or a `mode`, is refused. pao reads each profile both as a template, checked against its backend when the configuration loads, and as a launch profile, which an agent is started from ([Launch profiles](#launch-profiles)).
 
 ```yaml
-# profiles/claude-code-sonnet.yaml: a template
+# profiles/claude-code-sonnet.yaml
 backend: claude-code
 inherit: []
 startup:
@@ -17,28 +17,17 @@ transcript:
   format: claude-code
 ```
 
+An agent is an instance of a profile, made when it is started: `pao spawn claude-code-sonnet --name notes --tag home`. What is its own is given then, never written in a file: its name (generated from the profile's if you give none), its tags, its person (the node's `owner` unless you name one), its channel and its mode. Configuration names no agent (ADR-0146).
+
+pao keeps each agent's record in its state directory, so an agent outlives a pao restart: a live session is taken back, and one whose session is gone is taken back stopped, with its working directory kept, and starts at its next message ([running.md](running.md#what-a-restart-keeps-and-what-it-doesnt)). A change to its mode or tags while it runs is kept in that record. `pao agent stop` and `pao agent start` stop and start it, keeping its working directory; `pao kill` ends it and keeps what its working directory holds as a harvest. A task's one-off is ended only, by its task or by `pao kill`.
+
+pao gives every agent its working directory and its home: neither is chosen by the operator. `pao agent workdir NAME` prints where an agent's working directory is on the node, and **Working directory** on its **Agents** card shows the same. Anything an agent should keep beyond its own run, such as a clone or a data directory, comes in through a tag's mount ([tags.md](tags.md)). pao derives the transcript path from the agent's home and working directory, so leave `transcript.path` out.
+
+Several agents can run on one profile. To vary a profile, copy it under a new name.
+
 An agent is ready once its screen rests at an input prompt, recognized by shape (the harness's input line, not a menu option, with only a short footer below it, and the screen unchanged between two looks), never by banner wording, so a harness update that rewords its banner does not stop an agent from registering ready. `ready_pattern` is optional and only an extra way to count as ready; an agent whose record still carries an old one keeps working when the harness changes.
 
-```yaml
-# agents/notes.yaml: an agent
-name: notes
-profile: claude-code-sonnet
-user: alice
-tags: [home, alice]
-workdir: /srv/agents/notes
-```
-
-For Claude Code and Codex, omit both `workdir` and `transcript.path` to let pao assign the agent a private working directory under `state_dir/homes`. Pao creates it on first launch. The same user and agent name reuse that directory across stops, restarts and template changes. Changing the owner or name selects a different directory. Removing an agent file leaves the directory on disk. A later agent with the same user and name will see its contents.
-
-To find a local configured agent's directory, expand **Working directory** on its **Agents** card or run `pao agent workdir NAME`. The command prints the absolute path on the node, even before first launch. Looking up the path leaves the filesystem untouched.
-
-Use tag mounts to put projects inside this directory in a sandboxed session. For an existing working directory, set `workdir` to its absolute path. The selected adapter computes the transcript path when omitted. Explicit paths still work.
-
-Keep `state_dir/homes` and the assigned directory private to the node user (mode `0700`). If either disappears, becomes a symbolic link or gains group or other permissions, pao refuses new messages, skips skill and mount list updates and leaves a surviving pane running without adopting it on daemon restart. Check the pane for work in progress. Restore the original directories and permissions before restarting the agent. Only a fresh launch creates missing directories.
-
-Several agents can run on one template. To vary a template, copy it under a new name.
-
-A template can also say how its backend gets past a question it stops at while it starts, where no one is at the terminal to answer. pao answers the questions its adapter knows by itself, such as Claude Code's whether to trust the working directory. A template adds the ones its backend asks beyond those. Claude Code's first-run theme picker, for one:
+A profile can also say how its backend gets past a question it stops at while it starts, where no one is at the terminal to answer. pao answers the questions its adapter knows by itself, such as Claude Code's whether to trust the working directory. A profile adds the ones its backend asks beyond those. Claude Code's first-run theme picker, for one:
 
 ```yaml
 prompts:
@@ -48,9 +37,9 @@ prompts:
     tries: 2                         # sent again if the question is still shown a moment later
 ```
 
-`match` is a regular expression over the agent's screen. `keys` are what answer it, in order: named keys (`Enter`, `Escape`, `Tab`, `Space`, the arrows, `Home`, `End`, `PageUp`, `PageDown`) or single letters and digits, never a line of text. A question is answered only for an agent the operator configured or one spawned from a profile, and only while it starts.
+`match` is a regular expression over the agent's screen. `keys` are what answer it, in order: named keys (`Enter`, `Escape`, `Tab`, `Space`, the arrows, `Home`, `End`, `PageUp`, `PageDown`) or single letters and digits, never a line of text. A question is answered only while the agent starts.
 
-A menu no prompt answers is put to you instead, if the template says how its backend's menus look:
+A menu no prompt answers is put to you instead, if the profile says how its backend's menus look:
 
 ```yaml
 blocking: '(?m)^\s*❯ '   # Claude Code marks the highlighted option with ❯
@@ -62,68 +51,37 @@ The same holds once the agent is running. An agent that has gone quiet, with no 
 
 The screen is the agent's own output and can be made to look like a menu. That's why pao only shows it and never answers it by itself, and why the keys it sends are only arrows and Enter.
 
-### Running a configured Codex agent
+### Running a Codex agent
 
-See [Set up a Codex agent](codex.md) for a complete subscription walkthrough.
-
-Install Codex on the node's PATH. The tmux contract test used Codex CLI 0.179.0 with a local Responses API fixture. For [ChatGPT subscription sign-in](multi-runtime.md#use-a-chatgpt-subscription), use the subscription template. For API billing add the following template alongside your Claude Code templates.
-
-```yaml
-# profiles/codex.yaml
-backend: codex
-tools:
-  disable: []
-inherit: [instructions, mcp, skills, settings]
-instructions: AGENTS.md
-startup:
-  command: codex --model gpt-5.4
-  ready_pattern: 'for shortcuts'
-  ready_timeout: 120s
-transcript:
-  format: codex
-```
-
-The empty tool list overrides the Claude-specific exclusions in the [starter configuration](getting-started.md). Use it only if the generated Codex restrictions fit your policy. See [running both backends](multi-runtime.md) for a complete example.
-
-Choose **New agent** and select that template. Leave the working directory blank for a private agent home. Codex trusts this directory, so review project and ancestor instructions, settings, skills and MCP servers first. Profile validation rejects temporary Codex workspaces with `codex requires an operator-owned workdir`. Account login injection is unsupported. [Native memory](codex.md#native-memory) is off by default. A writable memory tag enables it automatically. Use `--enable memories` for private memory. See [supported tool exclusions](multi-runtime.md#exclude-codex-tools) before changing the template. The default is read-only with on-request approvals. For [tag skills](multi-runtime.md#read-tag-skills-in-a-configured-workspace), enable read-only commands so Codex can open the files listed in `AGENTS.md`. For [workspace edits](multi-runtime.md#allow-patches-in-a-configured-workspace), opt in on the template. To run tests, [enable shell commands](multi-runtime.md#run-commands-in-a-configured-workspace) separately. Web search stays disabled.
-
-If you supply a workdir for patches or shell commands, create it before launch. Use its real absolute path without symlinks. Keep it separate from `$HOME/.pao.codex` and its contents. The home directory itself contains that private state, so choose a project subdirectory instead.
-
-Pao derives the transcript directory from the working directory and binds it to the agent name. Omit `transcript.path` to use that location. When an agent has a `workdir`, pao derives the location from the agent's own home and workdir every time it launches the agent or takes it back after a restart, so a stored path that is blank, or that points at the old shared `~/.claude` home, never decides where replies are read from. An agent whose transcript location cannot be resolved (no `workdir` and no usable `transcript.path`) is not started or taken back; the error says so.
-
-For the API template supply `OPENAI_API_KEY` to the agent. For [secret injection](tasks.md), set `inject.hosts` to `[api.openai.com]` and `inject.env` to `OPENAI_API_KEY`, and match the agent's tags. Allow egress to that host.
-
-Run `pao agent start notes`. A confined session uses only the managed pao gate. For an explicitly unconfined agent, use `pao attach notes` to review the generated hook. See [startup and readiness](codex.md#5-start-and-verify-the-agent).
-
-With native memory disabled, pao archives earlier sessions on each launch. With it enabled, pao records previous rollouts in `memory-index.json` and excludes them from delivery. They stay in place for native memory extraction. On first activation, recovery from ambiguous primary conversations or a memory folder change, pao archives earlier sessions and native database files under `history-*` without pruning them. If several active rollouts appear, mirroring pauses until it can identify a single rollout again.
+See [Set up a Codex agent](codex.md) for a complete walkthrough. Install Codex on the node's PATH. A Codex profile names a ChatGPT subscription account and sets `share_login`, so every Codex agent signs in with the account's shared login. It runs confined, and Codex's own memories are refused. `pao config check` says what a Codex profile is missing. Read the [supported tool exclusions](multi-runtime.md#exclude-codex-tools) before changing one, and see [running both backends](multi-runtime.md) for a complete example.
 
 When upgrading a node with legacy hook commands that omit the backend name, restart those agents. With two registered backends pao rejects unnamed hook requests.
 
 ## Compacting an agent
 
-An agent's context fills until its backend compacts it on its own, at the moment the window is full, perhaps mid-work and with nothing written down first. pao can do it earlier, when the agent is idle, after asking it to write out what it will need (ADR-0069). The template says how its backend is compacted and how its context is read:
+An agent's context fills until its backend compacts it on its own, at the moment the window is full, perhaps mid-work and with nothing written down first. pao can do it earlier, when the agent is idle, after asking it to write out what it will need (ADR-0069). The profile says how its backend is compacted and how its context is read:
 
 ```yaml
-# in a template
+# in a profile
 compact:
   reader: claude-code   # reads the transcript pao already follows
-  window: 200000        # the context size in tokens, for the model and tier this template runs
+  window: 200000        # the context size in tokens, for the model and tier this profile runs
   command: /compact     # what pao types into the session
 ```
 
-The window is not read from the backend, so set it to what the template's model and account really have. A wrong window misreads the usage by the same factor. Claude Code counts the most recent assistant turn's input, cache-creation and cache-read tokens. For Codex set `reader: codex` and keep `command: /compact`. Codex reports the last model request's total tokens. A tool call can produce a reading before the turn ends.
+The window is not read from the backend, so set it to what the profile's model and account really have. A wrong window misreads the usage by the same factor. Claude Code counts the most recent assistant turn's input, cache-creation and cache-read tokens. For Codex set `reader: codex` and keep `command: /compact`. Codex reports the last model request's total tokens. A tool call can produce a reading before the turn ends.
 
-Each agent that should be compacted carries its own policy:
+Each profile whose agents should be compacted carries a policy:
 
 ```yaml
-# in an agent, or at a profile's top level
+# at a profile's top level
 compact_policy:
   ok: 60      # % of the window: from here, compacting an idle agent is welcome
   must: 85    # % of the window: compacting is due, idle or not
   prep: Write what you are doing and what you need next to NOTES.md.
 ```
 
-`ok` must be below `must`, and `must` at most 100. `prep` is optional. An agent with no policy is never compacted by pao. A policy on an agent whose template has no `compact` is refused when it is loaded or saved.
+`ok` must be below `must`, and `must` at most 100. `prep` is optional. An agent whose profile has no policy is never compacted by pao. A policy in a profile with no `compact` is refused when it is loaded.
 
 pao reads the usage at each assistant turn. From `ok` up, it compacts the agent once it is idle: its last turn has ended and nothing has reached it or come from it for a minute. At `must`, it compacts whether or not the agent is idle. Either way it waits while a gate question or a menu question about the agent is open, or its screen matches `blocking`, since what it typed would land there.
 
@@ -139,27 +97,48 @@ Each compaction is a line in the node's log and in the agent's output at the log
 
 Set `must` below the point where the backend compacts on its own, or it never fires. The command and the prompt only ever come from these files, never from the agent or its screen.
 
-A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and says so. Before upgrading, use pao 0.22.0 to split combined profiles into templates and agent files. Run `pao config check` with the new version before starting the node.
+A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and names what the file sets of an agent's own. Remove those settings and start the agent from the profile. Run `pao config check` with the new version before starting the node.
 
 ## Agents in the UI
 
-To launch a temporary agent, expand **Start an agent** on the **Agents** page and select a runtime profile.
+To start an agent, expand **Start an agent** on the **Agents** page and choose a profile, its tags, a name and a channel.
 
-The **Agents** page and `GET /v1/node` report activity for configured and temporary agents. A running agent starts **active**. Without a delivered message it becomes **unused** after `temp.unused_after` (10 minutes by default), even if it writes output. Once it receives a message, it becomes **idle** after `temp.idle_after` (30 minutes by default) without a delivery or output. Either event makes an idle agent active again. A stopped agent always shows **stopped**.
+The **Agents** page and `GET /v1/node` report each agent's activity. A running agent starts **active**. Without a delivered message it becomes **unused** after `temp.unused_after` (10 minutes by default), even if it writes output. Once it receives a message, it becomes **idle** after `temp.idle_after` (30 minutes by default) without a delivery or output. Either event makes an idle agent active again. A stopped agent always shows **stopped**.
 
-The `flag` field gives this status. `last_activity` records the latest delivery or output, using startup as the initial time when a running agent has no recorded activity. A stopped agent with no recorded activity has no timestamp. A new configured run starts a fresh unused interval. For a configured session taken back after pao restarts, prior deliveries are unknown. It can become idle based on the last transcript write, or the time pao took it back if no write is available. It never shows unused. These flags never probe or stop an agent.
+The `flag` field gives this status. `last_activity` records the latest delivery or output, using startup as the initial time when a running agent has no recorded activity. A stopped agent with no recorded activity has no timestamp. For a session taken back after pao restarts, prior deliveries are unknown: it can become idle based on the last transcript write, or the time pao took it back if no write is available, and it never shows unused. These flags never probe or stop an agent.
 
-The UI's Profiles page lists every agent file in `agents_dir`, with the template it runs on, and what the node does with it:
-- **Loaded:** the node runs the profile as written.
-- **Restart to apply:** it was saved while its agent ran. The agent keeps the profile it started with until it's restarted, which the page offers.
-- **Not applied:** the file was changed outside pao since the node started. Saving it from the UI applies it.
-- **Invalid:** the node wouldn't load it. The page shows why.
+The **Templates** page lists the profiles, each with the backend it runs or why it wouldn't load, and shows each one's text read-only. Profiles are edited as files. The node reads them when it starts or reloads; an agent already running keeps what it was started with.
 
-An agent is edited as the text of its file, so comments and layout stay as you wrote them. A save is checked exactly as loading the configuration checks it, resolved over its template, and refused if it wouldn't load. A saved agent applies without restarting pao: a new one is added at once, a stopped agent takes its new file at once, and a running agent takes it when it's restarted. An agent keeps its name; a new name is a new agent.
+## Moving from agent files
 
-The page also lists the templates, each with the backend it runs or why it wouldn't load, and shows each one's text read-only. Templates are edited as files. The node reads them when it starts, so a change to one applies when pao restarts, or to one agent when its file is saved again from the UI.
+Agent files are withdrawn (ADR-0146). A node that still sets `agents_dir`, or has a `.yaml` file in the `agents/` directory beside `pao.yaml`, does not load. `pao config check`, `pao run` and `pao reload` refuse it, naming each file and setting to remove:
 
-"New agent" asks for a name, an optional working directory, a template and tags, and fills in a starting agent file for you to read and change before it's created, belonging to the node's `owner`. Only templates whose backend tells where a new agent's transcripts go are offered, and the node's only one is chosen for you. A model belongs to a template, so it is not asked for: pick the template that runs the model you want.
+```
+agent files are withdrawn: every agent is started from a profile, from the Agents page, a task, a channel, the CLI or pao's MCP (ADR-0146)
+```
+
+Nothing is read from those files, converted or started. To move a node:
+
+1. Note what each agent file set: its profile, name, user and tags.
+2. Remove `agents_dir` from `pao.yaml` and the files from `agents/`, and run `pao config check`.
+3. Start each agent you still need from its profile, giving at launch what its file held: `pao spawn <profile> --name <name> --tag <tag> --user <person>`, or **Start an agent** on the **Agents** page.
+
+What else an agent file gave:
+
+| It set | Now |
+| --- | --- |
+| `name`, `user`, `tags` | Given at launch, and kept in the agent's record. |
+| `mode`, and mode or tag changes written back to the file | Given at launch (`--mode`) or set while it runs (`pao agent mode`, `pao agent tags`); kept in the agent's record. |
+| `workdir`, an assigned home and its caches | pao provisions every agent's working directory and home. Bring what an agent keeps in through a tag's mount ([tags.md](tags.md)). |
+| `log_channel`, `/pao log pause` and `resume` | Withdrawn. Bind the agent's output to a channel with its stream or a standing binding. |
+| `unconfined` | Withdrawn. Every agent is sandboxed, and a node that cannot sandbox starts no agent and says why. |
+| `compact_policy`, `budget`, `levels`, `message_prefix`, `account` | Set them on the profile the agent starts from. |
+| Operator grants seeded from agent files | Not seeded. You reach an agent you launched while it exists; grant anything more with `pao access grant`. |
+
+The configuration names no agent anywhere else either:
+- **Standing bindings.** A `bindings:` list in `pao.yaml` is refused. Bind a running agent's output with `/pao bind` in chat, `pao bindings add` or `pao stream`, or from the UI.
+- **A person's routes.** A `people/<name>/routes.yaml` holding `bindings`, `streams` or `defaults` is refused. Set a channel's agent with `pao channel default` or from the UI, and bindings and streams as above. pao keeps what is set while it runs; one whose agent is gone is dropped when pao next starts.
+- **Automatic resume.** `auto_restart.agents` is refused. Switch it per profile with `auto_restart.profiles` ([running.md](running.md#automatically-resume-stale-agents)).
 
 ## Turning an agent's own tools off
 
@@ -203,7 +182,7 @@ An empty list (`disable: []`) gives that agent every tool back. Tools are named 
 
 - A `disable` entry may be a permission rule for a tool, such as `Bash(rm *)`, as Claude Code's own deny rules are. It turns that much of the tool off.
 - A turned-off tool is removed from the agent's tool list, and nothing the agent's own settings say can give it back.
-- `keep` and `disable: all` start Claude Code with only the tools left on, through its `--tools` option. pao sets that option itself, so a template's `startup.command` can't.
+- `keep` and `disable: all` start Claude Code with only the tools left on, through its `--tools` option. pao sets that option itself, so a profile's `startup.command` can't.
 
 Each backend lists the built-in tools it has, as of a version of that backend. A name not on its list is refused when pao loads the configuration, so a misspelt name is caught there. A tool added in a newer version of the backend needs pao to list it first; the error says which version the list is from.
 
@@ -274,7 +253,7 @@ A launch from a profile can continue a harvest of it, instead of starting from t
 - **Choosing it:** `pao spawn <profile> --tag <tag> --seed <harvest>`, or `--seed latest` for the newest complete harvest of the profile; `/pao spawn <profile> [name] --seed <harvest|latest>` in chat; `seed` on the `spawn_agent` tool. On the Agents page, **Starts from** lists the profile's harvests, newest first, with the latest complete one chosen and a fresh directory one choice away. Without a seed, a launch starts fresh, as before.
 - **Which harvests qualify?** The recorded `profile` determines lineage. Only when both the profile and historical origin are absent or empty does pao use the generated agent name (`<profile>-` followed by six hex digits). `pao harvests list --profile <name>` shows the matching harvests you may read.
 - **Any harvest, for the operator:** the operator may seed a launch from any harvest it may read, of another profile or of none (ADR-0096). **Launch from this** on a harvest's page opens the Agents page's launch form with that harvest chosen; you pick the profile, tags, name and channel. The profile sets the runtime and account. The harvest supplies only files. Those files come with whatever they hold, a `.env` or a token a run left included, so choosing a profile for another profile's harvest is choosing what may read them. The note in the agent's instructions file says which profile the harvest was a run of, or that it records none.
-- **What's refused:** a harvest only in part; one the launcher may not read, which is not found; and, for an agent's launch, one not of its profile's lineage. So is a seed for a profile whose template has no `instructions` file, since the agent couldn't be told.
+- **What's refused:** a harvest only in part; one the launcher may not read, which is not found; and, for an agent's launch, one not of its profile's lineage. So is a seed for a profile with no `instructions` file, since the agent couldn't be told.
 - **What isn't made:** the profile's git clone or pushed files. A git working directory can still pull; a change to a profile's pushed files reaches the next fresh launch.
 - **What it records:** the harvest the new agent leaves names the one it was seeded from, and one from a fresh launch says so.
 - **A changed harvest:** a seed restores a harvest as it stands, with the operator's changes. The note in the agent's instructions file then says it was changed since its run, when it was last changed, and which files were added and deleted.

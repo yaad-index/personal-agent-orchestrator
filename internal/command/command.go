@@ -26,9 +26,6 @@ type Ops interface {
 	SetStream(ctx context.Context, by By, agent, channel string, level int) error
 	// View pauses or resumes the agent's view.
 	View(ctx context.Context, by By, agent, action string) error
-	// Log pauses or resumes the agent's log channel (ADR-0058 point 7): action
-	// is "pause" or "resume".
-	Log(ctx context.Context, by By, agent, action string) error
 	// Decide answers a gate question: decision is "allow", "always" or "deny".
 	// reason is the rest of the answer: a denial's reason, or the scope an
 	// "always" remembers (ADR-0091).
@@ -48,7 +45,7 @@ type Ops interface {
 	// Bindings lists the standing bindings of the agents the caller may
 	// reach, of one agent when agent is not empty.
 	Bindings(ctx context.Context, by By, agent string) ([]Binding, error)
-	// Spawn starts a temporary agent from profile (ADR-0006 point 2), its stream
+	// Spawn starts an agent from profile (ADR-0006 point 2), its stream
 	// bound to channel, and returns its name. An empty name is generated from the
 	// profile. On an agent created that did not become ready it returns the name
 	// with the error. The agent answers on channel too; with takeOver it may
@@ -56,7 +53,7 @@ type Ops interface {
 	// its workdir from a harvest: any one's id (ADR-0096), or "latest", the
 	// newest of the profile's lineage; empty starts it fresh (ADR-0089).
 	Spawn(ctx context.Context, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error)
-	// Kill harvests a temporary agent's outputs and then removes it (ADR-0006
+	// Kill harvests an agent's outputs and then removes it (ADR-0006
 	// point 4).
 	Kill(ctx context.Context, name string, noCollect bool) (Killed, error)
 	// File reads a file from the agent's working directory for the caller
@@ -110,9 +107,6 @@ type Killed struct {
 	WorkdirKept bool
 	// NotCollected is an end without a harvest, as asked (ADR-0092).
 	NotCollected bool
-	// WorkdirRetained is a working directory left in place on purpose, not a
-	// failed removal.
-	WorkdirRetained bool
 }
 
 // Binding is one standing binding as the commands show it: a destination, by
@@ -229,13 +223,12 @@ var table = []spec{
 	{word: "bind", args: "<agent> <destination> [stderr] [level|log] [prefix]", about: "make a destination (group:<name>, private:<subject>, channel:local) follow an agent's output, or with stderr its gate questions and notices", who: whoOwner, run: runBind},
 	{word: "unbind", args: "<agent> <destination> [stderr]", about: "remove a binding set with bind", who: whoOwner, run: runUnbind},
 	{word: "bindings", args: "[agent]", about: "list the standing bindings, and where each was set", who: whoOwner, run: runBindings},
-	{word: "spawn", args: "<profile> [name] [--tag <tag>...] [--take-over] [--seed <harvest|latest>]", about: "start a temporary agent from a profile that answers on this channel; --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the profile's, or its latest; you are told when it is ready", who: whoOperator, run: runSpawn},
-	{word: "kill", args: "<agent> [--no-collect]", about: "harvest a temporary agent's outputs, then remove it; --no-collect removes it with nothing kept", who: whoOperator, run: runKill},
+	{word: "spawn", args: "<profile> [name] [--tag <tag>...] [--take-over] [--seed <harvest|latest>]", about: "start an agent from a profile that answers on this channel; --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the profile's, or its latest; you are told when it is ready", who: whoOperator, run: runSpawn},
+	{word: "kill", args: "<agent> [--no-collect]", about: "harvest an agent's outputs, then remove it; --no-collect removes it with nothing kept", who: whoOperator, run: runKill},
 	{word: "mode", args: "<agent> [ask|auto|skip|plan]", about: "show an agent's permission mode, or set it: ask puts what nothing else allows to you, auto lets it through but for the node's deny-list, skip lets it all through, plan lets only reads run; it applies from the agent's next action", who: whoOperator, run: runMode},
 	{word: "file", args: "<agent> <path>", about: "send you a file from an agent's working directory", run: runFile},
 	{word: "browser", args: "<agent>", about: "send you, privately, a fresh link to an agent's browser view: whoever has it sees and drives that browser until it expires", who: whoOperator, run: runBrowser},
 	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", who: whoOwner, run: runView},
-	{word: "log", args: "<agent> pause|resume", about: "stop sending an agent's output to its log channel, or start again; what it says meanwhile is not sent later", who: whoOwner, run: runLog},
 	{word: "allow", args: "<question>", about: "allow what a gate question asks, once", who: whoOperator, run: decide("allow")},
 	{word: "always", args: "<question> [any]", about: "allow what a gate question asks, and remember it: exactly this, or with any for a command with any arguments", who: whoOperator, run: decide("always")},
 	{word: "deny", args: "<question> [reason]", about: "deny what a gate question asks", who: whoOperator, run: decide("deny")},
@@ -447,19 +440,6 @@ func runBrowser(ctx context.Context, ops Ops, _ Caller, args []string, _ string)
 		args[0], mins, l.Expires.UTC().Format("15:04"), l.URL), Private: true}, true
 }
 
-func runLog(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
-	if len(args) != 2 || (args[1] != "pause" && args[1] != "resume") {
-		return Result{}, false
-	}
-	if err := ops.Log(ctx, c.By, args[0], args[1]); err != nil {
-		return Result{Reply: err.Error()}, true
-	}
-	if args[1] == "pause" {
-		return Result{Reply: fmt.Sprintf("%s's log channel is paused", args[0])}, true
-	}
-	return Result{Reply: fmt.Sprintf("%s's log channel is resumed", args[0])}, true
-}
-
 func runChoose(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
 	if len(args) != 2 {
 		return Result{}, false
@@ -568,9 +548,7 @@ func runKill(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (R
 	}
 	if k.NotCollected {
 		reply := args[0] + " is ended without collecting; nothing it made was kept"
-		if k.WorkdirRetained {
-			reply += "\nits working directory was left in place"
-		} else if k.WorkdirKept {
+		if k.WorkdirKept {
 			reply += "\nthe workdir could not be removed, so it was kept"
 		}
 		return Result{Reply: reply}, true

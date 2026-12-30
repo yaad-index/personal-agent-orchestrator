@@ -11,7 +11,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
-// lifecycleAPI is the operator's start, stop and restart of a configured agent.
+// lifecycleAPI is the operator's start, stop and restart of an agent.
 type lifecycleAPI struct {
 	starts *startTracker
 	auth   access.Authorizer
