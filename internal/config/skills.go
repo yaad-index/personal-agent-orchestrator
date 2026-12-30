@@ -11,23 +11,24 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
 
-func (o Orchestrator) checkSkillSource() error {
+func (o Orchestrator) skillSourceProblems() []error {
+	var problems []error
 	var x skills.Index
 	if o.Skills != "" {
 		var err error
 		x, err = skills.Load(o.Skills)
 		if err != nil {
-			return err
+			return []error{err}
 		}
 	}
 	for _, tag := range slices.Sorted(maps.Keys(o.Tags)) {
 		for _, name := range o.Tags[tag].Skills {
 			if _, ok := x.Get(name); !ok {
-				return fmt.Errorf("tag %q names unknown skill %q in the node's skills source", tag, name)
+				problems = append(problems, fmt.Errorf("tag %q names unknown skill %q in the node's skills source", tag, name))
 			}
 		}
 	}
-	return nil
+	return problems
 }
 
 // checkInstructions checks a template's instruction file (ADR-0070 point 3):

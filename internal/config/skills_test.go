@@ -160,3 +160,14 @@ func TestSnapshotChecksEverySkillAndTag(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestNodeStartupReportsMissingSkillsWithoutRefusing(t *testing.T) {
+	_, path := skillsNode(t, skillSource(t, "lights"))
+	cfg, problems, err := LoadForStartup(path)
+	require.NoError(t, err)
+	require.NotNil(t, cfg)
+	require.Len(t, problems, 1)
+	assert.ErrorContains(t, problems[0], `tag "books" names unknown skill "shelve"`)
+	_, err = Load(path)
+	assert.ErrorContains(t, err, "shelve")
+}

@@ -355,7 +355,7 @@ instructions: CLAUDE.md
 
 For Codex, use `instructions: AGENTS.md` and [enable gated reads](multi-runtime.md#read-tag-skills) to open the listed files.
 
-An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. Startup, `pao config check`, reload and sync check the whole node index, including unused files and folders, and require every tag's skills to appear in it. A broken snapshot is refused and a running node keeps its last accepted configuration. A person's override replaces the entire bundle.
+An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. `pao config check`, reload and sync check the whole node index, including unused files and folders, and require every tag's skills to appear in it. A broken snapshot is refused and a running node keeps its last accepted configuration. A node starting doesn't refuse an agent for a missing skill or a broken index. It logs each problem and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down. A person's override replaces the entire bundle.
 
 Each time an agent starts, before its backend does, pao delivers its skills into its working directory:
 

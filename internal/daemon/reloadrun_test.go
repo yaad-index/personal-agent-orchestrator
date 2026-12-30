@@ -26,7 +26,7 @@ func reloadingNode(t *testing.T, fixed ...string) (*node, func(extra string)) {
 			"\ntoken_env: PAO_TEST_RELOAD_TOKEN\nmanaged: none\nprofiles_dir: " + filepath.Join(dir, "profiles") + "\n" + strings.Join(fixed, "")
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o700))
 		require.NoError(t, os.WriteFile(path, []byte(base), 0o600))
-		loaded, err := config.Load(path)
+		loaded, _, err := config.LoadForStartup(path)
 		require.NoError(t, err)
 		cfg.Config = loaded
 	}, func(o *Options) { o.ConfigPath = path })
@@ -143,4 +143,10 @@ func TestReloadingTagsKeepsLaunchSettings(t *testing.T) {
 	r, err := n.client.LaunchProfile(ctx, "fake")
 	require.NoError(t, err)
 	assert.Equal(t, "claude-code", r.Backend)
+}
+
+func TestNodeStartsWithMissingSkillButRefusesReload(t *testing.T) {
+	n, _ := reloadingNode(t, "skills: "+skillDir(t, "indexed")+"\ntags:\n  books:\n    skills: [missing]\n")
+	_, err := n.client.Reload(context.Background())
+	require.ErrorContains(t, err, `tag "books" names unknown skill "missing"`)
 }

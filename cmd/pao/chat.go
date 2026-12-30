@@ -28,7 +28,7 @@ type RunCmd struct {
 
 // Run implements run.
 func (c RunCmd) Run() error {
-	cfg, err := config.Load(c.Path)
+	cfg, problems, err := config.LoadForStartup(c.Path)
 	if err != nil {
 		return err
 	}
@@ -41,6 +41,9 @@ func (c RunCmd) Run() error {
 	}
 	nodelog.Install(cfg.Orchestrator.StateDir, cfg.Orchestrator.Logs.MaxSize(), cfg.Orchestrator.Logs.Kept())
 	slog.Info("node starting")
+	for _, problem := range problems {
+		slog.Warn("skills source problem", "error", problem)
+	}
 	// A node started by a supervising update says when it serves (ADR-0137
 	// point 4); a later start of its own does not.
 	handoff, env := update.TakeHandoff(startEnv)

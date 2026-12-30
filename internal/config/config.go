@@ -1651,8 +1651,11 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	// The directory as a path the node can use after start, when the
 	// management UI reads templates there.
 	o.ProfilesDir = dir
-	if err := o.checkSkillSource(); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	if problems := o.skillSourceProblems(); len(problems) > 0 {
+		if ld.startupProblems == nil {
+			return nil, fmt.Errorf("%s: %w", path, problems[0])
+		}
+		*ld.startupProblems = problems
 	}
 	if err := checkMounts(path, &o); err != nil {
 		return nil, err
@@ -2274,10 +2277,18 @@ func (ld Loader) checkLogins(path string, o Orchestrator) error {
 	return nil
 }
 
+// LoadForStartup returns skill source problems for the node log once logging is installed.
+func LoadForStartup(path string) (*Config, []error, error) {
+	var problems []error
+	cfg, err := (Loader{startupProblems: &problems}).Load(path)
+	return cfg, problems, err
+}
+
 // Loader checks configuration against a node's backend adapters.
 // Its zero value uses the compiled adapters for standalone commands.
 type Loader struct {
-	Backends backend.Table
+	startupProblems *[]error
+	Backends        backend.Table
 	// overlay stands in for files of the folder, to check a change before it is
 	// written (a nil content is a file the change removes).
 	overlay map[string][]byte
