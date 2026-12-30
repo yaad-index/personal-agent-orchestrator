@@ -387,7 +387,9 @@ A skill's file or description changing counts as updated. Nothing is sent when n
 
 ### Mount changes and cleanup
 
-A running agent's mounts are set when it starts and never change while it runs (ADR-0144). When a tag is given to or taken from a running agent, by `pao agent tags`, the UI or any other route, or a reload or a node tool changes a tag's mounts while agents carrying it run, the mount waits for the agent's next restart. The tag's other grants (tools, skills, access) change at once. You are told one line per folder:
+A running agent's mounts are set when it starts and never change while it runs (ADR-0144). When a tag is given to or taken from a running agent, by `pao agent tags`, the UI or any other route, or a reload or a node tool changes a tag's mounts while agents carrying it run, the mount waits for the agent's next restart. Skills and access change at once. A removed tool stops working immediately. When a tag change or reload changes the tools an agent can use, pao sends `notifications/tools/list_changed` to each of that agent's open MCP sessions. The agent sees added tools the next time it lists them. If its client ignores the notice and lists tools only at startup, run `pao agent restart <name>` to pick them up.
+
+When a mount change needs a restart, you are told one line per folder:
 
 | Change | Message |
 |---|---|
