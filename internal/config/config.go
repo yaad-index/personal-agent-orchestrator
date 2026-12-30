@@ -1357,9 +1357,9 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	}
 	switch {
 	case o.Logs.MaxSizeMB < 0 || o.Logs.MaxSizeMB > MaxLogMaxSizeMB:
-		return nil, fmt.Errorf("%s: logs.max_size_mb must be 1 to %d", path, MaxLogMaxSizeMB)
+		return nil, fmt.Errorf("%s: logs.max_size_mb must be 1 to %d, or 0 or left out for the default, %d", path, MaxLogMaxSizeMB, DefaultLogMaxSizeMB)
 	case o.Logs.Keep < 0 || o.Logs.Keep > MaxLogKeep:
-		return nil, fmt.Errorf("%s: logs.keep must be 1 to %d", path, MaxLogKeep)
+		return nil, fmt.Errorf("%s: logs.keep must be 1 to %d, or 0 or left out for the default, %d", path, MaxLogKeep, DefaultLogKeep)
 	}
 	if o.StateDir == "" {
 		return nil, fmt.Errorf("%s: state_dir is required", path)
