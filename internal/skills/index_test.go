@@ -178,3 +178,13 @@ func TestASkillIsTakenFromTheFirstLayerThatHasIt(t *testing.T) {
 	assert.Empty(t, ds)
 	assert.Equal(t, []string{"lights"}, missing, "no layers, nothing found")
 }
+
+func TestSkillFoldersAreDirectoriesInsideTheSource(t *testing.T) {
+	dir := source(t, good)
+	require.NoError(t, os.Symlink(filepath.Join(dir, "books"), filepath.Join(dir, "link")))
+	for _, folder := range []string{".", "..", "/etc", "lights.md", "link", "link/sub", "missing"} {
+		write(t, filepath.Join(dir, IndexFile), good+"    folder: "+folder+"\n")
+		_, err := Load(dir)
+		assert.ErrorContains(t, err, "folder", folder)
+	}
+}

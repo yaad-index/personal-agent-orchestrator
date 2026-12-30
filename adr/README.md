@@ -125,6 +125,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0149 — Node management covers the operator’s whole node](0149-node-operator-coverage.md) (proposed amendment to 0137, #1030)
 - [0150 — Ask the operator to accept an agent-made task](0150-task-acceptance.md) (proposed amendment to 0073 and 0148, #1050)
 - [0151 — pao's mark in chat, with a notice's level](0151-paos-mark-in-chat.md) (amends 0143 and 0148, #1052)
+- [0152 — Skills ship with the configuration folder](0152-skills-ship-with-configuration.md) (amends 0070, #1044)
 
 ## Withdrawn
 

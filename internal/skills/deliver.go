@@ -21,7 +21,8 @@ const Dir = ".pao/skills"
 
 // Delivery is one skill to deliver, and the source it is copied from.
 type Delivery struct {
-	Skill Skill
+	Folder string // absolute folder to mount, if any
+	Skill  Skill
 	// From is the skill's file in its source.
 	From string
 }
@@ -58,7 +59,7 @@ func Deliver(workdir, instructions string, ds []Delivery) (Delivered, error) {
 		name := d.Skill.Name + path.Ext(d.Skill.File)
 		want[name] = b
 		out.Sums[d.Skill.Name] = sum(d.Skill, b)
-		entries = append(entries, Entry{Name: d.Skill.Name, Description: d.Skill.Description, Path: Dir + "/" + name})
+		entries = append(entries, Entry{Name: d.Skill.Name, Description: d.Skill.Description, Path: Dir + "/" + name, Folder: d.Folder != ""})
 	}
 	changed, err := syncDir(workdir, want)
 	out.Changed = changed

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -9,6 +10,26 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
+
+func (o Orchestrator) skillSourceProblems() []error {
+	var problems []error
+	var x skills.Index
+	if o.Skills != "" {
+		var err error
+		x, err = skills.Load(o.Skills)
+		if err != nil {
+			return []error{err}
+		}
+	}
+	for _, tag := range slices.Sorted(maps.Keys(o.Tags)) {
+		for _, name := range o.Tags[tag].Skills {
+			if _, ok := x.Get(name); !ok {
+				problems = append(problems, fmt.Errorf("tag %q names unknown skill %q in the node's skills source", tag, name))
+			}
+		}
+	}
+	return problems
+}
 
 // checkInstructions checks a template's instruction file (ADR-0070 point 3):
 // none, or a path inside the working directory.
@@ -52,7 +73,7 @@ func (o Orchestrator) CheckSkillsDelivered(p core.Profile) error {
 // source, userSource ("" for none), or else in the global source (ADR-0070
 // points 2 and 3). An index that does not read as valid is an error too:
 // what it holds cannot be checked. It is the check of an agent being saved or
-// a profile being accepted; a node starting warns instead (see SkillProblems).
+// a profile being accepted.
 func (o Orchestrator) CheckSkillNames(p core.Profile, userSource string) error {
 	if problems := o.SkillProblems(p, userSource); len(problems) > 0 {
 		return problems[0]

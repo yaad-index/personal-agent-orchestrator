@@ -156,6 +156,17 @@ func (f Folder) protect(ctx context.Context, top, commit string) error {
 	return nil
 }
 
+func (f Folder) submodules(ctx context.Context, dir string) error {
+	if _, err := os.Lstat(filepath.Join(dir, ".gitmodules")); os.IsNotExist(err) {
+		return nil
+	}
+	if _, err := f.git(ctx, dir, "submodule", "sync", "--recursive"); err != nil {
+		return err
+	}
+	_, err := f.git(ctx, dir, "submodule", "update", "--init", "--recursive", "--checkout")
+	return err
+}
+
 // validate checks the configuration at commit in a scratch worktree. Files
 // git does not track (an untracked or ignored secret) are not in it.
 func (f Folder) validate(ctx context.Context, top, rel, commit string) error {
@@ -169,6 +180,9 @@ func (f Folder) validate(ctx context.Context, top, rel, commit string) error {
 		return err
 	}
 	defer f.git(context.WithoutCancel(ctx), top, "worktree", "remove", "--force", wt) //nolint:errcheck // best effort; tmp is removed anyway
+	if err := f.submodules(ctx, wt); err != nil {
+		return err
+	}
 	if err := f.Check(filepath.Join(wt, rel)); err != nil {
 		return fmt.Errorf("commit %s does not validate: %w", short(commit), err)
 	}
@@ -346,6 +360,9 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	if now != target {
 		return Result{}, fmt.Errorf("the folder is at %s, not the validated %s", short(now), short(target))
 	}
+	if err := f.submodules(ctx, top); err != nil {
+		return Result{}, fmt.Errorf("configuration moved to %s but updating submodules failed: %w", short(target), err)
+	}
 	return Result{Previous: prev, Current: now, Changed: prev != now, Branch: branch, Pushed: pushed}, nil
 }
 
@@ -419,6 +436,9 @@ func (f Folder) Rollback(ctx context.Context, ref string) (Result, error) {
 	}
 	if _, err := f.git(ctx, top, "checkout", "--detach", target); err != nil {
 		return Result{}, err
+	}
+	if err := f.submodules(ctx, top); err != nil {
+		return Result{}, fmt.Errorf("configuration moved to %s but updating submodules failed: %w", short(target), err)
 	}
 	return Result{Previous: prev, Current: target, Changed: prev != target}, nil
 }

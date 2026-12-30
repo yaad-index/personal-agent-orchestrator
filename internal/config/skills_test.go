@@ -58,7 +58,7 @@ func TestATemplateNamesItsInstructionsFileInsideTheWorkdir(t *testing.T) {
 }
 
 func TestATagNamesItsSkills(t *testing.T) {
-	_, path := skillsNode(t, "")
+	_, path := skillsNode(t, skillSource(t, "lights", "shelve"))
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"shelve", "lights"}, cfg.Orchestrator.Tags["books"].Skills)
@@ -80,11 +80,12 @@ func TestATagNamesItsSkills(t *testing.T) {
 
 func TestTheNodesSourceIsResolvedAgainstTheConfig(t *testing.T) {
 	dir, path := skillsNode(t, "skills")
+	require.NoError(t, os.Rename(skillSource(t, "lights", "shelve"), filepath.Join(dir, "skills")))
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(dir, "skills"), cfg.Orchestrator.Skills)
 
-	abs := t.TempDir()
+	abs := skillSource(t, "lights", "shelve")
 	_, path = skillsNode(t, abs)
 	cfg, err = Load(path)
 	require.NoError(t, err)
@@ -142,4 +143,31 @@ func TestABrokenIndexMeansTheNamesCannotBeChecked(t *testing.T) {
 	problems = o.SkillProblems(books, "")
 	require.Len(t, problems, 1)
 	assert.True(t, errors.Is(problems[0], os.ErrNotExist))
+}
+
+func TestSnapshotChecksEverySkillAndTag(t *testing.T) {
+	dir, path := skillsNode(t, "")
+	_, err := Load(path)
+	require.ErrorContains(t, err, "unknown skill")
+	src := filepath.Join(dir, "skills")
+	require.NoError(t, os.Rename(skillSource(t, "lights", "shelve"), src))
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, src, cfg.Orchestrator.Skills)
+	for _, index := range []string{"skills: [", "skills: []", "skills: [{name: extra, description: d, file: missing}]", "skills: [{name: extra, description: d, file: lights.md, folder: missing}]"} {
+		writeRaw(t, filepath.Join(src, "index.yaml"), index)
+		_, err = Load(path)
+		require.Error(t, err)
+	}
+}
+
+func TestNodeStartupReportsMissingSkillsWithoutRefusing(t *testing.T) {
+	_, path := skillsNode(t, skillSource(t, "lights"))
+	cfg, problems, err := LoadForStartup(path)
+	require.NoError(t, err)
+	require.NotNil(t, cfg)
+	require.Len(t, problems, 1)
+	assert.ErrorContains(t, problems[0], `tag "books" names unknown skill "shelve"`)
+	_, err = Load(path)
+	assert.ErrorContains(t, err, "shelve")
 }

@@ -26,7 +26,7 @@ func reloadingNode(t *testing.T, fixed ...string) (*node, func(extra string)) {
 			"\ntoken_env: PAO_TEST_RELOAD_TOKEN\nmanaged: none\nprofiles_dir: " + filepath.Join(dir, "profiles") + "\n" + strings.Join(fixed, "")
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o700))
 		require.NoError(t, os.WriteFile(path, []byte(base), 0o600))
-		loaded, err := config.Load(path)
+		loaded, _, err := config.LoadForStartup(path)
 		require.NoError(t, err)
 		cfg.Config = loaded
 	}, func(o *Options) { o.ConfigPath = path })
@@ -112,7 +112,7 @@ func TestAReloadThatChangesChannelsIsRefusedWhole(t *testing.T) {
 func TestAReloadPutsTheSkillsSourceInEffectOnTheSkillsPage(t *testing.T) {
 	n, write := reloadingNode(t)
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := skillDir(t)
 
 	write("skills: " + dir + "\n")
 	got, err := n.client.Reload(ctx)
@@ -121,6 +121,12 @@ func TestAReloadPutsTheSkillsSourceInEffectOnTheSkillsPage(t *testing.T) {
 	v, err := n.client.Skills(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, dir, v.Node.Dir, "the skills page lists the source the reload set")
+	write("skills: " + t.TempDir() + "\n")
+	_, err = n.client.Reload(ctx)
+	require.ErrorContains(t, err, "index.yaml")
+	v, err = n.client.Skills(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, dir, v.Node.Dir)
 }
 
 func TestReloadingTagsKeepsLaunchSettings(t *testing.T) {
@@ -137,4 +143,10 @@ func TestReloadingTagsKeepsLaunchSettings(t *testing.T) {
 	r, err := n.client.LaunchProfile(ctx, "fake")
 	require.NoError(t, err)
 	assert.Equal(t, "claude-code", r.Backend)
+}
+
+func TestNodeStartsWithMissingSkillButRefusesReload(t *testing.T) {
+	n, _ := reloadingNode(t, "skills: "+skillDir(t, "indexed")+"\ntags:\n  books:\n    skills: [missing]\n")
+	_, err := n.client.Reload(context.Background())
+	require.ErrorContains(t, err, `tag "books" names unknown skill "missing"`)
 }

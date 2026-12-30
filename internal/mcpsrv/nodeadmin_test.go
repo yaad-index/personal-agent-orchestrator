@@ -36,6 +36,10 @@ workdir:
 func nodeToolServer(t *testing.T) (string, string, *config.Live, *lockedGate) {
 	t.Helper()
 	dir := t.TempDir()
+	src := filepath.Join(dir, "skills")
+	require.NoError(t, os.Mkdir(src, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "review.md"), []byte("Review"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills: [{name: review, file: review.md, description: Review}]\n"), 0600))
 	path := filepath.Join(dir, "pao.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "people", "op"), 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "people", "op", "index.yaml"), []byte("operator: true\n"), 0600))

@@ -33,6 +33,7 @@ var skillsBlock = Delims{Begin: BlockBegin, End: BlockEnd}
 
 // Entry is one skill as the block lists it.
 type Entry struct {
+	Folder      bool
 	Name        string
 	Description string
 	// Path is where the agent finds the skill's copy, relative to its
@@ -49,7 +50,11 @@ func Block(entries []Entry) string {
 	var b strings.Builder
 	b.WriteString(BlockBegin + "\n" + blockNote + "\n\n" + blockLead + "\n\n")
 	for _, e := range entries {
-		fmt.Fprintf(&b, "- `%s` (%s): %s\n", e.Name, e.Path, e.Description)
+		path := e.Path
+		if e.Folder {
+			path += ", " + e.Name + "/"
+		}
+		fmt.Fprintf(&b, "- `%s` (%s): %s\n", e.Name, path, e.Description)
 	}
 	b.WriteString("\n" + BlockEnd + "\n")
 	return b.String()

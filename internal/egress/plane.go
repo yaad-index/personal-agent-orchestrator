@@ -139,6 +139,7 @@ func LinkSocket(sock, old string) error {
 // Options supplies the node services used at launch and on adoption.
 // Config is read on demand for settings that follow reloads.
 type Options struct {
+	ProfileMounts              func(core.Profile) []config.Mount
 	Config                     func() config.Orchestrator
 	Self, SocketDir, MCPSocket string
 	FromEnv                    map[string]string
@@ -187,6 +188,7 @@ func NewPlane(opts Options) *Plane {
 		pending:    map[string]bool{},
 		confined:   map[string]bool{},
 	}
+	e.mounts.profileMounts = opts.ProfileMounts
 	if self == "" {
 		e.why = errors.New("no pao binary to confine with")
 	} else if err := confine.Available(self); err != nil {
@@ -273,7 +275,7 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 	}
 	var ms []config.Mount
 	if e.mounts != nil {
-		ms = e.mounts.Of(p.Tags)
+		ms = e.mounts.forProfile(p)
 	}
 	var own backend.HarnessHome
 	hasOwn := false
@@ -384,6 +386,7 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 		e.mu.Lock()
 		err := e.mounts.claim(p.Name, p.Workdir, ms)
 		if err == nil {
+			e.mounts.users[p.Name] = p.User
 			if memory := e.mounts.memoryOf(p.Tags); memory != "" {
 				e.mounts.memory[p.Name] = memory
 			}
@@ -551,8 +554,9 @@ func (e *Plane) Adopt(p core.Profile) (bool, error) {
 		h, known := readHeld(filepath.Join(e.drv.Dir, p.Name))
 		ms := h.Mounts
 		if !known {
-			ms = e.mounts.Of(p.Tags)
+			ms = e.mounts.forProfile(p)
 		}
+		e.mounts.users[p.Name] = p.User
 		if err := e.mounts.claim(p.Name, p.Workdir, ms); err != nil {
 			slog.Warn("tag mounts: an agent taken back holds a folder another holds read-write", "agent", p.Name, "error", err)
 			e.mounts.held[p.Name] = ms

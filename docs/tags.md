@@ -315,20 +315,22 @@ Every tag a launch names must be in this registry, as before. A launch also carr
 A tag can carry skills: instruction files written for the tools it carries, which its agents read when the work calls for them (ADR-0070). Skills live in a source, a directory on the node with an `index.yaml` at its root:
 
 ```yaml
-# /srv/skills/index.yaml
+# skills/index.yaml beside pao.yaml
 skills:
   - name: lights            # lowercase letters, digits and hyphens
     file: lights.md         # inside the source, a regular file, never a link
+    folder: tools/lighting  # optional directory inside the source
     description: Turning lights on and off; read before any light call.
 ```
 
 A description is one line, at most 300 bytes, with no `<!--` or `-->`. An index that breaks any rule is refused whole.
 
-There are two layers of source. The node's own is the base:
+Keep the node's source in `skills/` beside `pao.yaml` (ADR-0152). A `skills:` path in `pao.yaml` still takes precedence, with relative paths resolved beside that file. A node with no skills can omit the directory.
+
+A bundle's optional `folder` must be a directory below the source. No part of its path may be a link. The example mounts `skills/tools/lighting` read-only at `lights/` in each carrying agent's working directory. The tag needs only the name. If a tag already mounts there, its mount and mode win and pao warns once. Remove the redundant mount and restart the agent to use the bundle's folder. Gaining or losing a folder takes effect at the next start.
 
 ```yaml
 # pao.yaml
-skills: /srv/skills          # relative paths are resolved against this file
 tags:
   ha:
     tools: [ha__HassTurnOn, ha__HassTurnOff]
@@ -353,7 +355,7 @@ instructions: CLAUDE.md
 
 For Codex, use `instructions: AGENTS.md` and [enable gated reads](multi-runtime.md#read-tag-skills) to open the listed files.
 
-An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. So is a skill in neither source it looks in, when the agent is saved in the UI, a profile is loaded for a spawn, or `pao config check` runs. `pao config check` loads every profile as a spawn would and refuses one that names an account the node doesn't have. It looks only in the node's source, since a person's source is on their record in the running node, so it checks agents with a user only as far as the node's source reading as valid. A node starting doesn't refuse an agent for a missing skill or a broken index: it logs each one and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down.
+An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. `pao config check`, reload and sync check the whole node index, including unused files and folders, and require every tag's skills to appear in it. A broken snapshot is refused and a running node keeps its last accepted configuration. A node starting doesn't refuse an agent for a missing skill or a broken index. It logs each problem and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down. A person's override replaces the entire bundle.
 
 Each time an agent starts, before its backend does, pao delivers its skills into its working directory:
 
@@ -366,14 +368,14 @@ Each time an agent starts, before its backend does, pao delivers its skills into
 
 You have these skills. When a skill's description fits the work at hand, read its file before you start.
 
-- `lights` (.pao/skills/lights.md): Turning lights on and off; read before any light call.
+- `lights` (.pao/skills/lights.md, lights/): Turning lights on and off; read before any light call.
 
 <!-- pao:skills:end -->
 ```
 
 The rest of the file is never changed. The first time, the block is added at the end after a blank line, and the file is created if there is none. After that it is replaced where it is, and written only when it would change. An agent whose tags carry no skills has the block, the blank line before it and `.pao/skills/` taken away. If the file holds the two lines in any other arrangement (one without the other, two of either, the closing one first), pao leaves the file alone, still updates `.pao/skills/`, and tells you. A link where `.pao`, `.pao/skills` or the instructions file would be is never followed. pao tells you, and doesn't write there.
 
-A skill in neither source is left out and you're told. A source whose index doesn't read leaves the agent's skills exactly as they were, since pao can't tell which source each name is now in, and you're told. Neither keeps the agent from starting.
+If files change between configuration loads, a skill in neither source is left out and you're told. A source whose index doesn't read leaves the agent's skills exactly as they were, since pao can't tell which source each name is now in, and you're told. Neither keeps the agent from starting.
 
 While an agent runs, pao delivers its skills again every minute, and at once when its tags are changed, so an edit to a source or a tag change reaches it without a restart. A skill that leaves your source but is in the node's switches to the node's. When what a running agent has changes, it gets one notice from pao, such as:
 

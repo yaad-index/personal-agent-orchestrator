@@ -81,7 +81,7 @@ func (t *tagMounts) pending(agent string, tags []string) []MountChange {
 		return nil
 	}
 	now := map[string]config.Mount{}
-	for _, m := range t.Of(tags) {
+	for _, m := range t.desired(agent, tags) {
 		now[m.Folder] = m
 	}
 	gone := func(ts []string) []string {

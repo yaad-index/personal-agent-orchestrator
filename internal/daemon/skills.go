@@ -49,28 +49,29 @@ type resolution struct {
 func (d skillDeliverer) resolve(p core.Profile) resolution {
 	o := d.o()
 	names := o.SkillsOf(p.Tags)
+	if len(names) == 0 {
+		return resolution{}
+	}
 	src, err := userSkills(d.ids, p.User)
 	if err != nil {
 		return resolution{problem: fmt.Sprintf("agent %q: its skills were left as they were: %v", p.Name, err)}
 	}
 	var layers []skills.Index
 	var own skills.Index
-	if len(names) > 0 {
-		for i, dir := range []string{src, o.Skills} {
-			if dir == "" {
-				continue
-			}
-			x, err := skills.Load(dir)
-			if err != nil {
-				// which layer any name is in is unknown while an index does
-				// not read, so nothing is changed (point 7)
-				return resolution{problem: fmt.Sprintf("agent %q: its skills were left as they were, since a source it looks in does not read: %v", p.Name, err)}
-			}
-			if i == 0 {
-				own = x
-			}
-			layers = append(layers, x)
+	for i, dir := range []string{src, o.Skills} {
+		if dir == "" {
+			continue
 		}
+		x, err := skills.Load(dir)
+		if err != nil {
+			// which layer any name is in is unknown while an index does
+			// not read, so nothing is changed (point 7)
+			return resolution{problem: fmt.Sprintf("agent %q: its skills were left as they were, since a source it looks in does not read: %v", p.Name, err)}
+		}
+		if i == 0 {
+			own = x
+		}
+		layers = append(layers, x)
 	}
 	ds, missing := skills.Resolve(names, layers...)
 	user := map[string]bool{}
@@ -80,6 +81,38 @@ func (d skillDeliverer) resolve(p core.Profile) resolution {
 		}
 	}
 	return resolution{ds: ds, user: user, missing: missing}
+}
+
+func (d skillDeliverer) mounts(p core.Profile) []config.Mount {
+	ms, _ := bundleMounts(d.o(), p, d.resolve(p))
+	return ms
+}
+
+// Keep tag mounts in place during the transition from separately mounted folders.
+func bundleMounts(o config.Orchestrator, p core.Profile, r resolution) ([]config.Mount, []string) {
+	ms := o.Mounts(p.Tags)
+	var warnings []string
+	for _, dl := range r.ds {
+		if dl.Folder == "" {
+			continue
+		}
+		name := dl.Skill.Name
+		if slices.ContainsFunc(ms, func(m config.Mount) bool {
+			return m.At == name || strings.HasPrefix(m.At, name+string(filepath.Separator))
+		}) {
+			warnings = append(warnings, fmt.Sprintf("agent %q: keeping the tag mount at %s/ instead of mounting the skill folder", p.Name, name))
+			continue
+		}
+		m := config.Mount{Folder: dl.Folder, At: name}
+		for _, tag := range p.Tags {
+			if slices.Contains(o.Tags[tag].Skills, name) {
+				m.Tags = append(m.Tags, tag)
+			}
+		}
+		slices.Sort(m.Tags)
+		ms = append(ms, m)
+	}
+	return ms, warnings
 }
 
 // deliver delivers p's skills. sums identify what it delivered, by name; nil
@@ -100,6 +133,16 @@ func (d skillDeliverer) deliver(p core.Profile, running bool) (sums map[string]s
 	}
 	if len(r.missing) > 0 {
 		problems = append(problems, fmt.Sprintf("agent %q: its tags carry skills in no source it looks in, so they were not delivered: %s", p.Name, strings.Join(r.missing, ", ")))
+	}
+	_, warnings := bundleMounts(d.o(), p, r)
+	problems = append(problems, warnings...)
+	if running && d.held != nil {
+		held, _, _ := d.held(p.Name)
+		for i, dl := range r.ds {
+			if !slices.ContainsFunc(held, func(m config.Mount) bool { return m.At == dl.Skill.Name }) {
+				r.ds[i].Folder = ""
+			}
+		}
 	}
 	res, err := skills.Deliver(p.Workdir, p.Instructions, r.ds)
 	if err != nil {

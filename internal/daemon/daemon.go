@@ -388,8 +388,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 		return sessionLabel(p)
 	}
+	sd := skillDeliverer{o: orch, ids: ids}
 	egressPl := egress.NewPlane(egress.Options{
-		Config: orch, Self: opts.Self, FromEnv: secretValues, SocketDir: sockDir, MCPSocket: mcpSock,
+		ProfileMounts: sd.mounts,
+		Config:        orch, Self: opts.Self, FromEnv: secretValues, SocketDir: sockDir, MCPSocket: mcpSock,
 		Backends: drivers, Logins: logins, KeptDirs: keptDirs, Mode: modeOf(reg, orch),
 		Carries: egressTags(reg, dispatch.Load), SSHHosts: sshHostsIn(orch, carried), Unsandboxed: opts.Unsandboxed,
 	})
@@ -418,7 +420,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			if err != nil {
 				return false
 			}
-			ms = o.Mounts(p.Tags)
+			ms = sd.mounts(p)
 		}
 		if egress.MemoryLaunch(&l, p, ms, memory) != nil {
 			return false
@@ -466,7 +468,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			if err != nil {
 				return "", nil, err
 			}
-			if err := egress.MemoryLaunch(&l, p, o.Mounts(p.Tags), memory); err != nil {
+			if err := egress.MemoryLaunch(&l, p, sd.mounts(p), memory); err != nil {
 				return "", nil, err
 			}
 			// An agent given its account's login at the proxy holds no other
@@ -683,7 +685,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		if err != nil {
 			return "", err
 		}
-		if err := egress.MemoryLaunch(&l, p, o.Mounts(p.Tags), memory); err != nil {
+		if err := egress.MemoryLaunch(&l, p, sd.mounts(p), memory); err != nil {
 			return "", err
 		}
 		return adapter.ResumeSession(p, l)

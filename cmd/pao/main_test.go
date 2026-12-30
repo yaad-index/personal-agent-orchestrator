@@ -197,9 +197,9 @@ func TestConfigCheckChecksTheLaunchProfiles(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
 	path := filepath.Join(dir, "pao.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nskills: skills\n"+
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+
 		"accounts:\n  - name: local\n    metered: false\n"+
-		"tags:\n  books:\n    skills: [shelve]\n  lights:\n    skills: [lights]\n"), 0o600))
+		"tags:\n  books:\n    skills: [shelve]\n"), 0o600))
 	profile := func(extra string) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "r.yaml"), []byte(extra+"backend: claude-code\ninstructions: CLAUDE.md\n"+
 			"startup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\nworkdir:\n  files:\n    README.md: hi\n"), 0o600))
@@ -226,7 +226,7 @@ func TestConfigCheckChecksTheLaunchProfiles(t *testing.T) {
 	assert.ErrorContains(t, err, `account "nope" is not a configured account`)
 	assert.ErrorContains(t, err, "r.yaml")
 
-	profile("tags: [lights]\naccount: local\n")
+	profile("tags: [unknown]\naccount: local\n")
 	_, err = check()
 	assert.ErrorContains(t, err, "tags")
 

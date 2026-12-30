@@ -38,6 +38,7 @@ func workflowNode(t *testing.T, profiles map[string]string) (cfg, root string) {
 	root = t.TempDir()
 	skillsDir := filepath.Join(root, "skills")
 	require.NoError(t, os.MkdirAll(skillsDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillsDir, "index.yaml"), []byte("skills: []\n"), 0600))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "profiles"), 0o755))
 	cfg = filepath.Join(root, "pao.yaml")
 	require.NoError(t, os.WriteFile(cfg, []byte("# my node\nnode: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nskills: "+skillsDir+"\ntags:\n  reports: {}\n"), 0o600))

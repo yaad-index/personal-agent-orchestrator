@@ -33,7 +33,7 @@ func (c UpstreamAuthorizeCmd) Run() error {
 }
 
 func (c UpstreamAuthorizeCmd) run(ctx context.Context, in io.Reader, out io.Writer, env func(string) string) error {
-	cfg, err := config.Load(c.Config)
+	cfg, _, err := config.LoadForStartup(c.Config)
 	if err != nil {
 		return err
 	}
