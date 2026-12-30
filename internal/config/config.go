@@ -5,6 +5,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -30,7 +31,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/rotatelog"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/rotate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
@@ -80,8 +81,8 @@ type Orchestrator struct {
 	ProfilesDir string `yaml:"profiles_dir"`
 	// StateDir holds pao's own state (the message store). A relative path is
 	// resolved against the directory of the orchestrator config.
-	StateDir    string           `yaml:"state_dir"`
-	LogRotation rotatelog.Policy `yaml:"log_rotation,omitempty"`
+	StateDir string `yaml:"state_dir"`
+	Logs     Logs   `yaml:"logs"`
 	// Owner is the person who owns the node. The operator acts for them: an
 	// agent the operator spawns belongs to them unless the spawn names another
 	// user (ADR-0078).
@@ -1352,8 +1353,11 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	if o.ProfilesDir == "" {
 		return nil, fmt.Errorf("%s: profiles_dir is required", path)
 	}
-	if err := o.LogRotation.Validate(); err != nil {
-		return nil, err
+	switch {
+	case o.Logs.MaxSizeMB < 0 || o.Logs.MaxSizeMB > MaxLogMaxSizeMB:
+		return nil, fmt.Errorf("%s: logs.max_size_mb must be 1 to %d", path, MaxLogMaxSizeMB)
+	case o.Logs.Keep < 0 || o.Logs.Keep > MaxLogKeep:
+		return nil, fmt.Errorf("%s: logs.keep must be 1 to %d", path, MaxLogKeep)
 	}
 	if o.StateDir == "" {
 		return nil, fmt.Errorf("%s: state_dir is required", path)
@@ -2284,3 +2288,31 @@ func (ld Loader) Drivers() backend.Table {
 }
 
 func (ld Loader) WeeklyOnly(a Account) bool { return ld.Drivers().Meters()[a.Reader].WeeklyOnly }
+
+// Logs is how pao rotates its logs, as logrotate would (package rotate): past
+// MaxSizeMB a log becomes <name>.1, the older ones shift up, and the oldest
+// beyond Keep is deleted.
+type Logs struct {
+	// MaxSizeMB is the size, in megabytes, a log rotates past. Default 10,
+	// at most MaxLogMaxSizeMB.
+	MaxSizeMB int `yaml:"max_size_mb"`
+	// Keep is how many rotated files are kept beside the live one. Default
+	// 5, at most MaxLogKeep.
+	Keep int `yaml:"keep"`
+}
+
+// The logs settings' defaults and limits.
+const (
+	DefaultLogMaxSizeMB = 10
+	MaxLogMaxSizeMB     = 1024
+	DefaultLogKeep      = 5
+	MaxLogKeep          = rotate.MaxKeep
+)
+
+// MaxSize is the rotation's size limit in bytes.
+func (l Logs) MaxSize() int64 {
+	return int64(cmp.Or(l.MaxSizeMB, DefaultLogMaxSizeMB)) << 20
+}
+
+// Kept is how many rotated files are kept.
+func (l Logs) Kept() int { return cmp.Or(l.Keep, DefaultLogKeep) }

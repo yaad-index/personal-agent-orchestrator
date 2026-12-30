@@ -40,7 +40,7 @@ func (c RunCmd) Run() error {
 	if err := os.MkdirAll(cfg.Orchestrator.StateDir, 0700); err != nil {
 		return err
 	}
-	nodelog.Install(cfg.Orchestrator.StateDir, cfg.Orchestrator.LogRotation)
+	nodelog.Install(cfg.Orchestrator.StateDir, cfg.Orchestrator.Logs.MaxSize(), cfg.Orchestrator.Logs.Kept())
 	slog.Info("node starting")
 	// A node started by a supervising update says when it serves (ADR-0137
 	// point 4); a later start of its own does not.

@@ -16,7 +16,7 @@ diagnose an update failure across restarts.
 
 Keep info, warn and error records. Use the same rotation code for
 `node.log` and the per-person `notices.jsonl` in #1040. Node settings
-`log_rotation.max_bytes` and `log_rotation.backups` default to 1 MiB and
+`logs.max_size_mb` and `logs.keep` default to 10 MiB and
 five backups. Before the next record would overflow a nonempty file,
 discard excess backups, shift older files up and rename the active file
 to suffix `.1`. Lock a stable sibling file across rotation and append,

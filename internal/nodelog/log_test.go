@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/rotatelog"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/rotate"
 )
 
 func TestNodeLogMirrorsOperatorDiagnostics(t *testing.T) {
@@ -41,7 +41,7 @@ func TestOversizeMessageEndsOnRuneBoundary(t *testing.T) {
 func TestRotationRestartAndFilters(t *testing.T) {
 	dir := t.TempDir()
 	for range 3 {
-		l := New(dir, io.Discard)
+		l := newLogger(dir, io.Discard, rotate.File{MaxSize: maxRecord})
 		l.Info(strings.Repeat("x", maxRecord/2))
 		l.Warn("update started")
 		l.Error("update failed")
@@ -73,7 +73,7 @@ func TestRotationRestartAndFilters(t *testing.T) {
 
 func TestConfiguredHistoryAcrossHandoff(t *testing.T) {
 	dir := t.TempDir()
-	policy := rotatelog.Policy{MaxBytes: 100, Backups: 2}
+	policy := rotate.File{MaxSize: 100, Keep: 2}
 	parent := newLogger(dir, io.Discard, policy)
 	parent.Info("discarded")
 	child := newLogger(dir, io.Discard, policy)

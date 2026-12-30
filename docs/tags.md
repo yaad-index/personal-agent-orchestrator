@@ -629,9 +629,9 @@ Set rotation in `pao.yaml` next to `state_dir`. Omitted or zero values use
 these defaults. Restart the node to apply changes.
 
 ```yaml
-log_rotation:
-  max_bytes: 1048576
-  backups: 5
+logs:
+  max_size_mb: 10
+  keep: 5
 ```
 
 Before a record would exceed the limit, pao moves older backups up one

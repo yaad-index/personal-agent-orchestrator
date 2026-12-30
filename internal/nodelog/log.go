@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/rotatelog"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/rotate"
 )
 
 const maxRecord = 1 << 20
@@ -29,17 +29,17 @@ type Result struct {
 }
 
 type mirror struct {
-	policy rotatelog.Policy
-	dir    string
+	file   rotate.File
 	stderr io.Writer
 }
 
 func New(dir string, stderr io.Writer) *slog.Logger {
-	return newLogger(dir, stderr, rotatelog.Policy{})
+	return newLogger(dir, stderr, rotate.File{})
 }
-func newLogger(dir string, stderr io.Writer, policy rotatelog.Policy) *slog.Logger {
+func newLogger(dir string, stderr io.Writer, policy rotate.File) *slog.Logger {
 	if dir != "" {
-		stderr = mirror{policy, dir, stderr}
+		policy.Path = filepath.Join(dir, "node.log")
+		stderr = mirror{policy, stderr}
 	}
 	return slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 		// Preserve precision for inclusive time filters on closely spaced records.
@@ -62,7 +62,7 @@ func (h mirror) Write(p []byte) (int, error) {
 		line = line[:end] + "\n"
 	}
 	_, consoleErr := io.WriteString(h.stderr, line)
-	if e := h.policy.Append(filepath.Join(h.dir, "node.log"), []byte(line)); e != nil {
+	if e := h.file.Append([]byte(line)); e != nil {
 		_, _ = io.WriteString(h.stderr, "node log write failed\n")
 		return len(p), errors.Join(consoleErr, e)
 	}
@@ -90,7 +90,7 @@ func Read(dir string, q Filter) (Result, error) {
 	if !until.IsZero() && since.After(until) {
 		return out, errors.New("since exceeds until")
 	}
-	err := rotatelog.Visit(filepath.Join(dir, "node.log"), func(path string) error {
+	scan := func(path string) error {
 		f, e := os.Open(path)
 		if errors.Is(e, os.ErrNotExist) {
 			return nil
@@ -115,6 +115,20 @@ func Read(dir string, q Filter) (Result, error) {
 			}
 		}
 		return scanner.Err()
+	}
+	// Include all retained generations even if the configured count changed.
+	file := rotate.File{Path: filepath.Join(dir, "node.log"), Keep: rotate.MaxKeep}
+	err := file.Locked(func() error {
+		paths, err := file.Files()
+		if err != nil {
+			return err
+		}
+		for _, path := range paths {
+			if err := scan(path); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return Result{}, errors.New("cannot read node log")
@@ -123,6 +137,6 @@ func Read(dir string, q Filter) (Result, error) {
 }
 
 // Install routes standard library logging through the same handler.
-func Install(dir string, policy rotatelog.Policy) {
-	slog.SetDefault(newLogger(dir, os.Stderr, policy))
+func Install(dir string, maxSize int64, keep int) {
+	slog.SetDefault(newLogger(dir, os.Stderr, rotate.File{MaxSize: maxSize, Keep: keep}))
 }
