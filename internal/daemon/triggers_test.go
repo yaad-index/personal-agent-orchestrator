@@ -341,7 +341,7 @@ func TestManageConfiguredTrigger(t *testing.T) {
 	e := &trigger.Engine{Store: store, NodeAdmin: &nodeadmin.Service{Store: config.NewStore(path, r.nb.Loader, r.Live), Gate: triggerAdminGate{}, Carries: func(string) []string { return []string{"ops"} }, TierOf: func([]string) config.NodeTier { return config.NodeAdmin }}, Tasks: &task.Service{}}
 	ctx := context.Background()
 	who := access.Agent("helper")
-	tr, err := e.SetForOperator(ctx, who, trigger.Trigger{Name: "alert", Signal: trigger.Signal{Kind: trigger.SignalCall}, Notify: "hello"})
+	tr, err := e.SetForOperator(ctx, who, trigger.Trigger{Name: "alert", Signal: trigger.Signal{Kind: trigger.SignalCall}, Notify: "hello", Level: "error"})
 	require.NoError(t, err)
 	tr.KeyHash = "private"
 	tr.State = trigger.Paused
@@ -367,6 +367,7 @@ func TestManageConfiguredTrigger(t *testing.T) {
 		require.Empty(t, ts[0].KeyHash)
 		if op == "rename" {
 			require.Empty(t, ts[0].LastTask)
+			require.Equal(t, "error", ts[0].Level)
 		} else {
 			require.Equal(t, "prior", ts[0].LastTask)
 		}

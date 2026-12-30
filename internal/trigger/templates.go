@@ -295,7 +295,7 @@ func (e *Engine) ManageTriggers(ctx context.Context, who access.Subject, op, nam
 	}
 	var p *config.Proposal
 	if op == "rename" {
-		b, err := yaml.Marshal(template{to, t.Owner, t.Signal, t.Task, t.Notify})
+		b, err := yaml.Marshal(template{to, t.Owner, t.Signal, t.Task, t.Notify, t.Level})
 		if err != nil {
 			return nil, err
 		}
@@ -324,7 +324,7 @@ func (e *Engine) ManageTriggers(ctx context.Context, who access.Subject, op, nam
 		return nil, err
 	}
 	if op == "rename" {
-		fresh := Trigger{Name: to, Owner: t.Owner, Signal: t.Signal, Task: t.Task, Notify: t.Notify, State: t.State, Created: e.now(), Maker: who.String(), Unaccepted: t.Unaccepted || !out.Answered}
+		fresh := Trigger{Name: to, Owner: t.Owner, Signal: t.Signal, Task: t.Task, Notify: t.Notify, Level: t.Level, State: t.State, Created: e.now(), Maker: who.String(), Unaccepted: t.Unaccepted || !out.Answered}
 		if tier == config.NodeRoot {
 			fresh.rootApproval = approvalDigest(fresh)
 		}

@@ -110,6 +110,9 @@ func TestATriggerDenialStaysADenial(t *testing.T) {
 	isErr, text := toolText(t, connect(t, url, "b"), ToolFireTrigger, map[string]any{"name": "now"})
 	assert.True(t, isErr)
 	assert.Contains(t, text, "operator said no")
+	isErr, text = toolText(t, connect(t, url, "b"), ToolManageNodeTriggers, map[string]any{"operation": "list"})
+	assert.True(t, isErr)
+	assert.Contains(t, text, "operator said no")
 	assert.True(t, errors.Is(triggerError(ft.err), ErrDenied))
 	assert.False(t, errors.Is(triggerError(trigger.ErrInvalid), ErrDenied))
 }
@@ -125,6 +128,6 @@ func TestTheTriggerActsAreAskedAndTheirToolsPassTheHook(t *testing.T) {
 		assert.Contains(t, rules, gate.Rule{Tool: "mcp__pao__" + name, Effect: gate.EffectAllow}, name)
 	}
 }
-func (fakeTriggers) ManageTriggers(context.Context, access.Subject, string, string, string) ([]trigger.Trigger, error) {
-	return nil, nil
+func (f fakeTriggers) ManageTriggers(context.Context, access.Subject, string, string, string) ([]trigger.Trigger, error) {
+	return nil, f.err
 }

@@ -25,16 +25,17 @@ func WithTriggers(t Triggers) Option { return func(s *Server) { s.triggers = t }
 
 // The trigger tools.
 const (
+	ToolManageNodeTriggers = "manage_node_triggers"
 	ToolSetOperatorTrigger = "set_operator_trigger"
 	ToolFireTrigger        = "fire_trigger"
 )
 
 // TriggerTools are the names of the trigger tools.
-var TriggerTools = []string{"manage_node_triggers", ToolSetOperatorTrigger, ToolFireTrigger}
+var TriggerTools = []string{ToolManageNodeTriggers, ToolSetOperatorTrigger, ToolFireTrigger}
 
 type setTriggerInput struct {
-	Checkout        string   `json:"checkout,omitempty"`
-	Priority        string   `json:"priority,omitempty"`
+	Checkout        string   `json:"checkout,omitempty" jsonschema:"Git ref to check out for a fresh run"`
+	Priority        string   `json:"priority,omitempty" jsonschema:"queue priority for the created task, omitted to use the node default"`
 	Secret          string   `json:"secret,omitempty" jsonschema:"name of a configured secret to attach (node-admin or node-root only)"`
 	Name            string   `json:"name" jsonschema:"the trigger's name: lowercase letters, digits, '-' or '_'; a trigger of this name is replaced"`
 	Signal          string   `json:"signal" jsonschema:"call (node-admin or node-root only), or manual, fired on demand, with an optional schedule (every, daily or weekly) that also fires it on its own; time is accepted too, and needs a schedule"`
@@ -70,7 +71,7 @@ type fireTriggerOutput struct {
 }
 
 func (s *Server) addTriggerTools(srv *mcp.Server) {
-	mcp.AddTool(srv, &mcp.Tool{Name: "manage_node_triggers", Description: "Node management only. List every template with runtime, show one by name, resume, remove or rename (new_name). Rename retires history and call key. Protected template mutations require node-root."}, s.manageTriggers)
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolManageNodeTriggers, Description: "Node management only. Every operation including list and show uses the default yellow management gate. List every template with runtime, show one by name, resume, remove or rename (new_name). Rename retires history and call key. Protected template mutations require node-root."}, s.manageTriggers)
 	notDestructive := false
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolSetOperatorTrigger,
