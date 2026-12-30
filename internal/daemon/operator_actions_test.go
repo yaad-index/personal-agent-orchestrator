@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -164,4 +167,47 @@ func TestOperatorTargetTierAndLiveAnswers(t *testing.T) {
 		require.ErrorIs(t, run(nodeadmin.OperatorInput{Operation: op, Name: "ordinary"}), nodeadmin.ErrDenied)
 	}
 	require.Equal(t, before, calls)
+}
+
+func TestOperatorConfigRefusals(t *testing.T) {
+	origin, clone, syncer, _ := syncNode(t)
+	srv, err := local.New(nil, "private", local.WithConfigSync(syncer))
+	require.NoError(t, err)
+	var logs bytes.Buffer
+	var notice string
+	s := &nodeadmin.Service{
+		Gate:    &operationGate{allow: true},
+		Log:     slog.New(slog.NewTextHandler(&logs, nil)),
+		Carries: func(string) []string { return []string{"ops"} },
+		TierOf:  func([]string) config.NodeTier { return config.NodeRoot },
+		Warn:    func(_ context.Context, _, text string) { notice = text },
+	}
+	installOperations(s, srv.Handler(), "private", filepath.Join(clone, "pao.yaml"), operatorEnvironment{})
+	refused := func(in nodeadmin.OperatorInput, reasons ...string) {
+		t.Helper()
+		logs.Reset()
+		notice = ""
+		_, err := s.Operator(t.Context(), access.Agent("helper"), in)
+		for _, reason := range reasons {
+			require.ErrorContains(t, err, reason)
+		}
+		require.Contains(t, notice, err.Error())
+		require.Contains(t, logs.String(), "err="+strconv.Quote(err.Error()))
+	}
+
+	sync := nodeadmin.OperatorInput{Operation: "config_sync"}
+	tip := commitConfig(t, origin, "bogus: true\n")
+	refused(sync, "field bogus not found")
+	refused(nodeadmin.OperatorInput{Operation: "config_rollback", Name: tip}, "field bogus not found")
+
+	// Point the next tip at a missing local repository.
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	t.Setenv("LC_ALL", "C")
+	modules := "[submodule \"skills\"]\n path = skills\n url = ./missing.git\n"
+	require.NoError(t, os.WriteFile(filepath.Join(origin, ".gitmodules"), []byte(modules), 0o600))
+	gitIn(t, origin, "restore", "--source=HEAD^", "--staged", "--worktree", "pao.yaml")
+	gitIn(t, origin, "add", ".gitmodules")
+	gitIn(t, origin, "update-index", "--add", "--cacheinfo", "160000", tip, "skills")
+	gitIn(t, origin, "commit", "-m", "add unavailable submodule")
+	refused(sync, "git submodule update", "missing.git", "does not exist")
 }
