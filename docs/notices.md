@@ -48,7 +48,7 @@ Some messages from pao aren't notices, so they always show in chat and aren't wr
 
 Every person has an operational folder, with nothing to configure: `<state_dir>/operational/<user>/`. pao makes it when the node starts and when a person is added, readable by pao's user alone, and writes **every** notice for that person to `notices.jsonl` in it, at every level. The folder is the complete record, and chat is an extra copy of the notices you choose to see.
 
-A notice is written to the folder of each person it is for: a task's or the node's notice to each operator, and a notice about an agent to its user and to the operators. The node's owner keeps the notices shown on the local channel, even with no channel of their own. Pao's messages about an agent that go to that agent's stderr bindings follow the bindings, as before, and aren't written to a folder.
+A notice is written to the folder of each person it is for: a task's or the node's notice to each operator, whether or not they own a channel, and a notice about an agent to its user and to the operators. The node's owner keeps the notices shown on the local channel, even with no channel of their own. Pao's messages about an agent that go to that agent's stderr bindings follow the bindings, as before, and aren't written to a folder.
 
 ### The format
 

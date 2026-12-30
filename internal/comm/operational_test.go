@@ -219,3 +219,23 @@ func TestTheOwnerIsToldOnTheLocalChannelThatTheirFolderFails(t *testing.T) {
 	assert.Equal(t, "done", local.got[0].Text)
 	assert.Contains(t, local.got[1].Text, "operational folder "+filepath.Join(n.Root, "olive"))
 }
+
+// Every operator's folder keeps the node's notices, an operator who owns no
+// channel too: owning a channel decides only chat (ADR-0148 point 2).
+func TestAnOperatorWithNoChannelStillHasEveryNoticeFiled(t *testing.T) {
+	l, n, chs := operationalSetup(t)
+	id := l.identity.(*fakeIdentity)
+	id.operators["olive"] = true
+	_, err := l.NotifyOperators(context.Background(), noticeOf(core.NoticeTaskDone, "done"))
+	require.NoError(t, err, "a notice filed with no chat to show it is delivered")
+	_, err = l.NotifyOperators(context.Background(), noticeOf(core.NoticeTaskFailed, "failed"))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"failed"}}}, taken(chs), "chat is still by channel")
+	assert.Len(t, filed(t, n.Folders, "olive"), 2, "olive owns no channel, yet their folder keeps both")
+	assert.Len(t, filed(t, n.Folders, "alice"), 2)
+
+	// So does a notice about an agent whose user is not an operator.
+	_, err = l.NotifyAgent(context.Background(), "b", noticeOf(core.NoticeAgentFailed, "b failed"))
+	require.NoError(t, err)
+	assert.Len(t, filed(t, n.Folders, "olive"), 3)
+}

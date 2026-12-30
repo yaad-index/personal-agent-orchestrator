@@ -101,8 +101,14 @@ func (l *Layer) operatorsPrivately(agent string, m core.Message, purpose deliver
 	if l.unownedWants(m, purpose) {
 		out = l.unowned(agent)
 	}
-	// Each operator is reached once, on their one channel (ADR-0081).
-	for _, op := range l.operatorOwners() {
+	// Each operator is reached once, on their one channel (ADR-0081). Every
+	// operator is asked, not only those who own a channel: deciding a notice
+	// for one writes it to their operational folder, which they have whether
+	// or not pao can reach them in chat (ADR-0148 point 2).
+	if l.identity == nil {
+		return out
+	}
+	for _, op := range l.identity.OperatorSubjects() {
 		if t, ok := l.reachTarget(op, agent, m, purpose); ok {
 			out = append(out, t)
 		}

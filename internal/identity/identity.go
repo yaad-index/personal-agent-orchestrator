@@ -494,6 +494,21 @@ func (s *Store) Operators(channel string) []string {
 	return out
 }
 
+// OperatorSubjects returns every subject flagged operator, by name, read
+// afresh.
+func (s *Store) OperatorSubjects() []string {
+	var out []string
+	_ = s.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(subjects).ForEach(func(k, v []byte) error {
+			if parseRecord(v).Operator {
+				out = append(out, string(k))
+			}
+			return nil
+		})
+	})
+	return out
+}
+
 // ErrRekeyConflict means a re-key would bind one sender to two subjects in the
 // same namespace.
 var ErrRekeyConflict = errors.New("re-keying would bind one sender to two subjects")

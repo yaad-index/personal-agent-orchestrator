@@ -231,6 +231,18 @@ func TestOperatorsAreTheFlaggedSubjectsSendersOnThatChannelOnly(t *testing.T) {
 	assert.Empty(t, s.Operators("chat"), "cleared, it is read afresh")
 }
 
+func TestOperatorSubjectsAreEveryFlaggedSubjectBoundOrNot(t *testing.T) {
+	s := open(t)
+	require.NoError(t, s.AddOperator("olive"))
+	require.NoError(t, s.AddSubject("bob"))
+	require.NoError(t, s.AddOperator("alice"))
+	require.NoError(t, s.Bind("chat", "1", "alice"))
+	assert.Equal(t, []string{"alice", "olive"}, s.OperatorSubjects(), "olive is bound on no channel, bob is not flagged")
+
+	require.NoError(t, s.SetOperator("olive", false))
+	assert.Equal(t, []string{"alice"}, s.OperatorSubjects(), "read afresh")
+}
+
 func rekeySetup(t *testing.T) (*Store, string) {
 	t.Helper()
 	s := open(t)
