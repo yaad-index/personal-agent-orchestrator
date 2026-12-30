@@ -35,7 +35,7 @@ type fakeOneOffs struct {
 }
 
 func (f *fakeOneOffs) LaunchProfiles() []Profile { return f.profiles }
-func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string) (core.Profile, error) {
+func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string, starting func(string)) (core.Profile, error) {
 	if f.block != nil {
 		<-f.block
 	}
@@ -518,7 +518,7 @@ type countingOneOffs struct {
 	gate   chan struct{} // when set, a spawn waits for it to be closed
 }
 
-func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string) (core.Profile, error) {
+func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string, starting func(string)) (core.Profile, error) {
 	c.mu.Lock()
 	c.spawns++
 	gate := c.gate
@@ -526,7 +526,7 @@ func (c *countingOneOffs) Spawn(ctx context.Context, owner access.Subject, profi
 	if gate != nil {
 		<-gate
 	}
-	return c.fakeOneOffs.Spawn(ctx, owner, profile, secret, checkout, channel, tags)
+	return c.fakeOneOffs.Spawn(ctx, owner, profile, secret, checkout, channel, tags, starting)
 }
 
 func (c *countingOneOffs) count() int { c.mu.Lock(); defer c.mu.Unlock(); return c.spawns }
@@ -750,7 +750,7 @@ type orderedOneOffs struct {
 	release chan struct{}
 }
 
-func (o *orderedOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string) (core.Profile, error) {
+func (o *orderedOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string, starting func(string)) (core.Profile, error) {
 	o.mu.Lock()
 	o.began = append(o.began, profile)
 	first := len(o.began) == 1
@@ -758,7 +758,7 @@ func (o *orderedOneOffs) Spawn(ctx context.Context, owner access.Subject, profil
 	if first {
 		<-o.release
 	}
-	return o.fakeOneOffs.Spawn(ctx, owner, profile, secret, checkout, channel, tags)
+	return o.fakeOneOffs.Spawn(ctx, owner, profile, secret, checkout, channel, tags, starting)
 }
 
 func (o *orderedOneOffs) order() []string {

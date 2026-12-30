@@ -295,11 +295,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if err != nil {
 		return err
 	}
-	// runOf finds the task a one-off works, once the tasks exist.
-	var runOf atomic.Pointer[func(agent string) (task.Task, bool)]
+	// The dispatcher finds the task a one-off works, once the tasks exist.
+	var dispatch atomic.Pointer[task.Dispatcher]
 	carried := carriedTags(reg, func(agent string) (task.Task, bool) {
-		if f := runOf.Load(); f != nil {
-			return (*f)(agent)
+		if d := dispatch.Load(); d != nil {
+			return d.Svc.RunOf(agent)
 		}
 		return task.Task{}, false
 	})
@@ -391,7 +391,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	egressPl := egress.NewPlane(egress.Options{
 		Config: orch, Self: opts.Self, FromEnv: secretValues, SocketDir: sockDir, MCPSocket: mcpSock,
 		Backends: drivers, Logins: logins, KeptDirs: keptDirs, Mode: modeOf(reg, orch),
-		Carries: carried, SSHHosts: sshHostsIn(orch, carried), Unsandboxed: opts.Unsandboxed,
+		Carries: egressTags(reg, dispatch.Load), SSHHosts: sshHostsIn(orch, carried), Unsandboxed: opts.Unsandboxed,
 	})
 	if err := egressPl.Sweep(); err != nil {
 		return fmt.Errorf("sweep egress state: %w", err)
@@ -1038,8 +1038,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// A task's standing authorization (ADR-0062), set before any surface
 	// serves, so no call is decided without it.
 	link.runs, link.pause = tasks, dispatcher.PauseRun
-	runOfTasks := tasks.RunOf
-	runOf.Store(&runOfTasks)
+	dispatch.Store(dispatcher)
 	warnAs := func(kind string) func(text string) {
 		return func(text string) {
 			if err := tellOperators(budgetCtx, layer, core.NewNotice(kind), text); err != nil {

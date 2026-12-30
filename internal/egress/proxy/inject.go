@@ -46,7 +46,7 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 			done[held.placeholder] = true
 			ru, why := d.pick(r, host, held.placeholder)
 			if ru == nil {
-				d.log().Warn("egress: refused a placeholder", "agent", r.agent, "host", host, "why", why)
+				d.log().Warn("egress: refused a placeholder", "agent", r.agent, "run", r.id, "host", host, "why", why)
 				http.Error(w, why, http.StatusForbidden)
 				clearPairs(pairs)
 				return
@@ -125,12 +125,18 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 // more than one, is refused, with why.
 func (d *Driver) pick(r *run, host, ph string) (*rule, string) {
 	var given, held []*rule
+	have := sync.OnceValue(func() []string {
+		if d.Carries == nil {
+			return nil
+		}
+		return d.Carries(r.agent)
+	})
 	for _, ru := range r.inject[host] {
 		if ru.placeholder != ph {
 			continue
 		}
 		held = append(held, ru)
-		if d.mayResolve(r.agent, ru) {
+		if len(ru.tags) == 0 || slices.ContainsFunc(ru.tags, func(t string) bool { return slices.Contains(have(), t) }) {
 			given = append(given, ru)
 		}
 	}
@@ -138,6 +144,12 @@ func (d *Driver) pick(r *run, host, ph string) (*rule, string) {
 	case 1:
 		return given[0], ""
 	case 0:
+		if d.Carries == nil {
+			return nil, "no tag lookup is configured for secret " + names(held)
+		}
+		if have() == nil {
+			return nil, "no authorized launch or active agent run for secret " + names(held)
+		}
 		return nil, "this agent does not carry a tag of secret " + names(held)
 	default:
 		return nil, "this agent carries tags of more than one secret for this variable: " + names(given)
@@ -150,19 +162,6 @@ func names(rules []*rule) string {
 		out = append(out, ru.secret)
 	}
 	return strings.Join(out, ", ")
-}
-
-// mayResolve reports whether agent may have ru's secret put in now: the
-// secret lists no tags, or the agent carries one of them, read afresh.
-func (d *Driver) mayResolve(agent string, ru *rule) bool {
-	if len(ru.tags) == 0 {
-		return true
-	}
-	if d.Carries == nil {
-		return false
-	}
-	have := d.Carries(agent)
-	return slices.ContainsFunc(ru.tags, func(t string) bool { return slices.Contains(have, t) })
 }
 
 // carries reports whether the decoded path or a header carries ph, as it is or in a Basic

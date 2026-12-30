@@ -111,6 +111,7 @@ type Dispatcher struct {
 
 	mu       sync.Mutex
 	spawning map[string]bool
+	launches map[string]Task // worker name to task until assignment
 	removing map[string]bool
 	retryAt  map[string]time.Time
 	// spawnAt is when a task whose one-off failed to start may be tried again.

@@ -36,8 +36,9 @@ type OneOffs interface {
 	// while the worker still confers none. A secret, when named, is
 	// materialized for that agent's run alone; a checkout is the ref its
 	// working directory checks out. An empty output channel selects local.
+	// Call starting with the chosen name before starting the sandbox.
 	// Only the explicitly requested task tags are passed to the launch.
-	Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string) (core.Profile, error)
+	Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string, starting func(string)) (core.Profile, error)
 	// Kill tears agent down, harvesting first, and returns the harvest's id.
 	// gone says there was no such agent to kill.
 	// A non-empty transcript is the path of the agent's transcript, kept with
@@ -158,6 +159,25 @@ func (d *Dispatcher) inFlight(set map[string]bool, id string) bool {
 	return set[id]
 }
 
+// EgressRun includes a pending launch only while its task is still
+// available and the owner still holds the tags. Tool calls use RunOf.
+func (d *Dispatcher) EgressRun(name string, tags []string) bool {
+	d.mu.Lock()
+	job, pending := d.launches[name]
+	d.mu.Unlock()
+	if pending {
+		t, folder, err := d.Svc.Store.Get(job.ID)
+		if err == nil && folder == FolderOpen && t.Status == Open && t.Assignee == "" && !t.Released &&
+			!t.AwaitsAcceptance && t.Owner == job.Owner && slices.Equal(t.Tags, job.Tags) {
+			t.Assignee = name
+			_, missing := d.unheldOneOff(t, tags)
+			return !missing
+		}
+	}
+	_, active := d.Svc.RunOf(name)
+	return active
+}
+
 // spawnFor starts a one-off agent from profile for the task and assigns the task
 // to it. A spawn takes as long as the agent takes to be ready, and as long as
 // the gate takes to answer, so it runs beside the pass, never in it.
@@ -174,7 +194,25 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, own
 		}
 	}()
 	secret := job.Attachments.Secret
-	worker, err := d.OneOffs.Spawn(ctx, owner, profile, secret, job.Attachments.Checkout, job.OutputChannel, job.Tags)
+	var launching string
+	starting := func(name string) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.launches == nil {
+			d.launches = make(map[string]Task)
+		}
+		launching = name
+		d.launches[name] = job
+	}
+	finish := func() {
+		d.mu.Lock()
+		delete(d.launches, launching)
+		d.mu.Unlock()
+	}
+	worker, err := d.OneOffs.Spawn(ctx, owner, profile, secret, job.Attachments.Checkout, job.OutputChannel, job.Tags, starting)
+	if err != nil {
+		finish()
+	}
 	if err != nil && errors.Is(err, core.ErrUnavailable) {
 		// Not a failure, not an attempt and no backoff: the task stays open and
 		// is tried again on the next pass, in its place in line (#864).
@@ -206,6 +244,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, own
 	t, _, err := d.Svc.Store.Get(id)
 	if err != nil || t.Status != Open || t.Assignee != "" {
 		d.Svc.mu.Unlock()
+		finish()
 		// The task went elsewhere, or away, while the agent started.
 		d.kill(ctx, owner, name)
 		return
@@ -222,6 +261,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, own
 	}
 	err = d.Svc.Store.Put(FolderOpen, t)
 	d.Svc.mu.Unlock()
+	finish()
 	if err != nil {
 		slog.Warn("dispatch: could not assign a task to its one-off", "task", id, "agent", name, "error", err)
 		d.kill(ctx, owner, name)
