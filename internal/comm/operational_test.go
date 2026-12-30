@@ -248,4 +248,37 @@ func TestAnOperatorWithNoChannelStillHasEveryNoticeFiled(t *testing.T) {
 	assert.Len(t, filed(t, n.Folders, "bob"), 2, "the agent's user keeps it")
 	assert.Len(t, filed(t, n.Folders, "olive"), 3, "another operator doesn't")
 	assert.Len(t, filed(t, n.Folders, "alice"), 3)
+
+	// But an operator user pao reaches on no channel of theirs is told on the
+	// channels no one owns, which are the node owner's: so the owner's folder
+	// keeps it too, when it passes the user's chat level (ADR-0148 point 2).
+	local := &recChannel{name: "local"}
+	l.AddChannel(local)
+	l.SetLocalPerson("alice")
+	l.SetScopes(map[string]Scope{"chat": {Owner: "alice"}, "team": {Owner: "alice", Conversation: "-5"}, "bobdm": {Owner: "olive"}})
+	_, err = l.NotifyAgent(context.Background(), "b", noticeOf(core.NoticeAgentFailed, "b failed once more"))
+	require.NoError(t, err)
+	assert.Len(t, filed(t, n.Folders, "bob"), 3, "the agent's user keeps it")
+	assert.Len(t, filed(t, n.Folders, "alice"), 4, "the node owner, who reads the local channel, keeps it")
+	assert.Contains(t, filed(t, n.Folders, "alice")[3], "b failed once more")
+	assert.Len(t, filed(t, n.Folders, "olive"), 3, "another operator still doesn't")
+	shownLocally := func() []string {
+		local.mu.Lock()
+		defer local.mu.Unlock()
+		var out []string
+		for _, m := range local.got {
+			out = append(out, m.Text)
+		}
+		local.got = nil
+		return out
+	}
+	assert.Equal(t, []string{"b failed once more"}, shownLocally())
+
+	// Below the user's chat level it is in the user's folder alone.
+	n.levels["bob"] = core.NoticeError
+	_, err = l.NotifyAgent(context.Background(), "b", noticeOf(core.NoticeTaskTakenBack, "b's task taken back"))
+	require.NoError(t, err)
+	assert.Len(t, filed(t, n.Folders, "bob"), 4)
+	assert.Len(t, filed(t, n.Folders, "alice"), 4, "nothing was shown on the local channel")
+	assert.Empty(t, shownLocally())
 }
