@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 func open(t *testing.T) *Store {

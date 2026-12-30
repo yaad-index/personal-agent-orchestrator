@@ -30,11 +30,7 @@ func filed(t *testing.T, f operational.Folders, person string) []string {
 		return nil
 	}
 	require.NoError(t, err)
-	var out []string
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		out = append(out, line)
-	}
-	return out
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
 
 func noticeOf(kind, text string) core.Message {
@@ -187,4 +183,21 @@ func TestTheLocalChannelFollowsTheNodeOwnersChatLevel(t *testing.T) {
 	_, err = l.NotifyOperators(ctx, core.Message{Sender: core.Pao, Text: "no notice"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"no notice"}, took(), "what is no notice still shows")
+}
+
+func TestTheOwnerIsToldOnTheLocalChannelThatTheirFolderFails(t *testing.T) {
+	l, n, chs := operationalSetup(t)
+	local := &recChannel{name: "local"}
+	l.AddChannel(local)
+	l.SetLocalPerson("olive")
+	n.levels["olive"] = core.NoticeError
+	require.NoError(t, os.WriteFile(n.Root, nil, 0o600))
+	_, err := l.NotifyOperators(context.Background(), noticeOf(core.NoticeTaskDone, "done"))
+	require.NoError(t, err)
+	taken(chs)
+	local.mu.Lock()
+	defer local.mu.Unlock()
+	require.Len(t, local.got, 2, "the notice, and olive's message; alice's goes to her own chat")
+	assert.Equal(t, "done", local.got[0].Text)
+	assert.Contains(t, local.got[1].Text, "operational folder "+filepath.Join(n.Root, "olive"))
 }

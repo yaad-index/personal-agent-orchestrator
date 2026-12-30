@@ -175,13 +175,20 @@ func (l *Layer) tellFolderFailing(ctx context.Context, agent string) {
 		dir, _ := l.notices.Dir(person)
 		m := core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent,
 			Text: fmt.Sprintf("pao cannot write to your operational folder %s: %v. Every notice comes to this chat, whatever its level, until it can.", dir, failed[person])}
-		t, ok := l.reachTarget(person, agent, m, notificationChannel)
-		if !ok {
+		var targets []target
+		if t, ok := l.reachTarget(person, agent, m, notificationChannel); ok {
+			targets = append(targets, t)
+		}
+		// The node owner reads the channels no one owns too.
+		if person == l.localPerson {
+			targets = append(targets, l.unowned(agent)...)
+		}
+		if len(targets) == 0 {
 			continue
 		}
 		stored, err := l.store.Add(m)
 		if err == nil {
-			err = l.sendRouted(ctx, stored, outRoute{targets: []target{t}})
+			err = l.sendRouted(ctx, stored, outRoute{targets: targets})
 		}
 		if err != nil {
 			slog.Warn("could not tell a person their operational folder is failing", "user", person, "error", err)
