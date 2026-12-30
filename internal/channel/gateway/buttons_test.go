@@ -115,7 +115,7 @@ func TestAPressIsTheCommandItCarriesFromThePresserAndOnlyThePresserSeesTheAnswer
 	assert.EqualValues(t, 1<<6, said[0].Body["data"].(map[string]any)["flags"], "that only the presser sees")
 	assert.Equal(t, "PATCH", said[1].Method)
 	assert.Equal(t, "/webhooks/"+selfID+"/PRESS-TOKEN/messages/@original", said[1].Path)
-	assert.Equal(t, `\[pao\]: allowed \*once\*`, said[1].content(), "marked as pao's")
+	assert.Equal(t, `(pao): allowed \*once\*`, said[1].content(), "marked as pao's")
 	assert.Equal(t, map[string]any{"parse": []any{}, "roles": nil, "users": nil, "replied_user": false}, said[1].Body["allowed_mentions"])
 }
 

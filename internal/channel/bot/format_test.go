@@ -174,3 +174,25 @@ func TestPiecesOfPlainTextMatchSplit(t *testing.T) {
 	}
 	assert.Equal(t, split(text, 37), got)
 }
+
+func TestANoticesMarkIsBoldAtEachLevel(t *testing.T) {
+	for _, level := range []core.NoticeLevel{core.NoticeInfo, core.NoticeWarn, core.NoticeError} {
+		m := core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: "(automated-notification) Task t-1: failed.", Notice: &core.Notice{Level: level}}
+		_, sent := sendOne(t, &handler{recipients: []string{"900"}}, m, nil)
+		require.Len(t, sent, 1)
+		text := sent[0]["text"]
+		mark := "(pao)(" + level.String() + ")"
+		assert.Equal(t, mark+": (automated-notification) Task t-1: failed.", text, level.String())
+		es := ents(t, sent[0])
+		require.Len(t, es, 1, level.String())
+		assert.Equal(t, models.MessageEntityTypeBold, es[0].Type)
+		assert.Equal(t, mark, covered(text, es[0]), "the mark alone is bold")
+	}
+}
+
+func TestPaosMessageThatIsNoNoticeHasNoLevelAndNothingBold(t *testing.T) {
+	_, sent := sendOne(t, &handler{recipients: []string{"900"}}, core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: "may bee run Bash?"}, nil)
+	require.Len(t, sent, 1)
+	assert.Equal(t, "(pao): may bee run Bash?", sent[0]["text"])
+	assert.Empty(t, sent[0]["entities"])
+}

@@ -4,6 +4,8 @@
 
 Amends ADR-0066 point 4. Addresses #1025.
 
+**Amended-by:** ADR-0151 points 1 and 2 (the echo's mark is `(pao): ` in parentheses, which no channel escapes, in place of `[pao]: `; the echo is not a notice, so it carries no level)
+
 ## Context
 
 A sender may want to check what the agent heard. Repeating speech as text

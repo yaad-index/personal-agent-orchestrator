@@ -884,10 +884,13 @@ func TestTheNotifyLabelHasADefaultAndIsOneLine(t *testing.T) {
 	}
 	cfg, err := load("")
 	require.NoError(t, err)
-	assert.Equal(t, "[automated-notification]", cfg.Orchestrator.NotifyLabel)
+	assert.Equal(t, "(automated-notification)", cfg.Orchestrator.NotifyLabel)
 	cfg, err = load("notify_label: \"(pao)\"\n")
 	require.NoError(t, err)
 	assert.Equal(t, "(pao)", cfg.Orchestrator.NotifyLabel)
+	cfg, err = load("notify_label: \"[automated-notification]\"\n")
+	require.NoError(t, err)
+	assert.Equal(t, "[automated-notification]", cfg.Orchestrator.NotifyLabel, "a label set explicitly is kept as written, square brackets and all")
 	for _, bad := range []string{`"a\nb"`, `" padded"`, strings.Repeat("x", MaxNotifyLabel+1)} {
 		_, err = load("notify_label: " + bad + "\n")
 		assert.ErrorContains(t, err, "notify_label must be one line", bad)

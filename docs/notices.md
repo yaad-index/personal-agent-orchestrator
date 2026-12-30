@@ -44,6 +44,18 @@ Some messages from pao aren't notices, so they always show in chat and aren't wr
 - an answer to something you did, such as a command or a stream view you opened;
 - the message that your operational folder can't be written (see [A failed write](#a-failed-write)).
 
+## How a notice looks in chat
+
+Every notice in chat starts with a bold mark, pao's name and the notice's level, so you can tell at a glance what is a notice and how much it matters:
+
+> **(pao)(warn)**: (automated-notification) Task t-20261230-090000-1a2b3c (Weekly report): agent:writer-1 reported it blocked.
+>
+> **(pao)(error)**: (automated-notification) Task t-20261230-090000-1a2b3c (Weekly report): agent:writer-1 reported it failed.
+
+An info notice, for a person whose chat level is info, starts **(pao)(info)**. Each channel makes the mark bold its own way: on Telegram it is bold text, on Discord it is written `**(pao)(warn)**`, and `pao chat`, the local channel's client, prints it bold on a terminal (and plain when its output goes to a file or a pipe). The local channel's stream gives each notice its level in a `notice` field, which a message that is not a notice leaves out. The mark uses parentheses rather than square brackets, so no channel needs it escaped: Discord shows no backslashes in it.
+
+A message from pao that is not a notice (a permission ask, an answer to a command, the message that your folder can't be written) starts `(pao): ` with no level and nothing bold, so the level marks exactly the notices. The label after the mark, `(automated-notification)` by default, is the node's `notify_label` ([Tasks](tasks.md)).
+
 ## The operational folder
 
 Every person has an operational folder, with nothing to configure: `<state_dir>/operational/<user>/`. pao makes it when the node starts and when a person is added, readable by pao's user alone, and writes **every** notice for that person to `notices.jsonl` in it, at every level. The folder is the complete record, and chat is an extra copy of the notices you choose to see.
@@ -55,7 +67,7 @@ A notice is written to the folder of each person it is for: a task's or the node
 Each line of `notices.jsonl` is one JSON object:
 
 ```json
-{"time":"2026-12-30T09:00:00Z","level":"error","kind":"task-failed","task":"t-20261230-090000-1a2b3c","title":"Weekly report","agent":"writer-1","owner":"operator","text":"[automated-notification] Task t-20261230-090000-1a2b3c (Weekly report): agent:writer-1 reported it failed."}
+{"time":"2026-12-30T09:00:00Z","level":"error","kind":"task-failed","task":"t-20261230-090000-1a2b3c","title":"Weekly report","agent":"writer-1","owner":"operator","text":"(automated-notification) Task t-20261230-090000-1a2b3c (Weekly report): agent:writer-1 reported it failed."}
 ```
 
 - `time`: when pao sent it, in UTC.
@@ -65,7 +77,7 @@ Each line of `notices.jsonl` is one JSON object:
 - `trigger`: the trigger it is about, where there is one.
 - `agent`: the agent it is about, such as the one working the task.
 - `owner`: the owner of the task or trigger.
-- `text`: the notice exactly as chat shows it, its label included.
+- `text`: the notice's text as chat shows it, its label included, without the `(pao)(level):` mark before it: the level is in `level`.
 
 ### Rotation
 

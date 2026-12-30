@@ -46,7 +46,7 @@ func TestATopicMessageIsItsTopicsConversationAndItsAnswerGoesIntoTheTopic(t *tes
 	assert.True(t, in[0].Group)
 	assert.Equal(t, "-500/42", in[0].Conversation)
 	assert.Equal(t, "-500:1", in[0].Native, "a message's own id is the chat's, topic or not")
-	assert.Equal(t, [][3]string{{"-500", "42", "[pao]: pao says"}}, s.sends())
+	assert.Equal(t, [][3]string{{"-500", "42", "(pao): pao says"}}, s.sends())
 }
 
 // The invariants: what is not a topic's is handled exactly as before topics.
@@ -70,7 +70,7 @@ func TestWhatIsNotATopicsIsTheConversationItWasBefore(t *testing.T) {
 	assert.Equal(t, "-600:7", in[2].ReplyNative, "and the reply is still read")
 	assert.False(t, in[3].Group, "a private chat")
 	assert.Empty(t, in[3].Conversation)
-	assert.Equal(t, [][3]string{{"-700", "", "[pao]: ok"}, {"-500", "", "[pao]: ok"}, {"-600", "", "[pao]: ok"}, {"900", "", "[pao]: ok"}}, s.sends(),
+	assert.Equal(t, [][3]string{{"-700", "", "(pao): ok"}, {"-500", "", "(pao): ok"}, {"-600", "", "(pao): ok"}, {"900", "", "(pao): ok"}}, s.sends(),
 		"each answered where it was asked, with no thread named")
 }
 
@@ -80,7 +80,7 @@ func TestOutputIsSentIntoATopicOnlyWhereTheLayerNamesOne(t *testing.T) {
 	err := b.For("chat").Send(context.Background(), core.Message{Sender: "pao", Text: "hello"})
 	require.Error(t, err, "a destination that names no topic by its id")
 	assert.Contains(t, err.Error(), `"-500/x"`)
-	assert.Equal(t, [][3]string{{"-500", "42", "[pao]: hello"}, {"-500", "", "[pao]: hello"}, {"900", "", "[pao]: hello"}}, s.sends())
+	assert.Equal(t, [][3]string{{"-500", "42", "(pao): hello"}, {"-500", "", "(pao): hello"}, {"900", "", "(pao): hello"}}, s.sends())
 }
 
 func TestAStickyAddressIsPerTopic(t *testing.T) {

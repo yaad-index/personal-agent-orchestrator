@@ -1,12 +1,14 @@
 package gateway
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/markdown"
 )
 
@@ -96,4 +98,31 @@ func TestTheLimitIsCountedAsTheServiceCounts(t *testing.T) {
 func TestNothingIsSentForBlankText(t *testing.T) {
 	assert.Empty(t, pieces(markdownless(""), 100))
 	assert.Empty(t, pieces(markdownless(" \n "), 100))
+}
+
+func TestANoticesMarkIsBoldAtEachLevelAndNothingIsEscaped(t *testing.T) {
+	t.Parallel()
+	s, h := newService(t), newHandler()
+	h.recipients = []string{"300"}
+	a := start(t, s, h)
+	f := a.Channels()[0].(*Face)
+	levels := []core.NoticeLevel{core.NoticeInfo, core.NoticeWarn, core.NoticeError}
+	for _, level := range levels {
+		m := core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: "(automated-notification) Task t-1: failed.", Notice: &core.Notice{Level: level}}
+		_, err := f.SendNative(context.Background(), m)
+		require.NoError(t, err)
+	}
+	_, err := f.SendNative(context.Background(), core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: "may bee run Bash?"})
+	require.NoError(t, err)
+	err = a.Announce(context.Background(), "300", "registered.")
+	require.NoError(t, err)
+	posts := s.sentEventually(t, len(levels)+2)
+	for i, level := range levels {
+		assert.Equal(t, "**(pao)("+level.String()+")**: (automated-notification) Task t-1: failed.", posts[i].content(), "the mark bold, the rest plain")
+	}
+	assert.Equal(t, "(pao): may bee run Bash?", posts[len(levels)].content(), "no level and nothing bold on a message that is no notice")
+	assert.Equal(t, "(pao): registered.", posts[len(levels)+1].content())
+	for _, p := range posts {
+		assert.NotContains(t, p.content(), `\`, "no escaping backslash in what pao marks: %q", p.content())
+	}
 }

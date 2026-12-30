@@ -16,7 +16,6 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/daemon"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
@@ -150,7 +149,9 @@ func recoverSelfUpdate(self, stateDir string) {
 }
 
 // ChatCmd is a minimal client for the local channel: each line typed is sent
-// to the target agent, and everything pao sends comes back as `[sender]: text`.
+// to the target agent, and everything pao sends comes back as a channel shows
+// it: `[sender]: text`, or `(pao): text` and `(pao)(level): text` for pao's
+// own.
 type ChatCmd struct {
 	URL      string `help:"Base URL of the node's local channel." default:"http://127.0.0.1:7744" env:"PAO_URL"`
 	TokenEnv string `name:"token-env" help:"Environment variable holding the channel token." default:"PAO_TOKEN"`
@@ -163,10 +164,31 @@ type ChatCmd struct {
 func (c ChatCmd) Run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	return c.run(ctx, os.Stdin, os.Stdout, os.Stderr)
+	return c.run(ctx, os.Stdin, os.Stdout, os.Stderr, isTerminal(os.Stdout))
 }
 
-func (c ChatCmd) run(ctx context.Context, in io.Reader, out, errw io.Writer) error {
+// isTerminal says whether f is a terminal, where bold shows; written to a
+// file or a pipe, a line is left plain.
+func isTerminal(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+// chatLine is the line chat prints for a streamed message: as it is shown on
+// every channel, `(pao)(level): text` for pao's notice (#1052). With bold,
+// the notice's mark is bold, so it stands apart as it does on other channels.
+func chatLine(j local.MessageJSON, bold bool) string {
+	m := j.Message()
+	line := m.Shown()
+	if mark := m.BoldMark(); bold && mark != "" {
+		if rest, ok := strings.CutPrefix(line, mark); ok {
+			return "\x1b[1m" + mark + "\x1b[0m" + rest
+		}
+	}
+	return line
+}
+
+func (c ChatCmd) run(ctx context.Context, in io.Reader, out, errw io.Writer, bold bool) error {
 	kind, value := "name", c.To
 	if c.Tag != "" {
 		kind, value = "tag", c.Tag
@@ -186,7 +208,7 @@ func (c ChatCmd) run(ctx context.Context, in io.Reader, out, errw io.Writer) err
 	streamDone := make(chan error, 1)
 	go func() {
 		streamDone <- client.Stream(ctx, func(m local.MessageJSON) {
-			_, _ = fmt.Fprintln(out, core.Message{Sender: m.Sender, Text: m.Text, Label: m.Label}.Shown())
+			_, _ = fmt.Fprintln(out, chatLine(m, bold))
 		})
 	}()
 

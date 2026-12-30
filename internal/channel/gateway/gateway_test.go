@@ -261,7 +261,7 @@ func TestTheLayersAnswerIsSaidWhereTheMessageWasWritten(t *testing.T) {
 	posts := s.sentEventually(t, 2)
 	assert.Equal(t, "71", posts[0].Channel, "privately, in the conversation the message came from")
 	assert.Equal(t, "300", posts[1].Channel)
-	assert.Equal(t, `\[pao\]: done`, posts[0].content(), "marked as pao's")
+	assert.Equal(t, `(pao): done`, posts[0].content(), "marked as pao's")
 	assert.Empty(t, s.opens(), "a known private conversation is not opened again")
 }
 
@@ -441,7 +441,7 @@ func TestAnAnnouncementReachesAConversationByItsId(t *testing.T) {
 	posts := s.sent()
 	require.Len(t, posts, 1)
 	assert.Equal(t, "742", posts[0].Channel)
-	assert.Equal(t, `\[pao\]: code \*123-456\*`, posts[0].content(), "an announcement is shown as it is, marked as pao's")
+	assert.Equal(t, `(pao): code \*123-456\*`, posts[0].content(), "an announcement is shown as it is, marked as pao's")
 }
 
 func TestAGatewayClosedForGoodIsLoggedWithWhyAndOpenedAgain(t *testing.T) {
@@ -585,6 +585,7 @@ func TestEveryLineOfPaosIsMarkedAsPaosOnce(t *testing.T) {
 	}
 	assert.Equal(t, []string{paoSays(comm.ReplyNoAccess), paoSays("code 123"), paoSays("bee stopped"), paoSays("may bee run Bash?")}, got)
 	for _, text := range got {
-		assert.Equal(t, 1, strings.Count(text, `\[pao\]`), "marked once: %q", text)
+		assert.Equal(t, 1, strings.Count(text, "(pao)"), "marked once: %q", text)
+		assert.True(t, strings.HasPrefix(text, "(pao): "), "with no escaping backslash: %q", text)
 	}
 }

@@ -4,6 +4,8 @@
 
 **Builds on:** 0061 (a task change reaches its owner), 0081 (a person is reached on one channel), 0112 and 0116 (a tag carries folder mounts). **Amends:** 0061's delivery to operators, and the notification routing in the channels docs (a person's notification channel shows every notice of pao's); 0112 point 7, where no part of pao's state may be mounted. **Relates to:** #1040, and #1037 (the node log, ADR-0147), which rotates with the same code.
 
+**Amended-by:** ADR-0151 point 2 (in chat a notice starts with a bold `(pao)(level)` mark, which a message that is not a notice does not carry)
+
 ## Context
 
 Every notice of pao's (a task picked up, started or done, a comment, a cancel, a reminder, an update) goes to the person's "Notifications and task results" channel. With several agents and triggers that is a steady stream. The operator starts ignoring the channel, and with it the few messages that need them. A chat history is also hard to use later: an agent can't be pointed at it to look for patterns.

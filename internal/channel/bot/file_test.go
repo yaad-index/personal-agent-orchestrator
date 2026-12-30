@@ -23,7 +23,7 @@ func TestAFileAskedForPrivatelyIsSentThereAsADocument(t *testing.T) {
 	assert.Equal(t, "42", d["chat_id"])
 	assert.Equal(t, "a.md", d["filename"])
 	assert.Equal(t, "# A\nbody", d["data"])
-	assert.Equal(t, "[pao]: notes/a.md from vault", d["caption"], "the caption is pao's")
+	assert.Equal(t, "(pao): notes/a.md from vault", d["caption"], "the caption is pao's")
 	assert.Empty(t, s.snapshot(&s.sent), "the caption is the answer: no separate message")
 }
 

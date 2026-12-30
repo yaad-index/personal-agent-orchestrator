@@ -1306,7 +1306,7 @@ const (
 	DefaultTmuxSocket    = "pao"
 	DefaultMessageWindow = 500
 	DefaultLevel         = 1
-	DefaultNotifyLabel   = "[automated-notification]"
+	DefaultNotifyLabel   = "(automated-notification)"
 	// MaxNotifyLabel is the longest notify_label.
 	MaxNotifyLabel = 64
 )
