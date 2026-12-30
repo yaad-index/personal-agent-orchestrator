@@ -73,6 +73,7 @@ func Of(tool string, input json.RawMessage) (Action, error) {
 
 // Canonical re-encodes JSON with sorted keys and no insignificant whitespace,
 // so a rule matches the same action however the backend ordered its arguments.
+// Duplicate keys are ambiguous because upstream parsers may keep different values.
 // Empty input is an empty object.
 func Canonical(raw json.RawMessage) (string, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
@@ -86,6 +87,12 @@ func Canonical(raw json.RawMessage) (string, error) {
 	}
 	if dec.More() {
 		return "", errors.New("trailing data after the input")
+	}
+	// Decode validates syntax and limits nesting, but loses repeated keys.
+	check := json.NewDecoder(bytes.NewReader(raw))
+	check.UseNumber()
+	if err := checkUniqueKeys(check); err != nil {
+		return "", err
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -102,4 +109,34 @@ type Script struct {
 	// RunsOthers says its code may run another file's, which the hash does
 	// not cover.
 	RunsOthers bool
+}
+
+// checkUniqueKeys walks one value, comparing decoded names within each object.
+func checkUniqueKeys(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if tok != json.Delim('{') && tok != json.Delim('[') {
+		return nil
+	}
+	seen := make(map[string]bool)
+	for dec.More() {
+		if tok == json.Delim('{') {
+			name, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key := name.(string) // object keys are always strings
+			if seen[key] {
+				return errors.New("duplicate key in tool input: use each key only once per object")
+			}
+			seen[key] = true
+		}
+		if err := checkUniqueKeys(dec); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token()
+	return err
 }

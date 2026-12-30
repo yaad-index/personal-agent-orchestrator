@@ -369,3 +369,18 @@ func TestNumbersInInputKeepTheirExactForm(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `{"f":1.50,"n":12345678901234567890}`, got)
 }
+
+func TestCanonicalRequiresUniqueKeysPerObject(t *testing.T) {
+	for _, raw := range []string{
+		`{"event":"APPROVE","event":"COMMENT"}`,
+		`{"nested":{"x":null,"x":null}}`,
+		`[{"a":[{"event":1,"\u0065vent":2}]}]`,
+	} {
+		_, err := Canonical(json.RawMessage(raw))
+		require.ErrorContains(t, err, "duplicate key")
+	}
+	const valid = `{"a":[{"a":1},{"a":2}],"b":{},"c":[]}`
+	got, err := Canonical(json.RawMessage(valid))
+	require.NoError(t, err)
+	assert.Equal(t, valid, got)
+}
