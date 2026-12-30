@@ -4,6 +4,8 @@
 
 Amends ADR-0066 point 4. Addresses #1025.
 
+**Amended-by:** #1052 (pao's mark is `(pao): ` in parentheses, which no channel escapes, in place of `[pao]: `; the echo is not a notice, so it carries no level)
+
 ## Context
 
 A sender may want to check what the agent heard. Repeating speech as text
@@ -18,7 +20,7 @@ endpoint, refuse the recording as before.
 
 Keep one opt-in switch with the node's transcription endpoint. With
 `speech.echo: true`, after successful delivery the communication layer
-replies in the same chat with `[pao]: Heard: <transcript>`, using
+replies in the same chat with `(pao): Heard: <transcript>`, using
 `(nothing could be made out)` for empty speech. Only voice notes get
 this reply. Keep the recording path and caption out of it. A transcription
 failure always tells the sender why and delivers nothing, even a caption.

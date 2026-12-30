@@ -93,7 +93,7 @@ Before each thing it sends, pao checks again for open questions and a blocked sc
 
 When a compaction completes and usage is still at or above `ok`, pao waits for the token count to change before issuing another command.
 
-Each compaction is a line in the node's log and in the agent's output at the log level, marked `[pao]: ` as pao's words rather than the agent's, with what started it, whether a prep turn ran, and the usage before and after. A compaction not seen within 5 minutes is told to you once, and the agent is not tried again until its usage moves, so a backend that doesn't compact is not sent the command over and over.
+Each compaction is a line in the node's log and in the agent's output at the log level, marked `(pao): ` as pao's words rather than the agent's, with what started it, whether a prep turn ran, and the usage before and after. A compaction not seen within 5 minutes is told to you once, and the agent is not tried again until its usage moves, so a backend that doesn't compact is not sent the command over and over.
 
 Set `must` below the point where the backend compacts on its own, or it never fires. The command and the prompt only ever come from these files, never from the agent or its screen.
 

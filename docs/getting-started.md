@@ -141,7 +141,7 @@ Last, make `notes` the channel's agent. A channel's agent is set on the running 
 pao channel default chat notes
 ```
 
-What alice writes to the bot now goes to `notes`, and its answers come back there. pao's own messages there start with `[pao]: `. Notifications and permission asks go there by default. You can set each separately in **Access** under **Edit**. In the UI, the **Conversations** page shows each channel and the agent that answers it.
+What alice writes to the bot now goes to `notes`, and its answers come back there. pao's own messages there start with `(pao): `, and a notice with its level in bold, such as **(pao)(warn)**. Notifications and permission asks go there by default. You can set each separately in **Access** under **Edit**. In the UI, the **Conversations** page shows each channel and the agent that answers it.
 
 ## The configuration folder
 

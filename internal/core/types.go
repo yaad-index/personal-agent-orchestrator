@@ -329,10 +329,14 @@ func (m Message) LineWith(prefix string) string {
 }
 
 // Shown renders the message as a human is shown it: after its label where it has
-// one, otherwise as Line.
+// one; pao's own after its mark, `(pao): text`, or `(pao)(level): text` for a
+// notice (#1052); otherwise as Line.
 func (m Message) Shown() string {
-	if m.Label != "" {
+	switch {
+	case m.Label != "":
 		return m.Label + " " + m.Text
+	case m.Sender == Pao:
+		return m.Mark() + ": " + m.Text
 	}
 	return m.Line()
 }
@@ -340,8 +344,37 @@ func (m Message) Shown() string {
 // Pao is the name pao speaks as. No agent may take it.
 const Pao = "pao"
 
+// PaoMark is how a message of pao's own is marked in chat. Parentheses, unlike
+// square brackets, need no escaping on any channel, so the mark shows as
+// written everywhere (#1052).
+const PaoMark = "(" + Pao + ")"
+
+// Mark is what Shown puts before the text of pao's own message, without the
+// colon: PaoMark, followed for a notice by its level, as `(pao)(warn)`. It is
+// empty for a message pao does not mark: another sender's, or one shown after
+// its label.
+func (m Message) Mark() string {
+	switch {
+	case m.Label != "" || m.Sender != Pao:
+		return ""
+	case m.Notice != nil:
+		return PaoMark + "(" + m.Notice.Level.String() + ")"
+	}
+	return PaoMark
+}
+
+// BoldMark is the part at the start of Shown that a channel shows bold: the
+// mark of pao's notice, `(pao)(level)`, so a notice stands apart from the
+// rest of the conversation (#1052). It is empty for every other message.
+func (m Message) BoldMark() string {
+	if m.Notice == nil {
+		return ""
+	}
+	return m.Mark()
+}
+
 // FromPao renders a line of pao's own as a person is shown it, marked the way
-// every message pao sends a person is: `[pao]: text`. Empty text stays empty:
+// every message pao sends a person is: `(pao): text`. Empty text stays empty:
 // there is nothing to mark.
 func FromPao(text string) string {
 	if text == "" {

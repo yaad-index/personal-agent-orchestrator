@@ -47,18 +47,18 @@ func TestANoticeIsOneJSONLineWithWhatItIsAbout(t *testing.T) {
 	f := Folders{Root: t.TempDir(), Now: func() time.Time { return at }}
 	n := core.NewNotice(core.NoticeTaskFailed)
 	n.Task, n.Title, n.Agent, n.Owner = "t-1", "Weekly report", "bee", "operator"
-	require.NoError(t, f.Write("alice", core.Message{Text: "[pao] Task t-1 (Weekly report): failed.", Notice: n}))
+	require.NoError(t, f.Write("alice", core.Message{Text: "(pao) Task t-1 (Weekly report): failed.", Notice: n}))
 	b, err := os.ReadFile(filepath.Join(f.Root, "alice", NoticesFile))
 	require.NoError(t, err)
-	assert.Equal(t, `{"time":"2026-12-30T09:00:00Z","level":"error","kind":"task-failed","task":"t-1","title":"Weekly report","agent":"bee","owner":"operator","text":"[pao] Task t-1 (Weekly report): failed."}`+"\n", string(b),
+	assert.Equal(t, `{"time":"2026-12-30T09:00:00Z","level":"error","kind":"task-failed","task":"t-1","title":"Weekly report","agent":"bee","owner":"operator","text":"(pao) Task t-1 (Weekly report): failed."}`+"\n", string(b),
 		"the text exactly as chat shows it, label included")
 
 	r := core.NewNotice(core.NoticeReminder)
 	r.Trigger = "stretch"
-	require.NoError(t, f.Write("alice", core.Message{Label: "[pao]", Text: "Reminder (stretch): stand up", Notice: r}))
+	require.NoError(t, f.Write("alice", core.Message{Label: "(pao)", Text: "Reminder (stretch): stand up", Notice: r}))
 	got := entries(t, f, "alice")
 	require.Len(t, got, 2)
-	assert.Equal(t, Entry{Time: at, Level: core.NoticeWarn, Kind: "reminder", Trigger: "stretch", Text: "[pao] Reminder (stretch): stand up"}, got[1], "a label set apart is written before the text")
+	assert.Equal(t, Entry{Time: at, Level: core.NoticeWarn, Kind: "reminder", Trigger: "stretch", Text: "(pao) Reminder (stretch): stand up"}, got[1], "a label set apart is written before the text")
 }
 
 func TestAFolderIsMadeForAPersonReadableByPaoAlone(t *testing.T) {

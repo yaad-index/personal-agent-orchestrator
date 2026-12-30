@@ -344,7 +344,7 @@ func (l *Layer) AgentRestarted(ctx context.Context, agent, text string) error {
 	if len(r.targets) == 0 {
 		return nil
 	}
-	m, err := l.store.Add(core.Message{Sender: core.Pao, Label: "[pao]", Kind: core.MessageSystemEvent, Text: text})
+	m, err := l.store.Add(core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: text})
 	if err != nil {
 		return err
 	}

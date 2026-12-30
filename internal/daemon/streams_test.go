@@ -334,8 +334,8 @@ func TestACompactionRecordIsShownInTheAgentsOutputMarkedAsPaos(t *testing.T) {
 	r.other.mu.Unlock()
 	require.Len(t, got, 1, "the record goes where the agent's output goes")
 	assert.Equal(t, "bee", got[0].Sender, "it is still the agent's output, so it routes as the agent's")
-	assert.Equal(t, "[pao]: "+rec.String(), got[0].Text, "but its words are pao's, and marked so once")
-	assert.Equal(t, 1, strings.Count(got[0].Shown(), "[pao]"), "shown with the agent's name, still marked once")
+	assert.Equal(t, "(pao): "+rec.String(), got[0].Text, "but its words are pao's, and marked so once")
+	assert.Equal(t, 1, strings.Count(got[0].Shown(), "(pao)"), "shown with the agent's name, still marked once")
 }
 
 func TestBindingChangesWaitForDelivery(t *testing.T) {

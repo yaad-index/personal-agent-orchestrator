@@ -168,11 +168,11 @@ func TestAHumanReachesAnAgentThroughTheBotAndHearsBack(t *testing.T) {
 	require.NoError(t, err)
 	svc.push(chatUpdate(2, 11, person, "/register "+inv.Secret))
 	require.Eventually(t, func() bool { return len(svc.texts(person)) == 1 }, 5*time.Second, 20*time.Millisecond)
-	assert.Equal(t, "[pao]: registered.", svc.texts(person)[0], "pao's answer, marked as pao's")
+	assert.Equal(t, "(pao): registered.", svc.texts(person)[0], "pao's answer, marked as pao's")
 
 	svc.push(chatUpdate(3, 12, person, "/pao bee hello"))
 	require.Eventually(t, func() bool { return len(svc.texts(person)) == 2 }, 5*time.Second, 20*time.Millisecond)
-	assert.Equal(t, `[pao]: target matches no agent you may reach: agent "bee"`, svc.texts(person)[1], "registered is not the same as allowed: alice owns the channel and steers it, and as a person who is not the operator she is granted no agent")
+	assert.Equal(t, `(pao): target matches no agent you may reach: agent "bee"`, svc.texts(person)[1], "registered is not the same as allowed: alice owns the channel and steers it, and as a person who is not the operator she is granted no agent")
 
 	require.NoError(t, n.client.SetOperator(ctx, "alice", true))
 	svc.push(chatUpdate(4, 13, person, "/pao agent bee hello again"))
@@ -255,7 +255,7 @@ func TestTheChannelsDefaultAgentIsReloadedSwitchedAtRuntimeAndSpeaksUnprefixed(t
 
 	// The channel is wasp's now, and reaches no other agent (ADR-0058 point 4).
 	svc.push(chatUpdate(4, 13, person, "/pao bee third addressed"))
-	assert.Equal(t, "[pao]: only wasp is reached from this channel.", lineWith(t, svc, person, "is reached"))
+	assert.Equal(t, "(pao): only wasp is reached from this channel.", lineWith(t, svc, person, "is reached"))
 	assert.Nil(t, svc.sentWith(person, "third addressed"), "bee is not sent it")
 
 	// A leading @name is no address any more (ADR-0026 point 9): the message goes
@@ -274,11 +274,11 @@ func TestTheChannelsDefaultAgentIsReloadedSwitchedAtRuntimeAndSpeaksUnprefixed(t
 	lineWith(t, svc, person, `no agent "nobody"`)
 	svc.push(chatUpdate(9, 18, person, "/pao agents"))
 	out = lineWith(t, svc, person, "agents you may reach:")
-	assert.Equal(t, "[pao]: agents you may reach:\nbee: running; tags team, alice\nwasp: running; tags team, alice", out)
+	assert.Equal(t, "(pao): agents you may reach:\nbee: running; tags team, alice\nwasp: running; tags team, alice", out)
 	require.NoError(t, n.client.AgentAction(ctx, "wasp", "stop"))
 	svc.push(chatUpdate(10, 19, person, "/pao agents"))
 	out = lineWith(t, svc, person, "wasp: stopped")
-	assert.Equal(t, "[pao]: agents you may reach:\nbee: running; tags team, alice\nwasp: stopped; tags team, alice", out, "the state is read when asked")
+	assert.Equal(t, "(pao): agents you may reach:\nbee: running; tags team, alice\nwasp: stopped; tags team, alice", out, "the state is read when asked")
 	for _, s := range svc.texts(person) {
 		assert.NotContains(t, s, "echo: [alice]: /pao", "no command reached an agent")
 	}
@@ -337,8 +337,8 @@ func TestAGateQuestionIsAnsweredByAButtonAndItsButtonsAreClosed(t *testing.T) {
 		decided <- d
 	}()
 	question := lineWith(t, svc, person, `agent "bee" wants to run Bash`)
-	assert.True(t, strings.HasPrefix(question, `[pao]: agent "bee" wants to run Bash`), "the question is pao's, marked as pao's: %q", question)
-	assert.Equal(t, 1, strings.Count(question, "[pao]"), "and marked once")
+	assert.True(t, strings.HasPrefix(question, `(pao): agent "bee" wants to run Bash`), "the question is pao's, marked as pao's: %q", question)
+	assert.Equal(t, 1, strings.Count(question, "(pao)"), "and marked once")
 	q := svc.sentWith(person, `agent "bee" wants to run Bash`)
 	assert.JSONEq(t, `{"inline_keyboard":[[`+
 		`{"text":"ALLOW","callback_data":"/pao allow q1"},`+
@@ -367,7 +367,7 @@ func TestAGateQuestionIsAnsweredByAButtonAndItsButtonsAreClosed(t *testing.T) {
 	require.Eventually(t, func() bool { return len(svc.calls("answerCallbackQuery")) == 2 }, 5*time.Second, 20*time.Millisecond)
 	a := svc.calls("answerCallbackQuery")[1]
 	assert.Equal(t, "cb-op", a["callback_query_id"])
-	assert.Equal(t, "[pao]: q1: allow", a["text"], "the press is answered to the presser")
+	assert.Equal(t, "(pao): q1: allow", a["text"], "the press is answered to the presser")
 
 	require.Eventually(t, func() bool { return len(svc.calls("editMessageText")) == 1 }, 5*time.Second, 20*time.Millisecond)
 	e := svc.calls("editMessageText")[0]
@@ -696,11 +696,11 @@ func TestTheOperatorBindsAnAgentFromChat(t *testing.T) {
 	channelIs(t, n, "chat", "bee")
 
 	svc.push(chatUpdate(2, 11, person, "/pao bind bee group:team 2 B:"))
-	assert.Equal(t, `[pao]: group:team follows bee's stdout at level 2, prefix "B:"`, lineWith(t, svc, person, "group:team follows bee"))
+	assert.Equal(t, `(pao): group:team follows bee's stdout at level 2, prefix "B:"`, lineWith(t, svc, person, "group:team follows bee"))
 	svc.push(chatUpdate(3, 12, person, "/pao bind bee private:alice stderr"))
-	assert.Equal(t, "[pao]: private:alice follows bee's stderr", lineWith(t, svc, person, "private:alice follows bee"))
+	assert.Equal(t, "(pao): private:alice follows bee's stderr", lineWith(t, svc, person, "private:alice follows bee"))
 	svc.push(chatUpdate(4, 13, person, "/pao bindings"))
-	assert.Equal(t, "[pao]: standing bindings:\n"+`group:team follows bee's stdout at level 2, prefix "B:" (runtime)`+"\nprivate:alice follows bee's stderr (runtime)", lineWith(t, svc, person, "standing bindings"))
+	assert.Equal(t, "(pao): standing bindings:\n"+`group:team follows bee's stdout at level 2, prefix "B:" (runtime)`+"\nprivate:alice follows bee's stderr (runtime)", lineWith(t, svc, person, "standing bindings"))
 	svc.push(chatUpdate(5, 14, person, "/pao unbind bee private:alice stderr"))
 	lineWith(t, svc, person, "private:alice no longer follows bee's stderr")
 
@@ -714,7 +714,7 @@ func TestTheOperatorBindsAnAgentFromChat(t *testing.T) {
 	assert.Nil(t, gsvc.sentWith(group, "again"), "unbound, the group is shown nothing more")
 
 	svc.push(chatUpdate(9, 18, person, "/pao bind bee group:nope"))
-	assert.Equal(t, `[pao]: no destination "group:nope" that you may bind to`, lineWith(t, svc, person, "nope"), "the answer a group of another's gets too")
+	assert.Equal(t, `(pao): no destination "group:nope" that you may bind to`, lineWith(t, svc, person, "nope"), "the answer a group of another's gets too")
 	for _, s := range gsvc.texts(group) {
 		assert.NotContains(t, s, "follows", "a command's answer goes to the sender alone")
 		assert.NotContains(t, s, "standing bindings")
@@ -735,8 +735,8 @@ func TestTheOperatorSpawnsAndKillsAnAgentFromChat(t *testing.T) {
 	channelIs(t, n, "chat", "bee")
 
 	gsvc.push(groupUpdate(2, 11, person, group, "/pao spawn fake scout"))
-	assert.Equal(t, "[pao]: spawning an agent from profile fake; you will be told when it is ready", lineWith(t, gsvc, group, "spawning"))
-	assert.Equal(t, "[pao]: scout is ready, spawned from profile fake", lineWith(t, gsvc, person, "scout is ready"), "told privately, though asked in the group")
+	assert.Equal(t, "(pao): spawning an agent from profile fake; you will be told when it is ready", lineWith(t, gsvc, group, "spawning"))
+	assert.Equal(t, "(pao): scout is ready, spawned from profile fake", lineWith(t, gsvc, person, "scout is ready"), "told privately, though asked in the group")
 	assert.Nil(t, gsvc.sentWith(group, "scout is ready"))
 	a, ok := agentByName(t, n, "scout")
 	require.True(t, ok)
@@ -756,14 +756,14 @@ func TestTheOperatorSpawnsAndKillsAnAgentFromChat(t *testing.T) {
 
 	// The chat channel is bee's: a spawned agent is not reached from it.
 	svc.push(chatUpdate(3, 12, person, "/pao agent scout hi"))
-	assert.Equal(t, "[pao]: only bee is reached from this channel.", lineWith(t, svc, person, "is reached"))
+	assert.Equal(t, "(pao): only bee is reached from this channel.", lineWith(t, svc, person, "is reached"))
 
 	svc.push(chatUpdate(4, 13, person, "/pao kill ghost"))
-	assert.Equal(t, "[pao]: no agent you may reach", lineWith(t, svc, person, "no agent you may reach"), "a name that is no agent")
+	assert.Equal(t, "(pao): no agent you may reach", lineWith(t, svc, person, "no agent you may reach"), "a name that is no agent")
 
 	svc.push(chatUpdate(5, 14, person, "/pao kill scout"))
 	killed := lineWith(t, svc, person, "scout is killed")
-	assert.Regexp(t, `^\[pao\]: scout is killed; its outputs are harvested as \S+\nharvested \d+ file\(s\), \d+ bytes, from "scout" as \S+\n`, killed, "with the report, in the one answer")
+	assert.Regexp(t, `^\(pao\): scout is killed; its outputs are harvested as \S+\nharvested \d+ file\(s\), \d+ bytes, from "scout" as \S+\n`, killed, "with the report, in the one answer")
 	_, ok = agentByName(t, n, "scout")
 	assert.False(t, ok)
 	defaultIs(t, n, "team", "")
@@ -774,7 +774,7 @@ func TestTheOperatorSpawnsAndKillsAnAgentFromChat(t *testing.T) {
 	hs, err := n.client.Harvests(ctx)
 	require.NoError(t, err)
 	svc.push(chatUpdate(6, 15, person, "/pao kill probe --no-collect"))
-	assert.Equal(t, "[pao]: probe is ended without collecting; nothing it made was kept", lineWith(t, svc, person, "probe is ended"))
+	assert.Equal(t, "(pao): probe is ended without collecting; nothing it made was kept", lineWith(t, svc, person, "probe is ended"))
 	_, ok = agentByName(t, n, "probe")
 	assert.False(t, ok)
 	after, err := n.client.Harvests(ctx)
@@ -880,10 +880,10 @@ func TestAPressOfACommandWithAListIsAnsweredInThePressersPrivateChat(t *testing.
 	require.NoError(t, n.client.SetOperator(ctx, "alice", true))
 
 	svc.push(pressUpdate(2, 77, person, "cb-1", "/pao agents"))
-	assert.Equal(t, "[pao]: agents you may reach:\nbee: stopped; tags team, alice\nwasp: stopped; tags team, alice", lineWith(t, svc, person, "agents you may reach"),
+	assert.Equal(t, "(pao): agents you may reach:\nbee: stopped; tags team, alice\nwasp: stopped; tags team, alice", lineWith(t, svc, person, "agents you may reach"),
 		"the command ran as the presser, and its whole answer is a message in the presser's chat")
 	require.Eventually(t, func() bool { return len(svc.calls("answerCallbackQuery")) == 1 }, 5*time.Second, 20*time.Millisecond)
-	assert.Equal(t, "[pao]: done: the answer is in your private chat with the bot", svc.calls("answerCallbackQuery")[0]["text"])
+	assert.Equal(t, "(pao): done: the answer is in your private chat with the bot", svc.calls("answerCallbackQuery")[0]["text"])
 }
 
 // pair is a node with two chat channels, as a test needs that shows a private
@@ -1029,7 +1029,7 @@ func TestOneBotCarriesAPrivateChannelAndAGroupChannel(t *testing.T) {
 	assert.Nil(t, svc.sentWith(person, "in the group"))
 
 	svc.push(chatUpdate(3, 12, person, "/pao agent wasp from my private chat"))
-	assert.Equal(t, "[pao]: only bee is reached from this channel.", lineWith(t, svc, person, "is reached"))
+	assert.Equal(t, "(pao): only bee is reached from this channel.", lineWith(t, svc, person, "is reached"))
 }
 
 func TestAPhotoFromThePersonReachesTheAgentAsAPathItCanOpen(t *testing.T) {
@@ -1189,7 +1189,7 @@ func TestAVoiceNoteFromThePersonReachesTheAgentTranscribed(t *testing.T) {
 		return false
 	}, 10*time.Second, 20*time.Millisecond, "the agent got the voice note as text")
 	assert.Contains(t, out, "[voice note, transcribed]: hello from a voice note")
-	require.Eventually(t, func() bool { return slices.Contains(svc.texts(person), "[pao]: Heard: hello from a voice note") }, 5*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return slices.Contains(svc.texts(person), "(pao): Heard: hello from a voice note") }, 5*time.Second, 20*time.Millisecond)
 	assert.Equal(t, "IMGDATA", sentAudio, "the recording the service handed over went to the endpoint")
 	assert.Equal(t, "Bearer stt-secret", sentAuth, "with the endpoint's own secret, its line end trimmed")
 	assert.NotContains(t, out, "stt-secret")

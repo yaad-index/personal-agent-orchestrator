@@ -27,11 +27,11 @@ func markdownless(text string) markdown.Doc { return markdown.Doc{Text: text} }
 func (a *Adapter) compose(channel string, m core.Message, conversation string) markdown.Doc {
 	line := a.line(channel, m, conversation)
 	if m.Format != core.FormatMarkdown {
-		return markdownless(line)
+		return marked(m, markdownless(line))
 	}
 	prefix, ok := strings.CutSuffix(line, m.Text)
 	if !ok {
-		return markdownless(line)
+		return marked(m, markdownless(line))
 	}
 	d := markdown.Render(m.Text)
 	shift := utf8.RuneCountInString(prefix)
@@ -41,7 +41,20 @@ func (a *Adapter) compose(channel string, m core.Message, conversation string) m
 		s.End += shift
 		spans[i] = s
 	}
-	return markdown.Doc{Text: prefix + d.Text, Spans: spans}
+	return marked(m, markdown.Doc{Text: prefix + d.Text, Spans: spans})
+}
+
+// marked is d, the message m as composed, with the mark of pao's
+// notice at its start bold: `(pao)(level)` (#1052). Any other message is d
+// as it is.
+func marked(m core.Message, d markdown.Doc) markdown.Doc {
+	mark := m.BoldMark()
+	if mark == "" || !strings.HasPrefix(d.Text, mark) {
+		return d
+	}
+	bold := markdown.Span{Style: markdown.Bold, Start: 0, End: utf8.RuneCountInString(mark)}
+	d.Spans = append([]markdown.Span{bold}, d.Spans...)
+	return d
 }
 
 // pieces cuts a composed message into pieces the service takes: each, written

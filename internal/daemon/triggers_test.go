@@ -173,7 +173,7 @@ func TestAReminderReachesTheOperatorAndMakesNoTask(t *testing.T) {
 	assert.Empty(t, made.ID)
 	got := n.next(t)
 	assert.Equal(t, "pao", got.Sender)
-	assert.Equal(t, "[automated-notification] Reminder (stretch): stand up and stretch", got.Text, "a reminder carries the notice label (ADR-0061 point 3)")
+	assert.Equal(t, "(automated-notification) Reminder (stretch): stand up and stretch", got.Text, "a reminder carries the notice label (ADR-0061 point 3)")
 	tasks, err := n.client.Tasks(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, tasks)

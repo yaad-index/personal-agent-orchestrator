@@ -100,8 +100,8 @@ reopens the conversation with the running profile, home, tags and mounts.
 
 Once the agent is ready, pao posts one line in each attached chat.
 
-- With resume, `[pao] Agent restarted. The conversation continues.`
-- With a fresh session, `[pao] Agent restarted with a fresh session. Earlier conversation is not carried over.`
+- With resume, `(pao): Agent restarted. The conversation continues.`
+- With a fresh session, `(pao): Agent restarted with a fresh session. Earlier conversation is not carried over.`
 
 If the restart applied mount changes, the same line lists the affected paths
 inside the agent's home, for example
