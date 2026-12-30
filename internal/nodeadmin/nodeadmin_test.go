@@ -54,6 +54,10 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	dir := t.TempDir()
+	src := filepath.Join(dir, "skills")
+	require.NoError(t, os.Mkdir(src, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "review.md"), []byte("Review"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills: [{name: reviewing, file: review.md, description: Review}]\n"), 0600))
 	pao := filepath.Join(dir, "pao.yaml")
 	require.NoError(t, os.WriteFile(pao, []byte(paoYAML), 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
