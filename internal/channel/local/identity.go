@@ -48,7 +48,8 @@ type operatorRequest struct {
 	Operator bool `json:"operator"`
 }
 
-// ChatLevelJSON is a subject's chat level: info, warn or error; "" is info.
+// ChatLevelJSON is a subject's chat level: info, warn or error; "" clears it
+// to the default, warn.
 type ChatLevelJSON struct {
 	Level string `json:"level"`
 }

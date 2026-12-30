@@ -172,7 +172,7 @@
     draftTags = [...(p.tags ?? [])];
     for (const { field } of routes) draftChannels[field] = p[field] ?? "";
     draftSkills = p.skills ?? "";
-    draftLevel = p.chat_level ?? "info";
+    draftLevel = p.chat_level ?? "warn";
   }
 
   function add(e: SubmitEvent) {
@@ -461,7 +461,7 @@
                     <span class="opacity-70">Base channel</span><span class="wrap-any">{p.permission || (p.reaches ? `${p.reaches}, privately` : "nowhere yet")}</span>
                     <span class="opacity-70">Notifications</span><span class="wrap-any">{p.notification_channel || "Base channel"}</span>
                     <span class="opacity-70">Permission asks</span><span class="wrap-any">{p.permission_ask_channel || "Base channel"}</span>
-                    <span class="opacity-70">Chat level</span><span class="wrap-any">{p.chat_level ?? "info"}</span>
+                    <span class="opacity-70">Chat level</span><span class="wrap-any">{p.chat_level ?? "warn"}</span>
                     {#if p.operational_dir}<span class="opacity-70">Operational folder</span><code class="wrap-any">{p.operational_dir}</code>{/if}
                     {#if own.length}<span class="opacity-70">Owns</span><span class="wrap-any">{own.join(", ")}</span>{/if}
                     {#if p.skills}<span class="opacity-70">Skills</span><code class="wrap-any">{p.skills}</code>{/if}
@@ -499,7 +499,7 @@
                       <select id="chat-level" class="d-select d-select-sm min-w-0 flex-1" bind:value={draftLevel}>
                         {#each levels as l (l.value)}<option value={l.value}>{l.label}</option>{/each}
                       </select>
-                      <button class="d-btn d-btn-sm" aria-label="Save notices shown in chat" disabled={busy || draftLevel === (current.chat_level ?? "info")} onclick={() => saveLevel(current)}>Save</button>
+                      <button class="d-btn d-btn-sm" aria-label="Save notices shown in chat" disabled={busy || draftLevel === (current.chat_level ?? "warn")} onclick={() => saveLevel(current)}>Save</button>
                     </div>
                     <span class="text-xs opacity-70">Every notice, at every level, is kept in {current.operational_dir ?? "their operational folder"}. Permission asks always show in chat.</span>
                   </div>

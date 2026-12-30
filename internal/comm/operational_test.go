@@ -20,7 +20,13 @@ type levelLog struct {
 	levels map[string]core.NoticeLevel
 }
 
-func (l levelLog) ChatLevel(person string) core.NoticeLevel { return l.levels[person] }
+// ChatLevel is person's level, or the default, warn, for one who set none.
+func (l levelLog) ChatLevel(person string) core.NoticeLevel {
+	if v, ok := l.levels[person]; ok {
+		return v
+	}
+	return core.DefaultChatLevel
+}
 
 // filed is the notice texts in person's notices.jsonl, oldest first.
 func filed(t *testing.T, f operational.Folders, person string) []string {
@@ -45,15 +51,26 @@ func operationalSetup(t *testing.T) (*Layer, levelLog, map[string]*convChannel) 
 	return l, n, chs
 }
 
-func TestAtTheDefaultChatLevelEveryNoticeGoesToChatAndTheFolder(t *testing.T) {
+// A person who set no chat level gets warn and error in chat, and info only in
+// the folder; once they choose info, they get it in chat too (ADR-0148 point 3).
+func TestAtTheDefaultChatLevelInfoIsInTheFolderAloneUntilInfoIsChosen(t *testing.T) {
 	l, n, chs := operationalSetup(t)
-	_, err := l.NotifyOperators(context.Background(), noticeOf(core.NoticeTaskPickedUp, "picked up"))
+	ctx := context.Background()
+	_, err := l.NotifyOperators(ctx, noticeOf(core.NoticeTaskPickedUp, "picked up"))
 	require.NoError(t, err)
-	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"picked up"}}}, taken(chs), "chat is unchanged until the person sets a level")
+	_, err = l.NotifyOperators(ctx, noticeOf(core.NoticeTaskFailed, "failed"))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"failed"}}}, taken(chs), "info is below the default, warn")
 	got := filed(t, n.Folders, "alice")
-	require.Len(t, got, 1)
+	require.Len(t, got, 2)
 	assert.Contains(t, got[0], `"level":"info","kind":"task-picked-up"`)
 	assert.Contains(t, got[0], `"text":"picked up"`)
+
+	n.levels["alice"] = core.NoticeInfo
+	_, err = l.NotifyOperators(ctx, noticeOf(core.NoticeTaskDone, "done"))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"done"}}}, taken(chs), "info, chosen, reaches chat")
+	assert.Len(t, filed(t, n.Folders, "alice"), 3)
 }
 
 func TestAtChatLevelWarnInfoStaysInTheFolderAndWarnAndErrorGoToBoth(t *testing.T) {
@@ -158,6 +175,7 @@ func TestTheLocalChannelFollowsTheNodeOwnersChatLevel(t *testing.T) {
 	l.AddChannel(local)
 	l.SetLocalPerson("olive")
 	n.levels["olive"] = core.NoticeWarn
+	n.levels["alice"] = core.NoticeInfo
 	took := func() []string {
 		local.mu.Lock()
 		defer local.mu.Unlock()
@@ -172,7 +190,7 @@ func TestTheLocalChannelFollowsTheNodeOwnersChatLevel(t *testing.T) {
 	_, err := l.NotifyOperators(ctx, noticeOf(core.NoticeTaskDone, "done"))
 	require.NoError(t, err)
 	assert.Empty(t, took(), "info is below the owner's level")
-	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"done"}}}, taken(chs), "alice, at info, is shown it")
+	assert.Equal(t, map[string]map[string][]string{"chat": {"op": {"done"}}}, taken(chs), "alice, who chose info, is shown it")
 	_, err = l.NotifyOperators(ctx, noticeOf(core.NoticeTaskFailed, "failed"))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"failed"}, took())

@@ -74,7 +74,7 @@ refresh and pao does not poll the provider.
 | `pao identity permission <name> [<channel>]` | Set the person's base channel. Notifications and permission asks follow it unless overridden in Access. |
 | `pao identity tags <name>` | Change the tags a person holds. |
 | `pao identity skills <name> [<dir>]` | Set or remove a person's own skills source. |
-| `pao identity chat-level <name> [info\|warn\|error]` | Set the least level of pao's notices shown in the person's chat; left out, info, every notice. Every notice is kept in their operational folder whatever it is ([Notices](notices.md)). |
+| `pao identity chat-level <name> [info\|warn\|error]` | Set the least level of pao's notices shown in the person's chat; left out, back to the default, warn, with info kept only in the folder. Every notice is kept in their operational folder whatever it is ([Notices](notices.md)). |
 | `pao access grants`, `grant <subject>`, `revoke <subject>` | List, give and take away what the operator, a person (`person:<name>`) or an agent may reach. |
 
 **Tasks, triggers and budget.**

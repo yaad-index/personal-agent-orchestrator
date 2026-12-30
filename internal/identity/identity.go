@@ -67,7 +67,7 @@ type Subject struct {
 	Permission                                string
 	NotificationChannel, PermissionAskChannel string
 	// ChatLevel is the least level of pao's notices shown in the subject's
-	// chat (ADR-0148 point 3): "" is info, every notice. Every notice is
+	// chat (ADR-0148 point 3): "" is the default, warn. Every notice is
 	// written to the subject's operational folder whatever it is.
 	ChatLevel string
 	// Tags are the tags the subject carries (ADR-0068 point 2), which bound
@@ -369,14 +369,14 @@ func (s *Store) SetChannel(name, purpose, channel string) error {
 }
 
 // SetChatLevel sets the least level of pao's notices the subject's chat shows
-// (ADR-0148 point 3): info, warn or error, or "" for the default, info.
+// (ADR-0148 point 3): info, warn or error, or "" to clear it back to the
+// default, warn. An explicit level is kept as set, info included, so opting in
+// to every notice stays distinct from setting none.
 func (s *Store) SetChatLevel(name, level string) error {
-	l, err := core.ParseNoticeLevel(level)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalid, err)
-	}
-	if l == core.NoticeInfo {
-		level = ""
+	if level != "" {
+		if _, err := core.ParseNoticeLevel(level); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(subjects)
@@ -391,12 +391,17 @@ func (s *Store) SetChatLevel(name, level string) error {
 }
 
 // ChatLevel is the least level of pao's notices the subject's chat shows, read
-// afresh: info for a subject that set none, and for one that does not exist.
+// afresh: the default, warn, for a subject that set none, and for one that
+// does not exist.
 func (s *Store) ChatLevel(name string) core.NoticeLevel {
-	var level core.NoticeLevel
+	level := core.DefaultChatLevel
 	_ = s.db.View(func(tx *bolt.Tx) error {
 		if v := tx.Bucket(subjects).Get([]byte(name)); v != nil {
-			level, _ = core.ParseNoticeLevel(parseRecord(v).ChatLevel)
+			if raw := parseRecord(v).ChatLevel; raw != "" {
+				if l, err := core.ParseNoticeLevel(raw); err == nil {
+					level = l
+				}
+			}
 		}
 		return nil
 	})

@@ -14,6 +14,10 @@ const (
 	NoticeError
 )
 
+// DefaultChatLevel is the chat level of a person who set none (ADR-0148 point
+// 3): warn, so info lives only in their operational folder.
+const DefaultChatLevel = NoticeWarn
+
 // NoticeLevels are the levels' names, least first.
 var NoticeLevels = []string{"info", "warn", "error"}
 

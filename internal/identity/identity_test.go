@@ -408,23 +408,29 @@ func TestChannelOverridesSurviveReopenAndBaseChanges(t *testing.T) {
 	assert.Equal(t, []string{"dm", "news", "asks"}, []string{base, notice, ask})
 }
 
-// A person's chat level is info until they set it, and kept with them (ADR-0148
-// point 3).
-func TestAChatLevelIsInfoUntilSet(t *testing.T) {
+// A person's chat level is warn until they set it, and kept with them as set,
+// info included (ADR-0148 point 3).
+func TestAChatLevelIsWarnUntilSet(t *testing.T) {
 	s := open(t)
 	require.NoError(t, s.AddSubject("alice"))
-	assert.Equal(t, core.NoticeInfo, s.ChatLevel("alice"))
-	assert.Equal(t, core.NoticeInfo, s.ChatLevel("nobody"))
-	require.NoError(t, s.SetChannel("alice", "notification", "chat"))
-	require.NoError(t, s.SetChatLevel("alice", "warn"))
 	assert.Equal(t, core.NoticeWarn, s.ChatLevel("alice"))
+	assert.Equal(t, core.NoticeWarn, s.ChatLevel("nobody"))
 	subs, err := s.Subjects()
 	require.NoError(t, err)
-	assert.Equal(t, "warn", subs[0].ChatLevel)
+	assert.Empty(t, subs[0].ChatLevel, "a new person has set none")
+	require.NoError(t, s.SetChannel("alice", "notification", "chat"))
+	require.NoError(t, s.SetChatLevel("alice", "error"))
+	assert.Equal(t, core.NoticeError, s.ChatLevel("alice"))
+	subs, err = s.Subjects()
+	require.NoError(t, err)
+	assert.Equal(t, "error", subs[0].ChatLevel)
 	assert.Equal(t, "chat", subs[0].NotificationChannel, "setting the level keeps the channels")
 	require.NoError(t, s.SetChatLevel("alice", "info"))
+	assert.Equal(t, core.NoticeInfo, s.ChatLevel("alice"), "info opted into is kept")
 	subs, _ = s.Subjects()
-	assert.Empty(t, subs[0].ChatLevel, "info is the default, stored as none")
+	assert.Equal(t, "info", subs[0].ChatLevel, "an explicit info is stored, not cleared")
+	require.NoError(t, s.SetChatLevel("alice", ""))
+	assert.Equal(t, core.NoticeWarn, s.ChatLevel("alice"), "clearing it is the default again")
 	assert.ErrorIs(t, s.SetChatLevel("alice", "loud"), ErrInvalid)
 	assert.ErrorIs(t, s.SetChatLevel("nobody", "warn"), ErrNoSubject)
 }

@@ -84,13 +84,14 @@ A change takes effect after a restart.
 
 ## Choosing what chat shows
 
-Each person has a **chat level**. Their notification channel (Access → People → Edit, "Notifications and task results") gets only the notices at or above it. The default is **info**, every notice, so chat is unchanged until the person sets a level. With the chat level at **warn**, info notices live only in the folder, and warn and error go to both. Permission asks always go to chat.
+Each person has a **chat level**. Their notification channel (Access → People → Edit, "Notifications and task results") gets only the notices at or above it. The default is **warn**: info notices live only in the folder, and warn and error go to chat as well as the folder. A person can set their own level over it: **error** to see only failures in chat, or **info** to see every notice there. Permission asks always go to chat.
 
 Set it under **Access → People → Edit**, "Notices shown in chat", or from the command line:
 
 ```
-pao identity chat-level alice warn
-pao identity chat-level alice        # back to info, every notice
+pao identity chat-level alice info   # every notice in chat
+pao identity chat-level alice error  # only failures in chat
+pao identity chat-level alice        # back to the default, warn
 ```
 
 The channels no one owns, such as the local channel, are the node owner's: they show the notices at or above the owner's chat level.

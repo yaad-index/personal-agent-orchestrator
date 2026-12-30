@@ -128,7 +128,7 @@ func (a identityAPI) Subjects(context.Context) ([]local.SubjectJSON, error) {
 	subs, err := a.s.Subjects()
 	out := make([]local.SubjectJSON, 0, len(subs))
 	for _, s := range subs {
-		j := local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission, NotificationChannel: s.NotificationChannel, PermissionAskChannel: s.PermissionAskChannel, ChatLevel: cmp.Or(s.ChatLevel, core.NoticeInfo.String()), Tags: s.Tags, Skills: s.Skills}
+		j := local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission, NotificationChannel: s.NotificationChannel, PermissionAskChannel: s.PermissionAskChannel, ChatLevel: cmp.Or(s.ChatLevel, core.DefaultChatLevel.String()), Tags: s.Tags, Skills: s.Skills}
 		if a.folders != nil {
 			if dir, err := a.folders.Dir(s.Name); err == nil {
 				j.OperationalDir = dir

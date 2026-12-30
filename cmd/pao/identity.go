@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // IdentityCmd groups the commands that manage who the humans are and which
@@ -137,7 +138,7 @@ func (c PermissionCmd) run(w io.Writer) error {
 type ChatLevelCmd struct {
 	NodeFlags
 	Name  string `arg:"" help:"Subject."`
-	Level string `arg:"" optional:"" help:"info, warn or error. Left out, info: every notice."`
+	Level string `arg:"" optional:"" help:"info, warn or error. Left out, the default, warn: info is kept only in the operational folder."`
 }
 
 // Run implements identity chat-level.
@@ -153,7 +154,7 @@ func (c ChatLevelCmd) run(w io.Writer) error {
 	if err := cl.SetChatLevel(ctx, c.Name, c.Level); err != nil {
 		return err
 	}
-	level := cmp.Or(c.Level, "info")
+	level := cmp.Or(c.Level, core.DefaultChatLevel.String())
 	_, err = fmt.Fprintf(w, "%s's chat shows pao's notices at %s and above; every notice is kept in their operational folder\n", c.Name, level)
 	return err
 }
