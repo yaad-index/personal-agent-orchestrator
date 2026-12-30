@@ -291,4 +291,18 @@ func TestAnOperatorWithNoChannelStillHasEveryNoticeFiled(t *testing.T) {
 	assert.Len(t, filed(t, n.Folders, "bob"), 5)
 	assert.Len(t, filed(t, n.Folders, "alice"), 5, "the owner's folder keeps what the local channel holds back")
 	assert.Empty(t, shownLocally(), "below the owner's chat level")
+
+	// So is a notice about an agent whose user is not an operator, reached on
+	// no channel, when it passes the user's chat level but every operator's
+	// holds it back: it is filed in every folder and shown nowhere.
+	delete(id.operators, "bob")
+	taken(chs)
+	n.levels["olive"] = core.NoticeError
+	_, err = l.NotifyAgent(context.Background(), "b", noticeOf(core.NoticeReminder, "b's other reminder"))
+	require.NoError(t, err, "held back by the operators' chat levels is delivered")
+	assert.Len(t, filed(t, n.Folders, "bob"), 6)
+	assert.Len(t, filed(t, n.Folders, "alice"), 6)
+	assert.Len(t, filed(t, n.Folders, "olive"), 4)
+	assert.Empty(t, shownLocally())
+	assert.Empty(t, taken(chs), "no chat shows it")
 }

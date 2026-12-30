@@ -55,6 +55,19 @@ func (s *shownFor) set(n *core.Notice, person string, shown bool) {
 	s.m[n][person] = shown
 }
 
+// heldFromAnyone reports whether the notice n was kept from the chat of any
+// person it was decided for, so it was filed in their folder.
+func (s *shownFor) heldFromAnyone(n *core.Notice) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, shown := range s.m[n] {
+		if !shown {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *shownFor) forget(n *core.Notice) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

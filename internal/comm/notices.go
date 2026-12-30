@@ -244,7 +244,11 @@ func (l *Layer) permissionTargets(agent, user string, m core.Message, purpose de
 		}
 		out = l.unowned(agent)
 	}
-	if len(out) == 0 && l.heldBack(user, m, purpose) {
+	// A notice that reaches no chat because the chat level of someone it was
+	// decided for held it back, the user's, an operator's or the node owner's,
+	// was filed in their folder: that is its delivery (ADR-0148). A permission
+	// ask is never held back, so one that reaches no one stays an error.
+	if len(out) == 0 && purpose == notificationChannel && m.Notice != nil && l.shown.heldFromAnyone(m.Notice) {
 		return nil, nil
 	}
 	if len(out) == 0 {
