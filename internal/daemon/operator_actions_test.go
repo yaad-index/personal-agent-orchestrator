@@ -14,6 +14,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
 type operationGate struct {
@@ -32,14 +33,24 @@ func TestOperatorActions(t *testing.T) {
 			var logs bytes.Buffer
 			g := &operationGate{}
 			tier := config.NodeAdmin
-			s := &nodeadmin.Service{Gate: g, Log: slog.New(slog.NewTextHandler(&logs, nil)), Carries: func(string) []string { return []string{"ops"} }, TierOf: func([]string) config.NodeTier { return tier }}
+			s := &nodeadmin.Service{Gate: g, Log: slog.New(slog.NewTextHandler(&logs, nil)), Carries: func(name string) []string {
+				if name == "helper" {
+					return []string{"ops"}
+				}
+				return []string{"basic"}
+			}, TierOf: func(tags []string) config.NodeTier {
+				if tags[0] == "ops" {
+					return tier
+				}
+				return config.NodeNone
+			}}
 			calls := 0
 			installOperations(s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				require.Equal(t, op.method, r.Method)
 				require.Equal(t, "Bearer local", r.Header.Get("Authorization"))
 				w.WriteHeader(204)
-			}), "local", "", nil)
+			}), "local", "", operatorEnvironment{})
 			in := nodeadmin.OperatorInput{Operation: name, Name: "test"}
 			run := func() error { _, err := s.Operator(t.Context(), access.Agent("helper"), in); return err }
 			if op.tier == config.NodeRoot {
@@ -51,7 +62,7 @@ func TestOperatorActions(t *testing.T) {
 			require.Equal(t, "helper", g.req.Agent)
 			require.Contains(t, logs.String(), "refused")
 			require.Zero(t, calls)
-			if op.path == "-" {
+			if op.path == "-" || name == "spawn" {
 				return
 			}
 			g.allow = true
@@ -78,13 +89,18 @@ func TestOperatorLocalDispatch(t *testing.T) {
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	g := &operationGate{allow: true}
-	s := &nodeadmin.Service{Gate: g, Log: slog.New(slog.NewTextHandler(&logs, nil)), Carries: func(string) []string { return []string{"ops"} }, TierOf: func(tags []string) config.NodeTier {
+	s := &nodeadmin.Service{Gate: g, Log: slog.New(slog.NewTextHandler(&logs, nil)), Carries: func(name string) []string {
+		if name == "helper" {
+			return []string{"ops"}
+		}
+		return []string{"basic"}
+	}, TierOf: func(tags []string) config.NodeTier {
 		if len(tags) > 0 && tags[0] == "ops" {
 			return config.NodeAdmin
 		}
 		return config.NodeNone
 	}}
-	installOperations(s, srv.Handler(), "private", "", nil)
+	installOperations(s, srv.Handler(), "private", "", operatorEnvironment{})
 	run := func(in nodeadmin.OperatorInput) (any, error) {
 		return s.Operator(t.Context(), access.Agent("helper"), in)
 	}
@@ -104,4 +120,48 @@ func TestOperatorLocalDispatch(t *testing.T) {
 	}
 	require.Contains(t, logs.String(), "node act failed")
 	require.NotContains(t, logs.String(), "private")
+}
+
+func TestOperatorTargetTierAndLiveAnswers(t *testing.T) {
+	tier := config.NodeAdmin
+	s := &nodeadmin.Service{Gate: triggerAdminGate{via: "operator"}, Carries: func(name string) []string { return []string{name} }, TierOf: func(tags []string) config.NodeTier {
+		for _, tag := range tags {
+			if tag == "protected" {
+				return config.NodeRoot
+			}
+			if tag == "helper" {
+				return tier
+			}
+		}
+		return config.NodeNone
+	}}
+	calls := 0
+	installOperations(s, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { calls++; w.WriteHeader(204) }), "private", "", operatorEnvironment{target: func(_ context.Context, id string) (task.Task, error) { return task.Task{Tags: []string{id}}, nil }})
+	run := func(in nodeadmin.OperatorInput) error {
+		_, err := s.Operator(t.Context(), access.Agent("helper"), in)
+		return err
+	}
+	for _, op := range []string{"spawn", "create_task", "edit_task", "start", "resume", "restart", "accept_task", "promote_task", "release_task", "retry_task", "resume_task"} {
+		in := nodeadmin.OperatorInput{Operation: op, Name: "protected"}
+		if op == "spawn" || op == "create_task" || op == "edit_task" {
+			in.Name = "ordinary"
+			in.Body = map[string]any{"tags": []string{"protected"}}
+		}
+		before := calls
+		tier = config.NodeAdmin
+		require.ErrorIs(t, run(in), nodeadmin.ErrForbidden, op)
+		require.Equal(t, before, calls)
+		tier = config.NodeRoot
+		require.NoError(t, run(in), op)
+		require.Equal(t, before+1, calls)
+	}
+	tier = config.NodeAdmin
+	require.ErrorIs(t, run(nodeadmin.OperatorInput{Operation: "spawn", Body: map[string]any{"profile": "protected"}}), nodeadmin.ErrForbidden)
+	tier = config.NodeRoot
+	s.Gate = triggerAdminGate{via: "rule"}
+	before := calls
+	for _, op := range []string{"accept_task", "decide", "choose"} {
+		require.ErrorIs(t, run(nodeadmin.OperatorInput{Operation: op, Name: "ordinary"}), nodeadmin.ErrDenied)
+	}
+	require.Equal(t, before, calls)
 }

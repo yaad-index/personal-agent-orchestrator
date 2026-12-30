@@ -284,6 +284,9 @@ func (e *Engine) ManageTriggers(ctx context.Context, who access.Subject, op, nam
 	}
 	if op == "resume" || op == "accept" {
 		if op == "accept" {
+			if !out.Answered {
+				return nil, fmt.Errorf("%w: acceptance requires an operator answer", ErrDenied)
+			}
 			if !old.Unaccepted {
 				return nil, ErrInvalid
 			}

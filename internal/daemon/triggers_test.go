@@ -348,6 +348,12 @@ func TestManageConfiguredTrigger(t *testing.T) {
 	tr.State = trigger.Paused
 	tr.LastTask = "prior"
 	require.NoError(t, store.Put(tr))
+	_, err = e.ManageTriggers(ctx, who, "accept", "alert", "")
+	require.ErrorIs(t, err, trigger.ErrDenied)
+	pending, err := store.Get("alert")
+	require.NoError(t, err)
+	require.True(t, pending.Unaccepted)
+	e.NodeAdmin.Gate = triggerAdminGate{via: "operator"}
 	for _, op := range []string{"list", "show", "accept", "resume", "rename", "remove"} {
 		name, to := "alert", ""
 		switch op {

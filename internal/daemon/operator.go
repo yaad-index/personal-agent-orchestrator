@@ -14,12 +14,12 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/migrate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
 type operation struct {
@@ -129,7 +129,51 @@ var operations = map[string]operation{
 	"promote_task":        {"POST", "tasks/{name}/promote", config.NodeAdmin},
 }
 
-func installOperations(s *nodeadmin.Service, h http.Handler, token, path string, layer *comm.Layer) {
+type operatorEnvironment struct {
+	ops    *mcpOps
+	tasks  *task.Service
+	target func(context.Context, string) (task.Task, error)
+}
+
+// Include the implicit profile tag and the current target. Resolve them again
+// after approval so a concurrent promotion cannot inherit a lower-tier answer.
+func (env operatorEnvironment) scope(ctx context.Context, s *nodeadmin.Service, in nodeadmin.OperatorInput, body []byte) ([]string, error) {
+	var tags []string
+	switch in.Operation {
+	case "start", "stop", "resume", "restart", "kill", "collect":
+		tags = s.Carries(in.Name)
+	case "spawn", "create_task", "edit_task":
+		var req struct {
+			Tags    []string
+			Profile string
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, nodeadmin.ErrInvalid
+		}
+		tags = req.Tags
+		if req.Profile != "" {
+			tags = append(tags, req.Profile)
+		}
+		if in.Operation != "spawn" && env.tasks != nil {
+			if _, admin := env.tasks.AdminTag(tags); admin {
+				return nil, nodeadmin.ErrForbidden
+			}
+		}
+	}
+	if (strings.HasSuffix(in.Operation, "_task") && in.Operation != "create_task" || in.Operation == "priority") && env.target != nil {
+		t, err := env.target(ctx, in.Name)
+		if err != nil {
+			return nil, nodeadmin.ErrForbidden
+		}
+		tags = append(tags, t.Tags...)
+		if t.Profile != "" {
+			tags = append(tags, t.Profile)
+		}
+	}
+	return slices.Clone(tags), nil
+}
+
+func installOperations(s *nodeadmin.Service, h http.Handler, token, path string, env operatorEnvironment) {
 	var names []string
 	for k, op := range operations {
 		names = append(names, fmt.Sprintf("%s (%s %s %s)", k, op.tier.String(), op.method, op.path))
@@ -148,24 +192,51 @@ func installOperations(s *nodeadmin.Service, h http.Handler, token, path string,
 		if in.Body == nil {
 			body = []byte("{}")
 		}
-		// Gate launches and task edits with management tags at the higher tier.
-		var tags struct{ Tags []string }
-		if in.Operation == "spawn" || in.Operation == "create_task" || in.Operation == "edit_task" {
-			if err := json.Unmarshal(body, &tags); err != nil {
-				return nil, nodeadmin.ErrInvalid
+		if s.Tier(who) < config.NodeAdmin {
+			return nil, nodeadmin.ErrForbidden
+		}
+		tags, err := env.scope(ctx, s, in, body)
+		if err != nil {
+			return nil, err
+		}
+		if len(tags) > 0 && s.TierOf(tags) != config.NodeNone {
+			op.tier = config.NodeRoot
+		}
+		if in.Operation == "spawn" {
+			var sr local.SpawnRequestJSON
+			if err := json.Unmarshal(body, &sr); err != nil {
+				return nil, err
 			}
-			if len(tags.Tags) > 0 && (s.TierOf == nil || s.TierOf(tags.Tags) != config.NodeNone) {
+			if sr.User != "" || sr.Mode != "" || sr.TakeOver || sr.Checkout != "" {
 				op.tier = config.NodeRoot
 			}
 		}
-		detail := map[string]any{"name": in.Name, "query": in.Query, "body": string(body)}
+		detail := map[string]any{"name": in.Name, "query": in.Query, "body": string(body), "affected_tags": tags}
 		out, err := s.ActAt(ctx, who, "operate_"+in.Operation, detail, op.method == "GET", op.tier)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { s.Finish(ctx, who, out, err) }()
-		if len(tags.Tags) > 0 && op.tier != config.NodeRoot && s.TierOf(tags.Tags) != config.NodeNone {
+		switch in.Operation {
+		case "accept_task", "decide", "choose":
+			if !out.Answered {
+				return nil, fmt.Errorf("%w: requires an operator answer", nodeadmin.ErrDenied)
+			}
+		}
+		current, err := env.scope(ctx, s, in, body)
+		if err != nil || !slices.Equal(tags, current) || (len(current) > 0 && op.tier != config.NodeRoot && s.TierOf(current) != config.NodeNone) {
 			return nil, nodeadmin.ErrForbidden
+		}
+		if in.Operation == "spawn" && op.tier != config.NodeRoot {
+			var sr local.SpawnRequestJSON
+			if err := json.Unmarshal(body, &sr); err != nil {
+				return nil, err
+			}
+			if env.ops == nil {
+				return nil, nodeadmin.ErrForbidden
+			}
+			p, err := env.ops.mgr.Spawn(ctx, temp.SpawnRequest{Profile: sr.Profile, Name: sr.Name, Channel: sr.Channel, Tags: sr.Tags, Seed: sr.Seed, Requester: who})
+			return local.SpawnJSON{Name: p.Name}, err
 		}
 		if in.Operation == "config_sync" && in.Query["branch"] != "" {
 			return ConfigFolder(path).Sync(ctx, "", in.Query["branch"])
@@ -179,16 +250,7 @@ func installOperations(s *nodeadmin.Service, h http.Handler, token, path string,
 			if in.Name == "" || strings.TrimSpace(text) == "" {
 				return nil, nodeadmin.ErrInvalid
 			}
-			d, err := layer.ReceiveAsOperator(ctx, comm.Inbound{Source: local.Source, Sender: who.String(), Kind: core.MessageContent, Text: text, Target: core.Target{Kind: core.ByName, Value: in.Name}})
-			if err != nil {
-				return nil, err
-			}
-			for _, r := range d.Results {
-				if r.Err != nil {
-					return nil, r.Err
-				}
-			}
-			return d.Message.ID, nil
+			return env.ops.Send(ctx, who, false, in.Name, text, func() error { return nil })
 		case "config_check":
 			cfg, notes, err := CheckConfig(path)
 			if err != nil {

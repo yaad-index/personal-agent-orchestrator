@@ -1226,7 +1226,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	if admin != nil {
-		installOperations(admin, srv.Handler(), token, opts.ConfigPath, layer)
+		installOperations(admin, srv.Handler(), token, opts.ConfigPath, operatorEnvironment{ops: ops, tasks: tasks, target: func(ctx context.Context, id string) (task.Task, error) {
+			e, err := tasks.Get(ctx, access.Operator, id)
+			return e.Task, err
+		}})
 	}
 	layer.AddChannel(srv)
 

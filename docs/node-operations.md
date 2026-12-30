@@ -22,6 +22,10 @@ The action at the gate is `pao.node_admin.operate_<operation>` or
 `pao.node_root.operate_<operation>`. Root covers changes to protected
 settings, including operations that could replace them wholesale. A launch,
 task creation or task edit supplying management tags also needs root.
+A task or lifecycle action on an existing management target also requires root. The daemon checks the tags again after the gate answers. Ordinary launches use the caller’s spawn grants. Specifying a mode, owner, takeover or checkout requires root. Messages use the caller’s own routing permissions.
+
+Accepting a task or trigger and relaying a decision or prompt choice require a live operator answer at the gate. A remembered allow cannot supply that answer.
+
 Root actions and control-plane actions such as starting agents or accepting
 tasks default to red. Other operations default to yellow. Each request shows
 its target and inputs at the gate and records the agent and outcome. Never
