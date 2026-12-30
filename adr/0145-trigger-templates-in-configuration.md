@@ -12,9 +12,14 @@ also copy firing history and key hashes.
 
 The checked configuration snapshot supplies one template per
 `triggers/<name>.yaml` beside `pao.yaml`. Reload and sync replace the active
-set. The CLI edits these files. Agent edits retain the approval rules of
-ADR-0073 and use the configuration proposal and Git workflow of ADR-0137
-and ADR-0140.
+set. The CLI edits these files.
+
+A `node-admin` or `node-root` agent edits any trigger template on the
+operator's behalf through the configuration gate and tiers of ADR-0137.
+On a Git-sourced folder, ADR-0140 governs the commit and push. This amends
+ADR-0073 so that only agents acting as task-admin are refused creation or
+replacement of call triggers and attachment of named secrets. Editing a
+template never shows, issues or rotates a call key.
 
 The state store joins the template by name to its schedule clock, pause and
 acceptance state, history, last task, log and call key hash. Only an explicit

@@ -32,8 +32,9 @@ const (
 var TriggerTools = []string{ToolSetOperatorTrigger, ToolFireTrigger}
 
 type setTriggerInput struct {
+	Secret          string   `json:"secret,omitempty" jsonschema:"name of a configured secret to attach (node-admin or node-root only)"`
 	Name            string   `json:"name" jsonschema:"the trigger's name: lowercase letters, digits, '-' or '_'; a trigger of this name is replaced"`
-	Signal          string   `json:"signal" jsonschema:"manual, fired on demand, with an optional schedule (every, daily or weekly) that also fires it on its own; time is accepted too, and needs a schedule"`
+	Signal          string   `json:"signal" jsonschema:"call (node-admin or node-root only), or manual, fired on demand, with an optional schedule (every, daily or weekly) that also fires it on its own; time is accepted too, and needs a schedule"`
 	Every           string   `json:"every,omitempty" jsonschema:"an optional schedule: repeat at this interval, such as 6h, at least 1m"`
 	Daily           string   `json:"daily,omitempty" jsonschema:"an optional schedule: once a day at this time, HH:MM, in the node's local time"`
 	Weekly          string   `json:"weekly,omitempty" jsonschema:"an optional schedule: once a week on this day at this time, such as Sun 03:00"`
@@ -68,7 +69,7 @@ func (s *Server) addTriggerTools(srv *mcp.Server) {
 	notDestructive := false
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolSetOperatorTrigger,
-		Description: "Only for an agent carrying a task-admin or node management tag: ask to make, or replace by its name, a trigger the operator owns: an on-demand (manual) signal, optionally with a schedule, and the task to create or a reminder to the operator. You need not hold the task's tags, but it may carry no task-admin or node management tag and no secret. You cannot make a call trigger or replace one, nor resume, remove or rename a trigger. A replace keeps the trigger's history and does not resume a paused one. Every such set goes to the gate with the whole trigger and what it changes; an unanswered question refuses it. If a rule allowed it without asking, the trigger is unaccepted until the operator accepts it, and each task it fires meanwhile is not dispatched until the operator accepts that task.",
+		Description: "Only for an agent carrying a task-admin or node management tag: ask to make, or replace by its name, a trigger the operator owns: a manual, time or call signal, optionally with a schedule, and the task to create or a reminder to the operator. You need not hold the task's tags, but it may carry no task-admin or node management tag. Only node-admin or node-root can attach a named secret or create or replace a call trigger. Editing never reveals or changes a key. You cannot resume, remove or rename a trigger. A replace keeps the trigger's history and does not resume a paused one. Every such set goes to the gate with the whole trigger and what it changes; an unanswered question refuses it. If a rule allowed it without asking, the trigger is unaccepted until the operator accepts it, and each task it fires meanwhile is not dispatched until the operator accepts that task.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.setOperatorTrigger)
 	mcp.AddTool(srv, &mcp.Tool{
@@ -85,7 +86,7 @@ func (s *Server) setOperatorTrigger(ctx context.Context, req *mcp.CallToolReques
 		Notify: in.Notify,
 		Task: trigger.Spec{
 			Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Profile: in.Profile, Tags: in.Tags,
-			Attachments: task.Attachments{Tools: in.Tools, Scripts: in.Scripts}, StillAsk: in.StillAsk, AllowDuplicates: in.AllowDuplicates,
+			Attachments: task.Attachments{Secret: in.Secret, Tools: in.Tools, Scripts: in.Scripts}, StillAsk: in.StillAsk, AllowDuplicates: in.AllowDuplicates,
 		},
 	}
 	got, err := s.triggers.SetForOperator(ctx, subject(req), t)

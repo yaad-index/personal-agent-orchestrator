@@ -131,13 +131,16 @@ An agent with a task-admin tag can ask to make work that is yours, not its own (
 - **Set one of your triggers**, over `set_operator_trigger`, judged as `pao.set_operator_trigger`: a new one, or a replace of one by its name. A replace keeps the trigger's history and does not resume a paused one.
 - **Fire one of your manual or scheduled triggers**, over `fire_trigger`, judged as `pao.fire_trigger`, with an optional payload.
 
-An agent with a node management tag can also set and fire your triggers. These requests use `pao.node_admin.set_operator_trigger` and `pao.node_admin.fire_trigger`. Both are red in the shipped control-plane group. An agent carrying both roles uses the task-admin actions above. Agents cannot set or fire operator triggers whose tasks carry a node management tag. The node checks again at firing time, including scheduled firings of agent-created triggers.
+An agent with `node-admin` or `node-root` can edit any trigger template in `triggers/<name>.yaml` on your behalf, including call triggers and templates with a named secret attachment. The edit goes through the configuration gate and tiers of ADR-0137 as `pao.node_admin.set_operator_trigger`. On a Git-sourced folder, pao commits and pushes the change under ADR-0140. Editing never shows, issues or rotates a call key. Only you can issue or rotate it with `pao triggers key <name>`.
 
-What it makes is yours and checked as yours: you hold every tag, so the agent need not, but the task may not carry a task-admin tag, and a parent must be a task in the agent's view. Some things are refused whole, before the gate is asked:
-- a secret, which you attach yourself;
-- a call trigger, which only the operator manages;
-- a replacement of a call trigger;
-- a replace of a trigger you do not own.
+For agents with both roles, template edits use node management and firing uses task-admin. Other node management agents fire through `pao.node_admin.fire_trigger`. Both node actions are red in the shipped control-plane group. Agents cannot set or fire operator triggers whose tasks carry a node management tag. The node checks again at firing time, including scheduled firings of agent-created triggers.
+
+What it makes is yours and checked as yours: you hold every tag, so the agent need not, but the task may not carry a task-admin tag, and a parent must be a task in the agent's view. Only the task-admin path refuses the following before asking the gate (ADR-0073 as amended by ADR-0145):
+- a secret attachment;
+- creation of a call trigger;
+- replacement of a call trigger.
+
+Neither path can replace a trigger you do not own.
 
 The agent cannot resume, remove or rename a trigger, nor give a call trigger a new key, nor fire a call trigger.
 

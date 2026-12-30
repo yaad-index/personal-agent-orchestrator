@@ -58,23 +58,23 @@ func TestSetOperatorTriggerPassesWhatTheAgentWritesAndShowsNoKeyHash(t *testing.
 	url := serve(t, sampleOps, staticResolver{"b": access.Agent("boss")}, WithTriggers(ft))
 	cs := connect(t, url, "b")
 	out := structured[triggerOutput](t, cs, ToolSetOperatorTrigger, map[string]any{
-		"name": "sweep", "signal": "time", "weekly": "Sun 03:00",
+		"name": "sweep", "signal": "call", "secret": "bank", "weekly": "Sun 03:00",
 		"profile": "writer", "title": "Sweep", "description": "Sweep the archive.", "done": "Swept.", "how": "skill: sweep", "tags": []string{"archive"},
 		"tools": []string{"Read"}, "scripts": []string{"s.sh"}, "still_ask": true,
 	})
 	assert.Equal(t, "agent:boss", out.Trigger.Maker)
 	assert.Empty(t, out.Trigger.KeyHash, "a key's hash is pao's alone")
 	assert.Equal(t, []trigger.Trigger{{
-		Name: "sweep", Signal: trigger.Signal{Kind: "time", Weekly: "Sun 03:00"},
+		Name: "sweep", Signal: trigger.Signal{Kind: "call", Weekly: "Sun 03:00"},
 		Task: trigger.Spec{Profile: "writer", Title: "Sweep", Description: "Sweep the archive.", Done: "Swept.", How: "skill: sweep", Tags: []string{"archive"},
-			Attachments: task.Attachments{Tools: []string{"Read"}, Scripts: []string{"s.sh"}}, StillAsk: true},
+			Attachments: task.Attachments{Secret: "bank", Tools: []string{"Read"}, Scripts: []string{"s.sh"}}, StillAsk: true},
 	}}, *ft.set)
 
 	structured[triggerOutput](t, cs, ToolSetOperatorTrigger, map[string]any{"name": "renew", "signal": "manual", "notify": "Renew the insurance."})
 	require.Len(t, *ft.set, 2)
 	assert.Equal(t, "Renew the insurance.", (*ft.set)[1].Notify)
 
-	for _, extra := range []map[string]any{{"owner": "agent:boss"}, {"state": "active"}, {"secret": "bank"}, {"key_hash": "x"}} {
+	for _, extra := range []map[string]any{{"owner": "agent:boss"}, {"state": "active"}, {"key_hash": "x"}} {
 		args := map[string]any{"name": "sweep", "signal": "manual", "notify": "x"}
 		maps.Copy(args, extra)
 		isErr, _ := toolText(t, cs, ToolSetOperatorTrigger, args)

@@ -37,24 +37,23 @@ var (
 // SetForOperator makes or replaces, by its name, a trigger the operator owns,
 // at the asking of who, an agent carrying a task-admin or node management tag (ADR-0073). It is
 // checked as a trigger the operator sets is, never against who's own tags
-// (point 2). Before the gate it refuses whole a call trigger, the replacing of
-// a call trigger or of a trigger the operator does not own, and a secret
-// (points 1 and 3). The gate is always asked, with the whole trigger and, for
+// (point 2). Only node administrators can edit call triggers or attach
+// secrets (ADR-0145). The gate is always asked, with the whole trigger and, for
 // a replace, each part that changes with its earlier value (point 4). The
 // trigger records who set it; one no operator answered for is unaccepted, and
 // the operator is told of it (points 5 and 6).
 func (e *Engine) SetForOperator(ctx context.Context, who access.Subject, t Trigger) (Trigger, error) {
-	admin := !e.Tasks.IsTaskAdmin(who)
-	if admin && (e.NodeAdmin == nil || e.NodeAdmin.Tier(who) < config.NodeAdmin) {
+	admin := e.NodeAdmin != nil && e.NodeAdmin.Tier(who) >= config.NodeAdmin
+	if !admin && !e.Tasks.IsTaskAdmin(who) {
 		return Trigger{}, fmt.Errorf("%w: only an agent carrying a task-admin or node management tag sets a trigger for the operator", ErrForbidden)
 	}
 	// Only what the trigger does is the agent's to write: pao sets the rest.
 	t = Trigger{Name: t.Name, Owner: access.Operator.String(), Signal: t.Signal, Task: t.Task, Notify: t.Notify}
-	if t.Signal.Kind == SignalCall {
-		return Trigger{}, fmt.Errorf("%w: an agent does not make a call trigger; the operator makes one", ErrInvalid)
+	if !admin && t.Signal.Kind == SignalCall {
+		return Trigger{}, fmt.Errorf("%w: a task-admin agent cannot make a call trigger; node access is required", ErrInvalid)
 	}
-	if t.Task.Attachments.Secret != "" {
-		return Trigger{}, fmt.Errorf("%w: a trigger an agent sets for the operator carries no secret; the operator attaches one", ErrInvalid)
+	if !admin && t.Task.Attachments.Secret != "" {
+		return Trigger{}, fmt.Errorf("%w: attaching a secret requires node access", ErrInvalid)
 	}
 	probe := t
 	probe.State = Active
@@ -71,7 +70,7 @@ func (e *Engine) SetForOperator(ctx context.Context, who access.Subject, t Trigg
 	if err != nil {
 		return Trigger{}, err
 	}
-	if err := replaceable(old, found); err != nil {
+	if err := replaceable(old, found, admin); err != nil {
 		return Trigger{}, err
 	}
 	d, finish, err := e.authorize(ctx, who, admin, ActionSetForOperator, setDetail(t, old, found))
@@ -122,13 +121,13 @@ func (e *Engine) setAnswered(who access.Subject, t, old Trigger, found, answered
 }
 
 // replaceable refuses the replacing of a trigger that is not an agent's to
-// replace: a call trigger or one the operator does not own (ADR-0073).
-func replaceable(old Trigger, found bool) error {
+// replace: a call trigger without node access or any non-operator trigger.
+func replaceable(old Trigger, found, admin bool) error {
 	switch {
 	case !found:
 		return nil
-	case old.Signal.Kind == SignalCall:
-		return fmt.Errorf("%w: trigger %q is a call trigger; only the operator replaces it", ErrForbidden, old.Name)
+	case !admin && old.Signal.Kind == SignalCall:
+		return fmt.Errorf("%w: trigger %q is a call trigger; replacing it requires node access", ErrForbidden, old.Name)
 	case old.Owner != access.Operator.String():
 		return fmt.Errorf("%w: trigger %q is not the operator's", ErrForbidden, old.Name)
 	}

@@ -21,7 +21,8 @@ import (
 var ErrNotFound = errors.New("no such trigger")
 
 // Store keeps one file per trigger, named by the trigger, in Dir. It is pao's
-// own (ADR-0060 point 7). The caller serializes changes.
+// own (ADR-0060 point 7). The caller serializes access, including Get, which
+// may initialize runtime state or update the schedule clock.
 type Store struct {
 	Dir  string
 	Live *config.Live
