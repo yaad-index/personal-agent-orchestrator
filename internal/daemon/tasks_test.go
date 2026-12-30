@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -990,4 +991,71 @@ func TestCodexSecretOneOffTranscript(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Exercise the launch and release adapters even on hosts without user namespaces.
+func TestForgetChecksTheCodexLaunchHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	p := core.Profile{Name: "worker"}
+	chatAgent(t, home, nil, &p)
+	o := taskOneOffs{nb: compiledBackends(), mgr: &temp.Manager{Workdirs: &workdir.Provisioner{Root: home}}}
+	a := o.nb.Backends[p.Backend]
+	start, err := a.Command(p, backend.Launch{Home: home, MCPServer: "pao", MCPURL: "http://127.0.0.1:7433/mcp", Hook: "false", HookTimeout: 10 * time.Second})
+	require.NoError(t, err)
+	var live string
+	for _, entry := range start.Env {
+		if v, ok := strings.CutPrefix(entry, "CODEX_HOME="); ok {
+			live = v
+		}
+	}
+	require.Equal(t, filepath.Join(p.Transcript.Path, "live"), live)
+	// With the native CLI available, have it persist the prompt itself.
+	const marker = "synthetic-secret-1053"
+	pattern := filepath.Join(live, "sessions", "*", "*", "*", "rollout-*.jsonl")
+	if bin := os.Getenv("PAO_TEST_CODEX_BIN"); bin != "" {
+		writeNativeRollout(t, bin, home, live, p.Workdir, start.Env, pattern, marker)
+	} else {
+		file := filepath.Join(live, "sessions", "2026", "01", "01", "rollout-test.jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0700))
+		require.NoError(t, os.WriteFile(file, []byte(marker), 0600))
+	}
+	files, err := filepath.Glob(pattern)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	file := files[0]
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.Contains(t, string(data), marker)
+	require.ErrorContains(t, o.Forget(p.Name, p.Transcript.Path), "private profile state still exists")
+	require.FileExists(t, file)
+	require.NoError(t, a.(backend.ProvisionedLogin).ReleaseProvisioned(p))
+	require.NoFileExists(t, file)
+	require.NoError(t, o.Forget(p.Name, p.Transcript.Path))
+}
+
+// Run offline with the adapter's CODEX_HOME, replacing the interactive
+// login and gate settings. Stop as soon as the prompt reaches disk.
+func writeNativeRollout(t *testing.T, bin, home, live, workdir string, env []string, pattern, marker string) {
+	t.Helper()
+	seedSharedLogin(t, home, `{}`)
+	require.NoError(t, os.Remove(filepath.Join(live, "config.toml")))
+	require.NoError(t, os.Remove(filepath.Join(live, "hooks.json")))
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := osexec.CommandContext(ctx, bin, "exec", "--skip-git-repo-check", "-m", "gpt-5.4",
+		"-c", `model_provider="fixture"`, "-c", `model_providers.fixture={name="fixture",base_url="http://127.0.0.1:1",wire_api="responses"}`, marker)
+	cmd.Dir = workdir
+	cmd.Env = append([]string{"CODEX_API_KEY=fixture", "HOME=" + home, "PATH=" + os.Getenv("PATH")}, env...)
+
+	require.NoError(t, cmd.Start())
+	defer func() { cancel(); _ = cmd.Wait() }()
+	require.Eventually(t, func() bool {
+		files, _ := filepath.Glob(pattern)
+		if len(files) != 1 {
+			return false
+		}
+		data, _ := os.ReadFile(files[0])
+		return strings.Contains(string(data), marker)
+	}, 10*time.Second, 50*time.Millisecond)
 }
