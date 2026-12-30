@@ -12,7 +12,7 @@ These pages are how to set up, run and use a pao node, written from what the cod
 
 ## Setting up a node
 
-- [Agents and launch profiles](agents.md): the profiles every agent is started from, and moving from agent files.
+- [Agents and profiles](agents.md): the profiles every agent is started from, and moving from agent files.
 - [Tags](tags.md): what a tag carries (tools, skills, folders, danger groups), who may put one on an agent, and the MCP servers tools come from.
 - [Permissions and confinement](permissions.md): permission modes, danger levels and groups, an agent's own files, its ssh and folders, and what confinement hides.
 - [Channels and people](channels.md): providers, channels and their owners, media and voice, and the file pao manages.

@@ -25,7 +25,7 @@ startup:
   ready_pattern: "READY>"
   ready_timeout: 30s
 transcript:
-  format: harness-jsonl
+  format: claude-code
 workdir:
   files:
     CLAUDE.md: ` + instructions + `
@@ -52,7 +52,7 @@ func TestWorkflowProfilesBecomeABasicProfilePlusTagsAndSkills(t *testing.T) {
 	cfg, root := workflowNode(t, map[string]string{
 		"reviewer": workflowProfile("Review pull requests.", "[Read, Grep, Glob]"),
 		"writer":   workflowProfile("Write reports.", "[Read, Bash, Edit]"),
-		"plain":    "backend: claude-code\nmodel: opus\nstartup:\n  command: \"run-agent --model {model}\"\n  ready_pattern: \"READY>\"\n  ready_timeout: 30s\ntranscript:\n  format: harness-jsonl\n",
+		"plain":    "backend: claude-code\nmodel: opus\nstartup:\n  command: \"run-agent --model {model}\"\n  ready_pattern: \"READY>\"\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n",
 	})
 	opts := WorkflowOptions{Config: cfg, Now: func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }}
 
@@ -138,7 +138,7 @@ func TestAWorkflowMigrationNeverOverwritesADifferentProfile(t *testing.T) {
 	other := workflowProfile("x", "[Read]")
 	cfg, root := workflowNode(t, map[string]string{
 		"reviewer":           workflowProfile("Review.", "[Read, Grep]"),
-		"claude-code-sonnet": "backend: claude-code\nmodel: sonnet\nlevels: {}\nstartup:\n  command: \"run-agent --model {model} --other\"\n  ready_pattern: \"READY>\"\n  ready_timeout: 30s\ntranscript:\n  format: harness-jsonl\n",
+		"claude-code-sonnet": "backend: claude-code\nmodel: sonnet\nlevels: {}\nstartup:\n  command: \"run-agent --model {model} --other\"\n  ready_pattern: \"READY>\"\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n",
 	})
 	_ = other
 	rep, err := Workflows(WorkflowOptions{Config: cfg, Apply: true})

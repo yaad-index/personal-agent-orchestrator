@@ -327,7 +327,8 @@ func TestConfigCheckSaysWhichToolsPaoKeptOn(t *testing.T) {
 	tmpl("account: local\ntools:\n  keep: [Read]\n")
 	profile("  tools:\n    disable: all\n")
 	out := check()
-	assert.Contains(t, out, `note: template "t": its tools setting would turn off ToolSearch, which pao's own tools are reached through; pao keeps ToolSearch on`)
+	assert.Equal(t, 1, strings.Count(out, `note: profile "t" (`))
+	assert.NotContains(t, out, "template")
 	assert.Contains(t, out, `note: profile "r" (`)
 	assert.Contains(t, out, "its tools setting would turn off ToolSearch")
 
@@ -340,7 +341,8 @@ func TestConfigCheckSaysWhichToolsPaoKeptOn(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, append(b, "profile_defaults:\n  tools:\n    disable: all\n"...), 0o600))
 	tmpl("account: local\n")
 	out = check()
-	assert.Contains(t, out, `note: template "t": its tools setting would turn off ToolSearch`, "the node's default form, as the template is launched with it")
+	assert.Contains(t, out, `note: profile "t" (`)
+	assert.Contains(t, out, "its tools setting would turn off ToolSearch")
 	assert.NotContains(t, out, `note: profile "r"`, "a profile's own form replaces the default")
 }
 
@@ -371,7 +373,7 @@ startup:
   ready_pattern: "READY>"
   ready_timeout: 30s
 transcript:
-  format: harness-jsonl
+  format: claude-code
 workdir:
   files:
     README.md: hi

@@ -31,7 +31,7 @@ Create a package under `internal/backend/` with a stable `Name` and an
 `Adapter`. Implement [backend.Adapter](../../internal/backend/backend.go)
 and add `yourpackage.Name: yourpackage.Adapter{},` to `builtin.Table`.
 Use `Isolates` for categories the CLI can exclude, `Owned` for conflicting
-startup options and `Command` for the effective launch. Validate templates
+startup options and `Command` for the effective launch. Validate profiles
 and resolved instances through `ProfileChecker`.
 
 Add a fixture keyed by that same name to `contracts`. Run the following
@@ -88,7 +88,7 @@ golangci-lint run
 go test -race ./...
 ```
 
-Document the template, credential setup, restrictions and recovery steps
+Document the profile, credential setup, restrictions and recovery steps
 outside the generated section. Extend `TestDocumentedRuntimeUpgrade` in
 [the CLI tests](../../cmd/pao/main_test.go) so the published files load
 alongside the existing profiles.

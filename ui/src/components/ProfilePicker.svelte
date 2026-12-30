@@ -9,7 +9,7 @@
   onMount(() => {
     launchProfiles().then((list) => (options = list)).catch((err) => {
       onLost(err);
-      error = "Could not load launch profiles.";
+      error = "Could not load profiles.";
     });
   });
 </script>
@@ -28,7 +28,7 @@
 </label>
 {#if selected}
   <p class="text-sm opacity-80">{selected.backend} · {selected.model || "default model"} · {selected.account || "no named account"}
-    <a class="d-link" href={"#/launch-profiles/" + encodeURIComponent(selected.name)}>View settings</a>
+    <a class="d-link" href={"#/profiles/" + encodeURIComponent(selected.name)}>View settings</a>
   </p>
 {/if}
 {#if error}<p role="alert">{error}</p>{/if}

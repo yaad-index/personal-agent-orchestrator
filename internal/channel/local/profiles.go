@@ -10,8 +10,10 @@ import (
 // TemplateJSON is a template in the profiles directory, named by its file
 // (ADR-0065 point 5). Templates are read here, not written.
 type TemplateJSON struct {
-	Name    string `json:"name"`
-	Backend string `json:"backend,omitempty"`
+	Name        string `json:"name"`
+	Model       string `json:"model,omitempty"`
+	Description string `json:"description,omitempty"`
+	Backend     string `json:"backend,omitempty"`
 	// Account is the account the template's agents draw on.
 	Account string `json:"account,omitempty"`
 	// Error is why the file is no template the node would load.
@@ -40,22 +42,26 @@ func (s *Server) registerProfiles(mux *http.ServeMux) {
 	if s.profiles == nil {
 		return
 	}
-	mux.HandleFunc("GET /v1/templates", s.auth(func(w http.ResponseWriter, _ *http.Request) {
+	listProfiles := s.auth(func(w http.ResponseWriter, _ *http.Request) {
 		list, err := s.profiles.Templates()
 		if err != nil {
 			writeError(w, profileStatus(err), err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, list)
-	}))
-	mux.HandleFunc("GET /v1/templates/{name}", s.auth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	mux.HandleFunc("GET /v1/templates", listProfiles)
+	mux.HandleFunc("GET /v1/profile-files", listProfiles)
+	getProfile := s.auth(func(w http.ResponseWriter, r *http.Request) {
 		t, err := s.profiles.Template(r.PathValue("name"))
 		if err != nil {
 			writeError(w, profileStatus(err), err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, t)
-	}))
+	})
+	mux.HandleFunc("GET /v1/templates/{name}", getProfile)
+	mux.HandleFunc("GET /v1/profile-files/{name}", getProfile)
 }
 
 func profileStatus(err error) int {

@@ -14,7 +14,7 @@
 </script>
 
 <section>
-  <p><a href="#/launch-profiles">← Launch profiles</a></p>
+  <p><a href="#/profiles">← Profiles</a></p>
   <div class="heading">
     <h1>{name}</h1>
     {#if r}<span class="badge">{r.backend}</span>{/if}

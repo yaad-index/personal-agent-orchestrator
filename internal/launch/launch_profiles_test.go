@@ -316,7 +316,7 @@ func TestALaunchProfileCarriesACompactPolicyForItsSpawns(t *testing.T) {
 	assert.Equal(t, 200000, p.Compact.Window)
 
 	_, err = parse(t, strings.Replace(compactLaunchProfile, "%s", "", 1))
-	assert.ErrorContains(t, err, "the template cannot be compacted", "refused when the profile is accepted")
+	assert.ErrorContains(t, err, "the profile cannot be compacted", "refused when the profile is accepted")
 }
 
 func TestALaunchProfilesInstructionsFileIsInsideItsWorkdir(t *testing.T) {

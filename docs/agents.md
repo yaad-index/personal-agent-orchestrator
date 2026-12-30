@@ -4,7 +4,7 @@ An agent is a backend, such as Claude Code, running in a tmux session that pao d
 
 ## Profiles and agents
 
-A profile is a file in `profiles_dir`, named by its file. It holds how to run a backend: the backend, its start-up command and model, the ready pattern, the transcript format, the tools turned off, the inherited environment, egress, a default account and where a new agent's working directory comes from. It is never an agent (ADR-0065): a profile that sets anything of one agent's own, a `name`, `tags`, a `workdir` path, a `user` or a `mode`, is refused. pao reads each profile both as a template, checked against its backend when the configuration loads, and as a launch profile, which an agent is started from ([Launch profiles](#launch-profiles)).
+A profile is a file in `profiles_dir`, named by its file. It holds how to run a backend: the backend, its start-up command and model, the ready pattern, the transcript format, the tools turned off, the inherited environment, egress, a default account and where a new agent's working directory comes from. It is never an agent (ADR-0065): a profile that sets anything of one agent's own, a `name`, `tags`, a `workdir` path, a `user` or a `mode`, is refused. pao checks the backend settings and a trial launch together. Run `pao config check` before restarting. Fix any errors it reports, including unknown placeholders, missing accounts or invalid workdir sources.
 
 ```yaml
 # profiles/claude-code-sonnet.yaml
@@ -97,7 +97,7 @@ Each compaction is a line in the node's log and in the agent's output at the log
 
 Set `must` below the point where the backend compacts on its own, or it never fires. The command and the prompt only ever come from these files, never from the agent or its screen.
 
-A node whose `profiles_dir` still holds a profile written the old way, an agent and its template in one file, refuses to start and names what the file sets of an agent's own. Remove those settings and start the agent from the profile. Run `pao config check` with the new version before starting the node.
+A node whose `profiles_dir` still holds a profile written the old way, an agent and its profile in one file, refuses to start and names what the file sets of an agent's own. Remove those settings and start the agent from the profile. Run `pao config check` with the new version before starting the node.
 
 ## Agents in the UI
 
@@ -107,7 +107,7 @@ The **Agents** page and `GET /v1/node` report each agent's activity. A running a
 
 The `flag` field gives this status. `last_activity` records the latest delivery or output, using startup as the initial time when a running agent has no recorded activity. A stopped agent with no recorded activity has no timestamp. For a session taken back after pao restarts, prior deliveries are unknown: it can become idle based on the last transcript write, or the time pao took it back if no write is available, and it never shows unused. These flags never probe or stop an agent.
 
-The **Templates** page lists the profiles, each with the backend it runs or why it wouldn't load, and shows each one's text read-only. Profiles are edited as files. The node reads them when it starts or reloads; an agent already running keeps what it was started with.
+The **Profiles** page lists every profile file with its backend, model, account and any error. Open a valid profile and choose **Start with this profile** to start an agent. Edit the YAML file to change future launches. Running agents keep their settings.
 
 ## Moving from agent files
 
@@ -186,13 +186,13 @@ An empty list (`disable: []`) gives that agent every tool back. Tools are named 
 
 Each backend lists the built-in tools it has, as of a version of that backend. A name not on its list is refused when pao loads the configuration, so a misspelt name is caught there. A tool added in a newer version of the backend needs pao to list it first; the error says which version the list is from.
 
-Some built-in tools are how an agent reaches pao's own tools: with Claude Code, `ToolSearch`, which loads them on demand. No form turns those off. `pao config check` notes each template and profile whose form would have, and says which tools it kept on.
+Some built-in tools are how an agent reaches pao's own tools: with Claude Code, `ToolSearch`, which loads them on demand. No form turns those off. `pao config check` notes each profile whose form would have, and says which tools it kept on.
 
-The Agents page shows each agent's built-in tools under **Built-in tools**: how many are on, which form turned the rest off, and whether that form is the template's, the profile's or the node's default. Opened, it lists the tools on, those turned off, any deny rules, and the tools kept on for pao. The launch form shows the same for the profile chosen, before anything starts. Both are read-only: change the form in the template, the profile or `profile_defaults`.
+The Agents page shows each agent's built-in tools under **Built-in tools**: how many are on, which form turned the rest off, and whether that form is the profile's or the node's default. Opened, it lists the tools on, those turned off, any deny rules, and the tools kept on for pao. The launch form shows the same for the profile chosen, before anything starts. Both are read-only: change the form in the profile or `profile_defaults`.
 
 A backend that can't turn its tools off refuses a profile that asks it to, whether the form comes from the profile or from `profile_defaults`. So does a backend that can't turn off a tool the form would: Codex can't turn off `apply_patch`, so a Codex profile must keep it. pao says so when it loads the configuration.
 
-## Launch profiles
+## Profiles
 
 Place a trusted YAML file directly in `profiles_dir`. Its filename without `.yaml` is the profile name. A profile is a provider, a model and an account: how to start that backend, and nothing about the work. The work is carried by tags and skills (#914). One profile serves every set of grants.
 

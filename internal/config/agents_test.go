@@ -18,21 +18,23 @@ func TestATemplateCarriesNothingOfAnyOneAgent(t *testing.T) {
 		"name": "name: a", "tags": "tags: [x]", "workdir": "workdir: /w", "user": "user: alice",
 		"mode": "mode: auto",
 	} {
-		_, err := ParseTemplate([]byte("backend: claude-code\n" + line + "\n"))
+		_, err := DecodeProfileFields([]byte("backend: claude-code\n" + line + "\n"))
 		require.Error(t, err, field)
 		assert.True(t, errors.Is(err, ErrLegacyProfile), field)
 		assert.Contains(t, err.Error(), field, "names what it carries")
 		assert.Contains(t, err.Error(), "ADR-0065")
 	}
-	_, err := ParseTemplate([]byte("backend: claude-code\naccount: sub\n"))
+	_, err := DecodeProfileFields([]byte("backend: claude-code\naccount: sub\n"))
 	assert.NoError(t, err, "a default account is the template's")
 }
 
 func TestATemplateIsNamedByItsFile(t *testing.T) {
 	dir := t.TempDir()
 	writeRaw(t, filepath.Join(dir, "Bad Name.yaml"), "backend: claude-code\n")
-	_, err := LoadTemplates(dir)
-	assert.ErrorContains(t, err, "named by its file")
+	set, err := Loader{}.LoadDefinitions(dir)
+	require.NoError(t, err)
+	err = set.Err()
+	assert.ErrorContains(t, err, "lowercase letters")
 }
 
 func boolp(b bool) *bool { return &b }
@@ -59,7 +61,7 @@ func TestWorkspaceAccounts(t *testing.T) {
 	} {
 		require.ErrorContains(t, (Loader{}).checkAccounts("pao.yaml", []Account{a}), "workspace_id")
 	}
-	tmpl, err := ParseTemplate([]byte(`backend: codex
+	tmpl, err := DecodeProfileFields([]byte(`backend: codex
 account: work
 share_login: true
 inherit: [instructions, mcp, skills, settings]
@@ -213,4 +215,40 @@ func TestEveryAgentsToolGrantIsRefusedByTheConferral(t *testing.T) {
 	c, err = PlanConferral(&Config{Orchestrator: Orchestrator{StateDir: t.TempDir()}})
 	require.NoError(t, err)
 	assert.True(t, c.Clean(), "no grants, nothing to convert")
+}
+
+// A backend may reserve a command spelling before substitution even though
+// the expanded command is legal. The old launch path saw only the latter.
+type rawCommandOwner struct{ backend.Adapter }
+
+func (rawCommandOwner) Owned(command string) []string {
+	if command == "run {model}" {
+		return []string{"{model}"}
+	}
+	return nil
+}
+
+func TestProfileFilesHaveOneVerdict(t *testing.T) {
+	dir := t.TempDir()
+	o := Orchestrator{ProfilesDir: dir}
+	ld := Loader{Backends: Loader{}.Drivers()}
+	ld.Backends["example"] = rawCommandOwner{ld.Backends["claude-code"]}
+	raw := "backend: example\nstartup: {command: 'run {model}', ready_timeout: 5s}\ntranscript: {format: claude-code}\n"
+	expanded := ccTemplate + "launch_tools: ['bad,name']\n"
+	writeRaw(t, filepath.Join(dir, "raw.yaml"), raw)
+	writeRaw(t, filepath.Join(dir, "expanded.yaml"), expanded)
+	writeRaw(t, filepath.Join(dir, "valid.yaml"), ccTemplate+"tools: [Read]\nworkdir: {files: {hello: world}}\n")
+	standalone, err := ld.LoadDefinitions(dir)
+	require.NoError(t, err)
+	_, ok := standalone.Get("raw")
+	require.True(t, ok)
+	p, err := ld.DecodeProfileFields([]byte(expanded))
+	require.NoError(t, err)
+	require.NoError(t, ld.CheckBackend(p, o))
+	set, err := ld.LoadProfiles(o)
+	require.NoError(t, err)
+	require.Equal(t, []string{"valid"}, set.Names())
+	require.Len(t, set.Failed(), 2)
+	assert.ErrorContains(t, set.Err(), "remove")
+	assert.ErrorContains(t, set.Err(), "bad,name")
 }

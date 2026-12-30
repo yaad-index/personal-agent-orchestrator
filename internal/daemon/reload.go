@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -32,7 +31,7 @@ func (nb nodeBackends) CheckConfig(path string) (*config.Config, []string, error
 }
 
 // checkLoaded also checks proposed edits, using the candidate loader for
-// launch profiles so the running files need not be changed for validation.
+// profiles so the running files need not be changed for validation.
 func (nb nodeBackends) checkLoaded(path string, cfg *config.Config) (*config.Config, []string, error) {
 	if err := nb.checkTriggers(cfg); err != nil {
 		return nil, nil, err
@@ -40,7 +39,7 @@ func (nb nodeBackends) checkLoaded(path string, cfg *config.Config) (*config.Con
 	if err := builtin.CheckChannels(path, cfg.Orchestrator); err != nil {
 		return nil, nil, err
 	}
-	notes, err := nb.CheckLaunchProfiles(cfg.Orchestrator)
+	notes, err := nb.profileNotes(cfg.Orchestrator, cfg.Profiles)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -49,18 +48,6 @@ func (nb nodeBackends) checkLoaded(path string, cfg *config.Config) (*config.Con
 	}
 	notes = append(notes, cfg.Orchestrator.Priorities.Notes()...)
 	notes = append(notes, cfg.Orchestrator.UntaggedSecretNotes()...)
-	templates, err := nb.LoadTemplates(cfg.Orchestrator.ProfilesDir)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, name := range slices.Sorted(maps.Keys(templates)) {
-		if err := nb.checkProfile(templates[name]); err != nil {
-			return nil, nil, fmt.Errorf("%s: template %q: %w", path, name, err)
-		}
-		if n := nb.ToolsNote(fmt.Sprintf("template %q", name), templates[name], cfg.Orchestrator); n != "" {
-			notes = append(notes, n)
-		}
-	}
 	return cfg, notes, nil
 }
 
@@ -187,7 +174,7 @@ func CheckInjected(cfg *config.Config) error { return compiledBackends().CheckIn
 func (nb nodeBackends) CheckInjected(cfg *config.Config) error {
 	o := cfg.Orchestrator
 	check := egress.InjectionCheck(nb.Loader, o)
-	set, err := nb.loadLaunchProfiles(o)
+	set, err := nb.profilesFor(cfg)
 	if err != nil {
 		return err
 	}
@@ -200,11 +187,18 @@ func (nb nodeBackends) CheckInjected(cfg *config.Config) error {
 	return nil
 }
 
+func (nb nodeBackends) profilesFor(cfg *config.Config) (*config.ProfileSet, error) {
+	if cfg.Profiles != nil {
+		return cfg.Profiles, nil
+	}
+	return nb.loadLaunchProfiles(cfg.Orchestrator)
+}
+
 func (nb nodeBackends) checkTriggers(cfg *config.Config) error {
 	if len(cfg.TriggerFiles) == 0 {
 		return nil
 	}
-	set, err := nb.loadLaunchProfiles(cfg.Orchestrator)
+	set, err := nb.profilesFor(cfg)
 	if err != nil {
 		return err
 	}

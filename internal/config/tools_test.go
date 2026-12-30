@@ -20,10 +20,9 @@ func withDefaults(t *testing.T, defaults string, profiles map[string]string) str
 }
 
 // templatesOf reads the templates of the node cfg was loaded for.
-func templatesOf(t *testing.T, cfg *Config) Templates {
+func templatesOf(t *testing.T, cfg *Config) map[string]Definition {
 	t.Helper()
-	tm, err := LoadTemplates(cfg.Orchestrator.ProfilesDir)
-	require.NoError(t, err)
+	tm := cfg.Profiles.byName
 	return tm
 }
 
@@ -108,12 +107,12 @@ func TestATemplateNoAgentRunsIsStillRefusedAtLoad(t *testing.T) {
 
 	err := load("profile_defaults:\n  tools:\n    disable: [AskUserQuestion]\n", other)
 	require.Error(t, err, "the node's default tools apply to a template before any agent runs on it")
-	assert.Contains(t, err.Error(), `template "o"`)
+	assert.Contains(t, err.Error(), `profile "o"`)
 	assert.Contains(t, err.Error(), "cannot turn its tools off")
 
 	err = load("", other+"tools:\n  disable: [Bash]\n")
-	require.Error(t, err, "a template's own tools.disable is held to its backend at load")
-	assert.Contains(t, err.Error(), `template "o"`)
+	require.Error(t, err, "a profile's own tools.disable is held to its backend at load")
+	assert.Contains(t, err.Error(), `profile "o"`)
 
 	// a codex template shares its account owner's login (ADR-0146): it is
 	// held to its backend as an agent started from it is
@@ -125,7 +124,7 @@ func TestATemplateNoAgentRunsIsStillRefusedAtLoad(t *testing.T) {
 	require.NoError(t, load(work+defaults, codex+"tools:\n  disable: []\n"))
 	err = load(work, strings.Replace(codex, "share_login: true\n", "", 1))
 	require.ErrorContains(t, err, "share_login", "a codex template that does not share the login is refused at load")
-	assert.Contains(t, err.Error(), `template "o"`)
+	assert.Contains(t, err.Error(), `profile "o"`)
 }
 
 func TestAllOffAndAKeptListAreReadAndReplaceTheDefault(t *testing.T) {

@@ -519,7 +519,7 @@
             <div class="sm:col-span-2 text-sm">
               <strong>{chosen.backend}</strong> · {chosen.model || "default model"} · {chosen.account || "no named account"}
               {#if chosen.share_login} · shared login{/if}
-              <a class="d-link ml-2" href={"#/launch-profiles/" + encodeURIComponent(chosen.name)}>View settings</a>
+              <a class="d-link ml-2" href={"#/profiles/" + encodeURIComponent(chosen.name)}>View settings</a>
               <p class="opacity-70">Choose the full set of tags for this run. A harvest supplies files only.</p>
             </div>
           {/if}

@@ -121,7 +121,7 @@ tmux, review the fixture hook once and check both replies in the transcript.
   the role and skill index in `AGENTS.md` and omit the skill body. A gated
   read retrieves the user's override. An exactly approved `touch` fails
   inside the native sandbox and the hook blocks a patch. The daemon test
-  `TestCodexDraftDeliversTagSkills` covers template selection, tag-based
+  `TestCodexDraftDeliversTagSkills` covers profile selection, tag-based
   delivery, revocation and preservation of the role.
 - `report` and `report-api` exercise native tool discovery with two local
   MCP tools. Only the allowed `report_task` call reaches the server. Pao

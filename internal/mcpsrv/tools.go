@@ -52,7 +52,7 @@ type FileInfo struct {
 
 // HarvestInfo describes one harvest.
 type HarvestInfo struct {
-	Profile   string     `json:"profile,omitempty" jsonschema:"the launch profile when recorded"`
+	Profile   string     `json:"profile,omitempty" jsonschema:"the profile when recorded"`
 	Seed      string     `json:"seed,omitempty" jsonschema:"the parent harvest ID for a continued run"`
 	Checkout  string     `json:"checkout,omitempty" jsonschema:"the Git checkout override for a fresh run"`
 	ID        string     `json:"id" jsonschema:"the harvest's id"`

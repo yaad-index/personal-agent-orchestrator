@@ -109,7 +109,7 @@ transcript:
 				// Templates have no tags. Supply launch tags to exercise both skill checks.
 				raw.Drop(func(p core.Profile) error {
 					p.Tags = []string{"team"}
-					return nb.checkLaunchProfile(p, o)
+					return nb.CheckLaunchProfile(p, o)
 				})
 			} else {
 				raw, err = nb.loadLaunchProfiles(o)

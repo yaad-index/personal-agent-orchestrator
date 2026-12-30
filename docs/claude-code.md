@@ -231,7 +231,7 @@ A profile cannot set a mode. pao keeps the agent's record, its tags and
 mode included, across its own restarts. `pao agent stop helper` stops it
 and keeps its working directory; `pao kill helper` ends it and harvests
 its working directory. A task's one-off is an agent pao starts to work
-one task, and has end only. [Agents](agents.md#launch-profiles) covers
+one task, and has end only. [Agents](agents.md#profiles) covers
 profiles.
 
 ## If startup or delivery fails

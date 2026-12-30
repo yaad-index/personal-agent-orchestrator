@@ -94,14 +94,14 @@ type profileEdit struct {
 	name, text string
 }
 
-// EditProfile changes a template in profiles_dir, never an agent instance.
+// EditProfile changes a profile in profiles_dir, never an agent instance.
 func EditProfile(edit Edit, name, text string) Change {
 	return Change{profile: &profileEdit{edit, name, text}}
 }
 
-// TemplatePaths and ReadTemplate present the same candidate to the
-// template and launch-profile loaders, including adds and removals.
-func (ld Loader) TemplatePaths(dir string) ([]string, error) {
+// profilePaths and readProfile present the same candidate to the
+// profile loader, including adds and removals.
+func (ld Loader) profilePaths(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -127,7 +127,7 @@ func (ld Loader) TemplatePaths(dir string) ([]string, error) {
 	return paths, nil
 }
 
-func (ld Loader) ReadTemplate(path string) ([]byte, error) {
+func (ld Loader) readProfile(path string) ([]byte, error) {
 	if data, ok := ld.overlay[path]; ok {
 		if data == nil {
 			return nil, os.ErrNotExist

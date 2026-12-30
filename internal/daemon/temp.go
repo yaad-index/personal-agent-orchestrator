@@ -114,32 +114,7 @@ func (nb nodeBackends) tempProfileCheck(live orchestrator) func(core.Profile) er
 // recorded as its failure, so it is shown and nothing spawns from it until it
 // is fixed, while every other profile stays usable.
 func (nb nodeBackends) loadLaunchProfiles(o config.Orchestrator) (*launch.Set, error) {
-	set, err := launch.LoadDirWithLoader(o.ProfilesDir, nb.Loader)
-	if err != nil {
-		return nil, err
-	}
-	set.Drop(func(p core.Profile) error { return nb.checkLaunchProfile(p, o) })
-	return set, nil
-}
-
-func (nb nodeBackends) checkLaunchProfile(p core.Profile, o config.Orchestrator) error {
-	if err := o.CheckAccount(p.Account); err != nil {
-		return err
-	}
-	if p.ProvisionedLogin {
-		a, ok := o.Account(p.Account)
-		if !ok || a.LoginOwner == "" || a.WorkspaceID == "" {
-			return errors.New("share_login requires an account with workspace_id and login_owner")
-		}
-	}
-	if err := nb.CheckBackend(p, o); err != nil {
-		return err
-	}
-	if err := o.CheckSkillsDelivered(p); err != nil {
-		return err
-	}
-	// a profile's agents have no user of their own: the node's source
-	return o.CheckSkillNames(p, "")
+	return nb.LoadProfiles(o)
 }
 
 // CheckLaunchProfiles checks the node's profiles as config check does: every file
@@ -155,6 +130,9 @@ func (nb nodeBackends) CheckLaunchProfiles(o config.Orchestrator) ([]string, err
 	if err != nil {
 		return nil, err
 	}
+	return nb.profileNotes(o, set)
+}
+func (nb nodeBackends) profileNotes(o config.Orchestrator, set *launch.Set) ([]string, error) {
 	if err := set.Err(); err != nil {
 		return nil, err
 	}
@@ -164,13 +142,8 @@ func (nb nodeBackends) CheckLaunchProfiles(o config.Orchestrator) ([]string, err
 		if note := nb.ToolsNote(fmt.Sprintf("profile %q (%s)", n, set.Path(n)), r.Profile, o); note != "" {
 			notes = append(notes, note)
 		}
-		account := r.Account
-		if account == "" {
+		if r.Account == "" {
 			notes = append(notes, fmt.Sprintf("profile %q (%s) names no account: no task's one-off will start from it", n, set.Path(n)))
-			continue
-		}
-		if err := o.CheckAccount(account); err != nil {
-			return nil, fmt.Errorf("%s: %w", set.Path(n), err)
 		}
 	}
 	return notes, nil

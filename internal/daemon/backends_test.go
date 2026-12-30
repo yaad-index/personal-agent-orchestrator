@@ -17,13 +17,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
 )
 
-type fileList struct {
-	templates []local.TemplateJSON
-	err       error
-}
-
-func (f fileList) Templates() ([]local.TemplateJSON, error) { return f.templates, f.err }
-
 func profilesOnBackends(t *testing.T, backends map[string]string) *temp.Manager {
 	t.Helper()
 	dir := t.TempDir()
@@ -41,22 +34,18 @@ func TestTheNodePageGroupsTemplatesAgentsAndLaunchProfilesByBackend(t *testing.T
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "coder", Backend: "other-cli"}, registry.TempInfo{Profile: "oc"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-1", Backend: "claude-code"}, registry.TempInfo{Profile: "researcher"}))
 	require.NoError(t, reg.SetState("notes", core.Running))
-	files := fileList{
-		templates: []local.TemplateJSON{{Name: "sonnet", Backend: "claude-code", Account: "team"}, {Name: "oc", Backend: "other-cli"}, {Name: "broken", Error: "bad"}},
-	}
-
-	got, err := backendsOf(reg, files, profilesOnBackends(t, map[string]string{"researcher": "claude-code"}))()
+	got, err := backendsOf(reg, profilesOnBackends(t, map[string]string{"researcher": "claude-code"}))()
 	require.NoError(t, err)
 	require.Len(t, got, 2, "a template that would not load is left out, not listed under an empty backend")
 	assert.Equal(t, local.BackendJSON{Name: "claude-code",
-		Templates: []local.BackendTemplateJSON{{Name: "sonnet", Account: "team"}},
+		Templates: []local.BackendTemplateJSON{{Name: "researcher"}},
 		Agents: []local.BackendAgentJSON{
 			{Name: "notes", Profile: "sonnet", Account: "team", State: "running"},
 			{Name: "tmp-1", Profile: "researcher", State: "stopped"},
 		},
 		LaunchProfiles: []string{"researcher"}}, got[0], "in order of name")
 	assert.Equal(t, local.BackendJSON{Name: "other-cli",
-		Templates:      []local.BackendTemplateJSON{{Name: "oc"}},
+		Templates:      []local.BackendTemplateJSON{},
 		Agents:         []local.BackendAgentJSON{{Name: "coder", Profile: "oc", State: "stopped"}},
 		LaunchProfiles: []string{}}, got[1])
 }
@@ -65,16 +54,13 @@ func TestTheNodePageShowsBackendsWithoutTemplatesOrLaunchProfiles(t *testing.T) 
 	reg := registry.New()
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "a", Backend: "claude-code"}, registry.TempInfo{}))
 
-	got, err := backendsOf(reg, nil, nil)()
+	got, err := backendsOf(reg, nil)()
 	require.NoError(t, err)
 	assert.Equal(t, []local.BackendJSON{{Name: "claude-code", Templates: []local.BackendTemplateJSON{},
 		Agents: []local.BackendAgentJSON{{Name: "a", State: "stopped"}}, LaunchProfiles: []string{}}}, got)
 
-	_, err = backendsOf(reg, fileList{err: errors.New("unreadable")}, nil)()
-	assert.ErrorContains(t, err, "unreadable", "a templates directory that does not read is the page's error")
-
 	m := &temp.Manager{LaunchProfiles: func() (*launch.Set, error) { return nil, errors.New("bad profile") }}
-	got, err = backendsOf(reg, nil, m)()
+	got, err = backendsOf(reg, m)()
 	require.NoError(t, err, "profiles that do not read leave the rest shown")
 	assert.Len(t, got, 1)
 }

@@ -20,7 +20,6 @@ import (
 const (
 	noticeLaunchProfiles = "profiles"
 	noticeLaunchProfile  = "profile:"
-	noticeTemplates      = "templates"
 	noticeSkillsSource   = "skills-source"
 	noticeAgentSkills    = "agent-skills:"
 	noticeConfig         = "config"
@@ -114,7 +113,7 @@ func noteLaunchProfiles(s *notice.Store, dir string, set *launch.Set, err error)
 }
 
 // noticeProbe looks again for the conditions found by looking: the profiles
-// load (through profiles, which notes what it finds), the templates load, the
+// load (through profiles, which notes what it finds), the
 // node's skills source reads, and the configuration on disk would start pao
 // again, each by the configuration in effect at that look. A nil profiles or
 // restartCheck, and an unset directory, is not looked at.
@@ -124,12 +123,9 @@ func (nb nodeBackends) noticeProbe(s *notice.Store, orch orchestrator, profiles 
 		if profiles != nil {
 			_, _ = profiles()
 		}
-		if o.ProfilesDir != "" {
-			if _, err := nb.LoadTemplates(o.ProfilesDir); err != nil {
-				s.Raise(noticeTemplates, fmt.Sprintf("The templates do not load, so no agent can be started from them: %v", err))
-			} else {
-				s.Clear(noticeTemplates)
-			}
+		if profiles == nil && o.ProfilesDir != "" {
+			set, err := nb.loadLaunchProfiles(o)
+			noteLaunchProfiles(s, o.ProfilesDir, set, err)
 		}
 		if o.Skills == "" {
 			s.Clear(noticeSkillsSource)

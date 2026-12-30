@@ -53,7 +53,7 @@ func memoryScope(p core.Profile, l backend.Launch) string {
 // CheckMemoryMount refuses disposable workers until Codex can complete
 // extraction from the current thread before the private home goes away.
 func (Adapter) CheckMemoryMount(p core.Profile) error {
-	return errors.New("codex launch profiles do not support memory mounts")
+	return errors.New("codex profiles do not support memory mounts")
 }
 
 // A shared folder is reached through the existing revocable mount only.

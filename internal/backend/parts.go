@@ -306,7 +306,7 @@ func (t Table) TranscriptDirs() map[string]func(home string, p core.Profile) str
 }
 
 // ContextReaders returns each adapter's context reader by the transcript
-// format it reads, the name a template's compact.reader gives.
+// format it reads, the name a profile's compact.reader gives.
 func (t Table) ContextReaders() map[string]core.ContextReader {
 	out := map[string]core.ContextReader{}
 	for _, a := range t {
