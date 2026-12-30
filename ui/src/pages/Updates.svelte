@@ -1,12 +1,29 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { checkUpdate, installUpdate, updateStatus, type UpdateStatus } from "../lib/api";
+  import { nodeLog, checkUpdate, installUpdate, updateStatus, type UpdateStatus } from "../lib/api";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let status = $state<UpdateStatus>();
   let busy = $state("");
   let error = $state("");
   let restarting = $state(false);
+  let last = $state(100);
+  let since = $state("");
+  let until = $state("");
+  let level = $state("INFO");
+  let text = $state("");
+  let lines = $state<string[]>();
+  let logError = $state("");
+  async function readLog() {
+    logError = "";
+    lines = undefined;
+    try {
+      lines = (await nodeLog(last, since, until, level, text)).lines;
+    } catch (err) {
+      onLost(err);
+      logError = err instanceof Error ? err.message : "Could not read the node log.";
+    }
+  }
 
   async function load(check: boolean) {
     error = "";
@@ -83,4 +100,20 @@
       {/if}
     </div>
   </div>
+</section>
+
+<section class="mt-6">
+  <h2 class="text-xl font-bold">Node log</h2>
+  <form class="my-4 flex flex-wrap items-end gap-3" onsubmit={(e) => { e.preventDefault(); void readLog(); }}>
+    <label>Last <input class="d-input w-24" type="number" min="1" max="1000" required bind:value={last} /></label>
+    <label>Minimum <select class="d-select w-28" bind:value={level}>
+      <option>INFO</option><option>WARN</option><option>ERROR</option>
+    </select></label>
+    <label>Since <input class="d-input" placeholder="2026-01-01T00:00:00Z" bind:value={since} /></label>
+    <label>Until <input class="d-input" placeholder="2026-01-02T00:00:00Z" bind:value={until} /></label>
+    <label>Contains <input class="d-input" bind:value={text} /></label>
+    <button class="d-btn d-btn-primary">Read log</button>
+  </form>
+  {#if logError}<p role="alert">{logError}</p>{/if}
+  {#if lines}<pre class="max-h-96 overflow-auto rounded bg-base-200 p-3">{lines.join("\n") || "No matching events."}</pre>{/if}
 </section>

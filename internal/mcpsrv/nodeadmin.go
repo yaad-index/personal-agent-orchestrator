@@ -11,6 +11,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
 )
 
 // WithMounts offers list_mounts and clean_mounts to an agent carrying a
@@ -174,13 +175,19 @@ func (s *Server) syncNodeTools(o *offer, enabled, root bool) {
 	}
 	o.admin = enabled
 	if !enabled {
-		o.srv.RemoveTools(ToolRestartNode, ToolUpdateNode, nodeadmin.KindReadTag, nodeadmin.KindListMounts, nodeadmin.KindCleanMounts)
+		o.srv.RemoveTools(nodeadmin.KindReadLog, ToolRestartNode, ToolUpdateNode, nodeadmin.KindReadTag, nodeadmin.KindListMounts, nodeadmin.KindCleanMounts)
 	} else if s.admin.Store != nil {
 		mcp.AddTool(o.srv, &mcp.Tool{Name: nodeadmin.KindReadTag, Description: "List defined tag names or supply name to read one complete YAML bundle for edit_tag. Reads the saved configuration through the node administration gate. Secret bindings are listed separately by name only.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 			func(ctx context.Context, req *mcp.CallToolRequest, in readTagInput) (*mcp.CallToolResult, config.TagRead, error) {
 				result, err := s.admin.ReadTag(ctx, subject(req), in.Name)
 				return nil, result, err
 			})
+	}
+	if enabled && s.admin.LogDir != "" {
+		mcp.AddTool(o.srv, &mcp.Tool{Name: nodeadmin.KindReadLog, Description: "Read recent node events. Last 100 matches by default (max 1000), inclusive RFC3339 since/until, minimum level INFO/WARN/ERROR and literal text.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest, in nodelog.Filter) (*mcp.CallToolResult, nodelog.Result, error) {
+			result, err := s.admin.ReadLog(ctx, subject(req), in)
+			return nil, result, err
+		})
 	}
 	if enabled && s.mounts != nil {
 		s.addMountTools(o)

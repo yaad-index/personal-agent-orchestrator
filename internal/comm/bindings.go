@@ -172,5 +172,5 @@ func (l *Layer) warnUnresolved(d Dest, why string) {
 	if _, seen := l.unshown.LoadOrStore("dest\x00"+d.String(), true); seen {
 		return
 	}
-	slog.Warn("binding sends nothing: "+why, "destination", d.String())
+	slog.Warn("binding sends nothing", "reason", why, "destination", d.String())
 }

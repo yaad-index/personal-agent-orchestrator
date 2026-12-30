@@ -1087,3 +1087,6 @@ export interface UpdateStatus {
 export const updateStatus = () => call<UpdateStatus>("GET", "/v1/node/update");
 export const checkUpdate = () => call<UpdateStatus>("POST", "/v1/node/update/check");
 export const installUpdate = (tag: string) => call<void>("POST", "/v1/node/update/install", { tag });
+
+export const nodeLog = (last: number, since: string, until: string, level: string, text: string) =>
+  call<{ lines: string[] }>("POST", "/v1/node/log", { last, since, until, level, text });

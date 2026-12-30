@@ -927,7 +927,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		Priorities: taskPriorities(orch)}
 	output.tasks = tasks
 	for _, n := range cfg.Orchestrator.Priorities.Notes() {
-		slog.Warn(n)
+		slog.Warn("task priority configuration warning", "note", n)
 	}
 	taskTags = func(agent string) ([]string, bool) {
 		t, ok := tasks.RunOf(agent)
@@ -977,7 +977,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			_, _, err := candidate.checkLoaded(opts.ConfigPath, next)
 			return err
 		}
-		admin = &nodeadmin.Service{Store: writer, Gate: gt, Carries: carried,
+		admin = &nodeadmin.Service{LogDir: cfg.Orchestrator.StateDir, Store: writer, Gate: gt, Carries: carried,
 			TierOf:          func(tags []string) config.NodeTier { return orch().NodeTierOf(tags) },
 			Warn:            func(_ context.Context, text string) { notifyOperator(text) },
 			UpstreamHistory: &nodeadmin.FileHistory{Path: filepath.Join(cfg.Orchestrator.StateDir, "mcp-upstreams-removed.json")},
@@ -1149,7 +1149,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	modes := modeView(reg, orch, egressPl.ConfinedNow)
 	localOpts = append(localOpts, local.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
 	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, remode: mgr.Remode, view: modes}))
-	localOpts = append(localOpts, local.WithMounts(mounts))
+	localOpts = append(localOpts, local.WithMounts(mounts), local.WithNodeLog(cfg.Orchestrator.StateDir))
 	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh,
 		announceMounts: egressPl.AnnounceMounts,
 		drivers:        nb.Drivers(),

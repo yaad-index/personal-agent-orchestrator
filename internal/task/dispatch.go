@@ -510,7 +510,7 @@ func (d *Dispatcher) tellPaused(ctx context.Context, t Task, tag string) {
 		if d.Warn != nil {
 			d.Warn(warn)
 		} else {
-			slog.Warn(warn)
+			slog.Warn("task paused: check owner before resuming")
 		}
 		return
 	}
