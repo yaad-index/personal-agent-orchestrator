@@ -131,13 +131,16 @@ An agent with a task-admin tag can ask to make work that is yours, not its own (
 - **Set one of your triggers**, over `set_operator_trigger`, judged as `pao.set_operator_trigger`: a new one, or a replace of one by its name. A replace keeps the trigger's history and does not resume a paused one.
 - **Fire one of your manual or scheduled triggers**, over `fire_trigger`, judged as `pao.fire_trigger`, with an optional payload.
 
-An agent with a node management tag can also set and fire your triggers. These requests use `pao.node_admin.set_operator_trigger` and `pao.node_admin.fire_trigger`. Both are red in the shipped control-plane group. An agent carrying both roles uses the task-admin actions above. Agents cannot set or fire operator triggers whose tasks carry a node management tag. The node checks again at firing time, including scheduled firings of agent-created triggers.
+An agent with `node-admin` or `node-root` can edit any trigger template in `triggers/<name>.yaml` on your behalf, including call triggers and templates with a named secret attachment. The edit goes through the configuration gate and tiers of ADR-0137 as `pao.node_admin.set_operator_trigger`. On a Git-sourced folder, pao commits and pushes the change under ADR-0140. Editing never shows, issues or rotates a call key. Only you can issue or rotate it with `pao triggers key <name>`.
 
-What it makes is yours and checked as yours: you hold every tag, so the agent need not, but the task may not carry a task-admin tag, and a parent must be a task in the agent's view. Some things are refused whole, before the gate is asked:
-- a secret, which you attach yourself;
-- a call trigger, whose key would be shown to the agent;
-- a replace of a call trigger, which would end its key and every caller using it;
-- a replace of a trigger you do not own.
+For agents with both roles, template edits use node management and firing uses task-admin. Other node management agents fire through `pao.node_admin.fire_trigger`. Both node actions are red in the shipped control-plane group. Agents cannot set or fire operator triggers whose tasks carry a node management tag. The node checks again at firing time, including scheduled firings of agent-created triggers.
+
+What it makes is yours and checked as yours: you hold every tag, so the agent need not, but the task may not carry a task-admin tag, and a parent must be a task in the agent's view. Only the task-admin path refuses the following before asking the gate (ADR-0073 as amended by ADR-0145):
+- a secret attachment;
+- creation of a call trigger;
+- replacement of a call trigger.
+
+Neither path can replace a trigger you do not own.
 
 The agent cannot resume, remove or rename a trigger, nor give a call trigger a new key, nor fire a call trigger.
 
@@ -290,10 +293,28 @@ Every notice, and every reminder, starts with a label that marks it as automated
 
 ## Triggers
 
-A trigger fires a task (ADR-0126, ADR-0139). It is one kind of task template, launched three ways: by hand at any time, by another system's call with its key (a `call` signal), and on a schedule. The schedule is a property of the template, not a kind of its own: a `manual` or `call` signal may carry one beside how else it is fired, and a `time` signal is a template with a schedule that is otherwise started by hand. Every template, scheduled or not, can be fired by hand, and a `call` template answers its key whether or not it has a schedule. A new firing makes an ordinary task, owned by the trigger's owner and named after the trigger, which pao dispatches as above. A trigger is defined in a YAML file and set from the command line; the operator owns it.
+A trigger fires a task (ADR-0126, ADR-0139). It is one kind of task template, launched three ways: by hand at any time, by another system's call with its key (a `call` signal), and on a schedule. The schedule is a property of the template, not a kind of its own: a `manual` or `call` signal may carry one beside how else it is fired, and a `time` signal is a template with a schedule that is otherwise started by hand. Every template, scheduled or not, can be fired by hand, and a `call` template answers its key whether or not it has a schedule. A new firing makes an ordinary task, owned by the trigger's owner and named after the trigger, which pao dispatches as above.
+
+Save one template in `triggers/<name>.yaml` beside `pao.yaml`. The filename
+supplies the name. An explicit name must match. The owner defaults to
+`operator`. Run `pao config check pao.yaml` and then `pao reload`. A failed
+check leaves the live templates alone. Commit the files with the rest of the
+configuration. A sync applies them through the same reload.
+
+For an existing node, copy only the definition fields (`name`, `owner`,
+`signal` and either `task` or `notify`) by hand from each old state record
+before starting the new version. Leave the state files in place so the same
+names retain history, last task, log and key hashes. Never commit the state
+files. Removing a template and reloading retires its runtime, including
+its key. A rename counts as removal and creation.
+
+As a shortcut, `pao triggers set weekly.yaml` imports a named definition
+from another file, writes the config file and applies it. Commit operator
+edits yourself. Agent changes in a Git-sourced folder use the node's normal
+commit and push process.
 
 ```yaml
-# weekly.yaml
+# triggers/weekly-report.yaml
 name: weekly-report
 signal:
   kind: manual      # or call, to also take another system's call; time is kept and needs a schedule
@@ -307,7 +328,8 @@ task:
 ```
 
 ```
-pao triggers set weekly.yaml
+pao config check pao.yaml
+pao reload
 pao triggers list
 pao triggers show weekly-report
 pao triggers fire weekly-report --title "Report for week 42" --payload "anything the task should read"
@@ -358,11 +380,10 @@ A reminder fires every time it is due, since there is no task to wait on, and it
 
 ### Fired by a call
 
-A trigger of kind `call` is fired by another system calling pao, and may also have a schedule. Setting it prints its key once:
+A trigger of kind `call` is fired by another system calling pao, and may also have a schedule. After loading the file, issue its first key explicitly. Editing, reloading and syncing keep the key, even across a temporary switch to another signal kind. Only a call signal accepts it. A config-only rebuild needs a new key.
 
 ```
-$ pao triggers set alert.yaml
-alert active
+$ pao triggers key alert
 key: pt_…
 ```
 

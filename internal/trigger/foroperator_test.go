@@ -127,7 +127,9 @@ func TestTheOperatorSettingATriggerWholeAcceptsIt(t *testing.T) {
 func TestWhatIsNotTheAgentsToSetIsRefusedBeforeTheGate(t *testing.T) {
 	e, ft, g, _ := adminEngine(t, answered)
 	ft.held["operator"] = []string{"reports", "task-admin"}
-	_, key, err := e.Set(access.Operator, report("hook", Signal{Kind: SignalCall}))
+	_, _, err := e.Set(access.Operator, report("hook", Signal{Kind: SignalCall}))
+	require.NoError(t, err)
+	key, err := e.RotateKey("hook")
 	require.NoError(t, err)
 	require.NotEmpty(t, key)
 	agents := report("theirs", Signal{Kind: SignalManual})
@@ -346,9 +348,25 @@ func TestNodeAdminOperatorTriggers(t *testing.T) {
 		return config.NodeNone
 	}}
 	ctx := context.Background()
-	_, err := e.SetForOperator(ctx, clerk, report("hook", Signal{Kind: SignalCall}))
-	require.ErrorIs(t, err, ErrInvalid)
-	require.Empty(t, g.asked)
+	hook := report("hook", Signal{Kind: SignalCall})
+	hook.Task.Attachments.Secret = "bank"
+	created, err := e.SetForOperator(ctx, clerk, hook)
+	require.NoError(t, err)
+	require.Empty(t, created.KeyHash)
+	require.Equal(t, "bank", created.Task.Attachments.Secret)
+	key, err := e.RotateKey("hook")
+	require.NoError(t, err)
+	tier = config.NodeRoot
+	hook.Task.Title = "updated"
+	updated, err := e.SetForOperator(ctx, clerk, hook)
+	require.NoError(t, err)
+	require.Equal(t, hashKey(key), updated.KeyHash)
+	require.Len(t, g.asked, 2)
+	for _, ask := range g.asked {
+		require.Equal(t, "pao.node_admin.set_operator_trigger", ask.Tool)
+	}
+	g.asked = nil
+	tier = config.NodeAdmin
 	tr := report("now", Signal{Kind: SignalManual})
 	_, err = e.SetForOperator(ctx, clerk, tr)
 	require.NoError(t, err)

@@ -257,29 +257,10 @@ func (s *Service) write(ctx context.Context, who access.Subject, kind string, c 
 	if err := s.reaches(who, need, why); err != nil {
 		return Outcome{}, err
 	}
-	s.gitMu.Lock()
-	defer s.gitMu.Unlock()
-	if p.GitSourced() {
-		// The write and its commit hold the folder's lock, which a sync
-		// takes too, so a sync never runs git between them.
-		unlock, err := s.git().Lock(ctx, p.Guarded())
-		if err != nil {
-			return Outcome{}, fmt.Errorf("%w: %v", ErrGitSourced, err)
-		}
-		defer unlock()
-	}
-	toCommit, err := s.gitReady(ctx, p)
+	out := Outcome{Tier: need, Action: act, Decision: d, Answered: answered(d), Detail: extra}
+	out, err = s.ApplyApproved(ctx, who, out, p)
 	if err != nil {
 		return Outcome{}, err
-	}
-	res, err := s.Store.Apply(p)
-	if err != nil {
-		s.log().Warn("node change not written", "maker", who.String(), "action", act, "err", err)
-		return Outcome{}, err
-	}
-	out := Outcome{Tier: need, Action: act, Decision: d, Answered: answered(d), Result: res, Detail: extra}
-	if p.GitSourced() {
-		s.commit(ctx, who, &out, toCommit)
 	}
 	s.record(ctx, who, out, p.Changes)
 	return out, nil
@@ -627,4 +608,34 @@ func rejectedAsBehind(err error) bool {
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "(fetch first)")
+}
+
+// ApplyApproved applies an already gated proposal under the same git lock
+// and commit policy as Write.
+func (s *Service) ApplyApproved(ctx context.Context, who access.Subject, out Outcome, p *config.Proposal) (Outcome, error) {
+	s.gitMu.Lock()
+	defer s.gitMu.Unlock()
+	if p.GitSourced() {
+		// The write and its commit hold the folder's lock, which a sync
+		// takes too, so a sync never runs git between them.
+		unlock, err := s.git().Lock(ctx, p.Guarded())
+		if err != nil {
+			return Outcome{}, fmt.Errorf("%w: %v", ErrGitSourced, err)
+		}
+		defer unlock()
+	}
+	toCommit, err := s.gitReady(ctx, p)
+	if err != nil {
+		return Outcome{}, err
+	}
+	res, err := s.Store.Apply(p)
+	if err != nil {
+		s.log().Warn("node change not written", "maker", who.String(), "action", out.Action, "err", err)
+		return Outcome{}, err
+	}
+	out.Result = res
+	if p.GitSourced() {
+		s.commit(ctx, who, &out, toCommit)
+	}
+	return out, nil
 }

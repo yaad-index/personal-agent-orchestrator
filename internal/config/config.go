@@ -1298,6 +1298,7 @@ const (
 
 // Config is the loaded and validated result.
 type Config struct {
+	TriggerFiles map[string][]byte
 	// ManagedRoutes is the startup snapshot for a node using the managed file.
 	ManagedRoutes *ManagedRoutes
 	Orchestrator  Orchestrator
@@ -1638,6 +1639,10 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		return nil, err
 	}
 	cfg := &Config{Orchestrator: o}
+	cfg.TriggerFiles, err = src.triggerFiles()
+	if err != nil {
+		return nil, err
+	}
 	seen := make(map[string]string)
 	for _, f := range files {
 		b, err := os.ReadFile(f)

@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
@@ -104,7 +109,9 @@ func TestACallTriggerIsFiredByItsKeyAloneNeverTheOperatorsToken(t *testing.T) {
 	call.Signal = trigger.Signal{Kind: trigger.SignalCall}
 	set, err := n.client.SetTrigger(ctx, call)
 	require.NoError(t, err)
-	key := set.Key
+	require.Empty(t, set.Key)
+	key, err := n.client.RotateTriggerKey(ctx, "alert")
+	require.NoError(t, err)
 	require.NotEmpty(t, key)
 	assert.Empty(t, set.Trigger.KeyHash, "the hash is pao's alone")
 	listed, err := n.client.Triggers(ctx)
@@ -231,12 +238,14 @@ func TestRepeatedCallReturnsTheActiveTaskForItsTarget(t *testing.T) {
 	client := &local.Client{URL: server.URL, Token: "token"}
 	tr := manualTrigger("updates", "team")
 	tr.Signal.Kind = trigger.SignalCall
-	set, err := client.SetTrigger(t.Context(), tr)
+	_, err = client.SetTrigger(t.Context(), tr)
+	require.NoError(t, err)
+	key, err := client.RotateTriggerKey(t.Context(), tr.Name)
 	require.NoError(t, err)
 	call := func(target, payload string) string {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/v1/signal/updates?target="+target, strings.NewReader(payload))
 		require.NoError(t, err)
-		req.Header.Set("Authorization", "Bearer "+set.Key)
+		req.Header.Set("Authorization", "Bearer "+key)
 		res, err := server.Client().Do(req)
 		require.NoError(t, err)
 		defer func() { _ = res.Body.Close() }()
@@ -252,4 +261,69 @@ func TestRepeatedCallReturnsTheActiveTaskForItsTarget(t *testing.T) {
 	entries, err := store.In(task.FolderOpen)
 	require.NoError(t, err)
 	assert.Len(t, entries, 2)
+}
+
+func TestTriggerConfigReloadAndRuntime(t *testing.T) {
+	path, r := reloadNode(t, "")
+	dir := filepath.Join(filepath.Dir(path), "triggers")
+	require.NoError(t, os.Mkdir(dir, 0700))
+	file := filepath.Join(dir, "alert.yaml")
+	write := func(body string) { require.NoError(t, os.WriteFile(file, []byte(body), 0600)) }
+	const body = "signal: {kind: call}\nnotify: hello\n"
+	for _, extra := range []string{"key_hash: chosen", "name: other", "state: active", "---\nnotify: again"} {
+		write(body + extra)
+		_, _, err := CheckConfig(path)
+		require.ErrorContains(t, err, "alert.yaml")
+	}
+	store := &trigger.Store{Dir: filepath.Join(filepath.Dir(path), "state", "triggers"), Live: r.Live}
+	writer := config.NewStore(path, r.nb.Loader, r.Live)
+	e := &trigger.Engine{Store: store, NodeAdmin: &nodeadmin.Service{Store: writer}, Tasks: &task.Service{}}
+	r.Applied = func(*config.Config) { require.NoError(t, e.Reconcile()) }
+	write(body)
+	got, err := r.Reload()
+	require.NoError(t, err)
+	require.Contains(t, got.Applied, "triggers")
+	tr, err := store.Get("alert")
+	require.NoError(t, err)
+	require.Empty(t, tr.KeyHash)
+	key, err := e.RotateKey("alert")
+	require.NoError(t, err)
+	tr, err = store.Get("alert")
+	require.NoError(t, err)
+	tr.LastTask = "prior"
+	require.NoError(t, store.Put(tr))
+	runtime := filepath.Join(store.Dir, "alert.json")
+	data, err := os.ReadFile(runtime)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "hello")
+	assert.NotContains(t, string(data), key)
+	write("signal: {kind: wrong}\nnotify: bad")
+	_, err = r.Reload()
+	require.Error(t, err)
+	for _, kind := range []string{"manual", "call"} {
+		write("signal: {kind: " + kind + "}\nnotify: updated")
+		_, err = r.Reload()
+		require.NoError(t, err)
+		next, err := store.Get("alert")
+		require.NoError(t, err)
+		assert.Equal(t, tr.KeyHash, next.KeyHash)
+		assert.Equal(t, tr.Log, next.Log)
+		assert.Equal(t, tr.LastTask, next.LastTask)
+		assert.Equal(t, "updated", next.Notify)
+	}
+	tr.Notify = "edit"
+	updated, issued, err := e.Set(access.Operator, tr)
+	require.NoError(t, err)
+	assert.Empty(t, issued)
+	assert.Equal(t, tr.KeyHash, updated.KeyHash)
+	data, err = os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "edit")
+	assert.NotContains(t, string(data), "key_hash")
+	require.NoError(t, os.Remove(file))
+	_, err = r.Reload()
+	require.NoError(t, err)
+	_, err = store.Get("alert")
+	assert.ErrorIs(t, err, trigger.ErrNotFound)
+	assert.NoFileExists(t, runtime)
 }

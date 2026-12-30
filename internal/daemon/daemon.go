@@ -193,6 +193,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	ctx, stopRun := context.WithCancel(ctx)
 	defer stopRun()
 	// The configuration in effect, which a reload replaces (ADR-0120).
+	nb := newNodeBackends(drivers)
+	if err := nb.checkTriggers(cfg); err != nil {
+		return err
+	}
 	live := config.NewLive(cfg)
 	orch := orchestrator(live.Orchestrator)
 	// defaultTools are the node's default tools in effect, which a launch and
@@ -248,7 +252,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	proxy.Handles = handles.Handle
-	nb := newNodeBackends(drivers)
 	formats, keptDirs := nb.formats, nb.keptDirs
 	retirer := &agenthandle.Retirer{Ledger: handles, Upstreams: proxy}
 	if err := checkTranscripts(cfg, formats); err != nil {
@@ -986,7 +989,16 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}}
 	// Its Warn and Tell are set below, before any surface serves.
 	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Gate: gt}
+	if opts.ConfigPath != "" {
+		triggers.Store.Live = live
+		if err := triggers.Reconcile(); err != nil {
+			return err
+		}
+	}
 	applied := func(next *config.Config) {
+		if err := triggers.Reconcile(); err != nil {
+			slog.Error("reload triggers", "error", err)
+		}
 		if err := policy.SetBuiltin(mcpsrv.GateRules(mcpsrv.DefaultServerName, offeredTools(next.Orchestrator)...)...); err != nil {
 			slog.Error("reload: the gate's rules for pao's own tools were left as they were", "error", err)
 		}
