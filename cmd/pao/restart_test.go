@@ -72,6 +72,14 @@ func TestARestartedNodeIsTheSameProcessAndStillHasItsToken(t *testing.T) {
 	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "pao restarting") }, 10*time.Second, 20*time.Millisecond)
 	require.Eventually(t, func() bool { return strings.Count(logs.String(), "pao serving") == 2 }, 20*time.Second, 50*time.Millisecond, "it did not start again: %s", logs)
 	require.Eventually(t, serving, 10*time.Second, 50*time.Millisecond, "it answers with the token it started with")
+	history, err := exec.Command(bin, "node-log", conf, "--text", "pao serving").CombinedOutput()
+	require.NoError(t, err, string(history))
+	assert.Equal(t, 2, strings.Count(string(history), "pao serving"))
+	assert.NotContains(t, logs.String(), token)
+	disk, err := os.ReadFile(filepath.Join(dir, "state", "node.log"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(disk), token)
+	assert.Contains(t, string(disk), "node stopped")
 
 	select {
 	case err := <-exited:

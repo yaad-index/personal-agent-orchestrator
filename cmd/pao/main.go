@@ -194,7 +194,7 @@ func main() {
 	err := ctx.Run()
 	if err != nil && strings.HasPrefix(ctx.Command(), "run ") {
 		// Configuration and transport errors may include input values.
-		slog.Error("node failed to run. Check the configuration with pao config check")
+		slog.Error("node failed to run")
 		os.Exit(1)
 	}
 	ctx.FatalIfErrorf(err)

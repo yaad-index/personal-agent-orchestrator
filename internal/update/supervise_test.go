@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -19,6 +20,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
 )
 
 // Builds as scripts. Each upgrades the configuration as `config upgrade`, and
@@ -236,6 +239,10 @@ func TestASymlinkedConfigurationStaysALinkThroughARollback(t *testing.T) {
 const updatesTwice = "#!/bin/sh\ncase \"$1\" in\nconfig) exit 0 ;;\nrun) echo serving >&3; cat <&4 >/dev/null; echo $$ >>\"$2.pids\"; [ $(wc -l <\"$2.pids\") -le 2 ] && exit 99; exec sleep 300 ;;\nesac\n"
 
 func TestConsecutiveUpdatesKeepOneSupervisorAndAStopReachesTheNode(t *testing.T) {
+	dir := t.TempDir()
+	old := slog.Default()
+	slog.SetDefault(nodelog.New(dir, io.Discard))
+	t.Cleanup(func() { slog.SetDefault(old) })
 	s, binary, conf := node(t)
 	require.NoError(t, os.WriteFile(binary, []byte(updatesTwice), 0o755))
 	require.NoError(t, s.Restart(t.Context(), binary))
@@ -265,6 +272,12 @@ func TestConsecutiveUpdatesKeepOneSupervisorAndAStopReachesTheNode(t *testing.T)
 		t.Fatal("the supervisor did not stop")
 	}
 	assert.False(t, alive(t, active), "the stop reached the node that serves")
+	events, err := nodelog.Read(dir, nodelog.Filter{Text: "supervisor "})
+	require.NoError(t, err)
+	lines := strings.Join(events.Lines, "\n")
+	assert.Equal(t, 3, strings.Count(lines, "supervisor starting node"))
+	assert.Equal(t, 2, strings.Count(lines, "supervisor installing update"))
+	assert.Equal(t, 3, strings.Count(lines, "supervisor observed node stop"))
 }
 
 func TestARestartIsHandedToTheSupervisor(t *testing.T) {
