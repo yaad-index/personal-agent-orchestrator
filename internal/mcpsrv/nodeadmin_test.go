@@ -53,7 +53,7 @@ tags:
 	require.NoError(t, err)
 	live := config.NewLive(cfg)
 	g := &lockedGate{allow: true}
-	svc := &nodeadmin.Service{Store: config.NewStore(path, config.Loader{}, live), Gate: g,
+	svc := &nodeadmin.Service{LogDir: dir, Store: config.NewStore(path, config.Loader{}, live), Gate: g,
 		Carries: func(name string) []string { return []string{name} },
 		TierOf:  func(tags []string) config.NodeTier { return live.Orchestrator().NodeTierOf(tags) }}
 	url := serve(t, sampleOps, staticResolver{"a": access.Agent("upkeep"), "r": access.Agent("keys"), "b": access.Agent("basic"), "o": access.Operator}, WithNodeAdmin(svc, nil))
@@ -396,7 +396,24 @@ func TestNodeAdminReadOnlyToolsAreReadsAtTheGate(t *testing.T) {
 		}
 		checked++
 		readOnly := tool.Annotations != nil && tool.Annotations.ReadOnlyHint
+		if name == nodeadmin.KindReadLog {
+			assert.True(t, readOnly)
+			assert.False(t, p.Reads(nodeadmin.Action(config.NodeAdmin, name), `{}`))
+			continue
+		}
 		assert.Equal(t, readOnly, p.Reads(nodeadmin.Action(config.NodeAdmin, name), `{}`), name)
 	}
 	assert.Greater(t, checked, 1)
+}
+
+func TestNodeLog(t *testing.T) {
+	url, dir, _, _ := nodeToolServer(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "node.log"), []byte("2026-01-01T00:00:00Z INFO start\n2026-01-02T00:00:00Z ERROR update failed\n"), 0600))
+	assert.NotContains(t, listed(t, connect(t, url, "b")), "read_node_log")
+	for _, key := range []string{"a", "r"} {
+		got := structured[struct {
+			Lines []string `json:"lines"`
+		}](t, connect(t, url, key), "read_node_log", map[string]any{"level": "warn"})
+		assert.Equal(t, []string{"2026-01-02T00:00:00Z ERROR update failed"}, got.Lines)
+	}
 }

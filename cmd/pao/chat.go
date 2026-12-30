@@ -18,6 +18,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/daemon"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
@@ -36,6 +37,11 @@ func (c RunCmd) Run() error {
 	if token == "" {
 		return fmt.Errorf("environment variable %s (token_env) is empty: the local channel has no unauthenticated mode", cfg.Orchestrator.TokenEnv)
 	}
+	if err := os.MkdirAll(cfg.Orchestrator.StateDir, 0700); err != nil {
+		return err
+	}
+	nodelog.Install(cfg.Orchestrator.StateDir, cfg.Orchestrator.Logs.MaxSize(), cfg.Orchestrator.Logs.Kept())
+	slog.Info("node starting")
 	// A node started by a supervising update says when it serves (ADR-0137
 	// point 4); a later start of its own does not.
 	handoff, env := update.TakeHandoff(startEnv)
@@ -61,6 +67,7 @@ func (c RunCmd) Run() error {
 		recoverSelfUpdate(self, cfg.Orchestrator.StateDir)
 	}
 	err = daemon.Run(ctx, cfg, token, daemon.Options{Self: self, ConfigPath: path, StartEnv: lookupStartEnv, StartEnviron: startEnv, Version: buildVersion(), Serving: handoff.Serving, LegacySupervisor: !handoff.InstallsStaged()})
+	slog.Info("node stopped")
 	if handoff != nil {
 		// A supervised node hands its restart or update to its supervisor,
 		// which makes it and stays the node's only one, however many updates
@@ -262,4 +269,21 @@ func parseDecision(line string) (decision, id, reason string, ok bool) {
 		return "deny", f[1], strings.Join(f[2:], " "), true
 	}
 	return "", "", "", false
+}
+
+type NodeLogCmd struct {
+	Path string `arg:"" type:"existingfile" help:"Node configuration file."`
+	nodelog.Filter
+}
+
+func (c NodeLogCmd) Run() error {
+	cfg, err := config.Load(c.Path)
+	if err != nil {
+		return err
+	}
+	out, err := nodelog.Read(cfg.Orchestrator.StateDir, c.Filter)
+	for _, line := range out.Lines {
+		fmt.Println(line)
+	}
+	return err
 }

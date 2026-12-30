@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"runtime/debug"
 	"strings"
@@ -13,10 +14,12 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/daemon"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
 )
 
 // CLI is the root command tree.
 type CLI struct {
+	NodeLog  NodeLogCmd  `cmd:"" help:"Read recent node events from state, even offline."`
 	Version  VersionCmd  `cmd:"" help:"Print the build version."`
 	Config   ConfigCmd   `cmd:"" help:"Inspect pao configuration."`
 	Run      RunCmd      `cmd:"" help:"Run the node daemon."`
@@ -183,9 +186,15 @@ func main() {
 	if confine.IsInner() {
 		os.Exit(confine.Inner())
 	}
+	slog.SetDefault(nodelog.New("", os.Stderr))
 	ctx := kong.Parse(&CLI{},
 		kong.Name("pao"),
 		kong.Description("personal-agent-orchestrator: routes input to coding-agent harnesses."),
 	)
-	ctx.FatalIfErrorf(ctx.Run())
+	err := ctx.Run()
+	if err != nil && strings.HasPrefix(ctx.Command(), "run ") {
+		slog.Error("node failed to run", "error", err)
+		os.Exit(1)
+	}
+	ctx.FatalIfErrorf(err)
 }

@@ -613,7 +613,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	skillsRef := newSkillRefresher(skillDeliverer{o: orch, ids: ids, held: egressPl.HeldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
 		func(ctx context.Context, text string) {
 			if err := tellOperators(ctx, layer, text); err != nil {
-				slog.Warn("could not tell the operator of an agent's skills", "error", err, "text", text)
+				slog.Warn("could not tell the operator of an agent's skills", "error", err)
 			}
 		},
 		func(ctx context.Context, agent, text string) error {
@@ -729,7 +729,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	for _, r := range policy.Dropped {
 		// The per-grant exec tools are gone (ADR-0074 point 5): what was
 		// remembered for one is asked again, and remembered on its host.
-		slog.Warn("dropped a remembered approval for a removed exec tool", "tool", r.Tool, "match", r.Match, "command", r.Command)
+		slog.Warn("dropped a remembered approval for a removed exec tool", "tool", r.Tool)
 	}
 	// A run's key and host keys live in a directory of its own for the run
 	// alone; at start no run is under way, so whatever is left is swept.
@@ -927,7 +927,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		Priorities: taskPriorities(orch)}
 	output.tasks = tasks
 	for _, n := range cfg.Orchestrator.Priorities.Notes() {
-		slog.Warn(n)
+		slog.Warn("task priority configuration warning", "note", n)
 	}
 	taskTags = func(agent string) ([]string, bool) {
 		t, ok := tasks.RunOf(agent)
@@ -977,7 +977,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			_, _, err := candidate.checkLoaded(opts.ConfigPath, next)
 			return err
 		}
-		admin = &nodeadmin.Service{Store: writer, Gate: gt, Carries: carried,
+		admin = &nodeadmin.Service{LogDir: cfg.Orchestrator.StateDir, Store: writer, Gate: gt, Carries: carried,
 			TierOf:          func(tags []string) config.NodeTier { return orch().NodeTierOf(tags) },
 			Warn:            func(_ context.Context, text string) { notifyOperator(text) },
 			UpstreamHistory: &nodeadmin.FileHistory{Path: filepath.Join(cfg.Orchestrator.StateDir, "mcp-upstreams-removed.json")},
@@ -1149,7 +1149,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	modes := modeView(reg, orch, egressPl.ConfinedNow)
 	localOpts = append(localOpts, local.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
 	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, remode: mgr.Remode, view: modes}))
-	localOpts = append(localOpts, local.WithMounts(mounts))
+	localOpts = append(localOpts, local.WithMounts(mounts), local.WithNodeLog(cfg.Orchestrator.StateDir))
 	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh,
 		announceMounts: egressPl.AnnounceMounts,
 		drivers:        nb.Drivers(),

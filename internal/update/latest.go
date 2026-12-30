@@ -63,18 +63,18 @@ func latest(ctx context.Context, client *http.Client) (string, error) {
 	}
 	_ = res.Body.Close()
 	if res.StatusCode < 300 || res.StatusCode > 399 {
-		return "", fmt.Errorf("find the latest release: %s", res.Status)
+		return "", fmt.Errorf("find the latest release: HTTP %d", res.StatusCode)
 	}
 	to, err := url.Parse(res.Header.Get("Location"))
 	if err != nil {
-		return "", fmt.Errorf("find the latest release: %w", err)
+		return "", errors.New("find the latest release: invalid redirect")
 	}
 	dir, tag := path.Split(to.Path)
 	if !strings.HasSuffix(dir, "/releases/tag/") {
 		return "", errors.New("find the latest release: no release is published")
 	}
 	if !releaseTag.MatchString(tag) {
-		return "", fmt.Errorf("find the latest release: %q is not a pao release tag", tag)
+		return "", errors.New("find the latest release: invalid release tag")
 	}
 	return tag, nil
 }

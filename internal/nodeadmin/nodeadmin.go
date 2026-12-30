@@ -27,6 +27,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/configsync"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
 )
 
 var (
@@ -70,6 +71,7 @@ type Gate interface {
 
 // Service carries an agent's asking to manage the node.
 type Service struct {
+	LogDir string
 	// Store is the one writer of the configuration folder (ADR-0133 point 4).
 	Store *config.Store
 	// Carries says which tags an agent carries now, read afresh at each act.
@@ -638,4 +640,18 @@ func (s *Service) ApplyApproved(ctx context.Context, who access.Subject, out Out
 		s.commit(ctx, who, &out, toCommit)
 	}
 	return out, nil
+}
+
+const KindReadLog = "read_node_log"
+
+// ReadLog deliberately leaves this action in the yellow node-admin group.
+// Don't copy search text into gate history.
+func (s *Service) ReadLog(ctx context.Context, who access.Subject, q nodelog.Filter) (nodelog.Result, error) {
+	out, err := s.act(ctx, who, KindReadLog, nil, true)
+	if err != nil {
+		return nodelog.Result{}, err
+	}
+	result, err := nodelog.Read(s.LogDir, q)
+	s.Finish(ctx, who, out, err)
+	return result, err
 }

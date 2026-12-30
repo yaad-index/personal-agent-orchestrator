@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
 )
 
 func TestOptionsAreCheckedWithoutTheNetwork(t *testing.T) {
@@ -476,22 +479,25 @@ func TestCloseReasonsSayWhatToDo(t *testing.T) {
 func TestTheLibrarysLogKeepsNoMessageRequestOrCredential(t *testing.T) {
 	var buf bytes.Buffer
 	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&lockedWriter{w: &buf}, nil)))
+	dir := t.TempDir()
+	slog.SetDefault(nodelog.New(dir, &lockedWriter{w: &buf}))
 	t.Cleanup(func() { slog.SetDefault(old) })
-
-	slog.SetDefault(slog.New(slog.NewTextHandler(&lockedWriter{w: &buf}, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	l := slog.New(&libraryLog{provider: "dc", token: tok}).With(slog.String("name", "rest_client"))
 	l.Debug("new request", slog.String("body", "secret words"))
-	l.Error("error unmarshalling response body", slog.String("body", "secret words"), slog.String("endpoint", "https://x/"+tok), slog.Any("err", errors.New("bad "+tok)))
+	l.Error("error unmarshalling response for "+tok, slog.String("body", "secret words"), slog.String("endpoint", "https://x/"+tok), slog.Any("err", errors.New("bad "+tok)))
 	l.WithGroup("g").Warn("gateway close received", slog.Int("code", 4009))
 	log := lockedString(&buf)
 	assert.NotContains(t, log, "new request")
 	assert.NotContains(t, log, "secret words")
 	assert.NotContains(t, log, "endpoint")
+	assert.Contains(t, log, "error unmarshalling response for ***")
 	assert.NotContains(t, log, tok)
 	assert.Contains(t, log, "err=\"bad ***\"")
 	assert.Contains(t, log, "provider=dc")
 	assert.Contains(t, log, "code=4009")
+	disk, err := os.ReadFile(filepath.Join(dir, "node.log"))
+	require.NoError(t, err)
+	assert.Equal(t, log, string(disk))
 }
 
 func TestACloseFromBeforeTheGatewayOpenedDoesNotCloseIt(t *testing.T) {
@@ -539,6 +545,9 @@ func TestTheCredentialIsMaskedInWhatTheServiceSays(t *testing.T) {
 	a := &Adapter{token: tok}
 	err := a.describe(&rest.Error{Message: "bad token " + tok, Response: &http.Response{StatusCode: 401}})
 	assert.Equal(t, "refused with status 401: bad token ***", err.Error())
+	prefix := strings.Repeat("x", 196)
+	err = a.describe(&rest.Error{Message: prefix + tok})
+	assert.Equal(t, "refused with status 0: "+prefix+"***", err.Error())
 }
 
 func TestACommandThatAddressedButDeliveredNothingIsNotSticky(t *testing.T) {

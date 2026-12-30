@@ -82,6 +82,7 @@ type Server struct {
 	restartCheck func() error
 	agentTags    AgentTagger
 	mountsView   Mounts
+	logDir       string
 	agentMode    AgentModer
 	remembered   RememberedRules
 	fences       FenceRules
@@ -210,6 +211,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerChannelConfig(mux)
 	s.registerAgentTags(mux)
 	s.registerMounts(mux)
+	s.registerLog(mux)
 	s.registerAgentMode(mux)
 	s.registerRemembered(mux)
 	s.registerFences(mux)

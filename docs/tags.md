@@ -602,3 +602,40 @@ state directory paths that reach the same directory, through a symbolic link,
 say, are one record, which is kept. A migration an update runs may
 change only the configuration file; one that changes more is a command you run
 by hand, as `pao config migrate-profiles` is.
+
+## Investigate a node restart or update
+
+An agent with node-admin or node-root can call `read_node_log`, for example
+`{"last":50,"level":"WARN","text":"update"}`. The shipped node-admin group
+makes this yellow. The active mode decides whether to ask.
+
+In the management UI open **Updates → Node log**, set the filters and choose
+**Read log**. On the node, even while the daemon is down, run
+
+```sh
+pao node-log pao.yaml --last 50 --since 2026-01-01T00:00:00Z --until 2026-01-02T00:00:00Z --level INFO --text update
+```
+
+All filters are optional. Both RFC3339 endpoints are inclusive. Level is a
+minimum (INFO, WARN or ERROR). Text is a case-sensitive substring. The last
+100 matches appear oldest first by default, up to 1000 on request. Clear the
+text filter to see stops, starts and when the new build began serving.
+
+The daemon and supervisor write event messages to standard error and keep
+`node.log` in the state directory at info, warn and error levels. Both outputs carry the same structured records, including failure
+reasons and connection details. Credential handling happens before logging.
+
+Set rotation in `pao.yaml` next to `state_dir`. Omitted or zero values use
+these defaults. Restart the node to apply changes.
+
+```yaml
+logs:
+  max_size_mb: 10
+  keep: 5
+```
+
+Before a record would exceed the limit, pao moves older backups up one
+number, drops those beyond the count and moves the active file to
+`node.log.1`. The count excludes the active file. A single larger record
+occupies its own file (node records are capped at 1 MiB). Reads include
+all retained files. No external rotation service is needed.

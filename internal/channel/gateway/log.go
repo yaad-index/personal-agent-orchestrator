@@ -41,7 +41,7 @@ func (l *libraryLog) Handle(ctx context.Context, r slog.Record) error {
 		keep(a)
 	}
 	r.Attrs(keep)
-	slog.Default().Log(ctx, r.Level, "channel library: "+l.mask(r.Message), args...)
+	slog.Default().Log(ctx, r.Level, l.mask(r.Message), args...)
 	return nil
 }
 

@@ -1026,3 +1026,20 @@ func TestSelfUpdateRejects(t *testing.T) {
 		assert.Contains(t, err.Error(), c.want, name)
 	}
 }
+
+func TestLogsSettings(t *testing.T) {
+	assert.Equal(t, int64(10<<20), Logs{}.MaxSize())
+	assert.Equal(t, 5, Logs{}.Kept())
+	path := filepath.Join(t.TempDir(), "pao.yaml")
+	const base = "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\nlogs:\n"
+	write(t, path, base+"  max_size_mb: 4\n  keep: 3\n")
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, 4, cfg.Orchestrator.Logs.MaxSizeMB)
+	assert.Equal(t, 3, cfg.Orchestrator.Logs.Keep)
+	for _, key := range []string{"max_size_mb", "keep"} {
+		write(t, path, base+"  "+key+": -1\n")
+		_, err = Load(path)
+		require.ErrorContains(t, err, "logs")
+	}
+}

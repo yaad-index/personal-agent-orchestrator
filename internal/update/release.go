@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"runtime"
@@ -43,25 +44,31 @@ func assetName(tag, platform, arch string) (string, error) {
 	return "pao_" + strings.TrimPrefix(tag, "pao-v") + "_" + platform + "_" + arch, nil
 }
 
-func fetch(ctx context.Context, client *http.Client, url string, dst io.Writer, limit int64) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func fetch(ctx context.Context, client *http.Client, source string, dst io.Writer, limit int64) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
-		return err
+		return errors.New("invalid release download address")
 	}
 	res, err := client.Do(req)
 	if err != nil {
+		// A redirect may carry a signed download URL. Keep the transport
+		// failure without including that URL in the update record or logs.
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			return fmt.Errorf("download %s: %w", req.URL.Hostname(), requestErr.Err)
+		}
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: %s", url, res.Status)
+		return fmt.Errorf("download %s: %s", req.URL.Hostname(), http.StatusText(res.StatusCode))
 	}
 	n, err := io.Copy(dst, io.LimitReader(res.Body, limit+1))
 	if err != nil {
 		return err
 	}
 	if n == 0 || n > limit {
-		return fmt.Errorf("invalid release asset size for %s", url)
+		return fmt.Errorf("invalid release asset size for %s", req.URL.Hostname())
 	}
 	return nil
 }

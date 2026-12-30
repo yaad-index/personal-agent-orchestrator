@@ -111,6 +111,7 @@ func (s *Supervisor) Migrate(ctx context.Context, binary string) (func() error, 
 // serves. One that stops first, or does not say so in time, is stopped and
 // its failure returned.
 func (s *Supervisor) Restart(ctx context.Context, binary string) error {
+	slog.Info("supervisor starting node")
 	readyR, readyW, err := os.Pipe()
 	if err != nil {
 		return err
@@ -234,6 +235,7 @@ func (s *Supervisor) Supervise(sigs <-chan os.Signal) int {
 func (s *Supervisor) Serve(sigs <-chan os.Signal, binary string, install func(ctx context.Context, record string)) int {
 	for {
 		code := s.Supervise(sigs)
+		slog.Info("supervisor observed node stop")
 		if code != ExitRestart && code != ExitUpdate {
 			return code
 		}
@@ -241,6 +243,7 @@ func (s *Supervisor) Serve(sigs <-chan os.Signal, binary string, install func(ct
 		record := s.Record
 		stopped := s.unlessSignalled(sigs, func(ctx context.Context) {
 			if code == ExitUpdate {
+				slog.Info("supervisor installing update")
 				install(ctx, record)
 			}
 			if !s.Running() && ctx.Err() == nil {

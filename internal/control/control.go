@@ -516,7 +516,7 @@ func (p *Plane) question(prof core.Profile, blocking *regexp.Regexp, pane string
 			return prompt.ErrChanged
 		}
 		keys := m.Keys(c.Option)
-		slog.Info("answering a menu as the operator chose", "agent", prof.Name, "option", m.Options[c.Option], "keys", keys)
+		slog.Info("answering a menu as the operator chose", "agent", prof.Name, "option", c.Option)
 		return p.term.SendKeys(ctx, prof.Name, keys...)
 	}}
 }
