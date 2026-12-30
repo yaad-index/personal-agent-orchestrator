@@ -82,7 +82,9 @@ type Orchestrator struct {
 	// StateDir holds pao's own state (the message store). A relative path is
 	// resolved against the directory of the orchestrator config.
 	StateDir string `yaml:"state_dir"`
-	Logs     Logs   `yaml:"logs"`
+	// Logs is how pao rotates the logs it keeps: the node log, and each
+	// person's notices.jsonl in their operational folder (ADR-0148).
+	Logs Logs `yaml:"logs"`
 	// Owner is the person who owns the node. The operator acts for them: an
 	// agent the operator spawns belongs to them unless the spawn names another
 	// user (ADR-0078).
@@ -179,9 +181,6 @@ type Orchestrator struct {
 	// hands a bot less refuses past its own limit. Default 20, at most
 	// MaxInboxMaxMB.
 	InboxMaxMB int `yaml:"inbox_max_mb"`
-	// Logs is how pao rotates the logs it keeps: each person's notices.jsonl
-	// in their operational folder (ADR-0148), and the node log.
-	Logs Logs `yaml:"logs"`
 	// OutboundFiles is what an agent may send its user and how large, per
 	// platform and per kind (ADR-0118 point 7); the sizes are also the
 	// command path's.
@@ -1041,34 +1040,6 @@ type Temp struct {
 	IdleAfter time.Duration `yaml:"idle_after"`
 }
 
-// Logs is how pao rotates its logs, as logrotate would (package rotate): past
-// MaxSizeMB a log becomes <name>.1, the older ones shift up, and the oldest
-// beyond Keep is deleted.
-type Logs struct {
-	// MaxSizeMB is the size, in megabytes, a log rotates past. Default 10,
-	// at most MaxLogMaxSizeMB.
-	MaxSizeMB int `yaml:"max_size_mb"`
-	// Keep is how many rotated files are kept beside the live one. Default
-	// 5, at most MaxLogKeep.
-	Keep int `yaml:"keep"`
-}
-
-// The logs settings' defaults and limits.
-const (
-	DefaultLogMaxSizeMB = 10
-	MaxLogMaxSizeMB     = 1024
-	DefaultLogKeep      = 5
-	MaxLogKeep          = 100
-)
-
-// MaxSize is the rotation's size limit in bytes.
-func (l Logs) MaxSize() int64 {
-	return int64(cmp.Or(l.MaxSizeMB, DefaultLogMaxSizeMB)) << 20
-}
-
-// Kept is how many rotated files are kept.
-func (l Logs) Kept() int { return cmp.Or(l.Keep, DefaultLogKeep) }
-
 // Tasks are the settings of how tasks are run.
 type Tasks struct {
 	MaxAttempts int `yaml:"max_attempts"`
@@ -1601,12 +1572,6 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		return nil, fmt.Errorf("%s: inbox_max_mb must be 1 to %d", path, MaxInboxMaxMB)
 	case o.InboxMaxMB == 0:
 		o.InboxMaxMB = DefaultInboxMaxMB
-	}
-	switch {
-	case o.Logs.MaxSizeMB < 0 || o.Logs.MaxSizeMB > MaxLogMaxSizeMB:
-		return nil, fmt.Errorf("%s: logs.max_size_mb must be 1 to %d", path, MaxLogMaxSizeMB)
-	case o.Logs.Keep < 0 || o.Logs.Keep > MaxLogKeep:
-		return nil, fmt.Errorf("%s: logs.keep must be 1 to %d", path, MaxLogKeep)
 	}
 	if err := checkOutboundFiles(&o); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
