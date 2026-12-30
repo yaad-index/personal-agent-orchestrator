@@ -53,7 +53,7 @@ func TestLoadReadsTheTemplatesAndNoAgent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "n1", cfg.Orchestrator.Node)
 	assert.Equal(t, filepath.Join(filepath.Dir(path), "profiles"), cfg.Orchestrator.ProfilesDir)
-	assert.Empty(t, cfg.Orchestrator.AgentsDir, "no agents directory is resolved: none is read")
+	assert.Zero(t, cfg.Orchestrator.AgentsDir.Kind, "no agents directory is resolved: none is read")
 
 	templates, err := LoadTemplates(cfg.Orchestrator.ProfilesDir)
 	require.NoError(t, err)

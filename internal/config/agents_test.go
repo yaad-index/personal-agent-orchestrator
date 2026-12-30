@@ -97,10 +97,39 @@ func TestAgentsDirIsRefusedAtLoad(t *testing.T) {
 	assert.ErrorContains(t, err, path+": agents_dir is set")
 	assert.ErrorContains(t, err, "agent files are withdrawn")
 	assert.ErrorContains(t, err, "ADR-0146")
+
+	// The setting is refused whenever it is present, whatever its value.
+	for _, v := range []string{`""`, "", "~", "[]"} {
+		write(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nagents_dir: "+v+"\n")
+		_, err = Load(path)
+		assert.ErrorContains(t, err, path+": agents_dir is set", "agents_dir: %s", v)
+	}
 }
 
 func TestAnAgentFileBesideTheConfigIsRefusedAtLoad(t *testing.T) {
 	path := setup(t, map[string]string{"cc.yaml": ccTemplate})
+	testAgentFilesRefused(t, path)
+}
+
+// The directory beside the config is read as named, not as a pattern.
+func TestAnAgentFileBesideAConfigInAPatternLikeDirectoryIsRefused(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "1038[prod]")
+	path := filepath.Join(dir, "pao.yaml")
+	write(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
+	write(t, filepath.Join(dir, "profiles", "cc.yaml"), ccTemplate)
+	testAgentFilesRefused(t, path)
+}
+
+func TestAnUnreadableAgentsDirectoryIsAnError(t *testing.T) {
+	path := setup(t, map[string]string{"cc.yaml": ccTemplate})
+	// a file where the directory would be cannot be read as one
+	write(t, filepath.Join(filepath.Dir(path), "agents"), "not a directory\n")
+	_, err := Load(path)
+	assert.ErrorContains(t, err, filepath.Join(filepath.Dir(path), "agents"), "an error reading the directory is not taken for an empty one")
+}
+
+func testAgentFilesRefused(t *testing.T, path string) {
+	t.Helper()
 	dir := filepath.Dir(path)
 	notes := filepath.Join(dir, "agents", "notes.yaml")
 	books := filepath.Join(dir, "agents", "books.yaml")

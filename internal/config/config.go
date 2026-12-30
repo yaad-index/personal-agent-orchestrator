@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net"
 	"net/netip"
@@ -68,8 +69,9 @@ type Orchestrator struct {
 	managedChannels map[string]bool
 	// AgentsDir named the directory of agent files. Agent files are withdrawn
 	// (ADR-0146): the setting, and any agent file in agents/ beside this file,
-	// are refused at load.
-	AgentsDir string `yaml:"agents_dir"`
+	// are refused at load. It is kept as the node it was written as, so the
+	// setting is refused whenever its key is present, even empty or null.
+	AgentsDir yaml.Node `yaml:"agents_dir,omitempty"`
 	// ProfilesDir holds the templates, one YAML file each, named by the file. A relative path is
 	// resolved against the directory of the orchestrator config.
 	ProfilesDir string `yaml:"profiles_dir"`
@@ -1677,13 +1679,24 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 // 2). Nothing is read from them or converted.
 func checkNoAgentFiles(path string, o Orchestrator) error {
 	const why = "agent files are withdrawn: every agent is started from a profile, from the Agents page, a task, a channel, the CLI or pao's MCP (ADR-0146)"
-	if o.AgentsDir != "" {
+	if o.AgentsDir.Kind != 0 {
 		return fmt.Errorf("%s: agents_dir is set: %s; remove agents_dir and the agent files in that directory", path, why)
 	}
+	// The directory is read as named: its path is not a pattern, and an error
+	// reading it other than its absence is not taken for an empty directory.
 	dir := filepath.Join(filepath.Dir(path), "agents")
-	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && filepath.Ext(e.Name()) == ".yaml" {
+			files = append(files, filepath.Join(dir, e.Name()))
+		}
 	}
 	if len(files) > 0 {
 		sort.Strings(files)
