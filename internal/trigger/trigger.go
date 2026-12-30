@@ -102,7 +102,8 @@ type Entry struct {
 
 // Trigger is one trigger.
 type Trigger struct {
-	Name string `yaml:"name" json:"name"`
+	rootApproval string
+	Name         string `yaml:"name" json:"name"`
 	// Owner is the subject its tasks belong to, as grants name it.
 	Owner  string `yaml:"owner" json:"owner"`
 	Signal Signal `yaml:"signal" json:"signal"`

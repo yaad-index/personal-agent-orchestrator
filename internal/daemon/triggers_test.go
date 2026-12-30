@@ -18,6 +18,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
@@ -326,4 +327,92 @@ func TestTriggerConfigReloadAndRuntime(t *testing.T) {
 	_, err = store.Get("alert")
 	assert.ErrorIs(t, err, trigger.ErrNotFound)
 	assert.NoFileExists(t, runtime)
+}
+
+type triggerAdminGate struct{ via string }
+
+func (g triggerAdminGate) Decide(context.Context, gate.Request) gate.Decision {
+	return gate.Decision{Allow: true, Via: g.via}
+}
+
+func TestManageConfiguredTrigger(t *testing.T) {
+	path, r := reloadNode(t, "")
+	store := &trigger.Store{Dir: filepath.Join(filepath.Dir(path), "state", "triggers"), Live: r.Live}
+	e := &trigger.Engine{Store: store, NodeAdmin: &nodeadmin.Service{Store: config.NewStore(path, r.nb.Loader, r.Live), Gate: triggerAdminGate{}, Carries: func(string) []string { return []string{"ops"} }, TierOf: func([]string) config.NodeTier { return config.NodeAdmin }}, Tasks: &task.Service{}}
+	ctx := context.Background()
+	who := access.Agent("helper")
+	tr, err := e.SetForOperator(ctx, who, trigger.Trigger{Name: "alert", Signal: trigger.Signal{Kind: trigger.SignalCall}, Notify: "hello", Level: "error"})
+	require.NoError(t, err)
+	tr.KeyHash = "private"
+	tr.State = trigger.Paused
+	tr.LastTask = "prior"
+	require.NoError(t, store.Put(tr))
+	for _, op := range []string{"list", "show", "resume", "rename", "remove"} {
+		name, to := "alert", ""
+		switch op {
+		case "list":
+			name = ""
+		case "rename":
+			to = "new"
+		case "remove":
+			name = "new"
+		}
+		ts, err := e.ManageTriggers(ctx, who, op, name, to)
+		require.NoError(t, err, op)
+		if op == "remove" {
+			require.Empty(t, ts)
+			continue
+		}
+		require.Len(t, ts, 1)
+		require.Empty(t, ts[0].KeyHash)
+		if op == "rename" {
+			require.Empty(t, ts[0].LastTask)
+			require.Equal(t, "error", ts[0].Level)
+		} else {
+			require.Equal(t, "prior", ts[0].LastTask)
+		}
+		if op == "resume" {
+			require.Equal(t, trigger.Active, ts[0].State)
+		}
+	}
+	require.Empty(t, r.Live.Current().TriggerFiles)
+}
+
+func TestRootTriggerRenameAndPromotion(t *testing.T) {
+	path, r := reloadNode(t, "")
+	store := &trigger.Store{Dir: filepath.Join(filepath.Dir(path), "state", "triggers"), Live: r.Live}
+	promoted := false
+	svc := &nodeadmin.Service{Store: config.NewStore(path, r.nb.Loader, r.Live), Gate: triggerAdminGate{via: "operator"}, Carries: func(string) []string { return []string{"ops"} }, TierOf: func(tags []string) config.NodeTier {
+		for _, tag := range tags {
+			if tag == "ops" || promoted {
+				return config.NodeRoot
+			}
+		}
+		return config.NodeNone
+	}}
+	e := &trigger.Engine{Store: store, NodeAdmin: svc, Tasks: &task.Service{Store: &task.Store{Root: t.TempDir()}}}
+	ctx, who := t.Context(), access.Agent("helper")
+	tr, err := e.SetForOperator(ctx, who, manualTrigger("queue", "ops"))
+	require.NoError(t, err)
+	tr.State, tr.Unaccepted = trigger.Paused, true
+	require.NoError(t, store.Put(tr))
+	_, err = e.ManageTriggers(ctx, who, "rename", "queue", "next")
+	require.NoError(t, err)
+	got, err := store.Get("next")
+	require.NoError(t, err)
+	require.Equal(t, trigger.Paused, got.State)
+	require.True(t, got.Unaccepted)
+	require.Equal(t, who.String(), got.Maker)
+	_, err = e.ManageTriggers(ctx, who, "resume", "next", "")
+	require.NoError(t, err)
+	made, err := e.Fire(ctx, "next", trigger.FireInput{})
+	require.NoError(t, err)
+	require.NotEmpty(t, made.ID)
+	_, err = e.ManageTriggers(ctx, who, "remove", "next", "")
+	require.NoError(t, err)
+	_, err = e.SetForOperator(ctx, who, manualTrigger("ordinary", "team"))
+	require.NoError(t, err)
+	promoted = true
+	_, err = e.Fire(ctx, "ordinary", trigger.FireInput{})
+	require.ErrorIs(t, err, trigger.ErrForbidden)
 }

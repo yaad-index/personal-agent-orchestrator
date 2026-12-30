@@ -60,12 +60,6 @@ func (e *Engine) SetForOperator(ctx context.Context, who access.Subject, t Trigg
 	if err := probe.Validate(); err != nil {
 		return Trigger{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if err := e.checkAgentTrigger(t); err != nil {
-		return Trigger{}, err
-	}
-	if err := e.checkTags(t); err != nil {
-		return Trigger{}, err
-	}
 	old, found, err := e.read(t.Name)
 	if err != nil {
 		return Trigger{}, err
@@ -73,12 +67,25 @@ func (e *Engine) SetForOperator(ctx context.Context, who access.Subject, t Trigg
 	if err := replaceable(old, found, admin); err != nil {
 		return Trigger{}, err
 	}
-	d, finish, err := e.authorize(ctx, who, admin, ActionSetForOperator, setDetail(t, old, found))
+	if found && admin {
+		t.Owner = old.Owner
+	}
+	if err := e.checkTags(t); err != nil {
+		return Trigger{}, err
+	}
+	tier := e.triggerTier(t, old)
+	if tier == config.NodeRoot && (!admin || e.NodeAdmin.Tier(who) < tier) {
+		if err := e.checkAgentTrigger(t); err != nil {
+			return Trigger{}, err
+		}
+		return Trigger{}, ErrForbidden
+	}
+	d, finish, err := e.authorize(ctx, who, admin, tier, ActionSetForOperator, setDetail(t, old, found))
 	if err != nil {
 		return Trigger{}, err
 	}
 	answered := task.OperatorAnswered(d)
-	got, err := e.setAnswered(who, t, old, found, answered, how(answered, d))
+	got, err := e.setAnswered(who, t, old, found, answered, tier, how(answered, d))
 	finish(err)
 	if err != nil {
 		return Trigger{}, err
@@ -97,7 +104,7 @@ func (e *Engine) SetForOperator(ctx context.Context, who access.Subject, t Trigg
 // setAnswered writes the trigger an agent asked for, with e.mu held, once the
 // gate has let it through: only if the trigger it replaces is still the one
 // the gate was shown.
-func (e *Engine) setAnswered(who access.Subject, t, old Trigger, found, answered bool, how string) (Trigger, error) {
+func (e *Engine) setAnswered(who access.Subject, t, old Trigger, found, answered bool, tier config.NodeTier, how string) (Trigger, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now, stillFound, err := e.current(t.Name)
@@ -108,11 +115,14 @@ func (e *Engine) setAnswered(who access.Subject, t, old Trigger, found, answered
 		return Trigger{}, ErrChanged
 	}
 	// Tags are read afresh at the write, as at every firing (ADR-0060 point 3).
-	if err := e.checkAgentTrigger(t); err != nil {
-		return Trigger{}, err
+	if e.triggerTier(t, now) > tier || (tier == config.NodeRoot && e.NodeAdmin.Tier(who) < tier) {
+		return Trigger{}, ErrForbidden
 	}
 	if err := e.checkTags(t); err != nil {
 		return Trigger{}, err
+	}
+	if e.triggerTier(t) == config.NodeRoot {
+		t.rootApproval = approvalDigest(t)
 	}
 	t.Maker, t.Unaccepted = who.String(), !answered
 	by := " by " + who.String() + " for the operator, " + how
@@ -128,7 +138,7 @@ func replaceable(old Trigger, found, admin bool) error {
 		return nil
 	case !admin && old.Signal.Kind == SignalCall:
 		return fmt.Errorf("%w: trigger %q is a call trigger; replacing it requires node access", ErrForbidden, old.Name)
-	case old.Owner != access.Operator.String():
+	case !admin && old.Owner != access.Operator.String():
 		return fmt.Errorf("%w: trigger %q is not the operator's", ErrForbidden, old.Name)
 	}
 	return nil
@@ -170,7 +180,7 @@ func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, 
 		detail["profile"] = t.Task.Profile
 		detail["title"], detail["tags"] = t.Task.Title, t.Task.Tags
 	}
-	d, finish, err := e.authorize(ctx, who, admin, ActionFireForOperator, detail)
+	d, finish, err := e.authorize(ctx, who, admin, config.NodeAdmin, ActionFireForOperator, detail)
 	if err != nil {
 		return task.Task{}, err
 	}
@@ -248,12 +258,12 @@ func (e *Engine) checkAgentTrigger(t Trigger) error {
 
 // authorize keeps the trigger checks and writer common to both roles. Pick
 // the gate before asking and never fall back to another role after refusal.
-func (e *Engine) authorize(ctx context.Context, who access.Subject, admin bool, action string, detail map[string]any) (gate.Decision, func(error), error) {
+func (e *Engine) authorize(ctx context.Context, who access.Subject, admin bool, tier config.NodeTier, action string, detail map[string]any) (gate.Decision, func(error), error) {
 	if !admin {
 		d, err := e.decide(ctx, who, action, detail)
 		return d, func(error) {}, err
 	}
-	out, err := e.NodeAdmin.Act(ctx, who, strings.TrimPrefix(action, "pao."), detail)
+	out, err := e.NodeAdmin.ActAt(ctx, who, strings.TrimPrefix(action, "pao."), detail, false, tier)
 	if err != nil {
 		return gate.Decision{}, nil, fmt.Errorf("%w: %w", ErrDenied, err)
 	}

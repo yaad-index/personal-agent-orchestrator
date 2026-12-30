@@ -83,16 +83,17 @@ func CheckTemplates(cfg *config.Config, known func(string) bool) error {
 // runtimeState never supplies the definition. The schedule fingerprint lets
 // a changed schedule start from its application time even across a restart.
 type runtimeState struct {
-	State      string    `json:"state"`
-	Created    time.Time `json:"created"`
-	Fired      time.Time `json:"fired,omitzero"`
-	LastTask   string    `json:"last_task,omitempty"`
-	Checked    time.Time `json:"checked,omitzero"`
-	Log        []Entry   `json:"log,omitempty"`
-	KeyHash    string    `json:"key_hash,omitempty"`
-	Maker      string    `json:"maker,omitempty"`
-	Unaccepted bool      `json:"unaccepted,omitempty"`
-	Schedule   string    `json:"schedule_digest"`
+	RootApproval string    `json:"root_approval,omitempty"`
+	State        string    `json:"state"`
+	Created      time.Time `json:"created"`
+	Fired        time.Time `json:"fired,omitzero"`
+	LastTask     string    `json:"last_task,omitempty"`
+	Checked      time.Time `json:"checked,omitzero"`
+	Log          []Entry   `json:"log,omitempty"`
+	KeyHash      string    `json:"key_hash,omitempty"`
+	Maker        string    `json:"maker,omitempty"`
+	Unaccepted   bool      `json:"unaccepted,omitempty"`
+	Schedule     string    `json:"schedule_digest"`
 }
 
 func scheduleDigest(s Signal) string {
@@ -121,6 +122,7 @@ func (s *Store) configured(name, path string) (Trigger, error) {
 	if err = json.Unmarshal(data, &r); err != nil {
 		return Trigger{}, err
 	}
+	t.rootApproval = r.RootApproval
 	t.State, t.Created, t.Fired, t.LastTask, t.Checked, t.Log, t.KeyHash, t.Maker, t.Unaccepted = r.State, r.Created, r.Fired, r.LastTask, r.Checked, r.Log, r.KeyHash, r.Maker, r.Unaccepted
 	if r.Schedule != scheduleDigest(t.Signal) {
 		if r.Schedule != "" {
@@ -135,7 +137,7 @@ func (s *Store) save(path string, t Trigger) error {
 	if err := os.MkdirAll(s.Dir, 0700); err != nil {
 		return err
 	}
-	return statefile.Write(path, runtimeState{t.State, t.Created, t.Fired, t.LastTask, t.Checked, t.Log, t.KeyHash, t.Maker, t.Unaccepted, scheduleDigest(t.Signal)})
+	return statefile.Write(path, runtimeState{t.rootApproval, t.State, t.Created, t.Fired, t.LastTask, t.Checked, t.Log, t.KeyHash, t.Maker, t.Unaccepted, scheduleDigest(t.Signal)})
 }
 
 // Reconcile starts new schedule clocks and retires only runtime records
@@ -212,3 +214,129 @@ func (e *Engine) edit(name string, t *Trigger, maker string) error {
 	}
 	return nil
 }
+
+func (e *Engine) triggerTier(ts ...Trigger) config.NodeTier {
+	for _, t := range ts {
+		if e.checkAgentTrigger(t) != nil {
+			return config.NodeRoot
+		}
+	}
+	return config.NodeAdmin
+}
+
+// ManageTriggers gates each verb independently. Reads never expose a key digest.
+func (e *Engine) ManageTriggers(ctx context.Context, who access.Subject, op, name, to string) (result []Trigger, err error) {
+	if e.NodeAdmin == nil || e.NodeAdmin.Tier(who) < config.NodeAdmin {
+		return nil, ErrForbidden
+	}
+	read := op == "list" || op == "show"
+	switch op {
+	case "list", "show", "resume", "remove", "rename":
+	default:
+		return nil, ErrInvalid
+	}
+	if (op == "list") != (name == "") || (op == "rename") != (to != "") || (to != "" && !namePattern.MatchString(to)) {
+		return nil, ErrInvalid
+	}
+	detail := map[string]any{"name": name, "new_name": to}
+	tier := config.NodeAdmin
+	var old Trigger
+	if !read {
+		var found bool
+		old, found, err = e.read(name)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, ErrNotFound
+		}
+		tier = e.triggerTier(old)
+		detail["template"] = old.definition()
+		detail["state"] = old.State
+	}
+	out, err := e.NodeAdmin.ActAt(ctx, who, op+"_node_triggers", detail, read, tier)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { e.NodeAdmin.Finish(ctx, who, out, err) }()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if op == "list" {
+		all, err := e.Store.List()
+		if err != nil {
+			return nil, err
+		}
+		for i := range all {
+			all[i].KeyHash = ""
+		}
+		return all, nil
+	}
+	t, err := e.Store.Get(name)
+	if err != nil {
+		return nil, err
+	}
+	if op == "show" {
+		t.KeyHash = ""
+		return []Trigger{t}, nil
+	}
+	if !sameDefinition(t, old) || t.State != old.State || e.triggerTier(t) > tier {
+		return nil, ErrChanged
+	}
+	if op == "resume" {
+		t, err = e.resume(name)
+		if err != nil {
+			return nil, err
+		}
+		t.KeyHash = ""
+		return []Trigger{t}, nil
+	}
+	if e.Store.Live == nil || e.NodeAdmin.Store == nil {
+		return nil, ErrInvalid
+	}
+	var p *config.Proposal
+	if op == "rename" {
+		b, err := yaml.Marshal(template{to, t.Owner, t.Signal, t.Task, t.Notify, t.Level})
+		if err != nil {
+			return nil, err
+		}
+		p, err = e.NodeAdmin.Store.ProposeTriggerMove(to, name, b)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		p, err = e.NodeAdmin.Store.ProposeTrigger(name, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	before, err := decodeTemplate(name, p.Before.TriggerFiles[name])
+	if err != nil || !sameDefinition(before, t) {
+		return nil, ErrChanged
+	}
+	applied, err := e.NodeAdmin.ApplyApproved(ctx, who, out, p)
+	if err != nil {
+		return nil, err
+	}
+	if !applied.Result.Applied {
+		return nil, errors.New(applied.Result.Note)
+	}
+	if err = e.Store.Delete(name); err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	if op == "rename" {
+		fresh := Trigger{Name: to, Owner: t.Owner, Signal: t.Signal, Task: t.Task, Notify: t.Notify, Level: t.Level, State: t.State, Created: e.now(), Maker: who.String(), Unaccepted: t.Unaccepted || !out.Answered}
+		if tier == config.NodeRoot {
+			fresh.rootApproval = approvalDigest(fresh)
+		}
+		fresh.add(Entry{At: fresh.Created, Text: "renamed from " + name})
+		if err = e.Store.Put(fresh); err != nil {
+			return nil, err
+		}
+		return []Trigger{fresh}, nil
+	}
+	return []Trigger{}, nil
+}
+
+// Bind root authorization to this definition. A later tag promotion on an
+// ordinary agent template must never inherit privileged firing rights.
+func approvalDigest(t Trigger) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(describe(t)))) }

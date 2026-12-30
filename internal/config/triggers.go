@@ -47,6 +47,11 @@ func (s source) triggerFiles() (map[string][]byte, error) {
 
 // ProposeTrigger checks a single template change against the live generation.
 func (s *Store) ProposeTrigger(name string, b []byte) (*Proposal, error) {
+	return s.ProposeTriggerMove(name, "", b)
+}
+
+// ProposeTriggerMove changes one template, optionally retiring its old name.
+func (s *Store) ProposeTriggerMove(name, old string, b []byte) (*Proposal, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if name == "" || !filepath.IsLocal(name) || filepath.Base(name) != name {
@@ -64,6 +69,12 @@ func (s *Store) ProposeTrigger(name string, b []byte) (*Proposal, error) {
 		return nil, fmt.Errorf("configuration changed on disk, reload before editing triggers")
 	}
 	overlay := map[string][]byte{filepath.Join(filepath.Dir(s.path), "triggers", name+".yaml"): b}
+	if old != "" {
+		if _, ok := before.TriggerFiles[old]; !ok || before.TriggerFiles[name] != nil {
+			return nil, fmt.Errorf("missing source or occupied trigger destination")
+		}
+		overlay[filepath.Join(filepath.Dir(s.path), "triggers", old+".yaml")] = nil
+	}
 	after, err := s.check(overlay)
 	if err != nil {
 		return nil, err

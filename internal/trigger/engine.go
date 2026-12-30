@@ -210,7 +210,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 	if t.Notify != "" {
 		return task.Task{}, e.remind(ctx, t, owner, f, now)
 	}
-	if t.Maker != "" || f.maker != "" {
+	if f.maker != "" || (t.Maker != "" && t.rootApproval != approvalDigest(t)) {
 		if err := e.checkAgentTrigger(t); err != nil {
 			return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
 		}
@@ -352,6 +352,9 @@ func cut(payload string) string {
 func (e *Engine) Resume(name string) (Trigger, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.resume(name)
+}
+func (e *Engine) resume(name string) (Trigger, error) {
 	t, err := e.Store.Get(name)
 	if err != nil {
 		return Trigger{}, err

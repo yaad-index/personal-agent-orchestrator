@@ -351,11 +351,19 @@ func (s *Service) Act(ctx context.Context, who access.Subject, kind string, deta
 
 // act is Act, for a read when read is set.
 func (s *Service) act(ctx context.Context, who access.Subject, kind string, detail map[string]any, read bool) (Outcome, error) {
+	return s.ActAt(ctx, who, kind, detail, read, config.NodeAdmin)
+}
+
+// ActAt gates an operation whose required tier depends on its target.
+func (s *Service) ActAt(ctx context.Context, who access.Subject, kind string, detail map[string]any, read bool, tier config.NodeTier) (Outcome, error) {
+	if err := s.reaches(who, tier, nil); err != nil {
+		return Outcome{}, err
+	}
 	if err := s.mayAsk(who, kind); err != nil {
 		return Outcome{}, err
 	}
-	act := Action(config.NodeAdmin, kind)
-	shown := map[string]any{"kind": kind, "tier": config.NodeAdmin.String()}
+	act := Action(tier, kind)
+	shown := map[string]any{"kind": kind, "tier": tier.String()}
 	for k, v := range detail {
 		if _, ok := shown[k]; !ok {
 			shown[k] = v
@@ -365,10 +373,10 @@ func (s *Service) act(ctx context.Context, who access.Subject, kind string, deta
 	if err != nil {
 		return Outcome{}, err
 	}
-	if err := s.reaches(who, config.NodeAdmin, nil); err != nil {
+	if err := s.reaches(who, tier, nil); err != nil {
 		return Outcome{}, err
 	}
-	out := Outcome{Tier: config.NodeAdmin, Action: act, Decision: d, Answered: answered(d), Read: read, Detail: shown}
+	out := Outcome{Tier: tier, Action: act, Decision: d, Answered: answered(d), Read: read, Detail: shown}
 	s.authorized(ctx, who, out)
 	return out, nil
 }
