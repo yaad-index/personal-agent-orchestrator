@@ -1044,7 +1044,7 @@ func (s *Service) ValidateLaunch(profile, checkout, owner string) error {
 		return err
 	}
 	if err := s.CheckProfile(profile, checkout, who); err != nil {
-		return fmt.Errorf("cannot profile %q: %w", profile, err)
+		return fmt.Errorf("cannot start from profile %q: %w", profile, err)
 	}
 	return nil
 }
