@@ -57,8 +57,9 @@ func modeView(reg *registry.Registry, o orchestrator, confined func(agent string
 }
 
 // rejudged reports whether a tool is the agent's call of one of pao's own
-// tools at its hook, which pao judges again as its own act (ADR-0094 point 3):
-// the mode does not reach it there.
+// tools at its hook, which pao judges again as its own act: the hook passes it,
+// and that judgement decides it by its level and the agent's mode (ADR-0105
+// point 3).
 func rejudged(server string) func(string) bool {
 	prefix := action.MCPToolPrefix(server)
 	return func(tool string) bool { return strings.HasPrefix(tool, prefix) }

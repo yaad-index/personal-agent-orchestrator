@@ -15,12 +15,15 @@ import (
 // (ADR-0094 point 2).
 const ViaMode = "mode"
 
+// ViaPao is how a call of pao's own tool at the agent's hook is marked: passed
+// there, as pao decides it again as its own act.
+const ViaPao = "pao"
+
 // mode is the agent's permission mode for this call (ADR-0094), which reaches
 // every action, the agent's own and pao's alike (ADR-0105 point 3): ask where
-// no mode is configured, and for a call of pao's own tool at the agent's hook,
-// which pao judges again as its own act.
+// no mode is configured.
 func (g *Gate) mode(req Request) core.Mode {
-	if g.Mode == nil || (g.Rejudged != nil && g.Rejudged(req.Tool)) {
+	if g.Mode == nil {
 		return core.ModeAsk
 	}
 	return core.Narrowest(g.Mode(req.Agent))

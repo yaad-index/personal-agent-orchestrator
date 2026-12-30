@@ -6,14 +6,18 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
@@ -221,4 +225,84 @@ func TestATemporaryAgentInAutoWorksInItsOwnWorkdirUnasked(t *testing.T) {
 		assert.True(t, d.Allow, c)
 		assert.Equal(t, gate.ViaMode, d.Via, c)
 	}
+}
+
+// allowCount is an operator who allows whatever is asked, counting each
+// question.
+type allowCount struct{ n int }
+
+func (a *allowCount) Ask(context.Context, gate.Request, string) (gate.Answer, error) {
+	a.n++
+	return gate.Answer{Allow: true}, nil
+}
+
+// TestACallOfPaosToolIsDecidedOnceByTheAgentsMode runs an agent's call of a
+// yellow and a red pao tool through the gate as the node wires it: first at
+// the agent's hook, under its MCP name, then, when that lets it through, as
+// pao's own act. The hook leaves the call to pao's judgement, which decides it
+// by the agent's mode: skip runs yellow unasked, auto and ask ask about it
+// once, and red is asked once in every mode, never twice.
+func TestACallOfPaosToolIsDecidedOnceByTheAgentsMode(t *testing.T) {
+	hook := action.MCPToolPrefix(mcpsrv.DefaultServerName)
+	calls := []struct {
+		name, atHook, asAct string
+		asks                map[core.Mode]int
+	}{
+		{"yellow", hook + nodeadmin.KindReadLog, nodeadmin.Action(config.NodeAdmin, nodeadmin.KindReadLog),
+			map[core.Mode]int{core.ModeAsk: 1, core.ModeAuto: 1, core.ModeSkip: 0, core.ModePlan: 1}},
+		{"red", hook + "spawn_agent", mcpsrv.ActionSpawn,
+			map[core.Mode]int{core.ModeAsk: 1, core.ModeAuto: 1, core.ModeSkip: 1, core.ModePlan: 1}},
+	}
+	for _, c := range calls {
+		for mode, want := range c.asks {
+			pol, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"), mcpsrv.GateRules(mcpsrv.DefaultServerName)...)
+			require.NoError(t, err)
+			asker := &allowCount{}
+			g := &gate.Gate{Policy: pol, Asker: asker, AskTimeout: time.Second, AutoAllow: gate.DefaultAutoAllow(),
+				Groups: gate.ShippedGroups(), Mode: func(string) core.Mode { return mode },
+				Rejudged: rejudged(mcpsrv.DefaultServerName)}
+			ctx := context.Background()
+
+			d := g.Decide(ctx, gate.Request{Agent: "a", Tool: c.atHook, Input: json.RawMessage(`{}`)})
+			require.True(t, d.Allow, "%s in %s: passed at the hook", c.name, mode)
+			assert.Equal(t, gate.ViaPao, d.Via, "%s in %s", c.name, mode)
+			assert.Zero(t, asker.n, "%s in %s: no question at the hook", c.name, mode)
+
+			d = g.Decide(ctx, gate.Request{Agent: "a", Tool: c.asAct, Input: json.RawMessage(`{}`)})
+			assert.True(t, d.Allow, "%s in %s", c.name, mode)
+			assert.Equal(t, want, asker.n, "%s in %s: questions in all", c.name, mode)
+			if want == 0 {
+				assert.Equal(t, gate.ViaMode, d.Via, "%s in %s: run by the mode", c.name, mode)
+			} else {
+				assert.Equal(t, "operator", d.Via, "%s in %s", c.name, mode)
+			}
+		}
+	}
+}
+
+// TestARedGroupOnTheHookNameOfPaosToolIsAskedOnce runs a call of a yellow pao
+// tool that a red danger group names by its hook name through the gate as the
+// node wires it, in skip mode: the hook asks about it, as the group is red, and
+// pao's own act, which the group does not name, runs unasked, so the operator
+// is asked exactly once.
+func TestARedGroupOnTheHookNameOfPaosToolIsAskedOnce(t *testing.T) {
+	hook := action.MCPToolPrefix(mcpsrv.DefaultServerName)
+	atHook := hook + nodeadmin.KindReadLog
+	pol, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"), mcpsrv.GateRules(mcpsrv.DefaultServerName)...)
+	require.NoError(t, err)
+	asker := &allowCount{}
+	g := &gate.Gate{Policy: pol, Asker: asker, AskTimeout: time.Second, AutoAllow: gate.DefaultAutoAllow(),
+		Groups: gate.WithGroups([]gate.Group{{Name: "t-red", Level: gate.Red, Tools: []string{atHook}}}),
+		Mode:   func(string) core.Mode { return core.ModeSkip }, Rejudged: rejudged(mcpsrv.DefaultServerName)}
+	ctx := context.Background()
+
+	d := g.Decide(ctx, gate.Request{Agent: "a", Tool: atHook, Input: json.RawMessage(`{}`)})
+	require.True(t, d.Allow)
+	assert.Equal(t, "operator", d.Via, "the red group binds at the hook")
+	assert.Equal(t, 1, asker.n)
+
+	d = g.Decide(ctx, gate.Request{Agent: "a", Tool: nodeadmin.Action(config.NodeAdmin, nodeadmin.KindReadLog), Input: json.RawMessage(`{}`)})
+	assert.True(t, d.Allow)
+	assert.Equal(t, gate.ViaMode, d.Via, "pao's own act runs by the mode")
+	assert.Equal(t, 1, asker.n, "asked exactly once in all")
 }
