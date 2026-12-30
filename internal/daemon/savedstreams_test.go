@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
@@ -129,7 +130,7 @@ func TestChatCommandsRunTheOperatorsOperations(t *testing.T) {
 // every channel, and an owner's on theirs (point 2).
 func TestAStreamIsMadeOnlyByTheChannelsOwnerOfTheirOwnAgent(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.reg.Add(core.Profile{Name: "wasp", User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}))
+	require.NoError(t, r.reg.AddTemp(core.Profile{Name: "wasp", User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}, registry.TempInfo{}))
 	auth := access.Matrix{Grants: grantsOf{
 		"operator":   {{Subject: access.Operator, Kind: access.ResourceAgent, Name: "bee"}, {Subject: access.Operator, Kind: access.ResourceAgent, Name: "wasp"}},
 		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
@@ -163,7 +164,7 @@ func TestAStreamIsMadeOnlyByTheChannelsOwnerOfTheirOwnAgent(t *testing.T) {
 // agent, not the operator's too (ADR-0128 point 2).
 func TestAnOwnersViewNeedsOnlyTheirOwnGrant(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.reg.Add(core.Profile{Name: "wasp", User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}))
+	require.NoError(t, r.reg.AddTemp(core.Profile{Name: "wasp", User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}, registry.TempInfo{}))
 	auth := access.Matrix{Grants: grantsOf{
 		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
 	}}

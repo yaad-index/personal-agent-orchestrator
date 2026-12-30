@@ -1,4 +1,4 @@
-// Package harvest is the small shared store a temporary agent's outputs are
+// Package harvest is the small shared store an agent's outputs are
 // written to when it is killed (ADR-0006 point 4). A harvest is a copy of the
 // agent's workdir plus a manifest, kept until the operator deletes it: it is
 // the place work survives teardown, so nothing expires on its own.

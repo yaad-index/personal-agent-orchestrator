@@ -1,5 +1,7 @@
 # Runtime conformance
 
+> Since [ADR 0146](../../adr/0146-configured-agents-are-withdrawn.md) every agent starts from a profile; where these notes describe configured or temporary agents, they record the code as it was then.
+
 Run these checks from the repository root with the Go toolchain from
 `go.mod`, tmux, a POSIX shell and permission to open loopback and Unix
 sockets. They run in the default race suite. No CLI installation or account
@@ -1193,7 +1195,7 @@ requests must use their respective synthetic sessions on the same workspace.
 
 The auto and skip cases exercise patching, a build and refusal to read
 the service credential from the command sandbox. See the
-[operator warning](../codex.md#share-your-native-login) for the trust
+[operator warning](../codex.md#4-sign-in-and-start-the-agent) for the trust
 required by the outer Codex process. These trials do not measure renewal
 frequency or establish a 30-day login interval.
 

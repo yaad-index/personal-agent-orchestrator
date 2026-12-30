@@ -44,9 +44,10 @@ func (nb nodeBackends) nodeInfo(node, version string, reg *registry.Registry, st
 			na := local.NodeAgentJSON{
 				Name: a.Profile.Name, Tags: tags, Backend: a.Profile.Backend,
 				Flag: string(a.Flag(now, th)), LastActivity: a.LastActivity,
-				State: a.State.String(), Temporary: a.Temp != nil, User: a.Profile.User, Stale: a.Stale,
+				State: a.State.String(), User: a.Profile.User, Stale: a.Stale,
+				Profile: a.Info.Profile, LaunchedBy: a.Info.Launcher, Answers: a.Info.Answers, OneOff: a.Info.OneOff,
 			}
-			if dir := a.Profile.Workdir; a.Temp == nil && filepath.IsAbs(dir) && strings.IndexFunc(dir, unicode.IsControl) == -1 {
+			if dir := a.Profile.Workdir; filepath.IsAbs(dir) && strings.IndexFunc(dir, unicode.IsControl) == -1 {
 				na.Workdir = dir
 			}
 			na.LoginIssue = nb.Drivers().LoginIssue(a.Profile)
@@ -56,12 +57,6 @@ func (nb nodeBackends) nodeInfo(node, version string, reg *registry.Registry, st
 			}
 			if mounts != nil && a.State == core.Running {
 				na.Mounts, na.PendingMounts = mounts(a.Profile.Name)
-			}
-			if a.Temp != nil {
-				na.Profile = a.Temp.Info.Profile
-				na.LaunchedBy, na.Answers, na.OneOff = a.Temp.Info.Launcher, a.Temp.Info.Answers, a.Temp.Info.OneOff
-			} else {
-				na.Profile = a.Profile.TemplateName
 			}
 			out.Agents = append(out.Agents, na)
 		}
@@ -159,7 +154,7 @@ func launchProfileFailuresOf(dir string, m *temp.Manager) func() ([]local.Launch
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range set.Excluded() {
+		for _, f := range set.Failed() {
 			file := f.Path
 			if rel, err := filepath.Rel(dir, file); err == nil {
 				file = rel
@@ -172,7 +167,7 @@ func launchProfileFailuresOf(dir string, m *temp.Manager) func() ([]local.Launch
 	}
 }
 
-// launchProfilesOf is the profiles a temporary agent can be spawned from, for the UI.
+// launchProfilesOf is the profiles an agent can be spawned from, for the UI.
 func (nb nodeBackends) launchProfilesOf(m *temp.Manager, defaults func() core.Tools) func() ([]local.LaunchProfileJSON, error) {
 	return func() ([]local.LaunchProfileJSON, error) {
 		out := []local.LaunchProfileJSON{}

@@ -117,7 +117,7 @@ type Task struct {
 	OutputChannel string `yaml:"output_channel,omitempty" json:"output_channel,omitempty"`
 	// Assignee is the agent working it, once dispatched.
 	Assignee string `yaml:"assignee,omitempty" json:"assignee,omitempty"`
-	// OneOff says the assignee is a temporary agent pao spawned for this task,
+	// OneOff says the assignee is an agent pao spawned for this task,
 	// which is killed when the task is over (ADR-0036 point 1, ADR-0006).
 	OneOff bool `yaml:"one_off,omitempty" json:"one_off,omitempty"`
 	// Removed says that one-off agent has been killed.

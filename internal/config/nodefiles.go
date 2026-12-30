@@ -100,7 +100,7 @@ func EditProfile(edit Edit, name, text string) Change {
 }
 
 // TemplatePaths and ReadTemplate present the same candidate to the
-// configured-agent and launch-profile loaders, including adds and removals.
+// template and launch-profile loaders, including adds and removals.
 func (ld Loader) TemplatePaths(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

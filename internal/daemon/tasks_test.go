@@ -31,7 +31,7 @@ import (
 )
 
 func TestTheOperatorCreatesListsAndReadsTasksOnTheNode(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET"}}
 	})
 	ctx := context.Background()
@@ -106,7 +106,7 @@ func TestTheOperatorCancelsATaskWhichGoesToTheArchive(t *testing.T) {
 
 func TestAnOpenTaskIsDispatchedToAnAgentWithHeadroomAndTheAgentIsTold(t *testing.T) {
 	no := false
-	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		for i := range cfg.Profiles {
 			if cfg.Profiles[i].Name == "a" {
@@ -140,7 +140,7 @@ func TestAnOpenTaskIsDispatchedToAnAgentWithHeadroomAndTheAgentIsTold(t *testing
 // working the task as labelled notices, and a release hands it back.
 func TestTheOperatorCommentsOnEditsAndReleasesADispatchedTask(t *testing.T) {
 	no := false
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Profiles[0].Account = "local"
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
@@ -191,7 +191,7 @@ func TestTheOperatorCommentsOnEditsAndReleasesADispatchedTask(t *testing.T) {
 func TestTheFleetLeavesOutRemoteAgents(t *testing.T) {
 	reg := registry.New()
 	for _, p := range []core.Profile{{Name: "a", Tags: []string{"team"}, Account: "x"}, {Name: "b", Tags: []string{"team"}}} {
-		require.NoError(t, reg.Add(p))
+		require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 	}
 	var names []string
 	for _, c := range (taskFleet{reg: reg}).Candidates() {
@@ -218,7 +218,7 @@ func (f *turnsFor) DeliverForTask(_ context.Context, p core.Profile, m core.Mess
 // that is no subject is the operators'.
 func TestTheFleetDeliversATasksMessageForItsOwner(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a"}, registry.TempInfo{}))
 	turns := &turnsFor{}
 	fleet := taskFleet{reg: reg, turns: turns}
 	ctx := context.Background()
@@ -233,7 +233,7 @@ func TestTheFleetDeliversATasksMessageForItsOwner(t *testing.T) {
 
 func TestATaskNoAgentCanRunGetsAOneOffWhichIsKilledWhenTheTaskIsOver(t *testing.T) {
 	no := false
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
@@ -282,7 +282,7 @@ func TestATaskNoAgentCanRunGetsAOneOffWhichIsKilledWhenTheTaskIsOver(t *testing.
 
 func TestATaskWhoseOwnerHoldsNoneOfItsTagsIsPausedAndNoOneOffIsSpawned(t *testing.T) {
 	no := false
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
@@ -306,9 +306,11 @@ func TestATaskWhoseOwnerHoldsNoneOfItsTagsIsPausedAndNoOneOffIsSpawned(t *testin
 	require.NoError(t, err)
 	assert.Empty(t, got.Assignee)
 	assert.Contains(t, got.Log[len(got.Log)-1].Text, `its owner agent:nobody no longer holds tag "temp"`)
-	temps, err := n.client.Agents(context.Background())
+	agents, err := n.client.Agents(context.Background())
 	require.NoError(t, err)
-	assert.Empty(t, temps, "no one-off was spawned for it")
+	for _, a := range agents {
+		assert.Equal(t, "a", a.Name, "no one-off was spawned for it")
+	}
 }
 
 func paneEnv(t *testing.T, n *node, agent string) string {
@@ -328,7 +330,7 @@ func TestAHostlessSecretIsAFileForEachAgentCarryingItsTag(t *testing.T) {
 	const value = "sk-TEST-SECRET-VALUE-0451"
 	t.Setenv("PAO_TEST_REPORT_SECRET", value)
 	no := false
-	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
@@ -395,7 +397,7 @@ func TestAHostlessSecretIsAFileForEachAgentCarryingItsTag(t *testing.T) {
 
 func TestLeftoverRunSecretsAreSweptAtStart(t *testing.T) {
 	var leftover string
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *testConfig) {
 		leftover = filepath.Join(cfg.Orchestrator.StateDir, "run-secrets", "tmp-gone", "report-api")
 		require.NoError(t, os.MkdirAll(filepath.Dir(leftover), 0o700))
 		require.NoError(t, os.WriteFile(leftover, []byte("old value"), 0o600))
@@ -427,7 +429,7 @@ func TestASecretIsResolvedFromWhatWasReadAtStartOrFromItsFile(t *testing.T) {
 func TestASecretIsWipedWhenItsOneOffFailsToStart(t *testing.T) {
 	t.Setenv("PAO_TEST_REPORT_SECRET", "sk-WIPED-WHEN-SPAWN-FAILS")
 	no := false
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		// A transcript format the node has no reader for: the spawn is refused
@@ -475,7 +477,7 @@ func (g toolGrants) Of(s access.Subject) []access.Grant {
 
 func TestAOneOffThatNeverBecomesReadyIsKilledWithNoReport(t *testing.T) {
 	no := false
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := strings.Replace(tempProfileYAML("@@SCRIPT@@", "stuck", "NEVER-READY>", "claude-code"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
@@ -542,7 +544,7 @@ func TestATranscriptThatIsNotThereIsToldToTheOperator(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PAO_TEST_REPORT_SECRET", "sk-TRANSCRIPT-CHECK")
 	no := false
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		// No transcript path: the node locates it where the harness keeps one,
@@ -731,7 +733,7 @@ func TestAOneOffIsChosenByItsLaunchProfilesOwnAccountAndBudget(t *testing.T) {
 // checkout went shows in what failed.
 func TestACheckoutReachesTheWorkdirOfALaunchAndOfATasksOneOff(t *testing.T) {
 	no := false
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		files := strings.Replace(goodProfileYAML("files"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
@@ -772,7 +774,7 @@ func TestACheckoutReachesTheWorkdirOfALaunchAndOfATasksOneOff(t *testing.T) {
 func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 	ctx := t.Context()
 	no := false
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *testConfig) {
 		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "temp", "fake")
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0700))
@@ -839,7 +841,7 @@ func TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt(t *testing.T) {
 	t.Setenv("PAO_TEST_REPORT_SECRET", "sk-TEST-REPORT-0452")
 	t.Setenv("PAO_TEST_OTHER_SECRET", "sk-TEST-OTHER-0453")
 	no := false
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
@@ -891,7 +893,7 @@ func TestTaskSessionExitStopsFollowingAndAllowsFreshLaunch(t *testing.T) {
 	ctx := t.Context()
 	reg := registry.New()
 	p := core.Profile{Name: "worker", Startup: core.Startup{Command: "start", ReadyPattern: "ready", ReadyTimeout: time.Second}}
-	require.NoError(t, reg.Add(p))
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 	require.NoError(t, reg.SetState(p.Name, core.Running))
 	probe := &runtimeProbe{paneTerm: paneTerm{pane: "ready"}}
 	stopped := 0

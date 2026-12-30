@@ -10,11 +10,11 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 )
 
-// TestAConfiguredAgentsRunIsPausedTakenBackAndStoppedWhenItLosesATag pins
+// TestAnOperatorLaunchedAgentsRunIsPausedTakenBackAndStoppedWhenItLosesATag pins
 // ADR-0068 point 7: a run whose agent no longer carries a tag its task needs
-// is paused, and the operator, the owner and the agent are told. A configured
+// is paused, and the operator, the owner and the agent are told. An operator-launched
 // agent's task is taken back from it, so the operator can resume it.
-func TestAConfiguredAgentsRunIsPausedTakenBackAndStoppedWhenItLosesATag(t *testing.T) {
+func TestAnOperatorLaunchedAgentsRunIsPausedTakenBackAndStoppedWhenItLosesATag(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
 	g := grants{"agent:boss": {tagGrant("agent:boss", "r"), tagGrant("agent:boss", "x")}, "operator": {tagGrant("operator", "r")}}
 	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
@@ -30,7 +30,7 @@ func TestAConfiguredAgentsRunIsPausedTakenBackAndStoppedWhenItLosesATag(t *testi
 	d.PauseRunsOn(context.Background(), "bee", []string{"x", "y"})
 	got := get(t, s, needsX.ID)
 	assert.Equal(t, Paused, got.Status)
-	assert.Empty(t, got.Assignee, "taken back from the configured agent")
+	assert.Empty(t, got.Assignee, "taken back from the operator-launched agent")
 	assert.Equal(t, `paused: its agent bee no longer carries tag "x"`, got.Log[len(got.Log)-1].Text)
 	require.Len(t, warned, 1)
 	assert.Contains(t, warned[0], `Task `+needsX.ID+` (Weekly report) is paused: its agent bee no longer carries tag "x"`)

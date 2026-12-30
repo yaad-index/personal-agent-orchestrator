@@ -54,7 +54,7 @@ func newRouter(t *testing.T, profiles ...core.Profile) (*Router, *registry.Regis
 	t.Helper()
 	reg := registry.New()
 	for _, p := range profiles {
-		require.NoError(t, reg.Add(p))
+		require.NoError(t, reg.AddTemp(p, registry.TempInfo{Profile: p.Name}))
 	}
 	l, d := &fakeLauncher{}, &fakeDeliverer{}
 	return New(reg, l, d), reg, l, d
@@ -249,7 +249,8 @@ func TestResolvedSharedLoginCannotLaunchAfterWithdrawal(t *testing.T) {
 	r, reg, l, _ := newRouter(t, p)
 	next := p
 	next.LoginOwner = ""
-	require.NoError(t, reg.Replace(next))
+	require.NoError(t, reg.Remove(p.Name))
+	require.NoError(t, reg.AddTemp(next, registry.TempInfo{Profile: p.Name}))
 	_, err := r.Ensure(t.Context(), p)
 	require.ErrorContains(t, err, "shared login")
 	require.Zero(t, l.launches.Load())

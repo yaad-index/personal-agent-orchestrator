@@ -34,13 +34,18 @@ func TestHarnessHome(t *testing.T) {
 				// A session-scoped home is allocated by the launch itself.
 				p.Inherit = h.mustInherit
 				p.Startup = core.Startup{Command: h.command}
+				shared := 0
+				if h.signIn != nil {
+					h.signIn(t, &p, home)
+					shared = 1
+				}
 				p.Transcript = core.Transcript{Format: h.format, Path: table.TranscriptDirs()[h.format](home, p)}
-				start, err := table.Command(p, backend.Launch{Home: home, MCPServer: "pao", Hook: "false", HookTimeout: 10 * time.Second})
+				start, err := table.Command(p, backend.Launch{Home: home, MCPServer: "pao", MCPURL: "http://127.0.0.1:7433/mcp", Hook: "false", HookTimeout: 10 * time.Second})
 				if err != nil {
 					return "", err
 				}
 				rw, _ := table.HomeBinds(p, home)
-				require.Len(t, rw, 1)
+				require.Len(t, rw, 1+shared, "its own home, and the shared login it signs in with")
 				require.Contains(t, start.Env, h.homeEnv+"="+rw[0])
 				return rw[0], nil
 			}

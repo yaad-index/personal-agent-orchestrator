@@ -276,7 +276,7 @@ func TestSpawnPassesTheSeedAndALineageIsListedByLaunchProfile(t *testing.T) {
 	assert.Empty(t, hs)
 }
 
-func TestTheTemporaryAgentsARestartLeftAreListed(t *testing.T) {
+func TestTheAgentsARestartLeftAreListed(t *testing.T) {
 	f := &fakeTemp{}
 	_, url := tempServer(t, f)
 	resp := send(t, "GET", url+"/v1/temp/left", "", map[string]string{"Authorization": "Bearer " + token}, nil)

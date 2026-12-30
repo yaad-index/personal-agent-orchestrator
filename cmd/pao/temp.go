@@ -30,7 +30,7 @@ func opCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 5*time.Minute)
 }
 
-// SpawnCmd starts a temporary agent from a profile.
+// SpawnCmd starts an agent from a profile.
 type SpawnCmd struct {
 	NodeFlags
 	Profile  string   `arg:"" help:"Profile name."`
@@ -65,11 +65,11 @@ func (c SpawnCmd) run(w io.Writer) error {
 	return err
 }
 
-// KillCmd tears a temporary agent down, harvesting its outputs first unless
+// KillCmd tears an agent down, harvesting its outputs first unless
 // told not to (ADR-0092).
 type KillCmd struct {
 	NodeFlags
-	Name      string `arg:"" help:"Temporary agent to kill."`
+	Name      string `arg:"" help:"Agent to kill."`
 	NoCollect bool   `name:"no-collect" help:"End it without harvesting: its working directory is removed and nothing of it is kept."`
 }
 
@@ -89,9 +89,7 @@ func (c KillCmd) run(w io.Writer) error {
 	}
 	if res.NotCollected {
 		_, err = fmt.Fprintln(w, "ended without collecting: nothing it made was kept")
-		if err == nil && res.WorkdirRetained {
-			_, err = fmt.Fprintln(w, "its working directory was left in place")
-		} else if err == nil && res.WorkdirKept {
+		if err == nil && res.WorkdirKept {
 			_, err = fmt.Fprintln(w, "the workdir could not be removed, so it was kept")
 		}
 		return err
@@ -128,11 +126,9 @@ func (c CollectCmd) run(w io.Writer) error {
 	return err
 }
 
-// AgentsCmd lists the temporary agents and their status flags, and with --all
-// the node's configured agents too.
+// AgentsCmd lists the agents and their status flags.
 type AgentsCmd struct {
 	NodeFlags
-	All bool `help:"Also list the node's configured agents."`
 }
 
 // Run implements agents.
@@ -149,35 +145,22 @@ func (c AgentsCmd) run(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var configured []local.NodeAgentJSON
-	resumeHint := make(map[string]string)
-	if c.All {
-		info, err := cl.Node(ctx)
-		if err != nil {
-			return err
+	info, err := cl.Node(ctx)
+	if err != nil {
+		return err
+	}
+	extra := make(map[string]string)
+	for _, a := range info.Agents {
+		if a.CanResume {
+			extra[a.Name] = "\tpao agent restart --resume " + a.Name
 		}
-		for _, a := range info.Agents {
-			if a.CanResume {
-				resumeHint[a.Name] = "\tpao agent restart --resume " + a.Name
-			}
-			if !a.Temporary {
-				configured = append(configured, a)
-			}
+		if a.LoginIssue != "" {
+			extra[a.Name] += "\t" + a.LoginIssue
 		}
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	// A configured agent has no flag, profile or channel of a temporary one.
-	for _, a := range configured {
-		suffix := staleMark(a.Stale) + resumeHint[a.Name]
-		if a.LoginIssue != "" {
-			suffix += "\t" + a.LoginIssue
-		}
-		if _, err := fmt.Fprintf(tw, "%s\t-\t%s\t-\t-%s\n", a.Name, a.State, suffix); err != nil {
-			return err
-		}
-	}
 	for _, a := range agents {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", a.Name, a.Flag, a.State, a.Profile, a.Channel, staleMark(a.Stale)+resumeHint[a.Name]); err != nil {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", a.Name, a.Flag, a.State, a.Profile, a.Channel, staleMark(a.Stale)+extra[a.Name]); err != nil {
 			return err
 		}
 	}

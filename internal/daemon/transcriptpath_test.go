@@ -71,7 +71,8 @@ func TestAdoptionLeavesAnAgentWhoseTranscriptPathCannotBeResolvedUnknown(t *test
 		files:    egress.AgentTokenFiles{Dir: t.TempDir()},
 		resolve:  nb.resolveTranscript,
 		running:  func(string) error { return nil },
-	}.adopt(t.Context(), []core.Profile{claudeProfile("", "")})
+		temps:    fakeRecords{"a": claudeProfile("", "")},
+	}.adopt(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a"}, found.unknown)
 	assert.Empty(t, found.adopted)
@@ -110,7 +111,7 @@ func TestWatchReadsTheResolvedPathNotTheStoredOne(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(derived.Transcript.Path, 0o755))
 	reg := registry.New()
-	require.NoError(t, reg.Add(stored))
+	require.NoError(t, reg.AddTemp(stored, registry.TempInfo{}))
 	w := newWatcher(reg, time.Millisecond)
 	w.formats = nb.formats
 	w.resolve = nb.resolveTranscript
@@ -155,7 +156,7 @@ func TestWatchRefusesAnUnresolvableAgentWithoutReadingTheStoredFile(t *testing.T
 	line := `{"type":"assistant","uuid":"w1","timestamp":"2026-11-14T10:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":"stale"}]}}` + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "s.jsonl"), []byte(line), 0o600))
 	reg := registry.New()
-	require.NoError(t, reg.Add(claudeProfile("/srv/pao/homes/abc", dir)))
+	require.NoError(t, reg.AddTemp(claudeProfile("/srv/pao/homes/abc", dir), registry.TempInfo{}))
 	w := newWatcher(reg, time.Millisecond)
 	w.formats = compiledBackends().formats
 	w.resolve = func(p core.Profile) (core.Profile, error) { return p, errors.New("no home") }

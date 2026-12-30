@@ -19,12 +19,10 @@ import (
 
 type fileList struct {
 	templates []local.TemplateJSON
-	agents    map[string]string
 	err       error
 }
 
-func (f fileList) Templates() ([]local.TemplateJSON, error)   { return f.templates, f.err }
-func (f fileList) AgentTemplates() (map[string]string, error) { return f.agents, nil }
+func (f fileList) Templates() ([]local.TemplateJSON, error) { return f.templates, f.err }
 
 func profilesOnBackends(t *testing.T, backends map[string]string) *temp.Manager {
 	t.Helper()
@@ -39,13 +37,12 @@ func profilesOnBackends(t *testing.T, backends map[string]string) *temp.Manager 
 
 func TestTheNodePageGroupsTemplatesAgentsAndLaunchProfilesByBackend(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "notes", Backend: "claude-code", Account: "team"}))
-	require.NoError(t, reg.Add(core.Profile{Name: "coder", Backend: "other-cli"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "notes", Backend: "claude-code", Account: "team"}, registry.TempInfo{Profile: "sonnet"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "coder", Backend: "other-cli"}, registry.TempInfo{Profile: "oc"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-1", Backend: "claude-code"}, registry.TempInfo{Profile: "researcher"}))
 	require.NoError(t, reg.SetState("notes", core.Running))
 	files := fileList{
 		templates: []local.TemplateJSON{{Name: "sonnet", Backend: "claude-code", Account: "team"}, {Name: "oc", Backend: "other-cli"}, {Name: "broken", Error: "bad"}},
-		agents:    map[string]string{"notes": "sonnet", "coder": "oc"},
 	}
 
 	got, err := backendsOf(reg, files, profilesOnBackends(t, map[string]string{"researcher": "claude-code"}))()
@@ -54,19 +51,19 @@ func TestTheNodePageGroupsTemplatesAgentsAndLaunchProfilesByBackend(t *testing.T
 	assert.Equal(t, local.BackendJSON{Name: "claude-code",
 		Templates: []local.BackendTemplateJSON{{Name: "sonnet", Account: "team"}},
 		Agents: []local.BackendAgentJSON{
-			{Name: "notes", Template: "sonnet", Account: "team", State: "running"},
-			{Name: "tmp-1", Temporary: true, Profile: "researcher", State: "stopped"},
+			{Name: "notes", Profile: "sonnet", Account: "team", State: "running"},
+			{Name: "tmp-1", Profile: "researcher", State: "stopped"},
 		},
 		LaunchProfiles: []string{"researcher"}}, got[0], "in order of name")
 	assert.Equal(t, local.BackendJSON{Name: "other-cli",
 		Templates:      []local.BackendTemplateJSON{{Name: "oc"}},
-		Agents:         []local.BackendAgentJSON{{Name: "coder", Template: "oc", State: "stopped"}},
+		Agents:         []local.BackendAgentJSON{{Name: "coder", Profile: "oc", State: "stopped"}},
 		LaunchProfiles: []string{}}, got[1])
 }
 
 func TestTheNodePageShowsBackendsWithoutTemplatesOrLaunchProfiles(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a", Backend: "claude-code"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a", Backend: "claude-code"}, registry.TempInfo{}))
 
 	got, err := backendsOf(reg, nil, nil)()
 	require.NoError(t, err)
@@ -80,23 +77,6 @@ func TestTheNodePageShowsBackendsWithoutTemplatesOrLaunchProfiles(t *testing.T) 
 	got, err = backendsOf(reg, nil, m)()
 	require.NoError(t, err, "profiles that do not read leave the rest shown")
 	assert.Len(t, got, 1)
-}
-
-func TestAnAgentFilesTemplateIsReadEvenWhenTheFileWouldNotBeSavedAsItIs(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name, text string) {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
-	}
-	write("notes.yaml", "name: notes\nprofile: sonnet\ntags: [books]\n")
-	write("reader.yaml", "name: reader\nprofile: sonnet\ntags: [carries-a-skill-in-no-source]\nworkdir: /nowhere\n")
-	write("junk.yaml", "name: [\n")
-	write("noprofile.yaml", "name: lost\n")
-	write("noname.yaml", "profile: sonnet\n")
-	write("README.md", "not an agent")
-
-	got, err := (&profileFiles{dir: dir}).AgentTemplates()
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"notes": "sonnet", "reader": "sonnet"}, got, "a file that does not parse, or names no agent or no template, is left out")
 }
 
 func TestWhatABackendKeepsInAWorkingDirectoryIsNeverReadOut(t *testing.T) {

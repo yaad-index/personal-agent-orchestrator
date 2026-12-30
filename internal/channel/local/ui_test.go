@@ -83,7 +83,7 @@ func TestWithoutSessionsACookieIsNothing(t *testing.T) {
 }
 
 func TestTheNodeIsReadWithItsAgents(t *testing.T) {
-	node := NodeJSON{Node: "n1", Build: "abc", Agents: []NodeAgentJSON{{Name: "a", Tags: []string{"home"}, Backend: "claude-code", State: "running", Temporary: true}}}
+	node := NodeJSON{Node: "n1", Build: "abc", Agents: []NodeAgentJSON{{Name: "a", Tags: []string{"home"}, Backend: "claude-code", State: "running", Profile: "home", Workdir: "/w/a"}}}
 	_, ts := newServer(t, &fakeLayer{}, WithNode(func() NodeJSON { return node }))
 	got, err := (&Client{URL: ts.URL, Token: token}).Node(context.Background())
 	require.NoError(t, err)

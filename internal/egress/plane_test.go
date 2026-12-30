@@ -60,12 +60,14 @@ func writeRoots(t *testing.T) string {
 	return p
 }
 
-// TestAnAgentSetUnconfinedRunsBehindAnOpenEgress pins ADR-0109 point 1 for an
-// agent whose file sets unconfined: its command is as before, and its https
-// goes through an open egress that gives it each secret's placeholder.
-func TestAnAgentSetUnconfinedRunsBehindAnOpenEgress(t *testing.T) {
+// TestAnUnconfinedAgentRunsBehindAnOpenEgress pins ADR-0109 point 1 for an
+// agent on a node set to run every agent outside the sandbox: its command is
+// as before, and its https goes through an open egress that gives it each
+// secret's placeholder.
+func TestAnUnconfinedAgentRunsBehindAnOpenEgress(t *testing.T) {
 	e, o := testPlane(t)
-	cmd, env, err := e.wrap(core.Profile{Name: "standing", Unconfined: true, Tags: []string{"acme"}}, "claude --x", []string{"A=1"})
+	e.off = true
+	cmd, env, err := e.wrap(core.Profile{Name: "standing", Tags: []string{"acme"}}, "claude --x", []string{"A=1"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = e.Stop("standing") })
 	assert.Equal(t, "claude --x", cmd, "not sandboxed")
@@ -158,9 +160,6 @@ func TestATaskAgentRunsConfinedBehindItsOwnProxy(t *testing.T) {
 	require.NoError(t, e.Stop("one-1"))
 	_, err = os.Stat(filepath.Join(o.StateDir, "egress", "one-1"))
 	assert.True(t, errors.Is(err, os.ErrNotExist), "its proxy is gone when its session ends")
-	_, _, err = e.wrap(core.Profile{Name: "one-1", Workdir: workdir, Unconfined: true}, "claude --x", nil)
-	require.NoError(t, err, "a stopped agent is no longer registered: it is not a task-agent, which is never unconfined")
-	require.NoError(t, e.Stop("one-1"))
 }
 
 func TestATaskAgentsPassHostsIncludeItsBackendsOwn(t *testing.T) {
@@ -191,8 +190,8 @@ func TestATaskAgentWaitsForTheMCPAddress(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// TestWhereTheNodeCannotSandbox pins that such a node starts only an agent
-// whose file sets unconfined, and no task-agent, which never is.
+// TestWhereTheNodeCannotSandbox pins that such a node starts no agent: no
+// task-agent, and no other.
 func TestWhereTheNodeCannotSandbox(t *testing.T) {
 	e, _ := testPlane(t)
 	e.why = errors.New("no user namespaces")
@@ -200,15 +199,9 @@ func TestWhereTheNodeCannotSandbox(t *testing.T) {
 	err := e.Register("one-1")
 	require.ErrorIs(t, err, errCannotSandbox, "a task-agent is not started")
 	assert.ErrorContains(t, err, "no user namespaces", "and the reason says why the node cannot")
-	_, _, err = e.wrap(core.Profile{Name: "careful", Workdir: t.TempDir()}, "claude", nil)
-	require.ErrorIs(t, err, errCannotSandbox, "nor an agent whose file does not set unconfined")
+	_, _, err = e.wrap(core.Profile{Name: "careful", Workdir: t.TempDir(), Tags: []string{"acme"}}, "claude", nil)
+	require.ErrorIs(t, err, errCannotSandbox, "nor any other agent")
 	assert.False(t, e.ConfinedNow("careful"))
-
-	cmd, env, err := e.wrap(core.Profile{Name: "standing", Workdir: t.TempDir(), Unconfined: true, Tags: []string{"acme"}}, "claude", nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = e.Stop("standing") })
-	assert.Equal(t, "claude", cmd, "one that sets it runs as it is")
-	assert.NotEmpty(t, envVars(env)["ACME_TOKEN"], "behind an open egress, its secrets still put in there (ADR-0109)")
 }
 
 // TestAnUnsandboxedNodeRunsEveryAgentOutsideTheSandbox pins the switch pao's
@@ -229,24 +222,12 @@ func TestAnUnsandboxedNodeRunsEveryAgentOutsideTheSandbox(t *testing.T) {
 			cmd, _, err = e.wrap(core.Profile{Name: "careful", Workdir: t.TempDir()}, "claude", nil)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = e.Stop("careful") })
-			assert.Equal(t, "claude", cmd, "an agent whose file says nothing too")
+			assert.Equal(t, "claude", cmd, "and any other agent too")
 			marker, err := os.ReadFile(filepath.Join(o.StateDir, "egress", "careful", againMarker))
 			require.NoError(t, err)
 			assert.Equal(t, openMarker, string(marker))
 		})
 	}
-}
-
-// TestATemporaryAgentIsNeverUnconfined pins that a temporary agent or a
-// task-agent whose profile says unconfined is not started.
-func TestATemporaryAgentIsNeverUnconfined(t *testing.T) {
-	e, _ := testPlane(t)
-	_, _, err := e.wrap(core.Profile{Name: "temp-1", Workdir: t.TempDir(), Provisioned: true, Unconfined: true}, "claude", nil)
-	assert.ErrorContains(t, err, "never unconfined")
-	require.NoError(t, e.Register("one-1"))
-	t.Cleanup(func() { _ = e.Stop("one-1") })
-	_, _, err = e.wrap(core.Profile{Name: "one-1", Workdir: t.TempDir(), Unconfined: true}, "claude", nil)
-	assert.ErrorContains(t, err, "never unconfined")
 }
 
 func TestAnInjectRuleIsTheSecretsOwnConfiguration(t *testing.T) {
@@ -343,8 +324,8 @@ func TestASkipAgentIsConfinedAsAnAutoAgentIs(t *testing.T) {
 	require.NoError(t, e.Stop("skip-1"))
 	assert.Equal(t, core.ModeAsk, e.ModeInEffect(e.mode)("skip-1"), "skip only while a confined session runs")
 
-	e.why = errors.New("no user namespaces")
-	cmd, _, err = e.wrap(core.Profile{Name: "skip-1", Workdir: t.TempDir(), Unconfined: true}, "claude", nil)
+	e.off = true
+	cmd, _, err = e.wrap(core.Profile{Name: "skip-1", Workdir: t.TempDir()}, "claude", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "claude", cmd)
 	assert.Equal(t, core.ModeAsk, e.ModeInEffect(e.mode)("skip-1"), "unconfined, it is asked")
@@ -393,10 +374,10 @@ func TestAnAutoAgentWhoseWorkdirHoldsHomeIsRefused(t *testing.T) {
 	assert.Contains(t, cmd, "--keep '"+inside+"'")
 }
 
-func TestAnAgentInAutoModeSetUnconfinedRunsAsBeforeAndIsAsked(t *testing.T) {
+func TestAnUnconfinedAgentInAutoModeRunsAsBeforeAndIsAsked(t *testing.T) {
 	e, _ := autoPlane(t)
-	e.why = errors.New("no user namespaces")
-	cmd, env, err := e.wrap(core.Profile{Name: "auto-1", Workdir: t.TempDir(), Unconfined: true}, "claude", []string{"A=1"})
+	e.off = true
+	cmd, env, err := e.wrap(core.Profile{Name: "auto-1", Workdir: t.TempDir()}, "claude", []string{"A=1"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = e.Stop("auto-1") })
 	assert.Equal(t, "claude", cmd)
@@ -606,22 +587,19 @@ func TestAConfinedAgentNotInheritingSkillsFindsTheUsersSkillsHidden(t *testing.T
 // reason names the category.
 func TestAnUnconfinedAgentInheritingSettingsButNotSkillsIsRefused(t *testing.T) {
 	e := skillPlane(t)
-	_, _, err := e.wrap(core.Profile{Name: "careful", Backend: "claude-code", Workdir: t.TempDir(), Unconfined: true, Inherit: []string{"settings"}}, "claude", nil)
+	e.off = true
+	_, _, err := e.wrap(core.Profile{Name: "careful", Backend: "claude-code", Workdir: t.TempDir(), Inherit: []string{"settings"}}, "claude", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"careful" would run unconfined`)
 	assert.Contains(t, err.Error(), "cannot shut out skills")
 
-	e.off = true
-	_, _, err = e.wrap(core.Profile{Name: "auto-1", Backend: "claude-code", Workdir: t.TempDir(), Inherit: []string{"settings"}}, "claude", nil)
-	assert.ErrorContains(t, err, "cannot shut out skills", "on an unsandboxed node: refused as well")
-	e.off = false
-
 	for _, inherit := range [][]string{nil, {"settings", "skills"}, {"skills"}, {"mcp"}} {
-		cmd, _, err := e.wrap(core.Profile{Name: "careful", Backend: "claude-code", Workdir: t.TempDir(), Unconfined: true, Inherit: inherit}, "claude", nil)
+		cmd, _, err := e.wrap(core.Profile{Name: "careful", Backend: "claude-code", Workdir: t.TempDir(), Inherit: inherit}, "claude", nil)
 		require.NoError(t, err, inherit)
 		assert.Equal(t, "claude", cmd, inherit)
 		require.NoError(t, e.Stop("careful"))
 	}
+	e.off = false
 	for _, name := range []string{"auto-1", "careful"} {
 		cmd, _, err := e.wrap(core.Profile{Name: name, Backend: "claude-code", Workdir: t.TempDir(), Inherit: []string{"settings"}}, "claude", nil)
 		require.NoError(t, err, "sandboxed, whatever its mode, the hidden folders keep them out")
@@ -637,7 +615,7 @@ func (e *Plane) wrap(p core.Profile, command string, env []string) (string, []st
 func TestDriverSettingsLifecycle(t *testing.T) {
 	e, _ := autoPlane(t)
 	e.kept = []string{".driver"}
-	p := core.Profile{Name: "auto-local", Workdir: t.TempDir(), AssignedHome: true}
+	p := core.Profile{Name: "auto-local", Workdir: t.TempDir()}
 	project := &backend.ProjectSettings{Dir: ".driver", Command: "with-settings", ProvisionedMasks: []string{".extra"}, Files: map[string][]byte{"config": []byte("first"), "rules": []byte("policy")}}
 	start := backend.Start{Command: "inline", Project: project}
 	run := filepath.Join(e.drv.Dir, p.Name, "settings")
@@ -646,8 +624,7 @@ func TestDriverSettingsLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, cmd, "--place '"+run+"="+at+"'")
 	require.Contains(t, cmd, "with-settings")
-	require.NotContains(t, cmd, ".extra", "configured homes retain their own skill directories")
-	require.NoDirExists(t, filepath.Join(p.Workdir, ".extra"))
+	require.Contains(t, cmd, filepath.Join(p.Workdir, ".extra"), "the directory's own skill directories are masked")
 	require.NotContains(t, cmd, "inline")
 	for name, data := range project.Files {
 		got, err := os.ReadFile(filepath.Join(run, name))
@@ -663,13 +640,13 @@ func TestDriverSettingsLifecycle(t *testing.T) {
 	require.NotContains(t, cmd, "--place ")
 	require.NoDirExists(t, run)
 	require.NoError(t, e.Stop(p.Name))
-	// Leave any existing project configuration in place.
+	// Settings already in the directory are covered for the session, and
+	// left as they are.
 	require.NoError(t, os.WriteFile(filepath.Join(at, "config"), []byte("mine"), 0600))
 	cmd, _, err = e.WrapStart(p, start)
 	require.NoError(t, err)
-	require.Contains(t, cmd, "inline")
-	require.NotContains(t, cmd, "with-settings")
-	require.NoDirExists(t, run)
+	require.Contains(t, cmd, "with-settings")
+	require.Contains(t, cmd, "--place '"+run+"="+at+"'")
 	require.NoError(t, e.Stop(p.Name))
 	got, err := os.ReadFile(filepath.Join(at, "config"))
 	require.NoError(t, err)
@@ -681,7 +658,7 @@ func TestDriverSettingsRejectUnsafePaths(t *testing.T) {
 		t.Run(tc, func(t *testing.T) {
 			e, _ := autoPlane(t)
 			e.kept = []string{".driver"}
-			p := core.Profile{Name: "auto-local", Workdir: t.TempDir(), AssignedHome: true}
+			p := core.Profile{Name: "auto-local", Workdir: t.TempDir()}
 			project := &backend.ProjectSettings{Dir: ".driver", Command: "with-settings", Files: map[string][]byte{"config": []byte("ok")}}
 			target := t.TempDir()
 			switch tc {
@@ -729,7 +706,7 @@ func TestProvisionedDriverSettings(t *testing.T) {
 				require.NoError(t, e.Register(name))
 			}
 			t.Cleanup(func() { _ = e.Stop(name) })
-			p := core.Profile{Name: name, Workdir: dir, Provisioned: true}
+			p := core.Profile{Name: name, Workdir: dir}
 			start := backend.Start{Command: "exit 99", Project: &backend.ProjectSettings{
 				Dir: ".driver", Files: map[string][]byte{"config": []byte("managed")}, ProvisionedMasks: []string{".extra"},
 				Command: `set -eu
@@ -769,7 +746,7 @@ func TestProvisionedDriverSettingsRequireConfinement(t *testing.T) {
 	e, _ := autoPlane(t)
 	e.kept = []string{".driver"}
 	start := backend.Start{Command: "inline", Project: &backend.ProjectSettings{Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")}}}
-	p := core.Profile{Name: "worker", Workdir: t.TempDir(), Provisioned: true}
+	p := core.Profile{Name: "worker", Workdir: t.TempDir()}
 	e.off = true
 	cmd, _, err := e.WrapStart(p, start)
 	require.ErrorContains(t, err, "confined settings mount", "an unsandboxed node cannot run it")
@@ -793,7 +770,7 @@ func TestProvisionedMasks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e, _ := autoPlane(t)
 			e.kept = []string{".driver"}
-			p := core.Profile{Name: "worker", Workdir: t.TempDir(), Provisioned: true}
+			p := core.Profile{Name: "worker", Workdir: t.TempDir()}
 			require.NoError(t, e.Register(p.Name))
 			masks := []string{name}
 			switch name {
@@ -816,22 +793,18 @@ func TestProvisionedMasks(t *testing.T) {
 }
 
 func TestTempPolicyIsolation(t *testing.T) {
-	for _, tc := range []struct {
-		name, path string
-		configured bool
-	}{
-		{"configured", "/etc/fixture/policy", true},
-		{"escape", "/etc/fixture/../policy", false},
-		{"nested", "/etc/fixture/nested/policy", false},
-		{"relative", "etc/fixture/policy", false},
-		{"other-root", "/tmp/fixture/policy", false},
-		{"missing-file", "/etc/fixture/", false},
-		{"empty", "/etc/fixture/policy", false},
+	for _, tc := range []struct{ name, path string }{
+		{"escape", "/etc/fixture/../policy"},
+		{"nested", "/etc/fixture/nested/policy"},
+		{"relative", "etc/fixture/policy"},
+		{"other-root", "/tmp/fixture/policy"},
+		{"missing-file", "/etc/fixture/"},
+		{"empty", "/etc/fixture/policy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _ := autoPlane(t)
 			e.kept = []string{".driver"}
-			p := core.Profile{Name: "worker", Workdir: t.TempDir(), Provisioned: !tc.configured}
+			p := core.Profile{Name: "worker", Workdir: t.TempDir()}
 			require.NoError(t, e.Register(p.Name))
 			start := backend.Start{Command: "fallback", Project: &backend.ProjectSettings{
 				Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")},
@@ -868,7 +841,7 @@ func TestTempPolicyModeAndMounts(t *testing.T) {
 					return e
 				}
 				e := plane()
-				p := core.Profile{Name: "worker", Workdir: t.TempDir(), Provisioned: true, Tags: []string{"docs"}}
+				p := core.Profile{Name: "worker", Workdir: t.TempDir(), Tags: []string{"docs"}}
 				start := backend.Start{Command: "fallback", Project: &backend.ProjectSettings{
 					Dir: ".driver", Command: "managed", Files: map[string][]byte{"config": []byte("ok")},
 					Policy: &backend.SystemPolicy{Path: "/etc/fixture/policy", Data: []byte("example")},
@@ -924,6 +897,8 @@ func fixed(o config.Orchestrator) func() config.Orchestrator {
 	return func() config.Orchestrator { return o }
 }
 
+// TestPrivateHome pins that an agent's home is fresh on each launch: nothing
+// written there, tool caches included, outlives its session.
 func TestPrivateHome(t *testing.T) {
 	bin, ok := egresstest.SandboxBinary(t)
 	if !ok {
@@ -935,10 +910,9 @@ func TestPrivateHome(t *testing.T) {
 	work := filepath.Join(e.home, "projects", "repo")
 	require.NoError(t, os.MkdirAll(work, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(work, "main.go"), []byte("package main\nfunc main(){}\n"), 0600))
-	user := "alice"
-	run := func(name string, temporary bool, body string) {
+	run := func(name string, body string) {
 		t.Helper()
-		p := core.Profile{Name: name, User: user, Workdir: work, Provisioned: temporary}
+		p := core.Profile{Name: name, User: "alice", Workdir: work}
 		command, env, err := e.wrap(p, `set -eu
 test ! -e "$HOME/host-only"
 test ! -e "$HOME/.profile"
@@ -963,42 +937,7 @@ echo own > "$HOME/go/pkg/mod/marker"
 echo own > "$HOME/.cache/marker"`
 	const fresh = `test ! -e "$HOME/.cache/marker"
 test ! -e "$HOME/go/pkg/mod/marker"`
-	run("first", false, build)
-	run("second", false, fresh)
-	user = "bob"
-	run("first", false, fresh)
-	user = "alice"
-	run("first", true, fresh+"\n"+build+"\n"+`chmod 0555 "$HOME/go/pkg/mod"`)
-	run("first", true, fresh)
-	run("first", false, `test -f "$HOME/.cache/marker"
-test -f "$HOME/go/pkg/mod/marker"`)
-}
-
-func TestPrivateHomeRespectsNestedPaths(t *testing.T) {
-	e, _ := testPlane(t)
-	e.self = filepath.Join(e.home, ".cache", "bin", "pao")
-	p := core.Profile{Name: "nested", User: "alice", Workdir: filepath.Join(e.home, "go", "src", "app")}
-	cmd, _, err := e.wrap(p, "true", nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, e.Stop(p.Name)) })
-	require.NotContains(t, cmd, "agent-caches")
-}
-
-func TestConfiguredPolicyWithoutProjectSettings(t *testing.T) {
-	e, _ := autoPlane(t)
-	p := core.Profile{Name: "careful", Workdir: t.TempDir()}
-	start := backend.Start{Command: "interactive", Policy: &backend.SystemPolicy{Path: "/etc/fixture/requirements.toml", Data: []byte("managed")}}
-	p.Unconfined = true
-	_, _, err := e.WrapStart(p, start)
-	require.Error(t, err)
-	p.Unconfined = false
-	cmd, _, err := e.WrapStart(p, start)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, e.Stop(p.Name)) })
-	dir := filepath.Join(e.drv.Dir, p.Name)
-	require.Contains(t, cmd, filepath.Join(dir, nsPidFile))
-	require.Contains(t, cmd, "/etc/fixture")
-	got, err := os.ReadFile(filepath.Join(dir, "policy", "requirements.toml"))
-	require.NoError(t, err)
-	require.Equal(t, start.Policy.Data, got)
+	run("first", build+"\n"+`chmod 0555 "$HOME/go/pkg/mod"`)
+	run("second", fresh)
+	run("first", fresh)
 }

@@ -28,7 +28,7 @@ while IFS= read -r line; do :; done
 func startLoginNode(t *testing.T, home, deliver string) (*node, string) {
 	t.Helper()
 	var out string
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *testConfig) {
 		script := filepath.Join(dir, "env-agent.sh")
 		require.NoError(t, os.WriteFile(script, []byte(envAgent), 0o700))
 		out = filepath.Join(dir, "agent-env")

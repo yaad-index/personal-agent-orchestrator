@@ -17,7 +17,7 @@ var ReservedNames = []string{"pao", "operator"}
 // must not carry one as its name: "/pao <name> <message>" addresses an agent, so an
 // agent named like a command could never be reached that way. The command table
 // is checked against this list.
-var CommandWords = []string{"agent", "agents", "allow", "always", "bind", "bindings", "browser", "choose", "deny", "file", "help", "kill", "log", "mode", "spawn", "stream", "tag", "unbind", "view"}
+var CommandWords = []string{"agent", "agents", "allow", "always", "bind", "bindings", "browser", "choose", "deny", "file", "help", "kill", "mode", "spawn", "stream", "tag", "unbind", "view"}
 
 // Profile is the agent-intrinsic configuration of one agent (ADR-0001 point 4).
 // Only the fields the built milestones consume are present; later milestones
@@ -37,21 +37,15 @@ type Profile struct {
 	Tags []string `yaml:"tags"`
 	// Backend names the coding-agent harness that runs this agent.
 	Backend string `yaml:"backend"`
-	// Workdir is the directory the agent runs in.
+	// Workdir is the directory the agent runs in: the home pao provisions
+	// for it (ADR-0121 point 4). Its backend loads none of the settings in
+	// that directory (ADR-0033 point 1).
 	Workdir string `yaml:"workdir"`
-	// AssignedHome marks a configured agent whose directory the node
-	// supplies on first launch. Temporary sources use Provisioned instead.
-	AssignedHome bool `yaml:"-" json:"-"`
 	// Startup is the backend's startup procedure (ADR-0007 point 2).
 	Startup Startup `yaml:"startup"`
 	// Transcript says where the backend writes its transcript and how to read
 	// it (ADR-0008, ADR-0011).
 	Transcript Transcript `yaml:"transcript"`
-	// Provisioned marks a temporary agent's profile, whose working directory pao
-	// provisioned from a source rather than the operator (ADR-0006 point 2). Its
-	// backend loads none of the settings in that directory (ADR-0033 point 1). It
-	// is set by pao, never read from a file.
-	Provisioned bool `yaml:"-"`
 	// ProvisionedLogin records an explicit request for the owning user's workspace.
 	// The effective owner and workspace are checked separately on restoration.
 	ProvisionedLogin bool `yaml:"-" json:",omitempty"`
@@ -78,7 +72,7 @@ type Profile struct {
 	// the node's configured accounts. The account's credential stays in the
 	// orchestrator config, never here (ADR-0015 point 4).
 	Account string `yaml:"account"`
-	// WorkspaceID is resolved from the selected account. An agent file cannot
+	// WorkspaceID is resolved from the selected account. A profile cannot
 	// substitute a different provider identity.
 	WorkspaceID string `yaml:"-" json:"-"`
 	// LoginOwner opts into the service user's native login through the named account.
@@ -87,10 +81,6 @@ type Profile struct {
 	// owns may be the agent's (ADR-0058 point 9); an agent with no user has no
 	// channel.
 	User string `yaml:"user"`
-	// LogChannel is the agent's log channel, by name: one of its user's group
-	// or topic channels, shown all of the agent's output unfiltered and taking
-	// no input (ADR-0058 point 7). Empty, the default, is none.
-	LogChannel string `yaml:"log_channel"`
 	// MessagePrefix is how a message the agent reads carries its sender, in
 	// place of the node's setting: off, name or channel (ADR-0058 point 10).
 	MessagePrefix string `yaml:"message_prefix"`
@@ -111,11 +101,6 @@ type Profile struct {
 	// Mode is the agent's permission mode (ADR-0094): the agent's own, never a
 	// template's. Empty sets none.
 	Mode Mode `yaml:"mode"`
-	// Unconfined runs the agent outside the sandbox, with pao's own view of
-	// the node: the agent's own, never a template's, and never a temporary
-	// agent's. Every other agent is sandboxed where the node can sandbox, and
-	// not started where it cannot.
-	Unconfined bool `yaml:"unconfined"`
 }
 
 // The windows of an account's figure a budget rule may weigh.

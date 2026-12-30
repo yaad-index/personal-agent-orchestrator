@@ -181,14 +181,6 @@ func TestAPrivateChannelBoundAsAWholeIsTheUsersPrivateConversation(t *testing.T)
 	assert.Equal(t, map[string][]string{"chat/op": {"chart.png"}}, sentTo(chs))
 }
 
-func TestALogChannelNeverGetsAFile(t *testing.T) {
-	l, _, chs := sendSetup(t)
-	l.SetLogChannels(func() map[string]string { return map[string]string{"team": "a"} })
-	_, err := l.SendFiles(context.Background(), "a", "", []outfile.File{chart})
-	require.NoError(t, err)
-	assert.Equal(t, map[string][]string{"chat/op": {"chart.png"}}, sentTo(chs), "the log channel is the first binding, and is passed over")
-}
-
 func TestAChannelThatCannotCarryAFileIsPassedOver(t *testing.T) {
 	l, _, chs := sendSetup(t)
 	setOrigin(l, "a", "plain", "op2")

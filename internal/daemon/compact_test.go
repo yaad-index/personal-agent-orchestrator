@@ -48,7 +48,7 @@ func TestAnAgentAtItsLimitIsPreparedThenCompacted(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(old) })
 
 	var transcript string
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *testConfig) {
 		script := filepath.Join(dir, "compacting.sh")
 		require.NoError(t, os.WriteFile(script, []byte(compactingBackend), 0o700))
 		transcript = cfg.Profiles[0].Transcript.Path

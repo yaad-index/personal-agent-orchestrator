@@ -1,8 +1,6 @@
 package egress
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -42,24 +40,22 @@ func TestPlaneLaunch(t *testing.T) {
 		return backend.HarnessHome{Dir: dir, Env: []string{"STATE=" + dir}}, true, nil
 	}
 	for _, tc := range []struct {
-		name       string
-		mode       core.Mode
-		tags       []string
-		task, open bool
-		folder     string
-		writable   bool
-		secret     string
+		name     string
+		mode     core.Mode
+		tags     []string
+		task     bool
+		folder   string
+		writable bool
+		secret   string
 	}{
 		{name: "ask", mode: core.ModeAsk, tags: []string{"docs"}, folder: "docs", secret: "DOCS_KEY"},
 		{name: "plan", mode: core.ModePlan},
 		{name: "auto", mode: core.ModeAuto, tags: []string{"acme", "data-rw"}, folder: "data", writable: true, secret: "ACME_TOKEN"},
 		{name: "skip", mode: core.ModeSkip, tags: []string{"acme"}, secret: "ACME_TOKEN"},
 		{name: "task", mode: core.ModeAsk, task: true, tags: []string{"docs"}, folder: "docs", secret: "DOCS_KEY"},
-		{name: "open", mode: core.ModeAsk, open: true, tags: []string{"acme"}, secret: "ACME_TOKEN"},
-		{name: "refused", mode: core.ModeAsk, open: true, task: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := core.Profile{Name: tc.name, Workdir: t.TempDir(), Tags: tc.tags, Unconfined: tc.open}
+			p := core.Profile{Name: tc.name, Workdir: t.TempDir(), Tags: tc.tags}
 			e.mode = func(string) core.Mode { return tc.mode }
 			if tc.task {
 				require.NoError(t, e.Register(p.Name))
@@ -69,13 +65,8 @@ func TestPlaneLaunch(t *testing.T) {
 				assert.False(t, e.ConfinedNow(p.Name))
 			})
 			cmd, env, err := e.WrapStart(p, backend.Start{Command: "agent"})
-			if tc.task && tc.open {
-				require.ErrorContains(t, err, "never unconfined")
-				assert.False(t, e.ConfinedNow(p.Name))
-				return
-			}
 			require.NoError(t, err)
-			assert.Equal(t, !tc.open, e.ConfinedNow(p.Name))
+			assert.True(t, e.ConfinedNow(p.Name))
 			vars := envVars(env)
 			for _, key := range []string{"ACME_TOKEN", "DOCS_KEY"} {
 				assert.Equal(t, key == tc.secret, vars[key] != "", key)
@@ -83,10 +74,6 @@ func TestPlaneLaunch(t *testing.T) {
 			assert.NotContains(t, cmd+strings.Join(env, "\n"), "the-real-value")
 			home := filepath.Join(homes, p.Name)
 			assert.Equal(t, home, vars["STATE"])
-			if tc.open {
-				assert.Equal(t, "agent", cmd)
-				return
-			}
 			proxy := filepath.Join(o.StateDir, "egress", p.Name)
 			want := confine.Spec{Home: e.home,
 				Socket:   filepath.Join(proxy, "proxy.sock"),
@@ -95,12 +82,6 @@ func TestPlaneLaunch(t *testing.T) {
 				ReadOnly: []string{filepath.Join(o.StateDir, SocketsDir), proxy, e.self},
 				Forwards: []confine.Forward{{Addr: "127.0.0.1:7433", Socket: e.mcpSock}},
 				PidFile:  filepath.Join(proxy, nsPidFile),
-			}
-			if !tc.task {
-				id := fmt.Sprintf("%x", sha256.Sum256([]byte("\x00"+p.Name)))
-				for _, dir := range []string{".cache", "go"} {
-					want.Places = append(want.Places, confine.Place{From: filepath.Join(o.StateDir, "agent-caches", id, dir), At: filepath.Join(e.home, dir), Write: true})
-				}
 			}
 			if tc.folder != "" {
 				for _, base := range []string{p.Workdir, e.home} {

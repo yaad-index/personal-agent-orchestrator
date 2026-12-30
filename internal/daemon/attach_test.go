@@ -44,7 +44,7 @@ func TestAnAgentsSessionIsWhereTheNodeRunsIt(t *testing.T) {
 
 func TestAnAgentsSessionNeedsTheOperatorsLifecycleAccess(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "bee"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "bee"}, registry.TempInfo{}))
 	api := lifecycleAPI{auth: allowOnly(access.Watch), life: lifecycle{reg: reg}, socket: "pao"}
 	_, err := api.Session(context.Background(), "bee")
 	require.Error(t, err, "watching is not attaching")

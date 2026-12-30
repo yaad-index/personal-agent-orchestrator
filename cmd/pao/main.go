@@ -22,24 +22,23 @@ type CLI struct {
 	Run      RunCmd      `cmd:"" help:"Run the node daemon."`
 	Chat     ChatCmd     `cmd:"" help:"Talk to agents through the node's local channel."`
 	Message  MessageCmd  `cmd:"" help:"Send one message to an agent as the operator, without waiting for its answer."`
-	Spawn    SpawnCmd    `cmd:"" help:"Start a temporary agent from a profile."`
-	Kill     KillCmd     `cmd:"" help:"Tear a temporary agent down, harvesting its outputs first."`
+	Spawn    SpawnCmd    `cmd:"" help:"Start an agent from a profile."`
+	Kill     KillCmd     `cmd:"" help:"Tear an agent down, harvesting its outputs first."`
 	Collect  CollectCmd  `cmd:"" help:"Harvest a stopped agent you launched, without ending it."`
-	Agents   AgentsCmd   `cmd:"" help:"List the temporary agents and their status flags; with --all the configured agents too."`
+	Agents   AgentsCmd   `cmd:"" help:"List the agents and their status flags."`
 	Stream   StreamCmd   `cmd:"" help:"Bind an agent's output to a channel, or clear the binding."`
 	Bindings StandingCmd `cmd:"" help:"Standing bindings: which destinations follow an agent's output or stderr."`
 	Watch    WatchCmd    `cmd:"" help:"Follow an agent's output on demand."`
 	Attach   AttachCmd   `cmd:"" help:"Attach to an agent's terminal on this node; detach to leave it running."`
 	View     ViewCmd     `cmd:"" help:"Pause, resume or backtrack the view of an agent's output."`
-	Log      LogCmd      `cmd:"" help:"Pause or resume an agent's log channel."`
-	Agent    AgentCmd    `cmd:"" help:"Start, stop or restart a configured agent."`
+	Agent    AgentCmd    `cmd:"" help:"Start, stop or restart an agent."`
 	Reload   ReloadCmd   `cmd:"" help:"Read the configuration again and put it in effect without a restart; refused whole when it changes a setting only a restart takes."`
 	Mounts   MountsCmd   `cmd:"" help:"The folders tags mount into agents: list them with the changes waiting for a restart, or clean up what no live agent owns."`
 	Access   AccessCmd   `cmd:"" help:"The access matrix: which agents each subject may reach."`
 	Identity IdentityCmd `cmd:"" help:"Human subjects and the sender ids bound to them."`
 	Channel  ChannelCmd  `cmd:"" help:"The node's chat channels and their default agents."`
 	Inbound  InboundCmd  `cmd:"" help:"Inbounds the node received but did not act on."`
-	Harvests HarvestsCmd `cmd:"" help:"Outputs harvested from killed temporary agents."`
+	Harvests HarvestsCmd `cmd:"" help:"Outputs harvested from killed agents."`
 	Budget   BudgetCmd   `cmd:"" help:"Each account's budget as the running node last read it."`
 	Tasks    TasksCmd    `cmd:"" help:"Tasks: the units of work pao dispatches to agents."`
 	Triggers TriggersCmd `cmd:"" help:"Triggers: what fires a task, on a schedule or by hand."`
@@ -53,7 +52,7 @@ type CLI struct {
 
 // ConfigCmd groups the configuration commands.
 type ConfigCmd struct {
-	Check    ConfigCheckCmd    `cmd:"" help:"Validate the orchestrator config, every template and agent it references and every channel's adapter options."`
+	Check    ConfigCheckCmd    `cmd:"" help:"Validate the orchestrator config, every profile it references and every channel's adapter options. Refuses agent files, which are withdrawn."`
 	Sync     ConfigSyncCmd     `cmd:"" help:"Update a configuration folder that is a git working tree from its remote, validating the new commit first."`
 	Rollback ConfigRollbackCmd `cmd:"" help:"Move a configuration folder that is a git working tree back to an older ref, validating it first."`
 	Upgrade  ConfigUpgradeCmd  `cmd:"" hidden:"" help:"Apply this build's upgrades to a configuration file an earlier build ran (an update's, not for typing)."`
@@ -75,7 +74,7 @@ func (c ConfigCheckCmd) run(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(w, "ok: node %q, %d agent profile(s)\n", cfg.Orchestrator.Node, len(cfg.Profiles)); err != nil {
+	if _, err := fmt.Fprintf(w, "ok: node %q\n", cfg.Orchestrator.Node); err != nil {
 		return err
 	}
 	for _, n := range notes {

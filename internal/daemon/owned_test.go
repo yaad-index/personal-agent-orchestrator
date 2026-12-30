@@ -21,10 +21,10 @@ func TestAnAgentOwnsItsWorkdirButNotPaosPlacesInIt(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(broad, d), 0o700))
 	}
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "wide", Workdir: broad}))
-	require.NoError(t, reg.Add(core.Profile{Name: "tmp-a", Workdir: filepath.Join(broad, "pao/state/temp/tmp-a")}))
-	require.NoError(t, reg.Add(core.Profile{Name: "rel", Workdir: "relative/dir"}))
-	require.NoError(t, reg.Add(core.Profile{Name: "state", Workdir: filepath.Join(broad, "pao/state")}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "wide", Workdir: broad}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-a", Workdir: filepath.Join(broad, "pao/state/temp/tmp-a")}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "rel", Workdir: "relative/dir"}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "state", Workdir: filepath.Join(broad, "pao/state")}, registry.TempInfo{}))
 	o := ownedFiles{roots: agentRoots(reg, ""), kept: []string{".claude"}, fences: func() []string {
 		return []string{filepath.Join(broad, "pao/state"), filepath.Join(broad, "pao/agents"), filepath.Join(broad, "pao/pao.yaml"), "", filepath.Join(base, "secret.txt")}
 	}}
@@ -53,7 +53,7 @@ func TestAnAgentOwnsItsWorkdirButNotPaosPlacesInIt(t *testing.T) {
 func TestAWorkdirThatIsPaosConfigurationDirectoryOwnsNothing(t *testing.T) {
 	dir := t.TempDir()
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a", Workdir: dir}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a", Workdir: dir}, registry.TempInfo{}))
 	o := ownedFiles{roots: agentRoots(reg, ""), fences: paoPlaces(config.Orchestrator{StateDir: filepath.Join(dir, "state")}, filepath.Join(dir, "pao.yaml"), nil)}
 	assert.False(t, o.Owns("a", filepath.Join(dir, "x.txt")))
 }
@@ -70,7 +70,7 @@ func TestAnAgentOwnsItsInboxButNotAnothersNorTheRestOfTheState(t *testing.T) {
 	require.NoError(t, os.WriteFile(sibling, []byte("not yours"), 0o600))
 	require.NoError(t, os.Symlink(sibling, filepath.Join(inboxes, "a", "link.jpg")))
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a", Workdir: filepath.Join(base, "work")}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a", Workdir: filepath.Join(base, "work")}, registry.TempInfo{}))
 	o := ownedFiles{roots: agentRoots(reg, inboxes), kept: []string{".claude"}, fences: func() []string { return []string{state} }}
 
 	for _, c := range []struct {

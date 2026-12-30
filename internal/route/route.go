@@ -128,7 +128,7 @@ func (r *Router) deliver(ctx context.Context, p core.Profile, m core.Message) Re
 
 // Ensure launches the agent if it is not running and reports whether it did. It
 // is the router's launch path without a message, for a caller that brings an
-// agent up on its own (spawning a temporary agent).
+// agent up on its own (spawning an agent).
 func (r *Router) Ensure(ctx context.Context, p core.Profile) (bool, error) {
 	return r.ensureRunning(ctx, p)
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
 // menuBackend draws a menu with its cursor on red, moves to blue on Down and
@@ -35,7 +34,7 @@ func startMenuNode(t *testing.T) *node {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not installed")
 	}
-	return startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+	return startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *testConfig) {
 		script := filepath.Join(dir, "menu.sh")
 		require.NoError(t, os.WriteFile(script, []byte(menuBackend), 0o700))
 		cfg.Profiles[0].Startup.Command = "bash " + script
@@ -133,7 +132,7 @@ func TestAMenuARunningAgentStopsAtIsAnsweredByTheOperator(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not installed")
 	}
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *testConfig) {
 		script := filepath.Join(dir, "later.sh")
 		require.NoError(t, os.WriteFile(script, []byte(laterMenuBackend), 0o700))
 		cfg.Profiles[0].Startup.Command = "bash " + script

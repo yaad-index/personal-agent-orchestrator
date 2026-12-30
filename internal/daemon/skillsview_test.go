@@ -20,7 +20,7 @@ func skillsPage(t *testing.T, o config.Orchestrator, ids subjectLister, ps ...co
 	t.Helper()
 	reg := registry.New()
 	for _, p := range ps {
-		require.NoError(t, reg.Add(p))
+		require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 	}
 	var said told
 	var n noticed

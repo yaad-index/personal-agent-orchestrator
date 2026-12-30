@@ -325,7 +325,7 @@ func TestAOneOffIsKilledWhenItsTaskIsOverAndTheHarvestNoted(t *testing.T) {
 	}
 }
 
-func TestAConfiguredAssigneeIsNeverKilled(t *testing.T) {
+func TestAnOperatorLaunchedAssigneeIsNeverKilled(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub"}}}
 	o := &fakeOneOffs{}
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
@@ -435,7 +435,7 @@ func TestRemoveKillsOnlyAFinishedOneOff(t *testing.T) {
 	running := create(t, s, access.Operator, "r")
 	d.Pass(context.Background())
 	require.Equal(t, "bee", get(t, s, running.ID).Assignee)
-	// A configured agent's finished task, and a one-off's task still running.
+	// An operator-launched agent's finished task, and a one-off's task still running.
 	_, err := s.Report(context.Background(), access.Agent("bee"), running.ID, Report{Status: Done})
 	require.NoError(t, err)
 	live := create(t, s, access.Operator, "r")

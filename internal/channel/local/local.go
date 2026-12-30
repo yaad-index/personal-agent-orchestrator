@@ -80,13 +80,11 @@ type Server struct {
 	updates    NodeUpdates
 	// restartCheck, when set, must pass before a restart is asked.
 	restartCheck func() error
-	// logs pauses and resumes the agents' log channels.
-	logs       LogPauser
-	agentTags  AgentTagger
-	mountsView Mounts
-	agentMode  AgentModer
-	remembered RememberedRules
-	fences     FenceRules
+	agentTags    AgentTagger
+	mountsView   Mounts
+	agentMode    AgentModer
+	remembered   RememberedRules
+	fences       FenceRules
 	// triggers is the operator's control of triggers (ADR-0060).
 	triggers              TriggersAPI
 	questions             func() []QuestionJSON
@@ -210,7 +208,6 @@ func (s *Server) Handler() http.Handler {
 	s.registerLaunchProfile(mux)
 	s.registerPrompts(mux)
 	s.registerChannelConfig(mux)
-	s.registerLogs(mux)
 	s.registerAgentTags(mux)
 	s.registerMounts(mux)
 	s.registerAgentMode(mux)

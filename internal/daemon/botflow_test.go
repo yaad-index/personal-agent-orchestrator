@@ -148,7 +148,7 @@ func TestAHumanReachesAnAgentThroughTheBotAndHearsBack(t *testing.T) {
 	t.Cleanup(ts.Close)
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
 
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
 	}, func(o *Options) { o.Adapters = builtin.Table() })
@@ -220,7 +220,7 @@ func TestTheChannelsDefaultAgentIsReloadedSwitchedAtRuntimeAndSpeaksUnprefixed(t
 	t.Cleanup(ts.Close)
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
 
-	n := startNodeWith(t, map[string]string{"bee": "", "wasp": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": "", "wasp": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
 		// What a node that ran before left behind.
@@ -308,7 +308,7 @@ func TestAGateQuestionIsAnsweredByAButtonAndItsButtonsAreClosed(t *testing.T) {
 	t.Cleanup(ts.Close)
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
 
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
 	}, func(o *Options) { o.Adapters = builtin.Table() })
@@ -401,7 +401,7 @@ func TestAnAdmittedGroupServesTheOperatorAndNoOneElse(t *testing.T) {
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
 	const person, other, stranger, group, unlisted = 4242, 5151, 6161, -700, -800
 
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: strconv.Itoa(group),
 			Groups: []config.Group{{ID: strconv.Itoa(group), Name: "team", Members: config.MembersOperators}}}}
@@ -515,7 +515,7 @@ func TestAnAdmittedGroupServesTheOperatorAndNoOneElse(t *testing.T) {
 // well, with its prefix in place of the agent's name.
 func TestAStandingBindingFollowsTheAgentBesideTheOrigin(t *testing.T) {
 	const person = 4242
-	p := startPair(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	p := startPair(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Bindings = []config.Binding{{Agent: "bee", Stream: config.StreamStdout, To: "group:team", Level: 1, Prefix: "B:"}}
 	})
 	channelIs(t, p.n, "chat", "bee")
@@ -530,7 +530,7 @@ func TestAStandingBindingFollowsTheAgentBesideTheOrigin(t *testing.T) {
 // named by its sender, and then the agent's answer.
 func TestALogBindingMirrorsWhatTheAgentIsSent(t *testing.T) {
 	const person, group = 4242, pairGroup
-	p := startPair(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	p := startPair(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Bindings = []config.Binding{{Agent: "bee", Stream: config.StreamStdout, To: "group:team", Level: config.BindingLevel(core.LevelLog)}}
 	})
 	n, svc, gsvc := p.n, p.svc, p.gsvc
@@ -553,7 +553,7 @@ func TestALogBindingMirrorsWhatTheAgentIsSent(t *testing.T) {
 // decides it and closes the group's copy.
 func TestAStderrBindingTakesTheAgentsGateQuestions(t *testing.T) {
 	const person, group = 4242, pairGroup
-	p := startPair(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	p := startPair(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Bindings = []config.Binding{{Agent: "bee", Stream: config.StreamStderr, To: "group:team"}}
 	})
 	n, svc, gsvc := p.n, p.svc, p.gsvc
@@ -600,7 +600,7 @@ func TestAStderrBindingTakesTheAgentsGateQuestions(t *testing.T) {
 // its notice goes to the operator privately and not to the admitted group.
 func TestANoticeThatAnAgentIsNotReadyGoesToItsStderrDestinations(t *testing.T) {
 	const person, group = 4242, pairGroup
-	p := startPair(t, map[string]string{"bee": neverReady, "wasp": neverReady}, func(_, _ string, cfg *config.Config) {
+	p := startPair(t, map[string]string{"bee": neverReady, "wasp": neverReady}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Bindings = []config.Binding{{Agent: "bee", Stream: config.StreamStderr, To: "group:team"}}
 	})
 	n, svc, gsvc := p.n, p.svc, p.gsvc
@@ -624,12 +624,12 @@ const neverReady = "sh -c 'sleep 30' sh"
 
 // TestABindingSetWhileTheNodeRunsFollowsTheAgent runs ADR-0029 point 8 over the
 // local API on a real node: a binding set while the node runs shows the agent's
-// output in the group with its prefix, is listed beside the config's, and once
-// removed shows nothing more. A config binding cannot be removed, and an agent the
-// operator may not reach is answered as one that does not exist.
+// output in the group with its prefix, is listed beside the others, and once
+// removed shows nothing more. An agent the operator may not reach is answered
+// as one that does not exist.
 func TestABindingSetWhileTheNodeRunsFollowsTheAgent(t *testing.T) {
 	const person, group = 4242, pairGroup
-	p := startPair(t, map[string]string{"bee": "", "hidden": ""}, func(_, _ string, cfg *config.Config) {
+	p := startPair(t, map[string]string{"bee": "", "hidden": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Bindings = []config.Binding{{Agent: "bee", Stream: config.StreamStderr, To: "private:alice"}}
 		for i := range cfg.Profiles {
 			if cfg.Profiles[i].Name == "hidden" {
@@ -649,7 +649,7 @@ func TestABindingSetWhileTheNodeRunsFollowsTheAgent(t *testing.T) {
 	list, err := n.client.StandingBindings(ctx, "")
 	require.NoError(t, err)
 	assert.Equal(t, []local.StandingJSON{
-		{Agent: "bee", Stream: "stderr", To: "private:alice", From: "config"},
+		{Agent: "bee", Stream: "stderr", To: "private:alice", From: "runtime"},
 		{Agent: "bee", Stream: "stdout", To: "group:team", Level: "1", Prefix: "B:", From: "runtime", Channels: []string{"team"}},
 	}, list.Bindings, "the group's channel is the one bee now answers on")
 
@@ -664,7 +664,7 @@ func TestABindingSetWhileTheNodeRunsFollowsTheAgent(t *testing.T) {
 	assert.Nil(t, gsvc.sentWith(group, "again"), "removed, it shows nothing more")
 
 	_, err = n.client.UnbindStanding(ctx, local.StandingJSON{Agent: "bee", Stream: "stderr", To: "private:alice"})
-	requireStatus(t, err, "409", "a config binding is the config's")
+	require.NoError(t, err, "every binding is set at runtime, so every one can be removed")
 	_, err = n.client.BindStanding(ctx, local.StandingJSON{Agent: "bee", To: "private:nobody"})
 	requireStatus(t, err, "404", "a private conversation not the node owner's, or no one's: refused as one that does not exist")
 	_, err = n.client.BindStanding(ctx, local.StandingJSON{Agent: "bee", To: "group:team", Level: "loud"})
@@ -688,7 +688,7 @@ func requireStatus(t *testing.T, err error, status, msg string) {
 // alone, and the binding shows the agent's output in the group while it lasts.
 func TestTheOperatorBindsAnAgentFromChat(t *testing.T) {
 	const person, group = 4242, pairGroup
-	p := startPair(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	p := startPair(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 	})
 	n, svc, gsvc := p.n, p.svc, p.gsvc
 	ctx := context.Background()
@@ -721,9 +721,9 @@ func TestTheOperatorBindsAnAgentFromChat(t *testing.T) {
 	}
 }
 
-func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
+func TestTheOperatorSpawnsAndKillsAnAgentFromChat(t *testing.T) {
 	const person, group = 4242, pairGroup
-	p := startPair(t, map[string]string{"bee": ""}, func(dir, script string, cfg *config.Config) {
+	p := startPair(t, map[string]string{"bee": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodProfileYAML("fake"), "@@SCRIPT@@", script)), 0o600))
@@ -758,8 +758,8 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
 	svc.push(chatUpdate(3, 12, person, "/pao agent scout hi"))
 	assert.Equal(t, "[pao]: only bee is reached from this channel.", lineWith(t, svc, person, "is reached"))
 
-	svc.push(chatUpdate(4, 13, person, "/pao kill bee"))
-	assert.Equal(t, "[pao]: no temporary agent you may reach", lineWith(t, svc, person, "no temporary agent you may reach"), "a configured agent is not killed from chat")
+	svc.push(chatUpdate(4, 13, person, "/pao kill ghost"))
+	assert.Equal(t, "[pao]: no agent you may reach", lineWith(t, svc, person, "no agent you may reach"), "a name that is no agent")
 
 	svc.push(chatUpdate(5, 14, person, "/pao kill scout"))
 	killed := lineWith(t, svc, person, "scout is killed")
@@ -790,7 +790,7 @@ func TestTheOperatorSpawnsAndKillsATemporaryAgentFromChat(t *testing.T) {
 
 func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *testing.T) {
 	const person = 4242
-	p := startPair(t, map[string]string{"bee": ""}, func(dir, script string, cfg *config.Config) {
+	p := startPair(t, map[string]string{"bee": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodProfileYAML("fake"), "@@SCRIPT@@", script)), 0o600))
@@ -867,7 +867,7 @@ func TestAPressOfACommandWithAListIsAnsweredInThePressersPrivateChat(t *testing.
 	t.Cleanup(ts.Close)
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
 	const person = 4242
-	n := startNodeWith(t, map[string]string{"bee": "", "wasp": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": "", "wasp": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
 	}, func(o *Options) { o.Adapters = builtin.Table() })
@@ -897,7 +897,7 @@ type pair struct {
 
 const pairGroup = -700
 
-func startPair(t *testing.T, agents map[string]string, adjust func(dir, script string, cfg *config.Config)) pair {
+func startPair(t *testing.T, agents map[string]string, adjust func(dir, script string, cfg *testConfig)) pair {
 	t.Helper()
 	p := pair{svc: &service{}, gsvc: &service{}}
 	ts := httptest.NewServer(http.HandlerFunc(p.svc.handler))
@@ -906,7 +906,7 @@ func startPair(t *testing.T, agents map[string]string, adjust func(dir, script s
 	t.Cleanup(gts.Close)
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
 	t.Setenv("PAO_TEST_GROUP_BOT_TOKEN", "tok-2")
-	p.n = startNodeWith(t, agents, func(dir, script string, cfg *config.Config) {
+	p.n = startNodeWith(t, agents, func(dir, script string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL), botProvider("team", "PAO_TEST_GROUP_BOT_TOKEN", gts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{
 			{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate},
@@ -945,7 +945,7 @@ func TestAStoredDefaultNamingNoAgentIsClearedWhenTheNodeStarts(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(svc.handler))
 	t.Cleanup(ts.Close)
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{
 			{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate},
@@ -992,7 +992,7 @@ func TestOneBotCarriesAPrivateChannelAndAGroupChannel(t *testing.T) {
 	const person, group = 4242, -700
 
 	var state string
-	n := startNodeWith(t, map[string]string{"bee": "", "wasp": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": "", "wasp": ""}, func(_, _ string, cfg *testConfig) {
 		state = cfg.Orchestrator.StateDir
 		// What a node from before providers left: alice bound on the channel.
 		require.NoError(t, os.MkdirAll(state, 0o700))
@@ -1037,7 +1037,7 @@ func TestAPhotoFromThePersonReachesTheAgentAsAPathItCanOpen(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(svc.handler))
 	t.Cleanup(ts.Close)
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
 	}, func(o *Options) { o.Adapters = builtin.Table() })
@@ -1091,7 +1091,7 @@ func TestAPhotoReachesATemporaryAgentAsItDoesAConfiguredOne(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(svc.handler))
 	t.Cleanup(ts.Close)
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, script string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
 		rdir := filepath.Join(dir, "profiles")
@@ -1156,7 +1156,7 @@ func TestAVoiceNoteFromThePersonReachesTheAgentTranscribed(t *testing.T) {
 	sttToken := filepath.Join(t.TempDir(), "stt.token")
 	require.NoError(t, os.WriteFile(sttToken, []byte("stt-secret\n"), 0o600))
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
 		cfg.Orchestrator.Secrets = append(cfg.Orchestrator.Secrets, config.Secret{Name: "stt", File: sttToken})

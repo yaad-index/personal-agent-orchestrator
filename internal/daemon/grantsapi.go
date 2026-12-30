@@ -17,7 +17,7 @@ const grantsFile = "grants.json"
 
 // grantsAPI is the operator's administration of the access matrix
 // (local.GrantsAPI). A grant may name an agent that does not exist yet, such as a
-// temporary agent still to be spawned.
+// agent still to be spawned.
 type grantsAPI struct {
 	store *grants.Store
 	// changed, when set, is told that the grants changed, so what is offered to

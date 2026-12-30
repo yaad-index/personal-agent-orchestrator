@@ -39,8 +39,8 @@ func newFilesFixture(t *testing.T) filesFixture {
 	f.sibling = filepath.Join(inboxes, "b", "photo.jpg")
 	require.NoError(t, os.WriteFile(f.sibling, []byte("not yours"), 0o600))
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a", Workdir: f.work}))
-	require.NoError(t, reg.Add(core.Profile{Name: "b", Workdir: filepath.Join(base, "b-work")}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a", Workdir: f.work}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "b", Workdir: filepath.Join(base, "b-work")}, registry.TempInfo{}))
 	f.files = ownFiles{ownedFiles{roots: agentRoots(reg, inboxes), kept: []string{".claude"}, fences: func() []string { return []string{f.state} }}}
 	return f
 }

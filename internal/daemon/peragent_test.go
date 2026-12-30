@@ -86,7 +86,7 @@ func TestEachAgentReachesAPerAgentUpstreamAsItselfAndAnAgentRemovedWhilePaoWasDo
 	f := newPerAgentServer(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
 	var handles string
-	n := startNodeWith(t, map[string]string{"boss": "", "other": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": "", "other": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
 			Name: "browser", URL: f.url, CredentialEnv: upstreamCredEnv, PerAgent: true,
 			Tools: map[string]config.UpstreamTool{"whoami": {Tags: []string{"browsing"}, Risk: gate.RiskRead}},

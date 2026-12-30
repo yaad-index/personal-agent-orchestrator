@@ -53,20 +53,3 @@ func TestOutputWithNoOriginGoesToTheFirstOfThePersonsChannelsThatShowsIt(t *test
 	say(t, l, "nowhere")
 	assert.Empty(t, taken(chs), "no channel of hers shows a's words, as before")
 }
-
-// A log channel shows its agent's output by its own binding and is never a
-// person's one place for it, so the output still reaches them elsewhere.
-func TestALogChannelIsNotThePlaceOutputWithNoOriginGoes(t *testing.T) {
-	l, _, chs := twoProviders(t)
-	l.SetLogChannels(func() map[string]string { return map[string]string{"chat": "a"} })
-	say(t, l, "hello")
-	assert.Equal(t, map[string]map[string][]string{"dcdm": {"od": {"hello"}}}, taken(chs),
-		"her first channel that is not a log channel")
-
-	r := l.router.(*fakeRouter)
-	r.agents["x"] = []string{"x"}
-	l.SetDefaults(mapDefaults{"chat": "a", "dcdm": "x", "bobdm": "b"})
-	say(t, l, "group")
-	assert.Equal(t, map[string]map[string][]string{"team": {"-5": {"group"}}}, taken(chs),
-		"her group: her only other private channel is x's, and the log channel is not a place")
-}

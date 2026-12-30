@@ -21,9 +21,7 @@ func reloadNode(t *testing.T, body string) (string, *Reloader) {
 	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "agents"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "a.yaml"), []byte("name: a\nprofile: cc\nuser: op\ntranscript:\n  path: /tmp/t\n"), 0o600))
 	path := filepath.Join(dir, "pao.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(reloadBase+body), 0o600))
 	cfg, _, err := CheckConfig(path)
@@ -85,7 +83,6 @@ func TestTheCheckRefusesATranscriptNoReaderReads(t *testing.T) {
 	path, _ := reloadNode(t, "")
 	dir := filepath.Dir(path)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "odd.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: nope\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents", "b.yaml"), []byte("name: b\nprofile: odd\nuser: op\ntranscript:\n  path: /tmp/t\n"), 0o600))
 	_, _, err := CheckConfig(path)
 	assert.ErrorContains(t, err, "unknown transcript format")
 }
@@ -136,20 +133,6 @@ func TestConfigCheckNotesASecretWithNoTags(t *testing.T) {
 	}
 }
 
-// TestConfigCheckNotesAClaudeAgentWithNoWorkdir pins config check's note for
-// an agent its backend cannot find the transcripts of: the fixture's agent a
-// has a transcript path and no workdir.
-func TestConfigCheckNotesAClaudeAgentWithNoWorkdir(t *testing.T) {
-	path, _ := reloadNode(t, "")
-	_, notes, err := CheckConfig(path)
-	require.NoError(t, err)
-	found := false
-	for _, n := range notes {
-		found = found || (strings.HasPrefix(n, `agent "a": it has no workdir`) && strings.Contains(n, "set workdir"))
-	}
-	assert.True(t, found, "%q", notes)
-}
-
 func TestProfileProposalsCheckTheCandidateBeforeWriting(t *testing.T) {
 	path, r := reloadNode(t, "")
 	store := config.NewStore(path, r.nb.Loader, r.Live)
@@ -164,7 +147,7 @@ func TestProfileProposalsCheckTheCandidateBeforeWriting(t *testing.T) {
 	original, err := os.ReadFile(existing)
 	require.NoError(t, err)
 	_, err = store.Propose(config.EditProfile(config.Remove, "cc", ""))
-	require.ErrorContains(t, err, "no template")
+	require.NoError(t, err, "no configuration names an agent on a template, so any may be removed")
 	_, err = store.Propose(config.EditProfile(config.Create, "cc", string(original)))
 	require.ErrorContains(t, err, "already exists")
 	_, err = store.Propose(config.EditProfile(config.Replace, "cc", "backend: invalid"))

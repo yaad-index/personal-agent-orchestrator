@@ -21,7 +21,7 @@ type QuestionJSON struct {
 	Binaries []string `json:"binaries,omitempty"`
 }
 
-// LaunchProfileJSON is a profile a temporary agent can be spawned from (ADR-0006).
+// LaunchProfileJSON is a profile an agent can be spawned from (ADR-0006).
 type LaunchProfileJSON struct {
 	Name         string `json:"name"`
 	Description  string `json:"description"`
@@ -221,7 +221,7 @@ func WithQuestions(list func() []QuestionJSON) Option { return func(s *Server) {
 // WithChannels serves the node's channels at GET /v1/channels.
 func WithChannels(list []ChannelJSON) Option { return func(s *Server) { s.channels = list } }
 
-// WithLaunchProfiles serves the launchProfiles a temporary agent can be spawned from at
+// WithLaunchProfiles serves the launchProfiles an agent can be spawned from at
 // GET /v1/launch-profiles.
 func WithLaunchProfiles(list func() ([]LaunchProfileJSON, error)) Option {
 	return func(s *Server) { s.launchProfiles = list }
@@ -312,7 +312,7 @@ func (c *Client) Questions(ctx context.Context) ([]QuestionJSON, error) {
 	return out, err
 }
 
-// LaunchProfiles lists the launchProfiles a temporary agent can be spawned from.
+// LaunchProfiles lists the launchProfiles an agent can be spawned from.
 func (c *Client) LaunchProfiles(ctx context.Context) ([]LaunchProfileJSON, error) {
 	var out []LaunchProfileJSON
 	err := c.do(ctx, http.MethodGet, "/v1/launch-profiles", nil, http.StatusOK, &out)

@@ -4,48 +4,18 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
-
-const legacyProfile = `# notes: hand-written
-name: notes
-tags: [home, writing]
-backend: claude-code
-workdir: /srv/agents/notes
-# who it belongs to
-user: alice
-account: sub
-inherit: [instructions]
-log_channel: notes-log
-message_prefix: name
-levels:
-  tool_call: 2
-budget:
-  floor: 10
-startup:
-  command: claude --model sonnet
-  ready_pattern: READY
-  ready_timeout: 30s
-transcript:
-  format: claude-code
-  path: /home/u/.claude/projects/-srv-agents-notes
-`
 
 func TestATemplateCarriesNothingOfAnyOneAgent(t *testing.T) {
 	for field, line := range map[string]string{
 		"name": "name: a", "tags": "tags: [x]", "workdir": "workdir: /w", "user": "user: alice",
-
-		"log_channel": "log_channel: l",
-
 		"mode": "mode: auto",
 	} {
 		_, err := ParseTemplate([]byte("backend: claude-code\n" + line + "\n"))
@@ -58,165 +28,14 @@ func TestATemplateCarriesNothingOfAnyOneAgent(t *testing.T) {
 	assert.NoError(t, err, "a default account is the template's")
 }
 
-func TestAnAgentNamesItsTemplateAndItsOwnSettingsWin(t *testing.T) {
-	_, err := ParseInstance([]byte("name: a\n"))
-	assert.ErrorContains(t, err, "profile is required")
-	_, err = ParseInstance([]byte("name: a\nprofile: cc\nbackend: x\n"))
-	assert.Error(t, err, "how to run a backend is not the agent's to say")
-
-	in, err := ParseInstance([]byte("name: a\nprofile: cc\ntags: [t]\nworkdir: /w\nuser: alice\ntranscript:\n  path: /p\n"))
-	require.NoError(t, err)
-	tmpl := core.Profile{Backend: "claude-code", Account: "sub", Startup: core.Startup{Command: "run"}, Transcript: core.Transcript{Format: "claude-code"}}
-	p := in.Resolve(tmpl)
-	assert.Equal(t, core.Profile{Name: "a", Tags: []string{"t"}, Workdir: "/w", User: "alice", Backend: "claude-code", Account: "sub",
-		Startup: core.Startup{Command: "run"}, Transcript: core.Transcript{Format: "claude-code", Path: "/p"}}, p)
-	in.Account = "other"
-	assert.Equal(t, "other", in.Resolve(tmpl).Account, "an agent may draw on another account than its template's")
-}
-
 func TestATemplateIsNamedByItsFile(t *testing.T) {
 	dir := t.TempDir()
 	writeRaw(t, filepath.Join(dir, "Bad Name.yaml"), "backend: claude-code\n")
 	_, err := LoadTemplates(dir)
 	assert.ErrorContains(t, err, "named by its file")
-	_, err = ParseAgent([]byte("name: a\nprofile: absent\n"), Templates{}, Orchestrator{})
-	assert.ErrorContains(t, err, `profile "absent" is no template`)
-}
-
-func TestSplittingAnOldProfileLosesNothing(t *testing.T) {
-	name, tmpl, agent, err := splitFixture([]byte(legacyProfile))
-	require.NoError(t, err)
-	assert.Equal(t, "notes", name)
-	assert.Contains(t, string(agent), "# notes: hand-written", "the file's head comment rides on name, the agent's")
-	assert.Contains(t, string(agent), "# who it belongs to\nuser: alice", "comments go with their settings")
-	assert.Contains(t, string(agent), "name: notes\nprofile: notes\n", "the template is named right after the agent")
-	assert.NotContains(t, string(tmpl), "#")
-
-	old, err := ParseProfile([]byte(legacyProfile), Orchestrator{Accounts: []Account{{Name: "sub", Metered: boolp(false)}}})
-	require.NoError(t, err)
-	tp, err := ParseTemplate(tmpl)
-	require.NoError(t, err, string(tmpl))
-	in, err := ParseInstance(agent)
-	require.NoError(t, err, string(agent))
-	assert.Equal(t, old, in.Resolve(tp), "the agent over its template is the old profile exactly")
-
-	_, _, _, err = splitFixture([]byte("backend: x\n"))
-	assert.Error(t, err, "no name to split by")
-}
-
-func TestSeveralAgentsRunOnOneTemplate(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "pao.yaml")
-	writeRaw(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
-	writeRaw(t, filepath.Join(dir, "profiles", "cc.yaml"), "backend: claude-code\nstartup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\n")
-	for _, n := range []string{"a", "b"} {
-		writeRaw(t, filepath.Join(dir, "agents", n+".yaml"), "name: "+n+"\nprofile: cc\ntags: ["+n+"]\ntranscript:\n  path: /t/"+n+"\n")
-	}
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	require.Len(t, cfg.Profiles, 2)
-	assert.Equal(t, []string{"a"}, cfg.Profiles[0].Tags)
-	assert.Equal(t, "/t/b", cfg.Profiles[1].Transcript.Path)
-	assert.Equal(t, filepath.Join(dir, "agents"), cfg.Orchestrator.AgentsDir)
-
-	empty := t.TempDir()
-	writeRaw(t, filepath.Join(empty, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
-	cfg, err = Load(filepath.Join(empty, "pao.yaml"))
-	require.NoError(t, err, "no agents directory is a node with no agents")
-	assert.Empty(t, cfg.Profiles)
 }
 
 func boolp(b bool) *bool { return &b }
-
-func TestAnAgentsOwnerTagIsItsUser(t *testing.T) {
-	human := func(n string) bool { return n == "alice" || n == "bob" }
-	check := func(user string, tags ...string) error {
-		return CheckOwnerTag(core.Profile{Name: "a", User: user, Tags: tags}, human)
-	}
-	assert.NoError(t, check("alice", "alice", "main", "team"))
-	assert.NoError(t, check("", "team"), "no user:, no owner tag: a shared agent")
-	assert.NoError(t, check("carol", "carol"), "user:'s own tag, though no subject of that name is on this node yet")
-	assert.ErrorContains(t, check("alice", "alice", "bob"), "2 owner tags")
-	assert.ErrorContains(t, check("", "bob"), `owner tag "bob" but has no user:`)
-	assert.ErrorContains(t, check("alice", "team"), "no owner tag")
-	assert.ErrorContains(t, check("alice", "bob"), `owner tag "bob" but has user: alice`)
-}
-
-func TestEveryAgentFileNamesItsUserAndTheNodeMayNameItsOwner(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "pao.yaml")
-	writeRaw(t, path, "node: n1\nowner: alice\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
-	writeRaw(t, filepath.Join(dir, "profiles", "cc.yaml"), "backend: claude-code\nstartup:\n  command: run\n  ready_pattern: R\n  ready_timeout: 5s\ntranscript:\n  format: claude-code\n")
-	agent := filepath.Join(dir, "agents", "a.yaml")
-	// written as it is, without the user writeRaw gives every other test's
-	require.NoError(t, os.MkdirAll(filepath.Dir(agent), 0o755))
-	require.NoError(t, os.WriteFile(agent, []byte("name: a\nprofile: cc\ntags: [a]\ntranscript:\n  path: /t/a\n"), 0o600))
-	_, err := Load(path)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, agent+": user is required: every agent belongs to a person", "refused at load, naming the file (ADR-0078)")
-
-	require.NoError(t, os.WriteFile(agent, []byte("name: a\nprofile: cc\nuser: alice\ntags: [a, alice]\ntranscript:\n  path: /t/a\n"), 0o600))
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	assert.Equal(t, "alice", cfg.Profiles[0].User)
-	assert.Equal(t, "alice", cfg.Orchestrator.Owner, "the person the operator acts for")
-
-	writeRaw(t, path, "node: n1\nowner: Not A Name\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
-	_, err = Load(path)
-	assert.ErrorContains(t, err, `owner "Not A Name" must name a person`)
-}
-
-func TestAnAgentsModeIsItsOwn(t *testing.T) {
-	in, err := ParseInstance([]byte("name: a\nprofile: cc\nmode: plan\n"))
-	require.NoError(t, err)
-	assert.Equal(t, core.ModePlan, in.Resolve(core.Profile{}).Mode)
-
-	templates := Templates{"cc": {Backend: "claude-code", Startup: core.Startup{Command: "run"}, Transcript: core.Transcript{Format: "claude-code"}}}
-	_, err = ParseAgent([]byte("name: a\nprofile: cc\nuser: alice\ntags: [alice]\nmode: yolo\ntranscript:\n  path: /p\n"), templates, Orchestrator{})
-	assert.ErrorContains(t, err, `mode "yolo" is not one of`)
-}
-
-// TestAnAgentThatRunsUnconfinedAndInheritsSettingsButNotSkillsIsRefused pins
-// ADR-0117 point 3 at the configuration check: an agent whose mode, with its
-// tags', is not auto or skip runs unconfined, where nothing keeps the user's
-// skills out once it inherits the user's settings. In auto or skip mode it is
-// confined, and the hidden folders do.
-func TestAnAgentThatRunsUnconfinedAndInheritsSettingsButNotSkillsIsRefused(t *testing.T) {
-	template := func(inherit string) core.Profile {
-		p, err := ParseTemplate([]byte(compactable + "inherit: " + inherit + "\n"))
-		require.NoError(t, err)
-		return p
-	}
-	templates := Templates{"cc": template("[settings]"), "both": template("[settings, skills]"), "none": template("[]")}
-	o := Orchestrator{Tags: map[string]Bundle{"loose": {Mode: core.ModeAuto}}}
-	agent := func(profile, extra string) error {
-		_, err := ParseAgent([]byte("name: a\nprofile: "+profile+"\nuser: alice\ntranscript:\n  path: /p\n"+extra), templates, o)
-		return err
-	}
-	err := agent("cc", "tags: [alice]\nunconfined: true\n")
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "it is set unconfined")
-	assert.ErrorContains(t, err, "cannot shut out skills")
-	assert.ErrorContains(t, agent("cc", "tags: [alice, loose]\nunconfined: true\n"), "cannot shut out skills", "whatever its mode")
-	for _, mode := range []string{"", "mode: plan\n", "mode: auto\n", "mode: skip\n"} {
-		assert.NoError(t, agent("cc", "tags: [alice]\n"+mode), "sandboxed, whatever its mode: %q", mode)
-	}
-	assert.NoError(t, agent("both", "tags: [alice]\nunconfined: true\n"))
-	assert.NoError(t, agent("none", "tags: [alice]\nunconfined: true\n"))
-}
-
-func TestUnconfinedIsAnAgentsOwnNeverATemplates(t *testing.T) {
-	_, err := ParseTemplate([]byte(compactable + "unconfined: true\n"))
-	require.ErrorIs(t, err, ErrLegacyProfile)
-	assert.ErrorContains(t, err, "unconfined")
-
-	in, err := ParseInstance([]byte("name: a\nprofile: cc\nunconfined: true\n"))
-	require.NoError(t, err)
-	assert.True(t, in.Resolve(core.Profile{}).Unconfined, "set by the agent's file")
-	in, err = ParseInstance([]byte("name: a\nprofile: cc\n"))
-	require.NoError(t, err)
-	assert.False(t, in.Resolve(core.Profile{Unconfined: true}).Unconfined, "never carried over from a template")
-}
 
 func TestWorkspaceAccounts(t *testing.T) {
 	home := t.TempDir()
@@ -242,6 +61,7 @@ func TestWorkspaceAccounts(t *testing.T) {
 	}
 	tmpl, err := ParseTemplate([]byte(`backend: codex
 account: work
+share_login: true
 inherit: [instructions, mcp, skills, settings]
 startup:
   command: codex -c forced_login_method=chatgpt
@@ -251,63 +71,116 @@ transcript:
   format: codex
 `))
 	require.NoError(t, err)
+	// held to its backend as loading the configuration holds a template
+	tmpl.ProvisionedLogin = tmpl.ShareLogin
 	require.NoError(t, CheckBackend(tmpl, o))
-	for _, tc := range []struct{ name, override, want string }{
-		{"alpha", "", one}, {"beta", "account: personal\n", two},
-	} {
-		wd := filepath.Join(home, tc.name)
-		dir := builtin.Table().TranscriptDirs()[tmpl.Backend](home, core.Profile{Name: tc.name, Workdir: wd})
-		body := tc.override + "name: " + tc.name + "\nprofile: chat\nuser: alice\ntags: [alice]\nworkdir: " + wd + "\ntranscript:\n  path: " + dir + "\n"
-		p, err := ParseAgent([]byte(body), Templates{"chat": tmpl}, o)
-		require.NoError(t, err)
-		require.Equal(t, tc.want, p.WorkspaceID)
-		require.Empty(t, p.LoginOwner)
-		service := filepath.Join(home, ".codex")
-		rw, _ := builtin.Table().HomeBinds(p, home)
-		require.NotContains(t, rw, service)
-
-		optIn := body + "share_login: true\n"
-		shared, err := ParseAgent([]byte(optIn), Templates{"chat": tmpl}, o)
-		if tc.override != "" {
-			require.ErrorContains(t, err, "login_owner")
-			continue
-		}
-		require.NoError(t, err)
-		require.Equal(t, p.Account, shared.Account)
-		require.Equal(t, p.WorkspaceID, shared.WorkspaceID)
-		require.Equal(t, "alice", shared.LoginOwner)
-		rw, _ = builtin.Table().HomeBinds(shared, home)
-		require.Contains(t, rw, service)
-		_, err = ParseAgent([]byte(strings.ReplaceAll(optIn, "alice", "bob")), Templates{"chat": tmpl}, o)
-		require.ErrorContains(t, err, "login_owner")
-	}
+	assert.Equal(t, one, o.withWorkspace(tmpl).WorkspaceID, "an agent started from it works in its account's workspace")
+	personal := tmpl
+	personal.Account = "personal"
+	assert.Equal(t, two, o.withWorkspace(personal).WorkspaceID)
+	unshared := tmpl
+	unshared.ProvisionedLogin = false
+	require.ErrorContains(t, CheckBackend(unshared, o), "share_login", "a codex template asks for the shared login")
 	tmpl.Startup.Command = "codex"
-	require.ErrorContains(t, CheckBackend(tmpl, o), "workspace_id")
+	require.ErrorContains(t, CheckBackend(tmpl, o), "a named ChatGPT account", "a workspace account is a ChatGPT login's")
 	require.ErrorContains(t, CheckBackend(core.Profile{Backend: "claude-code", Account: "work"}, o), "workspace_id")
 }
 
-// An agent file whose stored transcript path is under the user's shared Claude
-// Code home is given its own derived path before the backend check, and is
-// still refused when no clean absolute workdir allows deriving one.
-func TestAStoredPathInTheSharedHomeIsDerivedAtParse(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	templates := Templates{"cc": {Backend: "claude-code", Startup: core.Startup{Command: "run", ReadyPattern: "ready", ReadyTimeout: 60e9}, Transcript: core.Transcript{Format: "claude-code"}}}
-	shared := filepath.Join(home, ".claude", "projects", "-srv-wd")
-	parse := func(workdir string) (core.Profile, error) {
-		body := "name: a\nprofile: cc\nuser: alice\ntags: [alice]\ntranscript:\n  path: " + shared + "\n"
-		if workdir != "" {
-			body += "workdir: " + workdir + "\n"
-		}
-		return ParseAgent([]byte(body), templates, Orchestrator{})
-	}
-	p, err := parse("/srv/wd")
-	require.NoError(t, err)
-	assert.NotEqual(t, shared, p.Transcript.Path)
-	assert.Equal(t, claudecode.TranscriptDir(home, p), p.Transcript.Path)
-
-	_, err = parse("")
-	require.ErrorContains(t, err, "user's own Claude Code home")
-	_, err = parse("srv/relative")
+// Configured agents are withdrawn (ADR-0146): every agent starts from a
+// profile. What configured one is refused at load with the reason, and nothing
+// in it is read or converted.
+func TestAgentsDirIsRefusedAtLoad(t *testing.T) {
+	path := setup(t, map[string]string{"cc.yaml": ccTemplate})
+	write(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nagents_dir: crew\n")
+	_, err := Load(path)
 	require.Error(t, err)
+	assert.ErrorContains(t, err, path+": agents_dir is set")
+	assert.ErrorContains(t, err, "agent files are withdrawn")
+	assert.ErrorContains(t, err, "ADR-0146")
+}
+
+func TestAnAgentFileBesideTheConfigIsRefusedAtLoad(t *testing.T) {
+	path := setup(t, map[string]string{"cc.yaml": ccTemplate})
+	dir := filepath.Dir(path)
+	notes := filepath.Join(dir, "agents", "notes.yaml")
+	books := filepath.Join(dir, "agents", "books.yaml")
+	write(t, notes, "name: notes\nprofile: cc\nuser: alice\ntags: [alice]\n")
+	write(t, books, "name: books\nprofile: cc\nuser: alice\ntags: [alice]\n")
+	_, err := Load(path)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "agent files are withdrawn")
+	assert.ErrorContains(t, err, "every agent is started from a profile")
+	assert.ErrorContains(t, err, "ADR-0146")
+	assert.ErrorContains(t, err, "remove "+books+", "+notes, "names each file")
+
+	require.NoError(t, os.Remove(notes))
+	require.NoError(t, os.Remove(books))
+	write(t, filepath.Join(dir, "agents", "README.md"), "notes\n")
+	_, err = Load(path)
+	assert.NoError(t, err, "only an agent file is refused; an empty agents directory is not one")
+}
+
+func TestAutoRestartPerAgentIsRefusedAtLoad(t *testing.T) {
+	path := setup(t, map[string]string{"cc.yaml": ccTemplate})
+	base := "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"
+	write(t, path, base+"auto_restart:\n  enabled: true\n  agents:\n    notes: false\n")
+	_, err := Load(path)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "auto_restart.agents is withdrawn")
+	assert.ErrorContains(t, err, "auto_restart.profiles")
+	assert.ErrorContains(t, err, "ADR-0146")
+
+	write(t, path, base+"auto_restart:\n  enabled: true\n  profiles:\n    cc: false\n")
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, AutoRestart{Enabled: true, Profiles: map[string]bool{"cc": false}}, cfg.Orchestrator.AutoRestart)
+}
+
+// Automatic resume is switched per profile, the node's setting applying to
+// every profile that is not named (ADR-0142, ADR-0146).
+func TestAutoRestartIsSwitchedByProfile(t *testing.T) {
+	assert.False(t, AutoRestart{}.Allows("cc"), "off unless enabled")
+	on := AutoRestart{Enabled: true, Profiles: map[string]bool{"quiet": false}}
+	assert.True(t, on.Allows("cc"), "a profile not named takes the node's setting")
+	assert.False(t, on.Allows("quiet"), "a profile switched off")
+	off := AutoRestart{Profiles: map[string]bool{"cc": true}}
+	assert.True(t, off.Allows("cc"), "a profile switched on where the node's is off")
+	assert.False(t, off.Allows("other"))
+	assert.False(t, AutoRestart{Agents: map[string]bool{"cc": true}}.Allows("cc"), "the withdrawn per-agent switch is never read")
+}
+
+func TestTheNodeMayNameItsOwner(t *testing.T) {
+	path := setup(t, map[string]string{"cc.yaml": ccTemplate})
+	write(t, path, "node: n1\nowner: alice\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, "alice", cfg.Orchestrator.Owner, "the person the operator acts for")
+
+	write(t, path, "node: n1\nowner: Not A Name\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
+	_, err = Load(path)
+	assert.ErrorContains(t, err, `owner "Not A Name" must name a person`)
+}
+
+// No agent is listed in configuration, so no agent's tool grant converts to a
+// tag it carries: each is refused with its fix.
+func TestEveryAgentsToolGrantIsRefusedByTheConferral(t *testing.T) {
+	st := t.TempDir()
+	write(t, filepath.Join(st, "grants.json"), `{"version": 1, "grants": [`+
+		`{"subject": "agent:notes", "kind": "tool", "tag": "lights"},`+
+		`{"subject": "agent:notes", "kind": "tool", "name": "ha__TurnOn"},`+
+		`{"subject": "person:alice", "kind": "tool", "tag": "lights"},`+
+		`{"subject": "agent:notes", "kind": "agent", "name": "books"}]}`)
+	c, err := PlanConferral(&Config{Orchestrator: Orchestrator{StateDir: st}})
+	require.NoError(t, err)
+	assert.Empty(t, c.Convert)
+	assert.Empty(t, c.Drop)
+	require.Len(t, c.Refused, 2, "an agent's tool grants alone")
+	assert.Contains(t, c.Refused[0], "agent:notes reaches tag lights")
+	assert.Contains(t, c.Refused[0], "pao access revoke agent:notes --tool-tag lights")
+	assert.Contains(t, c.Refused[1], "agent:notes reaches the tool ha__TurnOn by name")
+	assert.False(t, c.Clean())
+
+	c, err = PlanConferral(&Config{Orchestrator: Orchestrator{StateDir: t.TempDir()}})
+	require.NoError(t, err)
+	assert.True(t, c.Clean(), "no grants, nothing to convert")
 }

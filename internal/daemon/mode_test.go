@@ -25,7 +25,7 @@ import (
 // confine, the agent is asked, and is shown so.
 func TestAnAgentsModeDecidesWhatNothingElseDid(t *testing.T) {
 	confine, confines := confining(t)
-	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"look-only": {Mode: core.ModePlan}}
 		for i := range cfg.Profiles {
 			cfg.Profiles[i].Mode = core.ModeAuto
@@ -80,7 +80,7 @@ func TestAConfinedAgentsShellRunsUnasked(t *testing.T) {
 	if !confines {
 		t.Skip("auto and skip are in effect only for a confined session, and this node cannot confine")
 	}
-	n := startNodeWith(t, map[string]string{"au": "", "sk": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"au": "", "sk": ""}, func(_, _ string, cfg *testConfig) {
 		for i := range cfg.Profiles {
 			cfg.Profiles[i].Mode = map[string]core.Mode{"au": core.ModeAuto, "sk": core.ModeSkip}[cfg.Profiles[i].Name]
 		}
@@ -111,9 +111,9 @@ func TestAConfinedAgentsShellRunsUnasked(t *testing.T) {
 
 func TestModeOfIsTheNarrowestOfTheAgentsFileAndItsTagsNow(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a", Tags: []string{"x"}, Mode: core.ModeAuto}))
-	require.NoError(t, reg.Add(core.Profile{Name: "b", Tags: []string{"fast"}}))
-	require.NoError(t, reg.Add(core.Profile{Name: "c"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a", Tags: []string{"x"}, Mode: core.ModeAuto}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "b", Tags: []string{"fast"}}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "c"}, registry.TempInfo{}))
 	mode := modeOf(reg, fixed(config.Orchestrator{Tags: map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModeAsk}, "x": {}}}))
 
 	assert.Equal(t, core.ModeAuto, mode("a"))
@@ -127,10 +127,10 @@ func TestModeOfIsTheNarrowestOfTheAgentsFileAndItsTagsNow(t *testing.T) {
 
 func TestModeViewNamesTheTagsTheModeInEffectIsTakenFrom(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "own", Tags: []string{"x"}, Mode: core.ModeAuto}))
-	require.NoError(t, reg.Add(core.Profile{Name: "narrowed", Tags: []string{"fast", "slow", "look", "look2"}, Mode: core.ModeAuto}))
-	require.NoError(t, reg.Add(core.Profile{Name: "bytag", Tags: []string{"fast"}}))
-	require.NoError(t, reg.Add(core.Profile{Name: "asks", Tags: []string{"slow"}}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "own", Tags: []string{"x"}, Mode: core.ModeAuto}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "narrowed", Tags: []string{"fast", "slow", "look", "look2"}, Mode: core.ModeAuto}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "bytag", Tags: []string{"fast"}}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "asks", Tags: []string{"slow"}}, registry.TempInfo{}))
 	view := modeView(reg, fixed(config.Orchestrator{Tags: map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModeAsk}, "look": {Mode: core.ModePlan}, "look2": {Mode: core.ModePlan}, "x": {}}}), func(string) bool { return true })
 
 	for agent, want := range map[string]local.AgentModeJSON{
@@ -195,7 +195,7 @@ func TestATemporaryAgentInAutoWorksInItsOwnWorkdirUnasked(t *testing.T) {
 	if !confines {
 		t.Skip("auto is in effect only for a confined session, and this node cannot confine")
 	}
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"temp": {Mode: core.ModeAuto}}
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))

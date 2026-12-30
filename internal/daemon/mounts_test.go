@@ -40,7 +40,7 @@ func TestATagChangeSaysWhatWaitsForTheRestart(t *testing.T) {
 // A node that cannot confine an agent does not start one carrying a mount
 // tag, and its start error names the tag (point 5).
 func TestANodeDoesNotStartAnUnconfinedAgentCarryingAMountTag(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"data": {Mounts: []config.TagMount{{Folder: "/srv/data", Mode: config.MountReadOnly}}}}
 		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "data")
 	})

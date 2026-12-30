@@ -1,6 +1,6 @@
 # Running pao as a service
 
-pao runs each agent in a session of its own tmux server. When pao starts, it takes back every configured agent whose session is still running, so an agent keeps its conversation across a pao restart ([ADR-0051](../adr/0051-agents-outlive-a-pao-restart.md)). That only works if stopping pao doesn't stop the tmux server with it.
+pao runs each agent in a session of its own tmux server. When pao starts, it takes back every agent whose session is still running, so an agent keeps its conversation across a pao restart ([ADR-0051](../adr/0051-agents-outlive-a-pao-restart.md)). That only works if stopping pao doesn't stop the tmux server with it.
 
 pao starts the tmux server itself the first time an agent comes up, so the server is pao's child. A service manager that stops a service's whole process group takes the server down too, and every agent with it.
 
@@ -12,15 +12,10 @@ Keep `state_dir` on a filesystem with room for builds. A daemon restart
 keeps the home of a surviving session. Ending the session removes this
 directory. Store lasting output in the workdir or a mounted folder.
 
-For configured agents, PAO keeps `~/.cache` and `~/go` under
-`state_dir/agent-caches`, keyed by owner and agent name. A workdir or
-explicit mount overlapping either path takes priority. Temporary agents
-and task one-offs get fresh caches with each session. The usual backend
-and SSH mounts still apply. The service user's other files stay hidden.
-
-The persistent directories can grow. Stop the affected agents before
-clearing them. Check for installed tools and other files under `~/go`
-before deleting anything.
+Every agent gets fresh caches (`~/.cache`, `~/go`) with each session.
+The usual backend and SSH mounts still apply. The service user's other
+files stay hidden. Anything an agent should keep across sessions comes in
+through a tag's mount.
 
 ## Upgrading from a mesh
 
@@ -41,23 +36,18 @@ systemd logs that it found a left-over process when the service starts again. Th
 
 A node that [updates itself](self-update.md) stays the service's main process: after its first update it supervises the build that serves, and `Restart=on-failure` starts it again if no build would start.
 
-To end every agent as well, stop the agents first (`pao agent stop <name>`, or `pao kill` for a temporary agent, which harvests), or kill the tmux server yourself: `tmux -L <tmux_socket> kill-server`.
+To end every agent as well, stop the agents first (`pao agent stop <name>`, or `pao kill <name>`, which harvests), or kill the tmux server yourself: `tmux -L <tmux_socket> kill-server`.
 
 ## What a restart keeps and what it doesn't
 
-- **Configured agents** are taken back as they are. Their token for calling pao is kept in the state directory, readable by the node user alone.
+- **Every agent** is taken back, task one-offs included (ADR-0093, ADR-0146). pao keeps a record of each one while it exists, in the state directory (`temps.json`), readable by the node user alone, with its token for calling pao. An agent taken back keeps its name, tags, mode, channel, the channel it answers on, and its launcher's reach, and ends only by its kill. A task one-off behind the egress plane loses its proxy, its injected credential and its run's secrets with the old process, so it reaches nothing outside until its task ends.
 - What an agent writes while pao is down is in its own context, but is not shown to anyone: pao follows its transcript from where it stands when pao starts again. A reply finished during a restart doesn't reach the chat. Ask again, or read the agent's terminal.
-- **Temporary agents**, task one-offs included, are taken back too, as configured agents are (ADR-0093). pao keeps a record of each one while it exists, in the state directory, readable by the node user alone. An agent taken back keeps its name, tags, channel, the channel it answers on, and its launcher's reach, and ends only by its kill. A task one-off behind the egress plane loses its proxy, its injected credential and its run's secrets with the old process, so it reaches nothing outside until its task ends.
-- **Sessions pao could not take back** keep running but take no messages: a session pao has no record of, such as a temporary agent started by a pao from before these records, or one of a configured agent that could not be verified as its current session (its profile may have changed since it began). pao never leaves one unmanaged: it tells the operator which it found, and lists each under "Left by a restart" on the Agents page, marked with why, until it is ended. pao never ends one by itself. A configured agent's old session blocks no start with a message the UI cannot act on: end it there, then start the agent with its current profile.
-  - **A temporary agent's session** is ended with `pao kill <name>`, the **End and harvest** button under "Left by a restart" on the Agents page, or `/pao kill <name>` in chat: pao stops its session, keeps what is in its working directory as a harvest (the operator's to read, since pao has no record of its tags), and removes the directory. **End without collect**, `pao kill --no-collect <name>` or `/pao kill <name> --no-collect`, ends it the same way but keeps nothing: the directory is removed with no harvest (ADR-0092).
-  - **A configured agent's session** is ended with the **End** button on the Agents page, or `pao kill --no-collect <name>` (`/pao kill <name> --no-collect` in chat). pao stops the session and nothing more: the agent stays registered and stopped, and its working directory stays in place, untouched and not harvested, as the directory the old session worked in cannot be established once the profile has changed. Without `--no-collect`, `pao kill <name>` refuses and says so. An agent that may kill it can end it this way too, through the agent tool's `end_only` option; the same option is refused for a temporary agent.
-
-  Until then its name can't be started again, and pao says how to end it.
-- **A temporary agent you launched that was stopped**, or whose session ended while pao was down, is taken back stopped from its record, with its working directory as it was: nothing is harvested or removed, and it starts again at its next message or `pao agent start` (ADR-0121).
+- **An agent whose session ended**, stopped or ended while pao was down, is taken back stopped from its record, with its working directory as it was: nothing is harvested or removed, and it starts again at its next message or `pao agent start` (ADR-0121).
+- **Sessions pao could not take back** keep running but take no messages: a session pao has no record of, such as one started by a pao from before these records. pao never leaves one unmanaged: it tells the operator which it found, and lists each under "Left by a restart" on the Agents page, marked with why, until it is ended. pao never ends one by itself. End it with `pao kill <name>`, the **End and harvest** button under "Left by a restart" on the Agents page, or `/pao kill <name>` in chat: pao stops its session, keeps what is in its working directory as a harvest (the operator's to read, since pao has no record of its tags), and removes the directory. **End without collect**, `pao kill --no-collect <name>` or `/pao kill <name> --no-collect`, ends it the same way but keeps nothing: the directory is removed with no harvest (ADR-0092). Until then its name can't be started again, and pao says how to end it.
 - A task one-off's working directory whose session has ended, while pao was down or since, is harvested and removed when pao next starts, or when its name is started again. A recorded agent's harvest carries its profile and tags, as its kill's would. A directory is removed only after a complete harvest; otherwise it is kept and pao says where.
 - When you reuse a name, pao checks the new agent’s profile, account and tags before reclaiming a previous working directory, cloning a repository or restoring a harvest. If that first check fails, the previous directory stays in place. If the check fails after provisioning, pao removes the new directory.
 - A pending approval question is gone. The agent's tool call was refused when pao stopped, and the agent may ask again.
-- An agent's link to pao's tools is not kept. Its MCP session lived only in the old pao process, so the new one answers a call on it with "session not found" (404), though the agent's token still works. A harness that does not open a new session, as Claude Code doesn't mid-conversation, has none of pao's tools (`report_task` among them) until it is restarted. pao says which agents it took back, and marks each one stale on the Agents page, in the node's agent JSON and in `pao agents --all`, until pao starts it again (`pao agent restart <name>`) or it reaches pao on a new session. The mark is apart from a temporary agent's idle or unused flag. After a 404 the harness must initialize a new MCP session using the same token. pao cannot reopen it on the harness's behalf ([ADR-0141](../adr/0141-mcp-sessions-after-restart.md)). If the harness stays disconnected, use **Restart with resume** when available to reconnect without losing the conversation. Otherwise, save any work you need from the conversation before running `pao agent restart <name>`. For configuration changes, use `pao reload` to keep the connection open.
+- An agent's link to pao's tools is not kept. Its MCP session lived only in the old pao process, so the new one answers a call on it with "session not found" (404), though the agent's token still works. A harness that does not open a new session, as Claude Code doesn't mid-conversation, has none of pao's tools (`report_task` among them) until it is restarted. pao says which agents it took back, and marks each one stale on the Agents page, in the node's agent JSON and in `pao agents`, until pao starts it again (`pao agent restart <name>`) or it reaches pao on a new session. The mark is apart from an agent's idle or unused flag. After a 404 the harness must initialize a new MCP session using the same token. pao cannot reopen it on the harness's behalf ([ADR-0141](../adr/0141-mcp-sessions-after-restart.md)). If the harness stays disconnected, use **Restart with resume** when available to reconnect without losing the conversation. Otherwise, save any work you need from the conversation before running `pao agent restart <name>`. For configuration changes, use `pao reload` to keep the connection open.
 - A restart of the tmux server, or of the host, still ends every agent.
 
 ## Reloading the configuration
@@ -68,13 +58,13 @@ To end every agent as well, stop the agents first (`pao agent stop <name>`, or `
 - Some settings are taken only by a restart: what pao is built around, such as `listen`, `state_dir`, `tmux_socket` and the providers. A reload that changes one is refused whole, and the refusal names each of them.
 - What pao reads at each call, such as an agent's tags, a tag's tools and the gate's settings, applies from the next call. What an agent is started with, such as its tools, its mounts and its memory folder, applies at its next start.
 - pao tells the operator what a reload changed. A reload that changes nothing says so, and tells no one.
-- Changes to an agent's file are taken into the configuration but not into the running agent's definition until pao restarts.
-- On the [configuration folder](getting-started.md#the-configuration-folder), a hand edit of `people/<name>/` or `access.yaml` is read by the same reload, and a file that does not load is named in the refusal while the last good configuration stays in effect. pao's own writes to those files go through one store that checks the whole folder before writing, and a write to a restart-only setting (`accounts:` in `pao.yaml`) says "written, takes effect at next restart". The node's own `bindings:` stay restart-only.
+- Changes to a profile apply to agents started from it afterwards; an agent already running keeps what it was started with.
+- On the [configuration folder](getting-started.md#the-configuration-folder), a hand edit of `people/<name>/` or `access.yaml` is read by the same reload, and a file that does not load is named in the refusal while the last good configuration stays in effect. pao's own writes to those files go through one store that checks the whole folder before writing, and a write to a restart-only setting (`accounts:` in `pao.yaml`) says "written, takes effect at next restart". A `bindings:` list in `pao.yaml` is refused: standing bindings are set on a running agent ([agents.md](agents.md#moving-from-agent-files)).
 - A reload that changes the channels is refused for now: the channel layer is set up when pao starts, so a channel change needs a restart.
 
 ## Attaching to an agent's terminal
 
-`pao attach <agent>` puts your terminal on the agent's own, on this node, without needing to know pao's tmux socket or session names. Detach with tmux's detach key (`C-b d` by default) and the agent keeps running. `--read-only` (`-r`) shows the terminal without letting you type into it. It needs the same access as starting or stopping the agent, works for configured and temporary agents alike, and must run as the node's own user, since that user's tmux server holds the sessions.
+`pao attach <agent>` puts your terminal on the agent's own, on this node, without needing to know pao's tmux socket or session names. Detach with tmux's detach key (`C-b d` by default) and the agent keeps running. `--read-only` (`-r`) shows the terminal without letting you type into it. It needs the same access as starting or stopping the agent, works for every agent, and must run as the node's own user, since that user's tmux server holds the sessions.
 
 When another window or pane has focus, `pao attach` selects the original
 agent pane. Other clients on the same tmux session may see that focus
@@ -104,10 +94,9 @@ The Node page of the [management UI](ui.md) has the same sync as **Sync configur
 
 ## Restart an agent
 
-**Restart** (`pao agent restart <name>`) starts a fresh conversation and applies
-saved profile changes. **Restart with resume** (`pao agent restart --resume <name>`)
+**Restart** (`pao agent restart <name>`) starts a fresh conversation, with
+what the agent carries now. **Restart with resume** (`pao agent restart --resume <name>`)
 reopens the conversation with the running profile, home, tags and mounts.
-Saved edits stay pending until a normal stop or fresh restart.
 
 Once the agent is ready, pao posts one line in each attached chat.
 
@@ -119,11 +108,11 @@ inside the agent's home, for example
 `Mounts updated: added work, removed archive, changed mode of data.`
 A failed restart or an agent without an attached chat sends no line.
 
-Both choices apply to configured and temporary agents wherever Restart is
-available. A resumed temporary agent keeps its name, transcript follower and
-any task it holds. Task-launched one-offs still have End only.
+Both choices apply to every agent but a task's one-off, which has End
+only. A resumed agent keeps its name, transcript follower and any task it
+holds.
 
-The Agents page, profile editor and `pao agents --all` offer resume when the
+The Agents page and `pao agents` offer resume when the
 running agent's harness can reopen its recorded conversation. The operator
 API reports `can_resume` in
 `GET /v1/node` and accepts `POST /v1/agents/{name}/resume`. If the transcript is
@@ -139,13 +128,17 @@ node configuration and run `pao reload`.
 ```yaml
 auto_restart:
   enabled: true
-  agents:
-    writer: false
+  profiles:
+    claude-writer: false
 ```
 
-This enables automatic resume for configured agents except `writer`.
-To opt in just one agent, set `enabled: false` and give that agent
-`true` under `agents`. Temporary agents are excluded.
+This enables automatic resume for every agent except those started from
+the profile `claude-writer`. `profiles` is keyed by the profile an agent
+was started from. To opt in just one profile's agents, set
+`enabled: false` and give that profile `true` under `profiles`. A task's
+one-off is never resumed: it has no restart. `auto_restart.agents`, the
+old switch by agent name, is refused at load with a pointer to
+`auto_restart.profiles`.
 
 Every ten seconds pao checks for a safe point. The agent must have no
 assigned, running, blocked or parked task, active call, command,
@@ -160,4 +153,4 @@ notice after a minute of deferrals. You can inspect the session and use
 **Restart with resume**
 when available. A successful automatic restart is logged and announced
 with the agent name and reason. It preserves the running profile and
-conversation. Use a manual fresh restart to apply pending profile edits.
+conversation. Use a manual fresh restart for a new conversation.

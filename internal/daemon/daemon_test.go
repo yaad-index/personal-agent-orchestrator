@@ -25,6 +25,8 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
 const token = "test-token"
@@ -97,7 +99,7 @@ type node struct {
 	askErrs []error
 
 	// What a run of the daemon needs, kept so the node can be restarted.
-	cfg      *config.Config
+	cfg      *testConfig
 	token    string
 	optFns   []func(*Options)
 	streamWG sync.WaitGroup
@@ -108,6 +110,76 @@ type node struct {
 var testTags = []string{"team", "temp", "night", "extra", "review", "old", "opus", "vault", "reports", "research",
 	"reviewer", "ops", "fast", "slow", "solo", "home", "books", "writing", "data", "plain", "secret", "mail", "docs", "elsewhere", "m1", "m2", "admin"}
 
+// testConfig is a test node's configuration and the agents the operator
+// launched on it before it starts. Every agent starts from a profile
+// (ADR-0146): each of Profiles is recorded as an agent launched from the
+// writer template, onto the local channel, by the operator, and taken back
+// stopped at start, as an agent whose session did not outlive a restart is
+// (ADR-0121 point 7). Its first message starts it.
+type testConfig struct {
+	*config.Config
+	Profiles []core.Profile
+	// Launchers names who launched an agent, by name, where it is not
+	// agent:elsewhere, such as "operator".
+	Launchers map[string]string
+}
+
+// recordLaunched writes the records of the node's launched agents into its
+// state, with a workdir each, so the node's first run takes them back.
+func (c *testConfig) recordLaunched(t *testing.T) {
+	t.Helper()
+	// A binding a test gives in the config is one set at runtime before the
+	// node starts: configuration names no agent (ADR-0146 point 3).
+	if bs := c.Orchestrator.Bindings; len(bs) > 0 {
+		require.NoError(t, os.MkdirAll(c.Orchestrator.StateDir, 0o700))
+		data, err := json.Marshal(bs)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(c.Orchestrator.StateDir, "bindings.json"), data, 0o600))
+		c.Orchestrator.Bindings = nil
+	}
+	if len(c.Profiles) == 0 {
+		return
+	}
+	book := map[string]temp.Record{}
+	for _, p := range c.Profiles {
+		require.NoError(t, os.MkdirAll(filepath.Join(c.Orchestrator.StateDir, "temp", p.Name), 0o700))
+		template := p.TemplateName
+		if template == "" {
+			template = "writer"
+		}
+		// Another launched it, so the operator reaches it only as its grants
+		// say: the launcher reaches its own agent with no grant (ADR-0078).
+		launcher := "agent:elsewhere"
+		if l, ok := c.Launchers[p.Name]; ok {
+			launcher = l
+		}
+		book[p.Name] = temp.Record{Profile: p, Info: registry.TempInfo{
+			Created: time.Now(), Channel: "local", Profile: template, Launcher: launcher,
+		}}
+	}
+	data, err := json.Marshal(book)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(c.Orchestrator.StateDir, "temps.json"), data, 0o600))
+}
+
+// editRecord changes the profile pao keeps on record for the agent name, as
+// a record changed while pao was down would be. The node must be stopped.
+func (n *node) editRecord(t *testing.T, name string, change func(*core.Profile)) {
+	t.Helper()
+	path := filepath.Join(n.stateDir, "temps.json")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	book := map[string]temp.Record{}
+	require.NoError(t, json.Unmarshal(data, &book))
+	rec, ok := book[name]
+	require.True(t, ok, "no record of %q", name)
+	change(&rec.Profile)
+	book[name] = rec
+	data, err = json.Marshal(book)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+}
+
 // startNode runs a daemon over real tmux with one agent per name.
 func startNode(t *testing.T, agents map[string]string) *node {
 	t.Helper()
@@ -116,7 +188,7 @@ func startNode(t *testing.T, agents map[string]string) *node {
 
 // startNodeWith is startNode with a hook to adjust the config before the node
 // starts. The node's directory is created first, so the hook can use it.
-func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, script string, cfg *config.Config), optFns ...func(*Options)) *node {
+func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, script string, cfg *testConfig), optFns ...func(*Options)) *node {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
@@ -130,14 +202,14 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 	sock := fmt.Sprintf("pao-daemon-test-%d", time.Now().UnixNano())
 	t.Cleanup(func() { _ = exec.Command("tmux", "-L", sock, "kill-server").Run() })
 
-	cfg := &config.Config{Orchestrator: config.Orchestrator{
+	cfg := &testConfig{Config: &config.Config{Orchestrator: config.Orchestrator{
 		Node: "n1", Owner: "alice", StateDir: filepath.Join(dir, "state"), TmuxSocket: sock,
 		MessageWindow: 100, Level: 1,
 		Gate: config.Gate{AutoAllow: []string{"read"}, AskTimeout: 5 * time.Second},
 		// The test agents echo what they read; the sender before it shows whose
 		// words reached them.
 		MessagePrefix: core.PrefixName,
-	}}
+	}}}
 	for name, startup := range agents {
 		file := filepath.Join(transcripts, name+".jsonl")
 		tpath := file
@@ -206,6 +278,7 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.ProfilesDir, "writer.yaml"), []byte(tempProfileYAML(scriptPath, "writer", "READY>", "claude-code")), 0600))
 	}
 
+	cfg.recordLaunched(t)
 	n := &node{
 		dir: dir, sock: sock, scriptPath: scriptPath,
 		gateSock: filepath.Join(cfg.Orchestrator.StateDir, egress.SocketsDir, "gate.sock"),
@@ -250,7 +323,7 @@ func (n *node) runAt(t *testing.T, addr string) {
 		if o.Self != "" {
 			o.Unsandboxed = false
 		}
-		done <- run(ctx, n.cfg, n.token, o, testBackends())
+		done <- run(ctx, n.cfg.Config, n.token, o, testBackends())
 	}()
 
 	// Stream from the start: the test goes on once the server has taken the
@@ -266,6 +339,8 @@ func (n *node) runAt(t *testing.T, addr string) {
 	case <-opened:
 	case err := <-streamErr:
 		t.Fatalf("the stream did not open: %v", err)
+	case err := <-done:
+		t.Fatalf("the node did not start: %v", err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("the stream did not open")
 	}
@@ -451,7 +526,7 @@ func TestTheAgentIsStartedKnowingWhoItIsAndWhereTheGateIs(t *testing.T) {
 
 func TestTheBackendAdapterStartsTheAgentWithOnlyPaosContext(t *testing.T) {
 	var transcripts string
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, _ *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, _ *testConfig) {
 		transcripts = filepath.Join(dir, "transcripts")
 	})
 	_, err := n.client.Post(context.Background(), "human", "hi", "name", "a")
@@ -469,7 +544,7 @@ func TestTheBackendAdapterStartsTheAgentWithOnlyPaosContext(t *testing.T) {
 		require.Less(t, i+1, len(args), "%s has no value", opt)
 		return args[i+1]
 	}
-	assert.Equal(t, "project,local", value("--setting-sources"))
+	assert.Equal(t, "", value("--setting-sources"), "no settings file is read: neither the user's nor the agent directory's")
 	assert.Contains(t, value("--mcp-config"), `"pao":`, "pao's MCP server, under the name the gate's rules use")
 
 	var settings struct {
@@ -612,16 +687,9 @@ func TestEndToEndAlwaysWritesTheApprovalBackIntoThePolicy(t *testing.T) {
 	assert.Contains(t, string(b), `"source": "operator"`)
 }
 
-func TestRunRefusesAnUnknownTranscriptFormat(t *testing.T) {
-	cfg := &config.Config{Profiles: []core.Profile{{Name: "a", Transcript: core.Transcript{Format: "nope"}}}}
-	err := Run(context.Background(), cfg, token, Options{})
-	require.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), "unknown transcript format"))
-}
-
 func TestAgentsDoNotInheritTheOperatorsToken(t *testing.T) {
 	t.Setenv("PAO_TEST_NODE_TOKEN", "operator-secret")
-	n := startNodeWith(t, map[string]string{"a": reportToken}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": reportToken}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.TokenEnv = "PAO_TEST_NODE_TOKEN"
 	})
 
@@ -682,7 +750,7 @@ func TestAStoppedAgentsTokenIsGone(t *testing.T) {
 }
 
 func TestWithTheNodesDefaultPrefixTheAgentReadsTheTextAloneAndAProfileMaySayOtherwise(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": "", "b": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.MessagePrefix = core.PrefixOff
 		for i := range cfg.Profiles {
 			if cfg.Profiles[i].Name == "b" {

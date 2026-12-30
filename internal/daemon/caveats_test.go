@@ -64,9 +64,7 @@ func TestTheNodeWideCaveatsFollowTheGateAndConfinement(t *testing.T) {
 	out = caveatNode(reg, nil, read, errors.New("no user namespaces")).caveats()
 	assert.Equal(t, []string{"shared-user", "reads-unasked", "cannot-confine"}, caveatKeys(out.Node))
 	assert.Contains(t, out.Node[2].Means, "no user namespaces", "it says why")
-	assert.Contains(t, out.Node[2].Means, "starts only a configured agent whose own file sets unconfined: true")
-
-	assert.Contains(t, out.Node[2].Means, "no other agent, temporary agent or task one-off")
+	assert.Contains(t, out.Node[2].Means, "so it starts no agent")
 
 	for _, c := range out.Node {
 		assert.NotEmpty(t, c.Title, c.Key)
@@ -78,7 +76,7 @@ func TestTheNodeWideCaveatsFollowTheGateAndConfinement(t *testing.T) {
 func TestAnAgentsCaveatsHoldExactlyWhenTheirConditionDoes(t *testing.T) {
 	reg := registry.New()
 	add := func(p core.Profile, running bool) {
-		require.NoError(t, reg.Add(p))
+		require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 		if running {
 			require.NoError(t, reg.SetState(p.Name, core.Running))
 		}

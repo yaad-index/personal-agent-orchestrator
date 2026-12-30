@@ -220,7 +220,7 @@ func TestATaskWhoseOneOffsKeepGoingAwayFailsAndTheNextGoesOn(t *testing.T) {
 	assert.Len(t, killed, 3, "each one-off that went away is removed")
 }
 
-func TestConfiguredAgentExitReleasesTaskOnDispatchPass(t *testing.T) {
+func TestAnOperatorLaunchedAgentsExitReleasesTaskOnDispatchPass(t *testing.T) {
 	ctx := t.Context()
 	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true}}}
 	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})

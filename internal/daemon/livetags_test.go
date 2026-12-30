@@ -33,7 +33,7 @@ func TestEachReaderOfTheTagsSeesAReload(t *testing.T) {
 	}})
 	orch := orchestrator(live.Orchestrator)
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a", Tags: []string{"fast", "lab"}}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a", Tags: []string{"fast", "lab"}}, registry.TempInfo{}))
 	mode, view, loose := modeOf(reg, orch), modeView(reg, orch, func(string) bool { return true }), loosens(orch)
 	reach, hosts := egress.SSHFor(orch, "/bin/pao"), sshHostsIn(orch, func(string) []string { return []string{"lab"} })
 	mounts, memory, admin := egress.NewTagMounts(orch), memoryIn(orch), taskAdminIn(orch)
@@ -135,7 +135,7 @@ func TestStandingAuthorizationSeesAReload(t *testing.T) {
 // from one configuration: a reload after it read them changes none of them.
 func TestADecisionsVersionIsOneConfiguration(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a", Tags: []string{"ops"}}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a", Tags: []string{"ops"}}, registry.TempInfo{}))
 	ask := config.Orchestrator{Tags: map[string]config.Bundle{"ops": {Mode: core.ModeAsk,
 		Groups: map[string]config.DangerGroup{"restart": {Level: "red", Commands: []string{"systemctl"}}}}}}
 	live := config.NewLive(&config.Config{Orchestrator: ask})

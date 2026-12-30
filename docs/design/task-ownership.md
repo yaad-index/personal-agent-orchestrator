@@ -1,5 +1,7 @@
 # Tasks owned by a user
 
+> Since [ADR 0146](../../adr/0146-configured-agents-are-withdrawn.md) every agent starts from a profile; where these notes describe configured or temporary agents, they record the code as it was then.
+
 Design notes for [#476](https://github.com/yaad-index/personal-agent-orchestrator/issues/476),
 which [#807](https://github.com/yaad-index/personal-agent-orchestrator/issues/807) absorbs.
 They describe the checkout at `d88f1a2` and propose a direction. They decide

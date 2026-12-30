@@ -165,8 +165,8 @@ func TestTheOperatorsKillOfARecordedAgentLeftByARestartDropsItsRecord(t *testing
 func TestARecordWithNothingLeftIsDroppedAtStart(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)
-	require.NoError(t, b.put(Record{Profile: core.Profile{Name: "gone"}}))
-	require.NoError(t, b.put(Record{Profile: core.Profile{Name: "live"}}))
+	require.NoError(t, b.put(Record{Profile: core.Profile{Name: "gone"}, Info: registry.TempInfo{Profile: "researcher"}}))
+	require.NoError(t, b.put(Record{Profile: core.Profile{Name: "live"}, Info: registry.TempInfo{Profile: "researcher"}}))
 	e.m.Sessions = liveSessions("live")
 
 	e.m.ReclaimOrphans(context.Background())
@@ -176,6 +176,14 @@ func TestARecordWithNothingLeftIsDroppedAtStart(t *testing.T) {
 	assert.False(t, ok, "no workdir, no session: nothing to take back")
 	_, ok = again.get("live")
 	assert.True(t, ok, "a session still runs under its name")
+}
+
+func TestARecordWithNoLaunchProfileStopsTheStart(t *testing.T) {
+	b, err := LoadBook(filepath.Join(t.TempDir(), "temps.json"))
+	require.NoError(t, err)
+	require.NoError(t, b.put(Record{Profile: core.Profile{Name: "old"}}))
+	_, err = LoadBook(b.path)
+	require.ErrorContains(t, err, `agent "old" uses a retired launch format`, "every agent is started from a profile")
 }
 
 func TestARecordThatCannotBeReadStopsTheStart(t *testing.T) {
@@ -253,7 +261,7 @@ func TestTaskOutputRecheckedOnAdoption(t *testing.T) {
 	req := SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator, OneOff: true, Channel: "chat"}
 	_, err := e.m.Spawn(t.Context(), req)
 	require.ErrorIs(t, err, ErrBadRequest)
-	require.Empty(t, e.reg.Temps())
+	require.Empty(t, e.spawned())
 	allowed = true
 	_, err = e.m.Spawn(t.Context(), req)
 	require.NoError(t, err)

@@ -32,14 +32,20 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
-// AutoRestart permits a resume at a safe point. Explicit agent settings win.
+// AutoRestart permits a resume at a safe point (ADR-0142, ADR-0146 point 5).
+// Enabled is the node's setting; Profiles overrides it for the agents started
+// from a named profile.
 type AutoRestart struct {
-	Enabled bool            `yaml:"enabled"`
-	Agents  map[string]bool `yaml:"agents"`
+	Enabled  bool            `yaml:"enabled"`
+	Profiles map[string]bool `yaml:"profiles"`
+	// Agents was the switch by configured agent name. It is refused at load.
+	Agents map[string]bool `yaml:"agents"`
 }
 
-func (a AutoRestart) Allows(name string) bool {
-	if on, ok := a.Agents[name]; ok {
+// Allows reports whether an agent started from profile may be resumed
+// automatically.
+func (a AutoRestart) Allows(profile string) bool {
+	if on, ok := a.Profiles[profile]; ok {
 		return on
 	}
 	return a.Enabled
@@ -60,9 +66,9 @@ type Orchestrator struct {
 	Managed string `yaml:"managed"`
 	// managedChannels are the names of the channels the managed file defines.
 	managedChannels map[string]bool
-	// AgentsDir holds one YAML file per agent, each an instance of a template
-	// in ProfilesDir (ADR-0065 point 5). A relative path is resolved against the
-	// directory of the orchestrator config. Default "agents".
+	// AgentsDir named the directory of agent files. Agent files are withdrawn
+	// (ADR-0146): the setting, and any agent file in agents/ beside this file,
+	// are refused at load.
 	AgentsDir string `yaml:"agents_dir"`
 	// ProfilesDir holds the templates, one YAML file each, named by the file. A relative path is
 	// resolved against the directory of the orchestrator config.
@@ -119,12 +125,12 @@ type Orchestrator struct {
 	Skills string `yaml:"skills"`
 	// Gate configures the approval gate (ADR-0004).
 	Gate Gate `yaml:"gate"`
-	// Temp configures temporary agents (ADR-0006).
+	// Temp configures agents (ADR-0006).
 	Temp Temp `yaml:"temp"`
 	// Tasks are the settings of how tasks are run.
 	Tasks Tasks `yaml:"tasks"`
 	// ProfileDefaults apply to every agent profile that does not say otherwise,
-	// a temporary agent's included (#179).
+	// an agent's included (#179).
 	ProfileDefaults ProfileDefaults `yaml:"profile_defaults"`
 	// Providers are the platform connections channels are carried on, defined
 	// here only (ADR-0058 point 1).
@@ -1015,7 +1021,7 @@ func checkSecrets(path string, ss []Secret) error {
 	return nil
 }
 
-// Temp is the temporary-agent settings.
+// Temp is the settings of the agents started from profiles.
 type Temp struct {
 	// UnusedAfter is how long after spawning an agent that never received a
 	// message is flagged unused. Default 10m.
@@ -1279,7 +1285,7 @@ const DefaultAskTimeout = gate.DefaultAskTimeout
 // through when the hook does not answer, so the wait is long, never endless.
 const UnboundedAsk = 24 * time.Hour
 
-// Defaults for when a temporary agent is flagged.
+// Defaults for when an agent is flagged.
 const (
 	DefaultUnusedAfter = 10 * time.Minute
 	DefaultIdleAfter   = 30 * time.Minute
@@ -1302,7 +1308,6 @@ type Config struct {
 	// ManagedRoutes is the startup snapshot for a node using the managed file.
 	ManagedRoutes *ManagedRoutes
 	Orchestrator  Orchestrator
-	Profiles      []core.Profile
 	// People are the people of the configuration folder (people/<name>/), with
 	// their channels, routes and remembered allows; none when the node is not
 	// on the folder layout.
@@ -1608,27 +1613,20 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(filepath.Dir(path), dir)
 	}
-	if o.AgentsDir == "" {
-		o.AgentsDir = "agents"
+	if err := checkNoAgentFiles(path, o); err != nil {
+		return nil, err
 	}
-	agentsDir := o.AgentsDir
-	if !filepath.IsAbs(agentsDir) {
-		agentsDir = filepath.Join(filepath.Dir(path), agentsDir)
+	if len(o.AutoRestart.Agents) > 0 {
+		return nil, fmt.Errorf("%s: auto_restart.agents is withdrawn: it switched automatic resume per configured agent, and agents are no longer configured (ADR-0146); remove it and set auto_restart.profiles by the profile agents start from", path)
 	}
 	templates, err := ld.LoadTemplates(dir)
 	if err != nil {
 		return nil, err
 	}
 
-	files, err := filepath.Glob(filepath.Join(agentsDir, "*.yaml"))
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(files)
-
-	// The directories as paths the node can use after start, when the
-	// management UI reads and writes agents and templates there.
-	o.ProfilesDir, o.AgentsDir = dir, agentsDir
+	// The directory as a path the node can use after start, when the
+	// management UI reads templates there.
+	o.ProfilesDir = dir
 	if err := checkMounts(path, &o); err != nil {
 		return nil, err
 	}
@@ -1643,47 +1641,17 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	seen := make(map[string]string)
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		p, err := ld.ParseAgent(b, templates, o)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
-		}
-		if prev, dup := seen[p.Name]; dup {
-			return nil, fmt.Errorf("%s: agent name %q already defined in %s", f, p.Name, prev)
-		}
-		seen[p.Name] = f
-		cfg.Profiles = append(cfg.Profiles, p)
-	}
-	// A template no agent runs on is still held to its backend, so it is refused
-	// when it is loaded, not when an agent first starts from it.
+	// A template is held to its backend as an agent started from it is, so it
+	// is refused when it is loaded, not when an agent first starts from it.
 	for _, name := range slices.Sorted(maps.Keys(templates)) {
-		if err := ld.CheckBackend(templates[name], o); err != nil {
+		t := templates[name]
+		t.ProvisionedLogin = t.ShareLogin
+		if err := ld.CheckBackend(t, o); err != nil {
 			return nil, fmt.Errorf("%s: template %q: %w", path, name, err)
 		}
 	}
-	// A tag is never an agent's name, so a capability is never taken for an
-	// address (ADR-0065 point 12).
-	for name := range cfg.Orchestrator.Tags {
-		if f, ok := seen[name]; ok {
-			return nil, fmt.Errorf("%s: tags.%s: %s defines an agent of that name; a tag may not reuse an agent's name", path, name, f)
-		}
-	}
-	users := make(map[string]string, len(cfg.Profiles))
-	for _, p := range cfg.Profiles {
-		users[p.Name] = p.User
-	}
-	if err := checkBindings(path, &cfg.Orchestrator, seen, users); err != nil {
+	if err := checkBindings(path, &cfg.Orchestrator); err != nil {
 		return nil, err
-	}
-	for _, p := range cfg.Profiles {
-		if err := CheckLogChannel(p, cfg.Orchestrator.Channels, cfg.Profiles); err != nil {
-			return nil, fmt.Errorf("%s: %w", seen[p.Name], err)
-		}
 	}
 	if folderOn {
 		provs := map[string]bool{}
@@ -1693,11 +1661,7 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		if err := checkFolder(src.root, fold, cfg.Orchestrator, provs); err != nil {
 			return nil, err
 		}
-		agentUsers := map[string]string{}
-		for _, p := range cfg.Profiles {
-			agentUsers[p.Name] = p.User
-		}
-		if err := checkRoutes(src.root, fold, cfg.Orchestrator, agentUsers); err != nil {
+		if err := checkRoutes(src.root, fold); err != nil {
 			return nil, err
 		}
 		cfg.People = fold.people
@@ -1708,64 +1672,31 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	return cfg, nil
 }
 
-// CheckLogChannel checks p's log channel, if it has one, against the node's
-// channels and its other agents (ADR-0058 points 7 and 8): it is a channel of
-// p's user, a group or a topic, since the user's private conversation is where
-// pao asks its questions and an inbound on a log channel is never acted on,
-// and no other agent's log channel.
-func CheckLogChannel(p core.Profile, chs []Channel, others []core.Profile) error {
-	if p.LogChannel == "" {
-		return nil
+// checkNoAgentFiles refuses what configured an agent: the agents_dir setting,
+// and an agent file in the agents directory beside the config (ADR-0146 point
+// 2). Nothing is read from them or converted.
+func checkNoAgentFiles(path string, o Orchestrator) error {
+	const why = "agent files are withdrawn: every agent is started from a profile, from the Agents page, a task, a channel, the CLI or pao's MCP (ADR-0146)"
+	if o.AgentsDir != "" {
+		return fmt.Errorf("%s: agents_dir is set: %s; remove agents_dir and the agent files in that directory", path, why)
 	}
-	i := slices.IndexFunc(chs, func(c Channel) bool { return c.Name == p.LogChannel })
-	switch {
-	case i < 0:
-		return fmt.Errorf("log_channel %q is not a configured channel", p.LogChannel)
-	case chs[i].Owner != p.User:
-		return fmt.Errorf("log_channel %q is %s's, and agent %q is %s's: a log channel is one of its user's channels", p.LogChannel, chs[i].Owner, p.Name, p.User)
-	case chs[i].Target == TargetPrivate:
-		return fmt.Errorf("log_channel %q is a private conversation, where pao asks its questions; a log channel is a group or a topic", p.LogChannel)
+	dir := filepath.Join(filepath.Dir(path), "agents")
+	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	if err != nil {
+		return err
 	}
-	for _, o := range others {
-		if o.Name != p.Name && o.LogChannel == p.LogChannel {
-			return fmt.Errorf("log_channel %q is already agent %q's: a log channel is one agent's", p.LogChannel, o.Name)
-		}
+	if len(files) > 0 {
+		sort.Strings(files)
+		return fmt.Errorf("%s: %s; remove %s", path, why, strings.Join(files, ", "))
 	}
 	return nil
 }
 
-// checkBindings validates the standing bindings against the node's agents,
-// channels and admitted groups, and fills in their defaults.
-func checkBindings(path string, o *Orchestrator, agents map[string]string, users map[string]string) error {
-	k := BindingKnown{
-		Agent:    func(name string) bool { return agents[name] != "" },
-		Groups:   map[string]bool{},
-		Channels: map[string]bool{},
-		Level:    o.Level,
-	}
-	for _, c := range o.Channels {
-		k.Channels[c.Name] = true
-		for _, g := range c.Groups {
-			for _, n := range g.Names() {
-				k.Groups[n] = true
-			}
-		}
-	}
-	seen := map[string]int{}
-	for i := range o.Bindings {
-		at := fmt.Sprintf("%s: bindings[%d]", path, i)
-		if err := CheckBinding(&o.Bindings[i], k); err != nil {
-			return fmt.Errorf("%s: %w", at, err)
-		}
-		b := o.Bindings[i]
-		if err := CheckBindingOwner(b, users[b.Agent], o.Channels, o.Owner); err != nil {
-			return fmt.Errorf("%s: %w", at, err)
-		}
-		key := b.Key()
-		if prev, dup := seen[key]; dup {
-			return fmt.Errorf("%s: agent %q is already bound to %s at bindings[%d]", at, b.Agent, b.To, prev)
-		}
-		seen[key] = i
+// checkBindings refuses a standing binding in the configuration: a binding
+// names an agent, and configuration names none (ADR-0146 point 3).
+func checkBindings(path string, o *Orchestrator) error {
+	if len(o.Bindings) > 0 {
+		return fmt.Errorf("%s: bindings: a standing binding names an agent, and configuration names no agent (ADR-0146); remove bindings and bind a running agent's output from chat, the CLI or the UI", path)
 	}
 	return nil
 }
@@ -1793,7 +1724,7 @@ func CheckBinding(b *Binding, k BindingKnown) error {
 	d, err := ParseDestination(b.To)
 	switch {
 	case !k.Agent(b.Agent):
-		return fmt.Errorf("agent %q is not a configured agent", b.Agent)
+		return fmt.Errorf("no agent %q is on this node", b.Agent)
 	case b.Stream != StreamStdout && b.Stream != StreamStderr:
 		return fmt.Errorf("stream must be %q or %q", StreamStdout, StreamStderr)
 	case stderrSet:
@@ -1900,14 +1831,6 @@ func (ld Loader) validate(p core.Profile) error {
 	}
 	if p.User != "" && !channelNamePattern.MatchString(p.User) {
 		return fmt.Errorf("user %q must name a subject: lowercase letters, digits, '-' or '_', at most 32", p.User)
-	}
-	if p.LogChannel != "" {
-		if !channelNamePattern.MatchString(p.LogChannel) {
-			return fmt.Errorf("log_channel %q is not a channel name", p.LogChannel)
-		}
-		if p.User == "" {
-			return errors.New("log_channel is set but user is not: a log channel is one of the agent's user's channels")
-		}
 	}
 	if p.MessagePrefix != "" && !slices.Contains(core.Prefixes, p.MessagePrefix) {
 		return fmt.Errorf("message_prefix %q must be one of %s", p.MessagePrefix, strings.Join(core.Prefixes, ", "))

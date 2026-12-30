@@ -35,7 +35,7 @@ func checkOwner(p core.Profile) error {
 	}
 	// Older claims have no PAO user. Never silently assign them to the
 	// first profile to open them after an upgrade.
-	if string(owner) != ownerID(p) && (p.Provisioned || string(owner) != legacyOwnerID(p)) {
+	if string(owner) != ownerID(p) {
 		return errors.New("codex workspace belongs to a different agent, user or account; use a fresh workdir")
 	}
 	return nil
@@ -47,23 +47,17 @@ func (a Adapter) CheckProfile(p core.Profile) error {
 	if p.Transcript.Format != Name {
 		return errors.New("codex requires transcript.format: codex")
 	}
-	if p.Provisioned {
-		if !p.ProvisionedLogin || !subscription(p) || p.Account == "" || p.Unconfined || strings.Contains(p.Startup.Command, memoryOption) {
-			const msg = "codex profiles require share_login, a named ChatGPT account and a confined profile without memories"
-			if !p.ProvisionedLogin {
-				return fmt.Errorf("%w: %s", backend.ErrConfiguredOnly, msg)
-			}
-			return errors.New(msg)
-		}
-		// Profile validation precedes assignment of the launcher's user. No
-		// session may bind or start until that identity has been resolved.
-		if p.User == "" {
-			_, err := toolOverrides(p)
-			return err
-		}
-		if !usesServiceLogin(p) {
-			return errors.New("codex profile requires a workspace matching login_owner")
-		}
+	if !p.ProvisionedLogin || !subscription(p) || p.Account == "" || strings.Contains(p.Startup.Command, memoryOption) {
+		return errors.New("codex profiles require share_login, a named ChatGPT account and a confined profile without memories")
+	}
+	// Profile validation precedes assignment of the launcher's user. No
+	// session may bind or start until that identity has been resolved.
+	if p.User == "" {
+		_, err := toolOverrides(p)
+		return err
+	}
+	if !usesServiceLogin(p) {
+		return errors.New("codex profile requires a workspace matching login_owner")
 	}
 	if p.WorkspaceID != "" && (!subscription(p) || p.Account == "" || !backend.ValidWorkspaceID(p.WorkspaceID)) {
 		return errors.New("workspace_id requires a named ChatGPT subscription account with a lowercase UUID")
@@ -108,7 +102,7 @@ func (a Adapter) checkSession(p core.Profile) error {
 	if err := a.CheckProfile(p); err != nil {
 		return err
 	}
-	if p.Provisioned && !usesServiceLogin(p) {
+	if !usesServiceLogin(p) {
 		return errors.New("profile login is unresolved")
 	}
 	if !edits(p) && !shellEnabled(p) && p.LoginOwner == "" {
@@ -204,11 +198,10 @@ func checkLoginFile(home string) error {
 // Managed sessions require the exact live policy. Outside confinement
 // only the operator can review the hook in the native client.
 func (a Adapter) Ready(p core.Profile, l backend.Launch) bool {
-	managed := p.Provisioned || l.ManagedHooks
-	if managed && !managedGateReady(p, l) {
+	if !managedGateReady(p, l) {
 		return false
 	}
-	if !a.reviewed(p, managed) || !memoryMatches(p, l) {
+	if !a.reviewed(p) || !memoryMatches(p, l) {
 		return false
 	}
 	want, err := gateDefinition(p, l)
@@ -259,16 +252,16 @@ func openSetting(path string) (*os.File, error) {
 // Reviewed checks profile state for the external live-test client. The
 // daemon also checks the exact launch definition in Ready.
 func (a Adapter) Reviewed(p core.Profile) bool {
-	return !p.Provisioned && a.reviewed(p, false)
+	return a.reviewed(p)
 }
 
-func (a Adapter) reviewed(p core.Profile, managed bool) bool {
+func (a Adapter) reviewed(p core.Profile) bool {
 	if a.checkSession(p) != nil {
 		return false
 	}
 	home := filepath.Join(p.Transcript.Path, "live")
 	config, err := readSetting(filepath.Join(home, "config.toml"))
-	if err != nil || (!managed && len(hookState(home, config)) == 0) || !toolSettingsMatch(config, p) {
+	if err != nil || !toolSettingsMatch(config, p) {
 		return false
 	}
 	// A daemon restart must not adopt a session under changed write access
@@ -325,7 +318,7 @@ func replace(home, name string, data []byte) error {
 // ReleaseProvisioned removes only a stopped profile's private state. Its login
 // is a symlink. Removing the link leaves the service login in place.
 func (a Adapter) ReleaseProvisioned(p core.Profile) error {
-	if !p.Provisioned || !p.ProvisionedLogin || !usesServiceLogin(p) {
+	if !p.ProvisionedLogin || !usesServiceLogin(p) {
 		return errors.New("expected an owned profile")
 	}
 	home, err := os.UserHomeDir()

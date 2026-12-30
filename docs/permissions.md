@@ -79,12 +79,9 @@ Removing a group whose programs are shell commands leaves the confinement as the
 
 Every question carries `gate.ask_timeout`: unanswered when it passes, it is denied, and the agent is told so and moves on. An answer after that does not bring the action back; let the agent try again. The default is `10m`. `0` waits a day, as long as pao lets a question wait: a backend gives the gate hook a finite time and lets the call through when the hook doesn't answer, so the wait is long, never endless.
 
-Set the mode in the agent's file, or in a tag, so every agent carrying it shares it:
+Give an agent its mode when it is started, or set it in a tag, so every agent carrying it shares it:
 
 ```yaml
-# agents/notes.yaml
-mode: auto
-
 # pao.yaml
 tags:
   look-only:
@@ -93,18 +90,18 @@ tags:
 
 A profile can't set a mode. When the agent's own mode and its tags' modes differ, the most restrictive one wins: plan, then ask, then auto, then skip. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto or skip mode: a launcher other than the operator that spawns an agent with one, is refused.
 
-The operator sets an agent's own mode while it runs, temporary agents included, and it applies from the agent's next call. A question already pending stays as it was put.
+The operator sets an agent's own mode while it runs, and it applies from the agent's next call. A question already pending stays as it was put.
 
 - On the **Agents** page: the **Mode** on each agent. Auto and skip ask you to confirm first.
 - From chat: `/pao mode <agent> [ask|auto|skip|plan]`. Without a mode it shows the current one.
 - From the command line: `pao agent mode <agent> [ask|auto|skip|plan]`.
 - Over the API: `GET` and `PUT /v1/agents/{name}/mode`, with `{"mode": "auto"}`.
 
-A configured agent's file is rewritten with its comments kept, so a restart keeps the mode. A temporary agent's record is kept the same way, so a restart takes it back in the mode it was set to.
+The mode is kept in the agent's record, so a pao restart takes it back in the mode it was set to.
 
-A temporary agent can be launched in a mode: **Mode** on the launch form of the **Agents** page or a profile's page, `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator launches one in auto or skip mode; an agent launching another may give ask or plan.
+An agent can be started in a mode: **Mode** on the launch form of the **Agents** page or a profile's page, `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator launches one in auto or skip mode; an agent launching another may give ask or plan.
 
-Each of these shows the mode set on the agent and the mode in effect. Where a tag makes them differ, it names the tag, for example "set to auto mode; in effect it is ask, from tag careful". A mode in its file saved from the UI applies to a stopped agent at once, and to a running one when it next stops. An edit by hand applies at pao's next start. The **Agents** page and `/pao agents` show a mode other than ask.
+Each of these shows the mode set on the agent and the mode in effect. Where a tag makes them differ, it names the tag, for example "set to auto mode; in effect it is ask, from tag careful". The **Agents** page and `/pao agents` show a mode other than ask.
 
 An agent in auto or skip mode has its shell lines run whether or not pao can resolve them: `python3 -I`, a variable, a substitution or a glob is not put to you for that. A line pao resolves takes the level of the programs it runs, including those it follows into `sudo`, `sh -c` and `ssh` and the wrappers around them. A line pao can't resolve is never raised to yellow; it is only checked for red program names, each word before its first `ssh` as run here and each word after it as sent to another host. So `eval "$X"; mkfs.ext4 /dev/sdb` and `eval "$X"; ssh web1 sudo reboot` are asked. A flagged program, `rm -rf` among them, is red only in a line pao resolves: in a line it can't, pao reads words, not arguments.
 
@@ -112,7 +109,7 @@ The level is a seatbelt against the agent's mistakes, not a fence: it reads the 
 
 An action auto or skip mode lets through is marked `mode`, never `operator`, so it never counts as the operator's answer.
 
-The sandbox is the fence. Every agent runs sandboxed where the node can sandbox, unless it is set unconfined (below), whatever its mode: ask, plan, auto or skip, configured, temporary or a task's one-off. The mode decides only what the agent is asked, never what it sees. A sandboxed agent reaches the network only through its own proxy, and pao's state is hidden from it. It sees none of pao's home but what it needs to run:
+The sandbox is the fence. Every agent runs sandboxed, whatever its mode: ask, plan, auto or skip, and a task's one-off too. The mode decides only what the agent is asked, never what it sees. A sandboxed agent reaches the network only through its own proxy, and pao's state is hidden from it. It sees none of pao's home but what it needs to run:
 - its working directory and its inbox;
 - its backend's own home, its alone (for Claude Code, under `~/.pao.claude`), with what its profile inherits of the user's backend files shown there read-only;
 - read-only: the `pao` binary its gate hook runs, the program its profile starts, and its backend's directory in its working directory (`.claude`, made at its start if there is none). A setting there could turn the gate hook off, so it can't be changed from inside.
@@ -121,22 +118,11 @@ Everything else in pao's home is absent: dotfiles, `~/.ssh` (but see below), `~/
 
 Inside the sandbox, only pao's own user is mapped, so host root is not: `sudo` and any other setuid-root program run without privilege, whatever the node's sudoers says. The groups pao's user is in are kept, though, so a group that is root by another road (`disk`, `lxd`, `libvirt`, or `docker` where its socket is reachable) would be root for the agent too. Don't give pao's user such a group.
 
-Auto and skip are in effect only for a session that started sandboxed. An agent put in auto or skip mode while it runs is asked as in ask mode until it is restarted, and an agent running outside the sandbox is always asked so. `/pao mode`, `pao agent mode` and the **Agents** page say so: "not started confined, so it asks until it is". A pao restart takes a sandboxed agent back with its proxy served again where it was.
+Auto and skip are in effect only for a session that started sandboxed. An agent put in auto or skip mode while it runs is asked as in ask mode until it is restarted. `/pao mode`, `pao agent mode` and the **Agents** page say so: "not started confined, so it asks until it is". A pao restart takes a sandboxed agent back with its proxy served again where it was.
 
-### Running an agent outside the sandbox
+### A node that cannot sandbox
 
-An agent runs outside the sandbox when its own file says so:
-
-```yaml
-# agents/notes.yaml
-unconfined: true
-```
-
-Only the agent's own file can set it, never a profile. A temporary agent or a task's one-off is never unconfined: one set so is refused. An agent set unconfined sees the node user's whole filesystem, pao's home, `~/.ssh` and pao's state included. Its https goes through an open proxy of its own, which only fills its placeholders ([tasks.md](tasks.md)). In auto or skip mode it is asked as in ask mode. It cannot carry a tag with mounts: drop `unconfined` or the tag. If its backend shuts out a category it does not inherit, such as skills, only inside a sandbox, `pao config check` and its start refuse it. Each such agent has a standing notice: "Agent X runs outside the sandbox, as its file sets unconfined: true".
-
-There is no setting for every agent at once: each exception is one configured agent, named in its own file.
-
-A node that cannot sandbox starts only the configured agents whose own file sets it. Every other agent, every temporary agent and every task's one-off is refused: "this node cannot sandbox it: only a configured agent whose own file sets unconfined: true runs outside the sandbox; run pao where it can sandbox, which needs unprivileged user namespaces". A standing notice and a Caveats entry say the node cannot sandbox.
+No agent runs outside the sandbox. A node that cannot sandbox starts no agent, a task's one-off included, and refuses each start with "this node cannot sandbox it, and no agent runs outside the sandbox; run pao where it can sandbox, which needs unprivileged user namespaces". A standing notice and a Caveats entry say the node cannot sandbox, and why. The `unconfined` setting of an agent file is withdrawn with agent files ([agents.md](agents.md#moving-from-agent-files)).
 
 ### Outbound connections
 
@@ -193,13 +179,13 @@ tags:
 ```
 
 - **First use** — If the source folder is missing when the agent starts, pao creates it empty before mounting it, even for a read-only mount. The node user needs permission to create it.
-- **Only a sandboxed agent:** a folder is put into the agent's own view, which only a sandboxed agent has: every agent not set unconfined, whatever its mode. An agent that would run unconfined does not start while it carries a tag with mounts, and the error names the tag: drop `unconfined` or the tag. An unconfined agent already sees the node's whole filesystem as the node user, so neither a mode nor a single writer could hold for it.
+- **In the agent's own view:** a folder is put into the sandboxed view every agent has, whatever its mode.
 - **What a sandboxed agent sees:** every folder any tag mounts is hidden from every sandboxed agent at its own path, and an agent carrying a tag that names one sees it inside its home, its working directory, read-write or read-only as the tag says (ADR-0121). It is at the folder's own name there, `data` for `/srv/data`, or where `at` says, relative to the home: `ref` above. An agent whose tags name a folder more than once gets it read-write if any of them says so. As its sandbox hides pao's home, the agent also finds each of its folders in that home, at the same path below it, so a path written from the home, such as `~/data`, reaches the folder and not the small empty mount that hides the home. A folder whose place there is, holds, or lies inside something else the agent sees in the home, such as its backend's own directory, is left out there.
 - **Its place in the home:** pao makes the place empty if it is not there. A place that already holds the agent's own files, or a file, is refused at the agent's start, naming it, and nothing there is removed: a mount would hide it. An agent with no working directory does not start carrying a tag with mounts. `at` is a relative path below the home, with no `..`. One folder goes to one place whichever tag mounts it, and two folders never go to one place or one inside the other: the config is refused at load if they would.
 - **One writer at a time:** a folder is held read-write by one agent at a time. An agent that would hold it read-write while another does, or that would hold it read-write alone while another holds it read-write at all, does not start, and the error names who holds it. Readers are never held back. `concurrent: true` on a read-write mount lets agents share it read-write, for as long as every tag that mounts it read-write allows that. Two agents writing the same folder, a git working tree above all, can corrupt it or lose writes; that is on the operator and the agents that share it.
 - **Changes wait for a restart:** a running agent's mounts are set when it starts and never change while it runs (ADR-0144). A tag taken away leaves its folder mounted, in its mode and still held, until the agent's next restart; a tag gained mounts its folder at the next restart; a tag's mounts edited in the configuration apply to the agents carrying it at their next restart. Each such change is said, and shown until a restart applies it: see [mount changes and cleanup](tags.md#mount-changes-and-cleanup). To cut an agent off from a folder now, restart it.
 - **An agent that ends:** when an agent is stopped, killed or removed, pao lets go of every folder it held and removes the empty mount points it made in its home. What is in a folder is never touched.
-- **Where a folder may be:** `folder` is an absolute path. It may not hold, or be inside, one of pao's own places: its state directory, its config file's directory, its templates and agents directories, or a secret's file. The config is refused at load if it does.
+- **Where a folder may be:** `folder` is an absolute path. It may not hold, or be inside, one of pao's own places: its state directory, its config file's directory, its profiles directory, or a secret's file. The config is refused at load if it does.
 - **Harvest:** a tag's folder is mounted only in the agent's own view, and pao harvests a home after the agent has stopped, when the view is gone: the harvest holds the empty place, never the folder. Collecting a stopped agent is the same.
 - **After upgrading:** an agent still running from before this keeps its folders at their own paths until it is restarted. Restart each sandboxed agent carrying a tag with mounts, so it sees them in its home.
 
@@ -214,13 +200,12 @@ tags:
       - {folder: /srv/reviewer, mode: rw, memory: memory}
 ```
 
-An agent carrying `reviewer` keeps its memory in `reviewer/memory` in its home, which is `/srv/reviewer/memory` on the node, so what it learns outlives each disposable one-off. This is the backend's own auto-memory, relocated: for Claude Code, pao sets `autoMemoryDirectory` (and turns auto-memory on) in the settings it passes the agent, beside its status line and hooks, leaving the operator's own settings as they are. For [configured Codex agents](codex.md#native-memory) pao enables native memory automatically and points it at the same in-session mount. This can trigger additional model requests. Give each backend its own folder because the file formats differ. pao's memory driver is not involved.
+An agent carrying `reviewer` keeps its memory in `reviewer/memory` in its home, which is `/srv/reviewer/memory` on the node, so what it learns outlives each disposable one-off. This is the backend's own auto-memory, relocated: for Claude Code, pao sets `autoMemoryDirectory` (and turns auto-memory on) in the settings it passes the agent, beside its status line and hooks, leaving the operator's own settings as they are. For [Codex agents](codex.md#native-memory) pao enables native memory automatically and points it at the same in-session mount. This can trigger additional model requests. Give each backend its own folder because the file formats differ. pao's memory driver is not involved.
 
 - **Read-write only:** memory is read and written, so `memory` on an `ro` mount is refused at load. It must stay inside its mount: an absolute path, a `..`, or a link that leads out of the mount is refused at load.
-- **One memory folder per agent:** a tag names one at most, and an agent takes one at most. Two memory-naming tags on one agent are refused wherever its tags are put together: at load for a configured agent's tags; at spawn, with the requested tags, refused with the reason; at a task's dispatch, where the one-off is refused and the task waits, its log saying why; at `pao agent tags --add`, refused with the reason; and at every start. Carry one of them only.
-- **Sandboxed only, as every mount:** an agent that would run unconfined does not start while it carries a memory tag, as for any tag with mounts.
+- **One memory folder per agent:** a tag names one at most, and an agent takes one at most. Two memory-naming tags on one agent are refused wherever its tags are put together: at spawn, with the requested tags, refused with the reason; at a task's dispatch, where the one-off is refused and the task waits, its log saying why; at `pao agent tags --add`, refused with the reason; and at every start. Carry one of them only.
 - **Writers:** a memory folder follows the mount's write rules: one agent at a time unless the mount is `concurrent`, in which case several agents write one memory folder at once, at the risk that brings.
-- **A memory tag taken away:** the folder stays mounted until the agent's next start, as every mount does, so pao restarts that agent's session at once, a temporary agent's too, in the working directory it has, and the new session's memory follows the tags it carries now. A task's one-off is not restarted, since a new session would not hold its task: its run is paused, the one-off removed, and you and the task's owner are told; resume the task to dispatch it again.
+- **A memory tag taken away:** the folder stays mounted until the agent's next start, as every mount does, so pao restarts that agent's session at once, in the working directory it has, and the new session's memory follows the tags it carries now. A task's one-off is not restarted, since a new session would not hold its task: its run is paused, the one-off removed, and you and the task's owner are told; resume the task to dispatch it again.
 
 ## An agent's own working directory
 
@@ -231,9 +216,7 @@ What counts as inside is where a file really is: the path is resolved through ev
 - the backend's own settings (`.claude`, anywhere in it), which could change the agent's hooks and so its gate;
 - `.git`, whose hooks run on the next git command;
 - a file with a second hard link, which may be a file outside under another name;
-- pao's own places, where a working directory holds them: its state, its configuration's directory, the profiles and agents directories, skills sources and secret files. An agent editing its own agent file could raise its own tags. A temporary agent's directory, which is inside pao's state, is its own.
-
-A configured agent's working directory is whatever its file names. Give it a directory of its own: the agent owns everything in it.
+- pao's own places, where a working directory holds them: its state, its configuration's directory, the profiles directory, skills sources and secret files. An agent's own working directory, which pao makes inside its state, is its own.
 
 ### Its inbox, and copying, moving and removing its files
 

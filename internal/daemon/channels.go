@@ -12,10 +12,8 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/rejected"
 )
 
@@ -81,54 +79,6 @@ func wireChannels(cfg *config.Config, creds map[string]string, table adapter.Tab
 	return out, nil
 }
 
-// logChannelsOf returns the agents' log channels as their profiles in reg name
-// them now (ADR-0058 point 7), by channel name, each with its agent. A profile
-// is checked against the channels before it is loaded or saved; one naming a
-// channel the node does not run has none.
-func logChannelsOf(reg *registry.Registry, chs []config.Channel) func() map[string]string {
-	running := make(map[string]bool, len(chs))
-	for _, c := range chs {
-		running[c.Name] = true
-	}
-	return func() map[string]string {
-		out := map[string]string{}
-		for _, a := range reg.All() {
-			if ch := a.Profile.LogChannel; ch != "" && running[ch] {
-				out[ch] = a.Profile.Name
-			}
-		}
-		return out
-	}
-}
-
-// savedProfileCheck is what a profile saved while the node runs must pass, as
-// one loaded at start does: a transcript format it can read, and a log channel,
-// if it names one, among the node's channels and no other agent's. Each skill
-// its tags carry must be in a source it looks in, read as valid (ADR-0070
-// point 3), which a node starting only warns of.
-func (nb nodeBackends) savedProfileCheck(reg *registry.Registry, o config.Orchestrator, ids subjectLister) func(core.Profile) error {
-	return func(p core.Profile) error {
-		if err := nb.checkProfile(p); err != nil {
-			return err
-		}
-		if err := checkOwnerTags(ids, []core.Profile{p}); err != nil {
-			return err
-		}
-		src, err := userSkills(ids, p.User)
-		if err != nil {
-			return err
-		}
-		if err := o.CheckSkillNames(p, src); err != nil {
-			return err
-		}
-		var others []core.Profile
-		for _, a := range reg.All() {
-			others = append(others, a.Profile)
-		}
-		return config.CheckLogChannel(p, o.Channels, others)
-	}
-}
-
 // userSkills is user's own skills source, "" where the user keeps none or the
 // agent has no user (ADR-0070 point 1).
 func userSkills(ids subjectLister, user string) (string, error) {
@@ -145,24 +95,6 @@ func userSkills(ids subjectLister, user string) (string, error) {
 		}
 	}
 	return "", nil
-}
-
-// warnSkillProblems logs what stands between each agent and its skills. A
-// node starting does not refuse an agent for it (ADR-0070 point 3): its
-// sources are directories edited outside pao, and a skill gone from them, or
-// an index broken, while the node was down is narrowed as at runtime, not made
-// an outage.
-func warnSkillProblems(ids subjectLister, o config.Orchestrator, ps []core.Profile) {
-	for _, p := range ps {
-		src, err := userSkills(ids, p.User)
-		if err != nil {
-			slog.Warn("could not find an agent's skills source", "agent", p.Name, "error", err)
-			continue
-		}
-		for _, e := range o.SkillProblems(p, src) {
-			slog.Warn("an agent's skills cannot all be delivered", "agent", p.Name, "error", e)
-		}
-	}
 }
 
 // standingBindings is the configured standing bindings as the layer routes them
@@ -204,33 +136,14 @@ func rekeyIdentity(ids interface {
 	return nil
 }
 
-// warnUnknownOwners logs each channel whose owner is no subject the node knows.
-// Such a channel acts on nothing until the subject is added, which fails safe
-// but is easy to miss, as a misspelt owner would be.
 // subjectLister lists the node's human subjects.
 type subjectLister interface {
 	Subjects() ([]identity.Subject, error)
 }
 
-// checkOwnerTags checks each agent's owner tag against its user: by the
-// subjects as they are now (ADR-0065 point 6).
-func checkOwnerTags(ids subjectLister, ps []core.Profile) error {
-	subs, err := ids.Subjects()
-	if err != nil {
-		return fmt.Errorf("listing the subjects to check owner tags: %w", err)
-	}
-	human := make(map[string]bool, len(subs))
-	for _, s := range subs {
-		human[s.Name] = true
-	}
-	for _, p := range ps {
-		if err := config.CheckOwnerTag(p, func(t string) bool { return human[t] }); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
+// warnUnknownOwners logs each channel whose owner is no subject the node knows.
+// Such a channel acts on nothing until the subject is added, which fails safe
+// but is easy to miss, as a misspelt owner would be.
 func warnUnknownOwners(ids subjectLister, chs []config.Channel) {
 	subs, err := ids.Subjects()
 	if err != nil {

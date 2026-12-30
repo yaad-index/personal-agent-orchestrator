@@ -251,9 +251,6 @@ func (l *Layer) routed(channel string, m core.Message, r outRoute) []string {
 		}
 		switch t.kind {
 		case toWide:
-			if l.isLog(channel) {
-				continue // a log channel is shown its own agent's output, by its binding, and nothing else
-			}
 			for _, c := range l.wide(channel, m) {
 				if !r.covered[origin{channel: channel, conversation: c}] {
 					add(c)
@@ -312,7 +309,7 @@ func (l *Layer) unaddressed(agent string, people []string, only bool) []string {
 	var shows []string
 	byOwner := map[string][]string{}
 	for _, ch := range l.Channels() {
-		if l.isLog(ch) || !l.showsOutputOf(ch, agent) {
+		if !l.showsOutputOf(ch, agent) {
 			continue
 		}
 		s, scoped := l.scopes[ch]

@@ -35,7 +35,7 @@ func managedSetup(t *testing.T, own, managed string) (pao, mf string) {
 	dir := t.TempDir()
 	pao = filepath.Join(dir, "pao.yaml")
 	write(t, pao, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\nmanaged: managed.yaml\n"+providerPool+own)
-	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 	mf = filepath.Join(dir, "managed.yaml")
 	if managed != "" {
 		write(t, mf, managed)

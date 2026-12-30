@@ -52,7 +52,7 @@ var orchestratorReach = map[string]Reach{
 	"EgressLAN":       RestartOnly, // the egress plane's networks are made at start
 	"Node":            RestartOnly, // names the local installation
 	"Managed":         RestartOnly, // the file pao writes its managed settings to
-	"AgentsDir":       RestartOnly, // the profile files the UI edits are opened at start
+	"AgentsDir":       RestartOnly, // withdrawn and refused at load (ADR-0146)
 	"ProfilesDir":     RestartOnly, // the profile files the UI edits are opened at start
 	"StateDir":        RestartOnly, // every store pao keeps is opened in it at start
 	"Owner":           RestartOnly, // the owner's identity record is made at start
@@ -107,8 +107,7 @@ type Difference struct {
 // Empty reports whether nothing changed.
 func (d Difference) Empty() bool { return len(d.Reloadable) == 0 && len(d.RestartOnly) == 0 }
 
-// Diff is what next changes from cur. The agents' profiles are reloadable and
-// named "profiles".
+// Diff is what next changes from cur.
 func Diff(cur, next *Config) Difference {
 	var d Difference
 	add := func(name string, r Reach) {
@@ -143,9 +142,6 @@ func Diff(cur, next *Config) Difference {
 				add(name, orchestratorReach[from])
 			}
 		}
-	}
-	if !reflect.DeepEqual(cur.Profiles, next.Profiles) {
-		add("profiles", Reloadable)
 	}
 	// the three files that move per person, and the grants, are taken by a
 	// reload; the node's own bindings stay restart-only (ADR-0120 point 3)

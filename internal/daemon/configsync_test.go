@@ -87,11 +87,11 @@ func TestTheUISyncRefusesATipThatDoesNotValidate(t *testing.T) {
 	origin, clone, s, r := syncNode(t)
 	before := gitIn(t, clone, "rev-parse", "HEAD")
 	live := r.Live.Current()
-	require.NoError(t, os.WriteFile(filepath.Join(origin, "agents", "a.yaml"), []byte("name: a\nprofile: cc\nuser: op\ntranscript:\n  path: /tmp/t\n  format: nope\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(origin, "profiles", "cc.yaml"), []byte("backend: claude-code\nbogus: 1\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
 	commitConfig(t, origin, "tags:\n  team: {}\n")
 	_, err := s.Sync(context.Background())
 	require.ErrorContains(t, err, "does not validate")
-	assert.ErrorContains(t, err, "field format not found", "the validation error is in the refusal")
+	assert.ErrorContains(t, err, "field bogus not found", "the validation error is in the refusal")
 	assert.Equal(t, before, gitIn(t, clone, "rev-parse", "HEAD"), "the folder is not moved")
 	assert.Same(t, live, r.Live.Current())
 }

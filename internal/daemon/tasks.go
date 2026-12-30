@@ -261,8 +261,8 @@ func (f taskFleet) Deliver(ctx context.Context, agent, owner, text string) error
 	return nil
 }
 
-// taskOneOffs spawns and kills the temporary agents pao starts for tasks,
-// through the temporary-agent manager, with the task's owner as requester: the
+// taskOneOffs spawns and kills the agents pao starts for tasks,
+// through the agent manager, with the task's owner as requester: the
 // access matrix and the gate judge each as the owner's own spawn or kill.
 type taskOneOffs struct {
 	nb  nodeBackends
@@ -359,7 +359,7 @@ func (o taskOneOffs) Forget(agent, transcript string) error {
 	for _, f := range slices.Sorted(maps.Keys(locators)) {
 		path := locators[f](home, core.Profile{Name: agent, Workdir: workdir})
 		own = append(own, path)
-		if tmp := locators[f](home, core.Profile{Name: agent, Workdir: workdir, Provisioned: true}); tmp != path {
+		if tmp := locators[f](home, core.Profile{Name: agent, Workdir: workdir}); tmp != path {
 			provisioned = append(provisioned, tmp)
 		}
 	}
@@ -450,7 +450,7 @@ func (o taskOneOffs) Kill(ctx context.Context, owner access.Subject, agent, tran
 	return res.Harvest.ID, false, res.TranscriptErr, nil
 }
 
-// taskLiveness says an assignee, temporary or configured, has gone quiet when
+// taskLiveness says an assignee has gone quiet when
 // its status flag is idle.
 type taskLiveness struct {
 	reg        *registry.Registry

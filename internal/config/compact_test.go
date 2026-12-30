@@ -1,7 +1,6 @@
 package config
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,31 +29,23 @@ func TestATemplateSaysHowItsBackendIsCompacted(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestAnAgentsCompactPolicyIsItsOwnAndNeedsACompactableTemplate(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "pao.yaml")
-	writeRaw(t, path, "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n")
-	writeRaw(t, filepath.Join(dir, "profiles", "cc.yaml"), compactable+"compact:\n  reader: claude-code\n  window: 200000\n  command: /compact\n")
-	writeRaw(t, filepath.Join(dir, "profiles", "plain.yaml"), compactable)
+// An agent's compact policy needs a template that can be compacted: it is
+// refused when the profile it is started from is checked, not when it would
+// first apply.
+func TestACompactPolicyNeedsACompactableTemplate(t *testing.T) {
+	agent := "name: a\n" + compactable + "  path: /t/a\n"
 	policy := "compact_policy:\n  ok: 60\n  must: 85\n  prep: write your notes\n"
-	writeRaw(t, filepath.Join(dir, "agents", "a.yaml"), "name: a\nprofile: cc\ntranscript:\n  path: /t/a\n"+policy)
-	writeRaw(t, filepath.Join(dir, "agents", "b.yaml"), "name: b\nprofile: plain\ntranscript:\n  path: /t/b\n")
-	cfg, err := Load(path)
+	how := "compact:\n  reader: claude-code\n  window: 200000\n  command: /compact\n"
+
+	p, err := ParseProfile([]byte(agent+how+policy), Orchestrator{})
 	require.NoError(t, err)
-	require.Len(t, cfg.Profiles, 2)
-	assert.Equal(t, core.CompactPolicy{OK: 60, Must: 85, Prep: "write your notes"}, cfg.Profiles[0].CompactPolicy)
-	assert.False(t, cfg.Profiles[1].CompactPolicy.Set(), "an agent with no policy is never compacted")
+	assert.Equal(t, core.CompactPolicy{OK: 60, Must: 85, Prep: "write your notes"}, p.CompactPolicy)
+	p, err = ParseProfile([]byte(agent), Orchestrator{})
+	require.NoError(t, err)
+	assert.False(t, p.CompactPolicy.Set(), "an agent with no policy is never compacted")
 
-	writeRaw(t, filepath.Join(dir, "agents", "b.yaml"), "name: b\nprofile: plain\ntranscript:\n  path: /t/b\n"+policy)
-	_, err = Load(path)
-	assert.ErrorContains(t, err, "compact_policy is set, but the template cannot be compacted", "refused at load, not when it would first apply")
-
-	writeRaw(t, filepath.Join(dir, "agents", "b.yaml"), "name: b\nprofile: cc\ntranscript:\n  path: /t/b\ncompact_policy:\n  ok: 90\n  must: 80\n")
-	_, err = Load(path)
+	_, err = ParseProfile([]byte(agent+policy), Orchestrator{})
+	assert.ErrorContains(t, err, "compact_policy is set, but the template cannot be compacted")
+	_, err = ParseProfile([]byte(agent+how+"compact_policy:\n  ok: 90\n  must: 80\n"), Orchestrator{})
 	assert.ErrorContains(t, err, "compact_policy: ok 90 must be below must 80")
-
-	templates, err := LoadTemplates(filepath.Join(dir, "profiles"))
-	require.NoError(t, err)
-	_, err = ParseAgent([]byte("name: c\nprofile: plain\ntranscript:\n  path: /t/c\n"+policy), templates, Orchestrator{})
-	assert.ErrorContains(t, err, "the template cannot be compacted", "refused as an agent saved from the UI is checked")
 }

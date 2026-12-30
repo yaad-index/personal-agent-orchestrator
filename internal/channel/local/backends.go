@@ -20,14 +20,13 @@ type BackendTemplateJSON struct {
 	Account string `json:"account,omitempty"`
 }
 
-// BackendAgentJSON lists an agent with its backend settings and optional profile.
+// BackendAgentJSON lists an agent with its account and the profile it was
+// started from.
 type BackendAgentJSON struct {
-	Name      string `json:"name"`
-	Template  string `json:"template,omitempty"`
-	Account   string `json:"account,omitempty"`
-	Temporary bool   `json:"temporary"`
-	Profile   string `json:"profile,omitempty"`
-	State     string `json:"state"`
+	Name    string `json:"name"`
+	Account string `json:"account,omitempty"`
+	Profile string `json:"profile,omitempty"`
+	State   string `json:"state"`
 }
 
 // WithBackends serves the backends in use at GET /v1/backends.

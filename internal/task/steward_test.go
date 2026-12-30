@@ -283,8 +283,8 @@ func TestAnEditKeepsTheWholeTextItReplaced(t *testing.T) {
 	assert.Equal(t, got, get(t, s, tk.ID), "and it is read back")
 }
 
-// TestAReleaseHandsAConfiguredAgentsTaskBackAtOnce pins ADR-0072 point 4.
-func TestAReleaseHandsAConfiguredAgentsTaskBackAtOnce(t *testing.T) {
+// TestAReleaseHandsAnOperatorLaunchedAgentsTaskBackAtOnce pins ADR-0072 point 4.
+func TestAReleaseHandsAnOperatorLaunchedAgentsTaskBackAtOnce(t *testing.T) {
 	ctx := context.Background()
 	s, _, h := stewardService(t)
 	tk := worked(t, s, access.Operator)

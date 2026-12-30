@@ -25,7 +25,7 @@ type NodeAgentJSON struct {
 	CanResume   bool           `json:"can_resume,omitempty"`
 	CurrentTask *AgentTaskJSON `json:"current_task,omitempty"`
 	Profile     string         `json:"profile,omitempty"`
-	// Workdir is the absolute working directory of a local configured agent.
+	// Workdir is the agent's absolute working directory on this node.
 	Workdir    string   `json:"workdir,omitempty"`
 	LoginIssue string   `json:"login_issue,omitempty"`
 	Name       string   `json:"name"`
@@ -45,14 +45,12 @@ type NodeAgentJSON struct {
 	State        string    `json:"state"`
 	Flag         string    `json:"flag"`
 	LastActivity time.Time `json:"last_activity,omitzero"`
-	// Temporary says the agent was spawned from a profile (ADR-0006).
-	Temporary bool `json:"temporary"`
 	// User is the person the agent belongs to.
 	User string `json:"user,omitempty"`
-	// LaunchedBy is the subject that launched a temporary agent, as access
+	// LaunchedBy is the subject that launched the agent, as access
 	// names it; it reaches the agent while the agent exists (ADR-0078).
 	LaunchedBy string `json:"launched_by,omitempty"`
-	// Answers names the channel a temporary agent answers in because it was
+	// Answers names the channel the agent answers in because it was
 	// launched onto it (ADR-0079).
 	Answers string `json:"answers,omitempty"`
 	// OneOff says a task launched the agent: it has end only, and its home is

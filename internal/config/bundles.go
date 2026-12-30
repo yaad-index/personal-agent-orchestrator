@@ -326,7 +326,7 @@ func (o Orchestrator) MountFolders() []string {
 // its secret files. A mount there would bind back into a confined agent what
 // confinement hides from it.
 func checkMounts(path string, o *Orchestrator) error {
-	own := []string{o.StateDir, filepath.Dir(path), o.ProfilesDir, o.AgentsDir}
+	own := []string{o.StateDir, filepath.Dir(path), o.ProfilesDir}
 	for _, s := range o.Secrets {
 		if s.File != "" {
 			own = append(own, s.File)

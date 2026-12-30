@@ -68,7 +68,7 @@ func newStreamRig(t *testing.T) *streamRig {
 	r := &streamRig{transcript: filepath.Join(dir, "bee.jsonl"), local: &recChannel{name: "local"}, other: &recChannel{name: "chat"}}
 	require.NoError(t, os.WriteFile(r.transcript, nil, 0o600))
 	r.reg = registry.New()
-	require.NoError(t, r.reg.Add(core.Profile{Name: "bee", User: "alice", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}))
+	require.NoError(t, r.reg.AddTemp(core.Profile{Name: "bee", User: "alice", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}, registry.TempInfo{}))
 	st, err := msgstore.Open(filepath.Join(dir, "m.db"), 100)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
@@ -502,8 +502,6 @@ func TestTaskOutputStreamRedirect(t *testing.T) {
 	require.Empty(t, r.sc.saved.all())
 	require.Error(t, api.SetStream(t.Context(), "worker", "chat", 1))
 	o.channels[0].Owner = "owner"
-	r.sc.logs = func() map[string]string { return map[string]string{"chat": "logger"} }
-	require.Error(t, api.SetStream(t.Context(), "worker", "chat", 1))
 	send("fourth")
 	require.Equal(t, []string{"first", "fourth"}, r.local.texts())
 }

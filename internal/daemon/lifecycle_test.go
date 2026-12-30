@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func panePID(t *testing.T, n *node, name string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestTheOperatorStartsStopsAndRestartsAConfiguredAgentOnThisNode(t *testing.T) {
+func TestTheOperatorStartsStopsAndRestartsAnAgentOnThisNode(t *testing.T) {
 	n := startNode(t, map[string]string{"bee": ""})
 	ctx := context.Background()
 	require.False(t, tmuxHasSession(t, n, "bee"), "an agent starts with its first message")
@@ -50,6 +51,7 @@ func TestTheOperatorStartsStopsAndRestartsAConfiguredAgentOnThisNode(t *testing.
 	require.NoError(t, n.client.AgentAction(ctx, "bee", "restart"))
 	second := panePID(t, n, "bee")
 	assert.NotEqual(t, first, second, "a restart is a new session")
+	assert.Equal(t, "Agent restarted with a fresh session. Earlier conversation is not carried over.", n.next(t).Text, "and its channel is told")
 
 	require.NoError(t, n.client.AgentAction(ctx, "bee", "stop"))
 	assert.False(t, tmuxHasSession(t, n, "bee"))
@@ -107,8 +109,7 @@ func TestTheOperatorStopsRestartsAndCollectsAnAgentItLaunched(t *testing.T) {
 
 	agents, err := n.client.Agents(ctx)
 	require.NoError(t, err)
-	require.Len(t, agents, 1, "collecting ended nothing")
-	assert.Equal(t, "tmp-a", agents[0].Name)
+	assert.True(t, slices.ContainsFunc(agents, func(a local.AgentJSON) bool { return a.Name == "tmp-a" }), "collecting ended nothing")
 
 	require.NoError(t, n.client.AgentAction(ctx, "tmp-a", "start"))
 	assert.True(t, tmuxHasSession(t, n, "tmp-a"), "a stopped agent starts again, in the home it kept")
@@ -150,7 +151,7 @@ func TestATemplatesPromptAnswersAQuestionItsBackendStopsAt(t *testing.T) {
 		"unanswered": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			n := startNodeWith(t, map[string]string{"bee": question}, func(_, _ string, cfg *config.Config) {
+			n := startNodeWith(t, map[string]string{"bee": question}, func(_, _ string, cfg *testConfig) {
 				cfg.Profiles[0].Prompts = prompts
 				cfg.Profiles[0].Startup.ReadyTimeout = 3 * time.Second
 			})
@@ -165,15 +166,14 @@ func TestATemplatesPromptAnswersAQuestionItsBackendStopsAt(t *testing.T) {
 }
 
 func TestATasksOneOffHasEndOnly(t *testing.T) {
-	oneOff := registry.AgentView{Temp: &registry.TempView{Info: registry.TempInfo{OneOff: true}}}
-	launched := registry.AgentView{Temp: &registry.TempView{Info: registry.TempInfo{Launcher: "operator"}}}
+	oneOff := registry.AgentView{Info: registry.TempInfo{OneOff: true}}
+	launched := registry.AgentView{Info: registry.TempInfo{Launcher: "operator"}}
 	for _, verb := range []string{"started", "stopped", "restarted"} {
 		err := refuseOneOff("t1", oneOff, verb)
-		require.ErrorIs(t, err, errTemporaryAgent, verb)
+		require.ErrorIs(t, err, errOneOff, verb)
 		assert.Contains(t, err.Error(), "end only", verb)
 		assert.Contains(t, err.Error(), verb)
 		assert.NoError(t, refuseOneOff("t1", launched, verb), "an agent the operator launched is "+verb)
-		assert.NoError(t, refuseOneOff("bee", registry.AgentView{}, verb), "a configured one too")
 	}
 }
 
@@ -202,16 +202,16 @@ func TestRestartSessionForOneOff(t *testing.T) {
 	require.NoError(t, reg.SetState("task-1", core.Running))
 	probe := &restartProbe{}
 	l := lifecycle{reg: reg, plane: probe, follow: probe, router: route.New(reg, probe, nil)}
-	require.ErrorIs(t, l.Restart(t.Context(), "task-1"), errTemporaryAgent)
+	require.ErrorIs(t, l.Restart(t.Context(), "task-1"), errOneOff)
 	l.session = func(core.Profile) (string, error) { return "conversation", nil }
-	require.ErrorIs(t, l.Resume(t.Context(), "task-1"), errTemporaryAgent)
+	require.ErrorIs(t, l.Resume(t.Context(), "task-1"), errOneOff)
 	require.Empty(t, probe.events)
 	require.NoError(t, l.restartSession(t.Context(), "task-1"))
 	assert.Equal(t, []string{"kill task-1", "stop following task-1", "launch task-1"}, probe.events)
 }
 
 func TestBrowserStartReportsPendingAndKeepsTimedOutSessionStoppable(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"stuck": stuckAgent}, func(_, _ string, c *config.Config) {
+	n := startNodeWith(t, map[string]string{"stuck": stuckAgent}, func(_, _ string, c *testConfig) {
 		c.Profiles[0].Startup.ReadyTimeout = 2 * time.Second
 	})
 	ctx := t.Context()
@@ -262,7 +262,7 @@ func TestRunningStateClearsOnlyObservedStartFailure(t *testing.T) {
 func TestResumeChecksBeforeStoppingAndKeepsFollower(t *testing.T) {
 	reg := registry.New()
 	p := core.Profile{Name: "agent", Tags: []string{"team"}, Workdir: t.TempDir()}
-	require.NoError(t, reg.Add(p))
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 	require.NoError(t, reg.SetState(p.Name, core.Running))
 	probe := &restartProbe{}
 	l := lifecycle{reg: reg, plane: probe, follow: probe, router: route.New(reg, probe, nil)}
@@ -279,9 +279,9 @@ func TestResumeChecksBeforeStoppingAndKeepsFollower(t *testing.T) {
 	require.Equal(t, p, probe.launched)
 }
 
-func TestTemporaryAgentOffersResumeAndKeepsItsLaunch(t *testing.T) {
+func TestALaunchedAgentOffersResumeAndKeepsItsLaunch(t *testing.T) {
 	reg := registry.New()
-	p := core.Profile{Name: "agent", Provisioned: true, Workdir: t.TempDir(), Tags: []string{"team"}}
+	p := core.Profile{Name: "agent", Workdir: t.TempDir(), Tags: []string{"team"}}
 	info := registry.TempInfo{Launcher: "operator", Profile: "template", Channel: "local"}
 	require.NoError(t, reg.AddTemp(p, info))
 	require.NoError(t, reg.SetState(p.Name, core.Running))
@@ -293,7 +293,7 @@ func TestTemporaryAgentOffersResumeAndKeepsItsLaunch(t *testing.T) {
 	}
 	api := lifecycleAPI{starts: &startTracker{}, life: life}
 	view := api.withStarts(func() local.NodeJSON {
-		return local.NodeJSON{Agents: []local.NodeAgentJSON{{Name: p.Name, State: "running", Temporary: true}}}
+		return local.NodeJSON{Agents: []local.NodeAgentJSON{{Name: p.Name, State: "running"}}}
 	})
 	require.False(t, view().Agents[0].CanResume)
 	require.Error(t, api.Resume(t.Context(), p.Name))
@@ -313,7 +313,7 @@ func TestTemporaryAgentOffersResumeAndKeepsItsLaunch(t *testing.T) {
 
 func TestRestartChatAfterReadiness(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "agent"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "agent"}, registry.TempInfo{}))
 	require.NoError(t, reg.SetState("agent", core.Running))
 	probe := &restartProbe{}
 	l := lifecycle{reg: reg, plane: probe, follow: probe, router: route.New(reg, probe, nil)}

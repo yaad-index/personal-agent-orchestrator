@@ -80,13 +80,10 @@ A host that is this node as another user needs an sshd here that lets that user 
 
 ## Giving the tool to an agent
 
-pao's MCP surface has one `exec` tool. An agent reaches it by carrying a tag with an `exec` block (ADR-0065), in its agent file:
+pao's MCP surface has one `exec` tool. An agent reaches it by carrying a tag with an `exec` block (ADR-0065), given when it is started:
 
-```yaml
-# agents/ops.yaml
-name: ops
-profile: claude-code-sonnet
-tags: [web-pkg]
+```sh
+pao spawn claude-code --name ops --tag web-pkg
 ```
 
 An agent without such a tag is not offered the tool, and a call to it is answered as one to a tool that does not exist. A one-off reaches it when its task carries the tag.

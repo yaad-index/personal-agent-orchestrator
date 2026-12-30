@@ -65,7 +65,7 @@ func toolNames(t *testing.T, cs *mcp.ClientSession) []string {
 func TestAnAgentReachesAnUpstreamToolOnlyThroughATagItCarriesAndPaoCallsItWithItsOwnCredential(t *testing.T) {
 	url, calls := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
-	n := startNodeWith(t, map[string]string{"boss": "", "other": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": "", "other": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
 			Name: "search", URL: url, CredentialEnv: upstreamCredEnv,
 			Tools: map[string]config.UpstreamTool{"query": {Tags: []string{"research"}, Risk: gate.RiskRead}},
@@ -110,7 +110,7 @@ func TestAnAgentReachesAnUpstreamToolOnlyThroughATagItCarriesAndPaoCallsItWithIt
 func TestAnOperatorWhoseSessionIsOpenIsToldOfAToolGrantAddedToIt(t *testing.T) {
 	url, _ := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
 			Name: "search", URL: url, CredentialEnv: upstreamCredEnv,
 			Tools: map[string]config.UpstreamTool{"query": {Tags: []string{"research"}, Risk: gate.RiskRead}},
@@ -145,7 +145,7 @@ func TestAnOperatorWhoseSessionIsOpenIsToldOfAToolGrantAddedToIt(t *testing.T) {
 func TestATagsRedGroupBindsItsToolForEveryCallerAtTheGate(t *testing.T) {
 	url, calls := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
 			Name: "search", URL: url, CredentialEnv: upstreamCredEnv,
 			Tools: map[string]config.UpstreamTool{"query": {Tags: []string{"research", "lookup"}, Risk: gate.RiskRead}},

@@ -159,6 +159,28 @@ type env struct {
 	now      *time.Time
 }
 
+// spawned lists every registered agent but boss, the fixture's own.
+func (e *env) spawned() []registry.TempView {
+	var out []registry.TempView
+	for _, v := range e.reg.Temps() {
+		if v.Profile.Name != "boss" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// listed is the manager's listing of every agent but boss, the fixture's own.
+func (e *env) listed() []Status {
+	var out []Status
+	for _, s := range e.m.List() {
+		if s.Name != "boss" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func locate(format string, p core.Profile) (string, bool) {
 	if format == "harness-jsonl" {
 		return filepath.Join(p.Workdir, ".t"), true
@@ -185,9 +207,11 @@ func newEnv(t *testing.T, profiles map[string]string, opts ...func(*env)) *env {
 	e.store = harvest.New(filepath.Join(root, "harvest"), nil)
 	var reps []reported
 	e.reports = &reps
-	// boss is a configured agent of alice's, the node's owner, whom an agent
-	// spawned by boss or by the operator belongs to
-	require.NoError(t, e.reg.Add(core.Profile{Name: "boss", User: "alice", Tags: []string{"alice"}}))
+	// boss is an agent of alice's, the node's owner, whom an agent spawned by
+	// boss or by the operator belongs to
+	bossDir := filepath.Join(root, "boss")
+	require.NoError(t, os.MkdirAll(bossDir, 0o700))
+	require.NoError(t, e.reg.AddTemp(core.Profile{Name: "boss", User: "alice", Tags: []string{"alice"}, Workdir: bossDir}, registry.TempInfo{Created: now, Profile: "lead"}))
 	for _, o := range opts {
 		o(e)
 	}
@@ -269,7 +293,7 @@ func TestSpawnOfAnUnknownLaunchProfileCreatesNothing(t *testing.T) {
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "nope", Requester: access.Operator})
 	require.ErrorIs(t, err, ErrNoProfile)
 	assert.Empty(t, dirs(t, e.prov.Root))
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 	assert.Empty(t, e.ev.all())
 }
 
@@ -305,7 +329,7 @@ func TestSpawnChannelChoice(t *testing.T) {
 			if c.wantErr {
 				require.ErrorIs(t, err, ErrBadRequest)
 				assert.Empty(t, dirs(t, e.prov.Root), "a refused channel provisions nothing")
-				assert.Empty(t, e.reg.Temps())
+				assert.Empty(t, e.spawned())
 				return
 			}
 			require.NoError(t, err)
@@ -323,20 +347,20 @@ func TestSpawnRefusesABadName(t *testing.T) {
 	assert.Empty(t, dirs(t, e.prov.Root))
 }
 
-func TestSpawnOverAConfiguredAgentsNameChangesNothing(t *testing.T) {
+func TestSpawnOverAStoppedAgentsNameChangesNothing(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
-	// boss is the configured agent newEnv adds
+	// boss is the stopped agent newEnv adds
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "boss", Requester: access.Operator})
 	require.ErrorIs(t, err, registry.ErrDuplicate)
 	assert.Empty(t, dirs(t, e.prov.Root), "the workdir made for the refused agent is removed")
 	assert.Empty(t, e.channels.bound)
 	_, _, ok := e.reg.Lookup("boss")
 	assert.True(t, ok)
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 	assert.NotContains(t, e.ev.all(), "start:boss")
 }
 
-func TestSpawnOverALiveTemporaryAgentLeavesItAlone(t *testing.T) {
+func TestSpawnOverALiveAgentLeavesItAlone(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	first := e.spawn(t, "tmp-a")
 	require.NoError(t, os.WriteFile(filepath.Join(first.Workdir, "work.txt"), []byte("mine"), 0o600))
@@ -344,7 +368,7 @@ func TestSpawnOverALiveTemporaryAgentLeavesItAlone(t *testing.T) {
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
 	assert.FileExists(t, filepath.Join(first.Workdir, "work.txt"), "the live agent's files are untouched")
-	assert.Len(t, e.reg.Temps(), 1)
+	assert.Len(t, e.spawned(), 1)
 }
 
 func TestSpawnLaunchFailureUndoesEverything(t *testing.T) {
@@ -352,7 +376,7 @@ func TestSpawnLaunchFailureUndoesEverything(t *testing.T) {
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
 
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 	assert.Empty(t, dirs(t, e.prov.Root))
 	assert.Empty(t, e.channels.bound)
 	assert.Equal(t, []string{"bind:tmp-a:local", "start:tmp-a", "kill:tmp-a", "stop-follow:tmp-a", "unbind:tmp-a"}, e.ev.all(), "session, follower and binding are taken back too")
@@ -383,7 +407,7 @@ func TestSpawnWithNoWayToLocateTheTranscriptUndoesTheWorkdir(t *testing.T) {
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
 	require.Error(t, err)
 	assert.Empty(t, dirs(t, e.prov.Root))
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 	assert.Empty(t, e.ev.all(), "nothing was started")
 }
 
@@ -393,7 +417,7 @@ func TestAnAgentCannotSpawnByDefault(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	assert.Empty(t, e.gate.got, "the gate is not even asked: access said no first")
 	assert.Empty(t, dirs(t, e.prov.Root))
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Subject{}})
 	require.ErrorIs(t, err, ErrNotFound, "nobody is not allowed either")
@@ -421,7 +445,7 @@ func TestAGateDenialStopsAnAgentSpawn(t *testing.T) {
 	require.ErrorIs(t, err, ErrDenied)
 	assert.Contains(t, err.Error(), "no thanks")
 	assert.Empty(t, dirs(t, e.prov.Root))
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 }
 
 func TestNoGateMeansNoAgentRequestGoesThrough(t *testing.T) {
@@ -431,14 +455,14 @@ func TestNoGateMeansNoAgentRequestGoesThrough(t *testing.T) {
 	e.m.Gate = nil
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Agent("boss")})
 	require.ErrorIs(t, err, ErrDenied)
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 }
 
 func TestNoGateStillLetsTheOperatorSpawn(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Gate = nil
 	e.spawn(t, "a")
-	assert.Len(t, e.reg.Temps(), 1)
+	assert.Len(t, e.spawned(), 1)
 }
 
 // Kill ----------------------------------------------------------------
@@ -489,11 +513,10 @@ func TestKillReportsTheHarvestToWhoeverAsked(t *testing.T) {
 	assert.Contains(t, (*e.reports)[0].text, "README.md")
 }
 
-func TestKillOfAnUnknownOrConfiguredAgentTouchesNothing(t *testing.T) {
+func TestKillOfAnUnknownAgentTouchesNothing(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
-	// boss is the configured agent newEnv adds
 
-	for _, name := range []string{"missing", "boss", ""} {
+	for _, name := range []string{"missing", ""} {
 		_, err := e.m.Kill(context.Background(), KillRequest{Name: name, Requester: access.Operator})
 		require.ErrorIs(t, err, ErrNotFound, name)
 	}
@@ -673,7 +696,7 @@ func TestListShowsTheFlagAndNeverKills(t *testing.T) {
 	e.spawn(t, "b")
 	e.spawn(t, "a")
 
-	got := e.m.List()
+	got := e.listed()
 	require.Len(t, got, 2)
 	assert.Equal(t, "a", got[0].Name)
 	assert.Equal(t, registry.FlagActive, got[0].Flag)
@@ -682,15 +705,15 @@ func TestListShowsTheFlagAndNeverKills(t *testing.T) {
 
 	*e.now = e.now.Add(11 * time.Minute)
 	e.reg.Touch("b", *e.now, true)
-	got = e.m.List()
+	got = e.listed()
 	assert.Equal(t, registry.FlagUnused, got[0].Flag, "never given a message")
 	assert.Equal(t, registry.FlagActive, got[1].Flag)
 
 	*e.now = e.now.Add(24 * time.Hour)
-	got = e.m.List()
+	got = e.listed()
 	assert.Equal(t, registry.FlagUnused, got[0].Flag)
 	assert.Equal(t, registry.FlagIdle, got[1].Flag)
-	assert.Len(t, e.reg.Temps(), 2, "flagging never removes an agent")
+	assert.Len(t, e.spawned(), 2, "flagging never removes an agent")
 	assert.NotContains(t, e.ev.all(), "kill:a")
 	assert.NotContains(t, e.ev.all(), "kill:b")
 }
@@ -701,9 +724,9 @@ func TestListUsesConfiguredThresholds(t *testing.T) {
 	e.m.Thresholds = func() registry.Thresholds { return th }
 	e.spawn(t, "a")
 	*e.now = e.now.Add(2 * time.Minute)
-	assert.Equal(t, registry.FlagUnused, e.m.List()[0].Flag)
+	assert.Equal(t, registry.FlagUnused, e.listed()[0].Flag)
 	th = registry.Thresholds{UnusedAfter: time.Hour, IdleAfter: time.Hour}
-	assert.Equal(t, registry.FlagActive, e.m.List()[0].Flag, "the thresholds are read at each listing, so a reload is seen")
+	assert.Equal(t, registry.FlagActive, e.listed()[0].Flag, "the thresholds are read at each listing, so a reload is seen")
 }
 
 func TestSpawnRefusesAProfileTheNodeCannotRunBeforeStartingAnything(t *testing.T) {
@@ -714,7 +737,7 @@ func TestSpawnRefusesAProfileTheNodeCannotRunBeforeStartingAnything(t *testing.T
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.Contains(t, err.Error(), "no reader for harness-jsonl")
 	assert.Empty(t, dirs(t, e.prov.Root))
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 	assert.Empty(t, e.ev.all())
 }
 
@@ -741,7 +764,7 @@ func TestSpawnRefusesTheNamesPaoSpeaksAsAndItsCommandWords(t *testing.T) {
 		require.ErrorIs(t, err, ErrBadRequest, name)
 	}
 	assert.Empty(t, dirs(t, e.prov.Root))
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 }
 
 func TestAnUnauthorizedAgentRequestIsStillRefused(t *testing.T) {
@@ -805,7 +828,7 @@ func TestAnExtraTagMustBeOneTheRequesterHoldsByTag(t *testing.T) {
 			require.ErrorIs(t, err, ErrNotFound, "refused as an agent that does not exist")
 			assert.Empty(t, e.gate.got, "and the gate is not asked")
 			assert.Empty(t, dirs(t, e.prov.Root))
-			assert.Empty(t, e.reg.Temps())
+			assert.Empty(t, e.spawned())
 		})
 	}
 }
@@ -845,7 +868,7 @@ func TestAMalformedTagIsABadRequest(t *testing.T) {
 		e := newEnv(t, map[string]string{"researcher": launchYAML})
 		_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{tag}, Requester: access.Operator})
 		require.ErrorIs(t, err, ErrBadRequest, "%q", tag)
-		assert.Empty(t, e.reg.Temps())
+		assert.Empty(t, e.spawned())
 	}
 }
 
@@ -860,10 +883,10 @@ func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "forbidden", Requester: access.Operator})
 	require.ErrorIs(t, err, ErrDenied)
 	assert.Contains(t, err.Error(), "denied by policy")
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 
 	e.spawn(t, "allowed")
-	assert.Len(t, e.reg.Temps(), 1, "a spawn no deny matches goes through unasked, as before")
+	assert.Len(t, e.spawned(), 1, "a spawn no deny matches goes through unasked, as before")
 }
 
 func TestAKillEndsTheAgentsRunsAfterItStopsAndBeforeTheHarvestTakesTheirOutput(t *testing.T) {
@@ -903,7 +926,7 @@ func TestCarryingATagNeverLetsAnAgentPutItOnAnother(t *testing.T) {
 	e.m.Carries = carries
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
 	require.ErrorIs(t, err, ErrNotFound, "carrying alice is not holding it")
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "alice")}, Carries: carries}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"alice"}, Requester: boss})
@@ -934,7 +957,7 @@ func TestAnAgentLaunchesOnlyWithTagsItCarriesAndIsGranted(t *testing.T) {
 			_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: append(c.extra, "research"), Requester: boss})
 			require.ErrorIs(t, err, ErrNotFound)
 			assert.Empty(t, e.gate.got, "refused before the gate is asked")
-			assert.Empty(t, e.reg.Temps())
+			assert.Empty(t, e.spawned())
 		})
 	}
 }
@@ -958,7 +981,7 @@ func TestOneHeldLaunchTagNeverStandsInForTheOthers(t *testing.T) {
 	e.m.Carries = carrying("boss", "research", "night")
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research", "night"}, Requester: boss})
 	require.ErrorIs(t, err, ErrNotFound, "night is the profile's, and boss is not granted it")
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 
 	e.m.Auth = access.Matrix{Grants: grantsOf{agentTag(boss, "research"), agentTag(boss, "night")}}
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research", "night"}, Requester: boss})
@@ -1018,7 +1041,7 @@ func TestAnAgentPassesItsOwnUserToTheAgentsItSpawns(t *testing.T) {
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "b", User: "alice", Requester: access.Agent("boss")})
 	assert.ErrorIs(t, err, ErrBadRequest, "an agent names no user")
 
-	require.NoError(t, e.reg.Add(core.Profile{Name: "stray"}))
+	require.NoError(t, e.reg.AddTemp(core.Profile{Name: "stray"}, registry.TempInfo{Created: *e.now, Profile: "lead"}))
 	e.m.Carries = carrying("stray", "research")
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "c", Requester: access.Agent("stray")})
 	require.ErrorIs(t, err, ErrBadRequest)
@@ -1088,8 +1111,8 @@ func TestTheOperatorsLaunchOntoAChatChannelAnswersThereAndKillReleasesIt(t *test
 	ev := e.ev.all()
 	assert.Less(t, slices.Index(ev, "bind:tmp-a:chat"), slices.Index(ev, "answer:chat:tmp-a:false"), "it answers once its output is bound")
 	assert.Less(t, slices.Index(ev, "answer:chat:tmp-a:false"), slices.Index(ev, "start:tmp-a"))
-	require.Len(t, e.m.List(), 1)
-	assert.Equal(t, "chat", e.m.List()[0].Answers)
+	require.Len(t, e.listed(), 1)
+	assert.Equal(t, "chat", e.listed()[0].Answers)
 
 	_, err = e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator})
 	require.NoError(t, err)
@@ -1104,7 +1127,7 @@ func TestALaunchOntoTheLocalChannelIsOutputOnly(t *testing.T) {
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "local", Requester: access.Operator})
 	require.NoError(t, err)
 	assert.Empty(t, a.held)
-	assert.Empty(t, e.m.List()[0].Answers)
+	assert.Empty(t, e.listed()[0].Answers)
 	_, err = e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator})
 	require.NoError(t, err)
 	assert.NotContains(t, strings.Join(e.ev.all(), " "), "release:")
@@ -1122,7 +1145,7 @@ func TestALaunchTheChannelRefusesMakesNothing(t *testing.T) {
 			_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
 			require.ErrorIs(t, err, ErrBadRequest)
 			assert.Empty(t, dirs(t, e.prov.Root), "refused before anything is made")
-			assert.Empty(t, e.reg.Temps())
+			assert.Empty(t, e.spawned())
 			assert.Empty(t, e.channels.bound)
 		})
 	}
@@ -1145,7 +1168,7 @@ func TestAnAnswerThatFailsTakesTheLaunchBack(t *testing.T) {
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Channel: "chat", Requester: access.Operator})
 	require.ErrorContains(t, err, "disk full")
 	assert.Empty(t, dirs(t, e.prov.Root))
-	assert.Empty(t, e.reg.Temps())
+	assert.Empty(t, e.spawned())
 	assert.Empty(t, e.channels.bound)
 	assert.NotContains(t, e.ev.all(), "start:tmp-a")
 }
@@ -1406,7 +1429,7 @@ func TestSpawnRechecksAfterProvisioning(t *testing.T) {
 	require.ErrorIs(t, err, ErrBadRequest)
 	require.Equal(t, 2, checks)
 	require.NoDirExists(t, e.prov.Dir("test"))
-	require.Empty(t, e.reg.Temps())
+	require.Empty(t, e.spawned())
 	require.Empty(t, e.ev.all())
 }
 
@@ -1465,7 +1488,7 @@ func TestSpawnRefusesATagTheRegistryDoesNotDefine(t *testing.T) {
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"reprots"}, Requester: access.Operator})
 	require.ErrorIs(t, err, ErrBadRequest)
 	assert.ErrorContains(t, err, `undefined tag "reprots" in node configuration`)
-	assert.Empty(t, e.m.List(), "no agent was made")
+	assert.Empty(t, e.listed(), "no agent was made")
 
 	// a tag used by another agent must also be registered
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"research"}, Requester: access.Operator})

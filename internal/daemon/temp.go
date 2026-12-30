@@ -82,7 +82,7 @@ func (nb nodeBackends) checkProfile(p core.Profile) error {
 	return nil
 }
 
-// tempProfileCheck is how a temporary agent's profile is checked at spawn. It
+// tempProfileCheck is how an agent's profile is checked at spawn. It
 // comes from a profile, which may name an account this node does not have or
 // ask its backend for what it cannot do; it is refused then as a profile file
 // is refused at load.
@@ -203,13 +203,13 @@ func translate(err error) error {
 		return nil
 	case errors.Is(err, temp.ErrNotFound), errors.Is(err, temp.ErrNoProfile), errors.Is(err, harvest.ErrNotFound):
 		return translated{local.ErrNotFound, err}
-	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, temp.ErrCollectUnavailable), errors.Is(err, workdir.ErrBadSource):
+	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, workdir.ErrBadSource):
 		return translated{local.ErrBadRequest, err}
 	case errors.Is(err, registry.ErrDuplicate), errors.Is(err, workdir.ErrExists), errors.Is(err, temp.ErrSessionLives):
 		return translated{local.ErrConflict, err}
 	case errors.Is(err, temp.ErrDenied):
 		return translated{local.ErrForbidden, err}
-	case errors.Is(err, errViewer), errors.Is(err, errTemporaryAgent):
+	case errors.Is(err, errViewer), errors.Is(err, errOneOff):
 		return translated{local.ErrConflict, err}
 	case errors.Is(err, errTooManyWatches):
 		return translated{local.ErrBusy, err}
@@ -230,7 +230,7 @@ func (a tempAPI) Kill(ctx context.Context, name string, noCollect bool) (local.K
 	if err != nil {
 		return local.KillJSON{}, translate(err)
 	}
-	return local.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected, WorkdirRetained: res.WorkdirRetained}, nil
+	return local.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected}, nil
 }
 
 // Collect harvests a stopped agent the operator launched on this node,
@@ -250,7 +250,7 @@ func (a tempAPI) Left(ctx context.Context) ([]local.LeftJSON, error) {
 	}
 	out := make([]local.LeftJSON, 0, len(left))
 	for _, l := range left {
-		out = append(out, local.LeftJSON{Name: l.Name, Running: l.Running, Reason: l.Reason, Collectable: l.Collectable})
+		out = append(out, local.LeftJSON{Name: l.Name, Running: l.Running, Reason: l.Reason})
 	}
 	return out, nil
 }
@@ -294,7 +294,7 @@ func (a tempAPI) DeleteHarvest(_ context.Context, id string) error {
 	return translate(a.store.Delete(access.Operator, id))
 }
 
-// launchedBy reports whether s launched the temporary agent of that name, which
+// launchedBy reports whether s launched the agent of that name, which
 // it reaches while the agent is registered (ADR-0078).
 func launchedBy(reg *registry.Registry) func(s access.Subject, agent string) bool {
 	return func(s access.Subject, agent string) bool {
@@ -328,7 +328,7 @@ func resolveProvisionedLogin(p *core.Profile, o config.Orchestrator) error {
 		return nil
 	}
 	a, ok := o.Account(p.Account)
-	if !p.Provisioned || !ok || a.LoginOwner == "" || a.LoginOwner != p.User || a.WorkspaceID == "" {
+	if !ok || a.LoginOwner == "" || a.LoginOwner != p.User || a.WorkspaceID == "" {
 		return errors.New("share_login requires an account with workspace_id and login_owner matching the agent user")
 	}
 	if (p.LoginOwner != "" && p.LoginOwner != a.LoginOwner) || (p.WorkspaceID != "" && p.WorkspaceID != a.WorkspaceID) {

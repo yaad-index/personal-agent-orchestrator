@@ -1,7 +1,7 @@
 <script lang="ts">
   import ProfileLabel from "../components/ProfileLabel.svelte";
   import { onMount } from "svelte";
-  import { APIError, node, budget, backends, restartNode, configSyncState, syncConfig, type ConfigSync, type ConfigSyncState, type Agent, type NodeInfo, type Budget, type Backend, type BackendAgent } from "../lib/api";
+  import { APIError, node, budget, backends, restartNode, configSyncState, syncConfig, type ConfigSync, type ConfigSyncState, type NodeInfo, type Budget, type Backend } from "../lib/api";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
   let info: NodeInfo | null = $state(null);
@@ -73,20 +73,6 @@
 
   const short = (c: string) => c.slice(0, 12);
 
-  // kind is how an agent came to be (ADR-0121 point 1): temporary only for one
-  // a task launched; one the operator launched is not.
-  function kind(a: Agent): string {
-    if (a.one_off) return "temporary";
-    return a.temporary ? "launched" : "configured";
-  }
-
-  // from says where an agent on a backend comes from: its template, its
-  // launchProfile, or the node hosting it.
-  function from(a: BackendAgent): string {
-    if (a.temporary) return a.profile ? `launchProfile ${a.profile}` : "temporary";
-    return a.template ? `template ${a.template}` : "";
-  }
-
   // left reads a window's share left; a window the node did not send, or a
   // value that is not a number, shows as a dash.
   function left(w?: { left: number }) {
@@ -107,20 +93,19 @@
 
   <h2>Agents</h2>
   {#if info && info.agents.length === 0}
-    <p class="muted">No agents are configured on this node.</p>
+    <p class="muted">No agents are on this node.</p>
   {:else if info}
     <table class="trim">
       <thead>
-        <tr><th>Name</th><th>State</th><th>Tags</th><th>Backend</th><th>Kind</th></tr>
+        <tr><th>Name</th><th>State</th><th>Tags</th><th>Backend</th></tr>
       </thead>
       <tbody>
         {#each info.agents as a (a.name)}
           <tr>
-            <td>{a.name} <ProfileLabel profile={a.profile} /></td>
+            <td>{a.name} <ProfileLabel profile={a.profile} />{#if a.one_off}<span class="muted"> · one-off</span>{/if}</td>
             <td><span class="state" class:running={a.state === "running"}>{a.state}</span></td>
             <td>{a.tags.join(", ") || "—"}</td>
             <td>{a.backend}</td>
-            <td>{kind(a)}</td>
           </tr>
         {/each}
       </tbody>
@@ -144,14 +129,14 @@
       {#if b.agents.length}
         <table class="trim">
           <thead>
-            <tr><th>Agent</th><th>State</th><th>From</th><th>Account</th></tr>
+            <tr><th>Agent</th><th>State</th><th>Profile</th><th>Account</th></tr>
           </thead>
           <tbody>
             {#each b.agents as a (a.name)}
               <tr>
                 <td>{a.name}</td>
                 <td><span class="state" class:running={a.state === "running"}>{a.state}</span></td>
-                <td>{from(a) || "—"}</td>
+                <td>{#if a.profile}<a href={"#/launch-profiles/" + encodeURIComponent(a.profile)}>{a.profile}</a>{:else}—{/if}</td>
                 <td>{a.account || "—"}</td>
               </tr>
             {/each}

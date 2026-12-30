@@ -20,7 +20,7 @@ import (
 func reloadingNode(t *testing.T, fixed ...string) (*node, func(extra string)) {
 	t.Helper()
 	var path, base string
-	n := startNodeWith(t, map[string]string{}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{}, func(dir, _ string, cfg *testConfig) {
 		path = filepath.Join(dir, "pao.yaml")
 		base = "node: n1\nowner: alice\nstate_dir: " + cfg.Orchestrator.StateDir + "\ntmux_socket: " + cfg.Orchestrator.TmuxSocket +
 			"\ntoken_env: PAO_TEST_RELOAD_TOKEN\nmanaged: none\nprofiles_dir: " + filepath.Join(dir, "profiles") + "\n" + strings.Join(fixed, "")
@@ -28,7 +28,7 @@ func reloadingNode(t *testing.T, fixed ...string) (*node, func(extra string)) {
 		require.NoError(t, os.WriteFile(path, []byte(base), 0o600))
 		loaded, err := config.Load(path)
 		require.NoError(t, err)
-		*cfg = *loaded
+		cfg.Config = loaded
 	}, func(o *Options) { o.ConfigPath = path })
 	return n, func(extra string) { require.NoError(t, os.WriteFile(path, []byte(base+extra), 0o600)) }
 }

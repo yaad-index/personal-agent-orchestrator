@@ -333,61 +333,6 @@ func (s *Store) RemoveChannel(person, name string) (Result, error) {
 	})
 }
 
-// Bind adds a standing binding to a person's routes.
-func (s *Store) Bind(person string, b Binding) (Result, error) {
-	return s.edit(person, func(p *Person) error {
-		if slices.ContainsFunc(p.Routes.Bindings, func(x Binding) bool { return x.Key() == b.Key() }) {
-			return fmt.Errorf("agent %q is already bound to %s", b.Agent, b.To)
-		}
-		p.Routes.Bindings = append(p.Routes.Bindings, b)
-		return nil
-	})
-}
-
-// Unbind takes a standing binding from a person's routes.
-func (s *Store) Unbind(person string, b Binding) (Result, error) {
-	return s.edit(person, func(p *Person) error {
-		i := slices.IndexFunc(p.Routes.Bindings, func(x Binding) bool { return x.Key() == b.Key() })
-		if i < 0 {
-			return fmt.Errorf("agent %q is not bound to %s", b.Agent, b.To)
-		}
-		p.Routes.Bindings = slices.Delete(p.Routes.Bindings, i, i+1)
-		return nil
-	})
-}
-
-// SetStream keeps an agent's stream binding in its person's routes.
-func (s *Store) SetStream(person, agent string, r StreamRoute) (Result, error) {
-	return s.edit(person, func(p *Person) error {
-		if p.Routes.Streams == nil {
-			p.Routes.Streams = map[string]StreamRoute{}
-		}
-		p.Routes.Streams[agent] = r
-		return nil
-	})
-}
-
-// ClearStream drops an agent's stream binding.
-func (s *Store) ClearStream(person, agent string) (Result, error) {
-	return s.edit(person, func(p *Person) error { delete(p.Routes.Streams, agent); return nil })
-}
-
-// SetDefault makes agent the default agent of a channel, or a group by name.
-func (s *Store) SetDefault(person, channel, agent string) (Result, error) {
-	return s.edit(person, func(p *Person) error {
-		if p.Routes.Defaults == nil {
-			p.Routes.Defaults = map[string]string{}
-		}
-		p.Routes.Defaults[channel] = agent
-		return nil
-	})
-}
-
-// ClearDefault takes a channel's default agent away.
-func (s *Store) ClearDefault(person, channel string) (Result, error) {
-	return s.edit(person, func(p *Person) error { delete(p.Routes.Defaults, channel); return nil })
-}
-
 // Trust remembers an allow in a person's trusted answers. One already there is
 // not added twice.
 func (s *Store) Trust(person string, r gate.Rule) (Result, error) {

@@ -23,10 +23,10 @@ export const advanced: NavItem[] = [
   { key: "updates", label: "Node updates", href: "#/updates", about: "Check for a newer release and install it on this node." },
   { key: "bindings", label: "Output routing", href: "#/bindings", about: "Where each agent's output goes, and which agent answers each conversation by default." },
   { key: "tags", label: "Tags", href: "#/tags", about: "Each tag, what it lets its carriers use, its rules, and who carries it." },
-  { key: "profiles", label: "Profiles and templates", href: "#/profiles", about: "How each agent is started: its backend, model and working directory." },
-  { key: "launch-profiles", label: "Launch profiles", href: "#/launch-profiles", about: "The kinds of temporary agent this node can start." },
+  { key: "profiles", label: "Templates", href: "#/profiles", about: "How each backend is run, for the launch profiles agents start from." },
+  { key: "launch-profiles", label: "Launch profiles", href: "#/launch-profiles", about: "The profiles every agent on this node starts from." },
   { key: "skills", label: "Skills", href: "#/skills", about: "The instructions agents can be given, from the node's skills source." },
-  { key: "harvests", label: "Harvests", href: "#/harvests", about: "What temporary agents left behind when they were ended." },
+  { key: "harvests", label: "Harvests", href: "#/harvests", about: "What agents left behind when they were ended." },
   { key: "rejected", label: "Turned-away messages", href: "#/rejected", about: "Every message pao did not act on, why, and what it said." },
   { key: "caveats", label: "Caveats", href: "#/caveats", about: "What pao does not enforce on this node, for every agent and for each one." },
 ];

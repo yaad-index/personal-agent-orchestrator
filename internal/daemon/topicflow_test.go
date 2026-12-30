@@ -48,7 +48,7 @@ func TestAChannelThatIsATopicServesThatTopicAlone(t *testing.T) {
 	t.Setenv("PAO_TEST_BOT_TOKEN", "tok-1")
 	const person, group = 4242, -700
 
-	n := startNodeWith(t, map[string]string{"bee": "", "wasp": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": "", "wasp": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: strconv.Itoa(group) + "/42",
 			Groups: []config.Group{{ID: strconv.Itoa(group), Name: "team", Members: config.MembersOperators,

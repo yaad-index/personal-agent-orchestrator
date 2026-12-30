@@ -16,7 +16,7 @@ func credConfig(t *testing.T, body string) (*Config, error) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "secret.txt"), "value\n")
 	write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+body)
-	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 	return Load(filepath.Join(dir, "pao.yaml"))
 }
 

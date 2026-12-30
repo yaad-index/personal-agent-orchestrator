@@ -64,7 +64,7 @@
   <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-2xl font-bold tracking-tight">Harvests</h1>
-      <p class="mt-1 max-w-2xl opacity-70">What temporary agents left in their working directories when they ended, by profile, each under the harvest it was made on top of.</p>
+      <p class="mt-1 max-w-2xl opacity-70">What agents left in their working directories when they ended, by profile, each under the harvest it was made on top of.</p>
     </div>
     <button class="d-btn d-btn-ghost d-btn-sm" onclick={load}>Refresh</button>
   </div>
@@ -80,7 +80,7 @@
   {#if list === null}
     {#if !error}<div class="flex justify-center py-12"><span class="d-loading d-loading-dots d-loading-md opacity-60"></span></div>{/if}
   {:else if list.length === 0}
-    <div class="d-card d-card-border bg-base-100"><div class="d-card-body p-4 opacity-70">No harvests on this node. A temporary agent's working directory is harvested when it is ended.</div></div>
+    <div class="d-card d-card-border bg-base-100"><div class="d-card-body p-4 opacity-70">No harvests on this node. An agent's working directory is harvested when it is ended.</div></div>
   {:else if groups.length === 0}
     <p class="text-sm opacity-70">No harvest matches the filter.</p>
   {:else}

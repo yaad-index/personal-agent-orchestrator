@@ -33,8 +33,8 @@ A secret an MCP server or an account names as its credential is that one's alone
 
 ## Accounts
 
-An *account* is what an agent's backend draws on, such as a subscription. It is named under `accounts:`, a template or an agent names the one it draws on, and a profile that names none never starts a one-off. pao knows how much of each account is left and holds work back from one at its floor. [budget.md](budget.md) covers accounts, what is read and how a fault is overridden.
+An *account* is what an agent's backend draws on, such as a subscription. It is named under `accounts:`, a profile names the one its agents draw on, and a profile that names none never starts a one-off. pao knows how much of each account is left and holds work back from one at its floor. [budget.md](budget.md) covers accounts, what is read and how a fault is overridden.
 
-## What an unconfined agent can reach
+## What the sandbox keeps out
 
-An agent whose own file sets `unconfined: true` runs as pao's user and sees that user's whole filesystem: a file a secret is read from and pao's state directory included. The gate decides what it does there by its mode and rules, but only the sandbox keeps it out ([permissions.md](permissions.md#running-an-agent-outside-the-sandbox)). Keep credentials an agent must never read out of the reach of pao's user, or set no agent that could reach them unconfined.
+Every agent runs sandboxed, so a file a secret is read from and pao's state directory are hidden from it, though pao's user can read them ([permissions.md](permissions.md#a-node-that-cannot-sandbox)). A node that cannot sandbox starts no agent. Anything else running as pao's user reaches what that user reaches, so keep credentials an agent must never read out of that user's reach elsewhere on the node.

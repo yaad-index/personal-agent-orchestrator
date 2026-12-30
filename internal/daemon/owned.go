@@ -14,8 +14,7 @@ import (
 // (ADR-0085, ADR-0086): a file in its working directory or in its own inbox,
 // as workfile.Within has it, that is in none of pao's own places. Those are
 // pao's state, its configuration and what it reads from beside it, which an
-// agent whose workdir holds them must still ask to touch: its own agent file
-// among them, whose tags it would otherwise raise.
+// agent whose workdir holds them must still ask to touch.
 type ownedFiles struct {
 	// roots are the directories an agent owns: its working directory and
 	// its inbox, each where it has one.
@@ -63,7 +62,7 @@ func (o ownedFiles) placeIn(dir, path string) (root, rel string, ok bool) {
 			return "", "", false
 		}
 		// A fence inside the directory, or the directory itself, keeps its
-		// files gated. A directory inside a fence, as a temporary agent's
+		// files gated. A directory inside a fence, as an agent's
 		// workdir and every inbox are inside pao's state, is the agent's own.
 		if under(fence, real) && !strictlyUnder(fence, root) {
 			return "", "", false
@@ -108,7 +107,7 @@ func agentRoots(reg *registry.Registry, inboxes string) func(string) []string {
 // from, and each person's skills source.
 func paoPlaces(o config.Orchestrator, configPath string, ids *identity.Store) func() []string {
 	return func() []string {
-		out := []string{o.StateDir, o.ProfilesDir, o.AgentsDir, o.Skills, o.ManagedPath()}
+		out := []string{o.StateDir, o.ProfilesDir, o.Skills, o.ManagedPath()}
 		if configPath != "" {
 			out = append(out, filepath.Dir(configPath))
 		}

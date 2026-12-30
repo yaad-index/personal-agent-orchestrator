@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -17,32 +18,11 @@ import (
 
 func write(t *testing.T, path, body string) {
 	t.Helper()
-	// A profile written the old way, agent and template in one, goes in as the
-	// node now reads it: split into two fixture files.
-	if filepath.Base(filepath.Dir(path)) == "profiles" && strings.HasSuffix(path, ".yaml") {
-		if name, tmpl, agent, err := splitFixture([]byte(body)); err == nil {
-			writeRaw(t, filepath.Join(filepath.Dir(path), name+".yaml"), string(tmpl))
-			writeRaw(t, filepath.Join(filepath.Dir(filepath.Dir(path)), "agents", filepath.Base(path)), string(agent))
-			return
-		}
-	}
 	writeRaw(t, path, body)
-}
-
-// owned gives an agent's file the user every agent has (ADR-0078), unless it
-// names one. The rule itself is tested with files written without it.
-func owned(agent string) string {
-	if strings.Contains(agent, "\nuser:") || strings.HasPrefix(agent, "user:") {
-		return agent
-	}
-	return agent + "user: op\n"
 }
 
 func writeRaw(t *testing.T, path, body string) {
 	t.Helper()
-	if filepath.Base(filepath.Dir(path)) == "agents" && strings.HasSuffix(path, ".yaml") {
-		body = owned(body)
-	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 }
@@ -57,80 +37,92 @@ func setup(t *testing.T, profiles map[string]string) string {
 	return filepath.Join(dir, "pao.yaml")
 }
 
-func TestLoad(t *testing.T) {
-	path := setup(t, map[string]string{
-		"b.yaml": "name: b\nbackend: claude-code\ntags: [x]\nworkdir: /tmp\n" + startup,
-		"a.yaml": "name: a\nbackend: claude-code\n" + startup,
-	})
-
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	assert.Equal(t, "n1", cfg.Orchestrator.Node)
-	require.Len(t, cfg.Profiles, 2)
-	assert.Equal(t, "a", cfg.Profiles[0].Name, "profiles load in file-name order")
-	assert.Equal(t, []string{"x"}, cfg.Profiles[1].Tags)
-	assert.Equal(t, "/tmp", cfg.Profiles[1].Workdir)
-	assert.Equal(t, 30*time.Second, cfg.Profiles[1].Startup.ReadyTimeout)
-}
-
 const startup = "startup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\n" + transcript
 
 const transcript = "transcript:\n  format: claude-code\n  path: /tmp/t\n"
 
-// TestLoadRejects gives each case exactly one defect and checks the error names
-// it, so a case cannot pass by failing for some other reason.
-func TestLoadLevelsOverrideDefaults(t *testing.T) {
-	path := setup(t, map[string]string{
-		"a.yaml": "name: a\nbackend: claude-code\n" + startup + "levels:\n  reasoning: 1\n",
-	})
+// ccTemplate is a template every Claude Code agent can start from.
+const ccTemplate = "backend: claude-code\n" + startup
 
+// agentProfile is ccTemplate as an agent started from it runs: named.
+const agentProfile = "name: a\n" + ccTemplate
+
+func TestLoadReadsTheTemplatesAndNoAgent(t *testing.T) {
+	path := setup(t, map[string]string{"a.yaml": ccTemplate, "b.yaml": ccTemplate + "levels:\n  reasoning: 1\n"})
 	cfg, err := Load(path)
 	require.NoError(t, err)
-	got := cfg.Profiles[0].EffectiveLevels()
+	assert.Equal(t, "n1", cfg.Orchestrator.Node)
+	assert.Equal(t, filepath.Join(filepath.Dir(path), "profiles"), cfg.Orchestrator.ProfilesDir)
+	assert.Empty(t, cfg.Orchestrator.AgentsDir, "no agents directory is resolved: none is read")
+
+	templates, err := LoadTemplates(cfg.Orchestrator.ProfilesDir)
+	require.NoError(t, err)
+	assert.Len(t, templates, 2)
+	assert.Equal(t, 30*time.Second, templates["a"].Startup.ReadyTimeout)
+}
+
+func TestAProfilesLevelsOverrideTheDefaults(t *testing.T) {
+	p, err := ParseProfile([]byte(agentProfile+"levels:\n  reasoning: 1\n"), Orchestrator{})
+	require.NoError(t, err)
+	got := p.EffectiveLevels()
 	assert.Equal(t, 1, got[core.KindReasoning], "the profile's level wins")
 	assert.Equal(t, 1, got[core.KindMessage], "kinds the profile leaves out keep the default")
 	assert.Equal(t, 4, got[core.KindOther])
 }
 
-func TestLoadRejects(t *testing.T) {
-	cases := map[string]struct {
-		profiles map[string]string
-		want     string
-	}{
-		"unknown key":     {map[string]string{"a.yaml": "name: a\nbackend: claude-code\nnope: 1\n" + startup}, "nope"},
-		"bad name":        {map[string]string{"a.yaml": "name: Bad Name\nbackend: claude-code\n" + startup}, "name"},
-		"missing backend": {map[string]string{"a.yaml": "name: a\n" + startup}, "backend is required"},
-		"bad tag":         {map[string]string{"a.yaml": "name: a\nbackend: claude-code\ntags: [\"X Y\"]\n" + startup}, "tag"},
-		"duplicate name": {map[string]string{
-			"a.yaml": "name: a\nbackend: claude-code\n" + startup,
-			"b.yaml": "name: a\nbackend: claude-code\n" + startup,
-		}, "already defined"},
-		"no startup command": {map[string]string{
-			"a.yaml": "name: a\nbackend: claude-code\nstartup:\n  ready_pattern: r\n  ready_timeout: 1s\n",
-		}, "startup.command"},
-		"invalid ready pattern": {map[string]string{
-			"a.yaml": "name: a\nbackend: claude-code\nstartup:\n  command: c\n  ready_pattern: \"(\"\n  ready_timeout: 1s\n",
-		}, "startup.ready_pattern"},
-		"no ready timeout": {map[string]string{
-			"a.yaml": "name: a\nbackend: claude-code\nstartup:\n  command: c\n  ready_pattern: r\n" + transcript,
-		}, "startup.ready_timeout"},
-		"no transcript format": {map[string]string{
-			"a.yaml": "name: a\nbackend: claude-code\nstartup:\n  command: c\n  ready_pattern: r\n  ready_timeout: 1s\ntranscript:\n  path: /t\n",
-		}, "transcript.format"},
-		"no transcript path": {map[string]string{
-			"a.yaml": "name: a\nbackend: claude-code\nstartup:\n  command: c\n  ready_pattern: r\n  ready_timeout: 1s\ntranscript:\n  format: f\n",
-		}, "transcript.path"},
-		"unknown level kind":     {map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup + "levels:\n  gossip: 1\n"}, "unknown kind"},
-		"level below one":        {map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup + "levels:\n  message: 0\n"}, "at least 1"},
-		"inherit not a category": {map[string]string{"a.yaml": "name: a\nbackend: claude-code\ninherit: [plugins]\n" + startup}, `"plugins" is not a category`},
-		"an option the adapter owns": {map[string]string{
-			"a.yaml": "name: a\nbackend: claude-code\nstartup:\n  command: claude --strict-mcp-config\n  ready_pattern: r\n  ready_timeout: 1s\n" + transcript,
-		}, "sets --strict-mcp-config, which the \"claude-code\" backend adapter sets itself"},
-		"a backend that cannot isolate": {map[string]string{"a.yaml": "name: a\nbackend: other\ninherit: [mcp]\n" + startup}, "cannot shut out instructions, skills, settings, memory"},
+// TestAProfileIsRefused gives each case exactly one defect and checks the
+// error names it, so a case cannot pass by failing for some other reason.
+func TestAProfileIsRefused(t *testing.T) {
+	cases := map[string]struct{ body, want string }{
+		"unknown key":     {"name: a\nbackend: claude-code\nnope: 1\n" + startup, "nope"},
+		"bad name":        {"name: Bad Name\nbackend: claude-code\n" + startup, "name"},
+		"missing backend": {"name: a\n" + startup, "backend is required"},
+		"bad tag":         {"name: a\nbackend: claude-code\ntags: [\"X Y\"]\n" + startup, "tag"},
+		"no startup command": {
+			"name: a\nbackend: claude-code\nstartup:\n  ready_pattern: r\n  ready_timeout: 1s\n", "startup.command"},
+		"invalid ready pattern": {
+			"name: a\nbackend: claude-code\nstartup:\n  command: c\n  ready_pattern: \"(\"\n  ready_timeout: 1s\n", "startup.ready_pattern"},
+		"no ready timeout": {
+			"name: a\nbackend: claude-code\nstartup:\n  command: c\n  ready_pattern: r\n" + transcript, "startup.ready_timeout"},
+		"no transcript format": {
+			"name: a\nbackend: claude-code\nstartup:\n  command: c\n  ready_pattern: r\n  ready_timeout: 1s\ntranscript:\n  path: /t\n", "transcript.format"},
+		"no transcript path": {
+			"name: a\nbackend: claude-code\nstartup:\n  command: c\n  ready_pattern: r\n  ready_timeout: 1s\ntranscript:\n  format: f\n", "transcript.path"},
+		"unknown level kind":     {agentProfile + "levels:\n  gossip: 1\n", "unknown kind"},
+		"level below one":        {agentProfile + "levels:\n  message: 0\n", "at least 1"},
+		"inherit not a category": {"name: a\nbackend: claude-code\ninherit: [plugins]\n" + startup, `"plugins" is not a category`},
+		"an option the adapter owns": {
+			"name: a\nbackend: claude-code\nstartup:\n  command: claude --strict-mcp-config\n  ready_pattern: r\n  ready_timeout: 1s\n" + transcript,
+			"sets --strict-mcp-config, which the \"claude-code\" backend adapter sets itself"},
+		"a backend that cannot isolate": {"name: a\nbackend: other\ninherit: [mcp]\n" + startup, "cannot shut out instructions, skills, settings, memory"},
+		"a withdrawn log channel":       {agentProfile + "log_channel: logs\n", "log_channel"},
+		"a withdrawn unconfined":        {agentProfile + "unconfined: true\n", "unconfined"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := Load(setup(t, tc.profiles))
+			_, err := ParseProfile([]byte(tc.body), Orchestrator{})
+			require.Error(t, err)
+			assert.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+// A template is held to its backend when the configuration is loaded, not
+// when an agent first starts from it.
+func TestATemplateIsRefusedAtLoad(t *testing.T) {
+	cases := map[string]struct{ body, want string }{
+		"unknown key":            {ccTemplate + "nope: 1\n", "nope"},
+		"an agent's own setting": {"name: a\n" + ccTemplate, "ADR-0065"},
+		"inherit not a category": {"backend: claude-code\ninherit: [plugins]\n" + startup, `"plugins" is not a category`},
+		"an option the adapter owns": {
+			"backend: claude-code\nstartup:\n  command: claude --strict-mcp-config\n  ready_pattern: r\n  ready_timeout: 1s\n" + transcript,
+			"sets --strict-mcp-config, which the \"claude-code\" backend adapter sets itself"},
+		"a withdrawn log channel": {ccTemplate + "log_channel: logs\n", "log_channel"},
+		"a withdrawn unconfined":  {ccTemplate + "unconfined: true\n", "unconfined"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(setup(t, map[string]string{"a.yaml": tc.body}))
 			require.Error(t, err)
 			assert.ErrorContains(t, err, tc.want)
 		})
@@ -138,7 +130,7 @@ func TestLoadRejects(t *testing.T) {
 }
 
 func TestOrchestratorDefaultsAndResolution(t *testing.T) {
-	path := setup(t, map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup})
+	path := setup(t, map[string]string{"a.yaml": ccTemplate})
 
 	cfg, err := Load(path)
 	require.NoError(t, err)
@@ -249,7 +241,7 @@ func TestRemovedLaunchProfileDirectoryIsRejected(t *testing.T) {
 func TestValidateProfileAndDecodeFileAreTheSameRulesAsLoad(t *testing.T) {
 	var p core.Profile
 	path := filepath.Join(t.TempDir(), "p.yaml")
-	write(t, path, "name: a\nbackend: claude-code\n"+startup)
+	write(t, path, agentProfile)
 	require.NoError(t, DecodeFile(path, &p))
 	assert.NoError(t, ValidateProfile(p))
 	p.Backend = ""
@@ -273,7 +265,7 @@ func TestAProfileNamesItsPassHosts(t *testing.T) {
 }
 
 func TestTempThresholdsDefaultAndValidate(t *testing.T) {
-	path := setup(t, map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup})
+	path := setup(t, map[string]string{"a.yaml": ccTemplate})
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, DefaultUnusedAfter, cfg.Orchestrator.Temp.UnusedAfter)
@@ -293,7 +285,7 @@ func TestTempThresholdsDefaultAndValidate(t *testing.T) {
 
 func TestAProfileMayNotBeNamedLikePao(t *testing.T) {
 	for _, name := range append(slices.Clone(core.ReservedNames), core.CommandWords...) {
-		_, err := Load(setup(t, map[string]string{"a.yaml": "name: " + name + "\nbackend: claude-code\n" + startup}))
+		_, err := ParseProfile([]byte("name: "+name+"\n"+ccTemplate), Orchestrator{})
 		require.Error(t, err, name)
 		assert.ErrorContains(t, err, "reserved")
 	}
@@ -303,7 +295,7 @@ func channelsConfig(t *testing.T, channels string) (string, error) {
 	t.Helper()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+channels)
-	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 	_, err := Load(filepath.Join(dir, "pao.yaml"))
 	return filepath.Join(dir, "pao.yaml"), err
 }
@@ -468,82 +460,100 @@ func TestTheSameGroupMayBeListedOnTwoChannels(t *testing.T) {
 	require.NoError(t, err)
 }
 
-const bindingsHead = "level: 2\nowner: op\nproviders:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: op\n    target: \"-5\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\nbindings:\n"
+const bindingsHead = "level: 2\nowner: op\nproviders:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: op\n    target: \"-5\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\n"
 
-func TestBindingsAreLoadedWithTheirDefaults(t *testing.T) {
-	path, err := channelsConfig(t, bindingsHead+
-		"  - agent: a\n    to: group:team\n"+
-		"  - agent: a\n    stream: stdout\n    to: private:op@chat\n    level: 3\n    prefix: \"TA:\"\n"+
-		"  - agent: a\n    to: channel:local\n    level: 1\n")
-	require.NoError(t, err)
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	assert.Equal(t, []Binding{
-		{Agent: "a", Stream: "stdout", To: "group:team", Level: 2},
-		{Agent: "a", Stream: "stdout", To: "private:op@chat", Level: 3, Prefix: "TA:"},
-		{Agent: "a", Stream: "stdout", To: "channel:local", Level: 1},
-	}, cfg.Orchestrator.Bindings, "the stream defaults to stdout and the level to the node's")
+// A standing binding names an agent, and configuration names none (ADR-0146):
+// bindings in the configuration are refused, never read.
+func TestBindingsInTheConfigurationAreRefused(t *testing.T) {
+	path, err := channelsConfig(t, bindingsHead+"bindings:\n  - agent: a\n    to: group:team\n")
+	require.Error(t, err)
+	assert.ErrorContains(t, err, path+": bindings:")
+	assert.ErrorContains(t, err, "configuration names no agent")
+	assert.ErrorContains(t, err, "ADR-0146")
+
+	_, err = channelsConfig(t, bindingsHead+"bindings: []\n")
+	assert.NoError(t, err, "an empty list binds nothing")
 }
 
-func TestBindingsRejects(t *testing.T) {
-	for name, c := range map[string]struct{ body, want string }{
-		"unknown agent":      {"  - agent: z\n    to: group:team\n", `agent "z" is not a configured agent`},
-		"unknown stream":     {"  - agent: a\n    stream: stdin\n    to: group:team\n", `stream must be "stdout" or "stderr"`},
-		"stderr level":       {"  - agent: a\n    stream: stderr\n    to: group:team\n    level: 2\n", "a stderr binding takes no level and no prefix"},
-		"stderr prefix":      {"  - agent: a\n    stream: stderr\n    to: group:team\n    prefix: \"Q:\"\n", "a stderr binding takes no level and no prefix"},
-		"stderr duplicate":   {"  - agent: a\n    stream: stderr\n    to: group:team\n  - agent: a\n    stream: stderr\n    to: group:team\n", `bindings[1]: agent "a" is already bound to group:team`},
-		"no destination":     {"  - agent: a\n", `destination "" must be`},
-		"unknown kind":       {"  - agent: a\n    to: room:team\n", `kind "room"`},
-		"unknown group":      {"  - agent: a\n    to: group:other\n", `no admitted group is named "other"`},
-		"bad subject":        {"  - agent: a\n    to: private:Al ice\n", "is not a subject name"},
-		"unknown channel":    {"  - agent: a\n    to: private:op@nope\n", `no channel is named "nope"`},
-		"bad channel":        {"  - agent: a\n    to: private:op@\n", "is not a channel name"},
-		"channel with convs": {"  - agent: a\n    to: channel:chat\n", `channel "chat" has several conversations`},
-		"negative level":     {"  - agent: a\n    to: group:team\n    level: -1\n", "level must be at least 1"},
-		"long prefix":        {"  - agent: a\n    to: group:team\n    prefix: \"12345678901\"\n", "longer than 10"},
-		"two-line prefix":    {"  - agent: a\n    to: group:team\n    prefix: \"a\\nb\"\n", "one line"},
-		"duplicate":          {"  - agent: a\n    to: private:op\n  - agent: a\n    to: private:op\n    level: 3\n", `bindings[1]: agent "a" is already bound to private:op at bindings[0]`},
-		"unknown field":      {"  - agent: a\n    to: group:team\n    mode: quiet\n", "mode"},
-		"unknown level word": {"  - agent: a\n    to: group:team\n    level: loud\n", `level must be a number or "log"`},
+// bindingNode is what a binding to agent a is checked against: the channel
+// chat, op's, with its group team, at level 2.
+func bindingNode() (BindingKnown, []Channel) {
+	k := BindingKnown{
+		Agent:    func(name string) bool { return name == "a" },
+		Groups:   map[string]bool{"team": true},
+		Channels: map[string]bool{"chat": true},
+		Level:    2,
+	}
+	chs := []Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "op", Target: "-5", Groups: []Group{{ID: "-5", Name: "team", Members: "operators"}}}}
+	return k, chs
+}
+
+func TestABindingIsGivenItsDefaults(t *testing.T) {
+	k, _ := bindingNode()
+	for _, c := range []struct{ in, want Binding }{
+		{Binding{Agent: "a", To: "group:team"}, Binding{Agent: "a", Stream: "stdout", To: "group:team", Level: 2}},
+		{Binding{Agent: "a", Stream: "stdout", To: "private:op@chat", Level: 3, Prefix: "TA:"}, Binding{Agent: "a", Stream: "stdout", To: "private:op@chat", Level: 3, Prefix: "TA:"}},
+		{Binding{Agent: "a", To: "channel:local", Level: 1}, Binding{Agent: "a", Stream: "stdout", To: "channel:local", Level: 1}},
+		{Binding{Agent: "a", Stream: "stderr", To: "private:op"}, Binding{Agent: "a", Stream: "stderr", To: "private:op"}},
+		{Binding{Agent: "a", To: "group:team", Prefix: "ääääääääää"}, Binding{Agent: "a", Stream: "stdout", To: "group:team", Level: 2, Prefix: "ääääääääää"}},
 	} {
-		_, err := channelsConfig(t, bindingsHead+c.body)
+		b := c.in
+		require.NoError(t, CheckBinding(&b, k), c.in.To)
+		assert.Equal(t, c.want, b, "the stream defaults to stdout and a stdout binding's level to the node's; a stderr one gets none")
+	}
+}
+
+func TestABindingIsRefused(t *testing.T) {
+	k, _ := bindingNode()
+	for name, c := range map[string]struct {
+		b    Binding
+		want string
+	}{
+		"unknown agent":      {Binding{Agent: "z", To: "group:team"}, `no agent "z" is on this node`},
+		"unknown stream":     {Binding{Agent: "a", Stream: "stdin", To: "group:team"}, `stream must be "stdout" or "stderr"`},
+		"stderr level":       {Binding{Agent: "a", Stream: "stderr", To: "group:team", Level: 2}, "a stderr binding takes no level and no prefix"},
+		"stderr prefix":      {Binding{Agent: "a", Stream: "stderr", To: "group:team", Prefix: "Q:"}, "a stderr binding takes no level and no prefix"},
+		"no destination":     {Binding{Agent: "a"}, `destination "" must be`},
+		"unknown kind":       {Binding{Agent: "a", To: "room:team"}, `kind "room"`},
+		"unknown group":      {Binding{Agent: "a", To: "group:other"}, `no admitted group is named "other"`},
+		"bad subject":        {Binding{Agent: "a", To: "private:Al ice"}, "is not a subject name"},
+		"unknown channel":    {Binding{Agent: "a", To: "private:op@nope"}, `no channel is named "nope"`},
+		"bad channel":        {Binding{Agent: "a", To: "private:op@"}, "is not a channel name"},
+		"channel with convs": {Binding{Agent: "a", To: "channel:chat"}, `channel "chat" has several conversations`},
+		"negative level":     {Binding{Agent: "a", To: "group:team", Level: -1}, "level must be at least 1"},
+		"long prefix":        {Binding{Agent: "a", To: "group:team", Prefix: "12345678901"}, "longer than 10"},
+		"two-line prefix":    {Binding{Agent: "a", To: "group:team", Prefix: "a\nb"}, "one line"},
+	} {
+		b := c.b
+		err := CheckBinding(&b, k)
 		require.Error(t, err, name)
 		assert.Contains(t, err.Error(), c.want, name)
 	}
 }
 
-func TestABindingNamingAnAgentOfAnotherThanItsDestinationsOwnerDoesNotLoad(t *testing.T) {
-	// agent a is op's; the channel, and so its group, is alice's
-	head := strings.Replace(bindingsHead, "    owner: op\n", "    owner: alice\n", 1)
-	for name, c := range map[string]struct{ head, body, want string }{
-		"another's group":         {head, "  - agent: a\n    to: group:team\n", `group:team is alice's and agent "a" is op's`},
-		"another's private":       {bindingsHead, "  - agent: a\n    to: private:alice\n", `private:alice is alice's and agent "a" is op's`},
-		"another's private there": {bindingsHead, "  - agent: a\n    to: private:alice@chat\n", `private:alice@chat is alice's and agent "a" is op's`},
-		"the node's, not op's":    {strings.Replace(bindingsHead, "owner: op\nproviders", "owner: alice\nproviders", 1), "  - agent: a\n    to: channel:local\n", `channel:local is alice's and agent "a" is op's`},
-		"a node with no owner":    {strings.Replace(bindingsHead, "owner: op\nproviders", "providers", 1), "  - agent: a\n    to: channel:local\n", "channel:local belongs to the node's owner, and the node has none"},
+func TestABindingFollowsOnlyItsDestinationOwnersAgents(t *testing.T) {
+	_, chs := bindingNode()
+	alices := []Channel{chs[0]}
+	alices[0].Owner = "alice"
+	for name, c := range map[string]struct {
+		chs       []Channel
+		nodeOwner string
+		to        string
+		want      string
+	}{
+		"another's group":         {alices, "op", "group:team", `group:team is alice's and agent "a" is op's`},
+		"another's private":       {chs, "op", "private:alice", `private:alice is alice's and agent "a" is op's`},
+		"another's private there": {chs, "op", "private:alice@chat", `private:alice@chat is alice's and agent "a" is op's`},
+		"the node's, not op's":    {chs, "alice", "channel:local", `channel:local is alice's and agent "a" is op's`},
+		"a node with no owner":    {chs, "", "channel:local", "channel:local belongs to the node's owner, and the node has none"},
 	} {
-		_, err := channelsConfig(t, c.head+c.body)
+		err := CheckBindingOwner(Binding{Agent: "a", To: c.to}, "op", c.chs, c.nodeOwner)
 		require.Error(t, err, name)
-		assert.Contains(t, err.Error(), "bindings[0]: "+c.want, name)
+		assert.Contains(t, err.Error(), c.want, name)
 	}
-}
-
-func TestAStderrBindingIsLoadedBesideAStdoutOneToTheSameDestination(t *testing.T) {
-	path, err := channelsConfig(t, bindingsHead+
-		"  - agent: a\n    to: private:op\n"+
-		"  - agent: a\n    stream: stderr\n    to: private:op\n")
-	require.NoError(t, err)
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	assert.Equal(t, []Binding{
-		{Agent: "a", Stream: "stdout", To: "private:op", Level: 2},
-		{Agent: "a", Stream: "stderr", To: "private:op"},
-	}, cfg.Orchestrator.Bindings, "a stderr binding gets no level")
-}
-
-func TestAPrefixOfTenCharactersIsAllowedCountedAsCharacters(t *testing.T) {
-	_, err := channelsConfig(t, bindingsHead+"  - agent: a\n    to: group:team\n    prefix: \"ääääääääää\"\n")
-	assert.NoError(t, err)
+	for _, to := range []string{"group:team", "private:op", "private:op@chat", "channel:local"} {
+		assert.NoError(t, CheckBindingOwner(Binding{Agent: "a", To: to}, "op", chs, "op"), to)
+	}
 }
 
 func TestParseDestinationRoundTrips(t *testing.T) {
@@ -554,20 +564,37 @@ func TestParseDestinationRoundTrips(t *testing.T) {
 	}
 }
 
-func TestABindingAtTheLogLevel(t *testing.T) {
-	path, err := channelsConfig(t, bindingsHead+"  - agent: a\n    to: group:team\n    level: log\n")
-	require.NoError(t, err)
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	assert.Equal(t, BindingLevel(core.LevelLog), cfg.Orchestrator.Bindings[0].Level)
+func TestABindingLevelIsANumberOrLog(t *testing.T) {
+	var b Binding
+	require.NoError(t, yaml.Unmarshal([]byte("agent: a\nto: group:team\nlevel: log\n"), &b))
+	assert.Equal(t, BindingLevel(core.LevelLog), b.Level)
+	require.NoError(t, yaml.Unmarshal([]byte("level: 3\n"), &b))
+	assert.Equal(t, BindingLevel(3), b.Level)
+	assert.ErrorContains(t, yaml.Unmarshal([]byte("level: loud\n"), &b), `level must be a number or "log"`)
 }
 
 func accountsConfig(t *testing.T, accounts, profile string) (*Config, error) {
 	t.Helper()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+accounts)
-	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+profile+startup)
-	return Load(filepath.Join(dir, "pao.yaml"))
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
+	cfg, err := Load(filepath.Join(dir, "pao.yaml"))
+	if err != nil || profile == "" {
+		return cfg, err
+	}
+	if _, err := ParseProfile([]byte(agentProfile+profile), cfg.Orchestrator); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// agentOn is an agent's profile carrying profile, checked against o as the
+// node checks one it starts.
+func agentOn(t *testing.T, o Orchestrator, profile string) core.Profile {
+	t.Helper()
+	p, err := ParseProfile([]byte(agentProfile+profile), o)
+	require.NoError(t, err)
+	return p
 }
 
 func TestAccountsAreLoadedAndAProfileNamesOne(t *testing.T) {
@@ -579,7 +606,7 @@ func TestAccountsAreLoadedAndAProfileNamesOne(t *testing.T) {
 	assert.Equal(t, "creds.json", filepath.Base(creds))
 	assert.Equal(t, []Account{{Name: "sub", Metered: &yes, Reader: "claude-subscription", Credentials: creds}, {Name: "local", Metered: &no}}, cfg.Orchestrator.Accounts)
 	assert.Equal(t, Budget{Poll: DefaultBudgetPoll, MaxStale: DefaultBudgetMaxStale, Recheck: time.Minute, NotifyAfter: 5}, cfg.Orchestrator.Budget, "budget defaults")
-	assert.Equal(t, "sub", cfg.Profiles[0].Account)
+	assert.Equal(t, "sub", agentOn(t, cfg.Orchestrator, "account: sub\n").Account)
 	a, ok := cfg.Orchestrator.Account("local")
 	require.True(t, ok)
 	assert.False(t, *a.Metered)
@@ -590,7 +617,7 @@ func TestAccountsAreLoadedAndAProfileNamesOne(t *testing.T) {
 func TestAProfileWithoutAnAccountLoads(t *testing.T) {
 	cfg, err := accountsConfig(t, "", "")
 	require.NoError(t, err)
-	assert.Empty(t, cfg.Profiles[0].Account)
+	assert.Empty(t, agentOn(t, cfg.Orchestrator, "").Account)
 	assert.NoError(t, cfg.Orchestrator.CheckAccount(""))
 }
 
@@ -631,7 +658,7 @@ func TestAccountsRejects(t *testing.T) {
 func TestAProfilesBudgetRuleIsLoaded(t *testing.T) {
 	cfg, err := accountsConfig(t, "", "budget:\n  windows: [week]\n  floor: 20\n")
 	require.NoError(t, err)
-	assert.Equal(t, core.BudgetRule{Windows: []string{core.WindowWeek}, Floor: 20}, cfg.Profiles[0].Budget)
+	assert.Equal(t, core.BudgetRule{Windows: []string{core.WindowWeek}, Floor: 20}, agentOn(t, cfg.Orchestrator, "budget:\n  windows: [week]\n  floor: 20\n").Budget)
 }
 
 func TestAProfilesBudgetRuleRejects(t *testing.T) {
@@ -729,15 +756,18 @@ func TestASecretsInjectRejects(t *testing.T) {
 }
 
 func TestAGroupsNamedTopicsAreLoadedAndNameDestinations(t *testing.T) {
-	path, err := channelsConfig(t, "providers:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: op\n    target: \"-5/42\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\n        topics:\n          - id: \"42\"\n            name: games\n"+
-		"bindings:\n  - agent: a\n    to: group:games\n")
+	path, err := channelsConfig(t, "providers:\n  - name: chat\n    kind: bot\n    credential_env: PAO_BOT\nchannels:\n  - id: 1\n    name: chat\n    provider: chat\n    owner: op\n    target: \"-5/42\"\n    groups:\n      - id: \"-5\"\n        name: team\n        members: operators\n        topics:\n          - id: \"42\"\n            name: games\n")
 	require.NoError(t, err)
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	g := cfg.Orchestrator.Channels[0].Groups[0]
 	assert.Equal(t, []Topic{{ID: "42", Name: "games"}}, g.Topics)
 	assert.Equal(t, []string{"team", "games"}, g.Names())
-	assert.Equal(t, "group:games", cfg.Orchestrator.Bindings[0].To, "a named topic is a destination")
+	d, err := ParseDestination("group:games")
+	require.NoError(t, err)
+	owner, ok := DestinationOwner(d, cfg.Orchestrator.Channels, "")
+	assert.True(t, ok, "a named topic is a destination")
+	assert.Equal(t, "op", owner)
 }
 
 func TestAGroupsTopicsRejects(t *testing.T) {
@@ -813,7 +843,7 @@ func TestAChannelSharesANameOnlyWithItsOwnProvider(t *testing.T) {
 		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+
 			"providers:\n  - name: tg\n    kind: bot\n    credential_env: A\n  - name: other\n    kind: bot\n    credential_env: B\n"+
 			"channels:\n  - id: 1\n    name: "+name+"\n    provider: tg\n    owner: alice\n    target: private\n")
-		write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 		_, err := Load(filepath.Join(dir, "pao.yaml"))
 		return err
 	}
@@ -824,59 +854,24 @@ func TestAChannelSharesANameOnlyWithItsOwnProvider(t *testing.T) {
 	assert.Contains(t, err.Error(), `name "other" is a provider's, and the channel is carried on "tg"`)
 }
 
-func TestALogChannelIsAGroupOrTopicOfTheAgentsUserAndOneAgentsAlone(t *testing.T) {
-	chs := []Channel{
-		{Name: "dm", Owner: "alice", Target: TargetPrivate},
-		{Name: "logs", Owner: "alice", Target: "-5/42"},
-		{Name: "bobs", Owner: "bob", Target: "-6"},
-	}
-	agent := func(name, log string) core.Profile { return core.Profile{Name: name, User: "alice", LogChannel: log} }
-	require.NoError(t, CheckLogChannel(agent("a", ""), chs, nil), "none is fine")
-	require.NoError(t, CheckLogChannel(agent("a", "logs"), chs, []core.Profile{agent("a", "logs")}), "its own entry among the others")
-	for log, want := range map[string]string{
-		"nope": `log_channel "nope" is not a configured channel`,
-		"bobs": `log_channel "bobs" is bob's, and agent "a" is alice's`,
-		"dm":   `log_channel "dm" is a private conversation`,
-	} {
-		assert.ErrorContains(t, CheckLogChannel(agent("a", log), chs, nil), want, log)
-	}
-	assert.ErrorContains(t, CheckLogChannel(agent("a", "logs"), chs, []core.Profile{agent("b", "logs")}), `already agent "b"'s`)
-
-	err := ValidateProfile(core.Profile{Name: "a", LogChannel: "logs"})
-	assert.ErrorContains(t, err, "log_channel is set but user is not")
-	assert.ErrorContains(t, ValidateProfile(core.Profile{Name: "a", User: "alice", LogChannel: "Not Valid"}), "is not a channel name")
-}
-
-func TestAProfileWithAnotherUsersLogChannelDoesNotLoad(t *testing.T) {
-	dir := t.TempDir()
-	write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+
-		"providers:\n  - name: tg\n    kind: bot\n    credential_env: A\n"+
-		"channels:\n  - id: 1\n    name: logs\n    provider: tg\n    owner: bob\n    target: \"-5\"\n    groups:\n      - id: \"-5\"\n        name: logs\n        members: operators\n")
-	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\nuser: alice\nlog_channel: logs\n"+startup)
-	_, err := Load(filepath.Join(dir, "pao.yaml"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), filepath.Join(dir, "agents", "a.yaml"), "named by the agent's file, where log_channel lives")
-	assert.Contains(t, err.Error(), `log_channel "logs" is bob's`)
-}
-
 func TestTheMessagePrefixIsOffByDefaultAndOneOfThree(t *testing.T) {
 	load := func(node, profile string) (*Config, error) {
 		dir := t.TempDir()
 		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+node)
-		write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+profile+startup)
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate+profile)
 		return Load(filepath.Join(dir, "pao.yaml"))
 	}
 	cfg, err := load("", "")
 	require.NoError(t, err)
 	assert.Equal(t, core.PrefixOff, cfg.Orchestrator.MessagePrefix)
-	assert.Empty(t, cfg.Profiles[0].MessagePrefix, "an agent that says nothing takes the node's")
+	assert.Empty(t, agentOn(t, cfg.Orchestrator, "").MessagePrefix, "an agent that says nothing takes the node's")
 	cfg, err = load("message_prefix: channel\n", "message_prefix: name\n")
 	require.NoError(t, err)
 	assert.Equal(t, core.PrefixChannel, cfg.Orchestrator.MessagePrefix)
-	assert.Equal(t, core.PrefixName, cfg.Profiles[0].MessagePrefix)
+	assert.Equal(t, core.PrefixName, agentOn(t, cfg.Orchestrator, "message_prefix: name\n").MessagePrefix)
 	_, err = load("message_prefix: loud\n", "")
 	assert.ErrorContains(t, err, `message_prefix "loud" must be one of off, name, channel`)
-	_, err = load("", "message_prefix: loud\n")
+	_, err = ParseProfile([]byte(agentProfile+"message_prefix: loud\n"), cfg.Orchestrator)
 	assert.ErrorContains(t, err, `message_prefix "loud" must be one of off, name, channel`)
 }
 
@@ -884,7 +879,7 @@ func TestTheNotifyLabelHasADefaultAndIsOneLine(t *testing.T) {
 	load := func(node string) (*Config, error) {
 		dir := t.TempDir()
 		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+node)
-		write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 		return Load(filepath.Join(dir, "pao.yaml"))
 	}
 	cfg, err := load("")
@@ -905,7 +900,7 @@ func TestUnattendedTagsAreNoneUnlessListedAndMustBeTags(t *testing.T) {
 	load := func(node string) (*Config, error) {
 		dir := t.TempDir()
 		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+node)
-		write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 		return Load(filepath.Join(dir, "pao.yaml"))
 	}
 	cfg, err := load("")
@@ -973,7 +968,7 @@ func TestTheOlderSettingsStillClassify(t *testing.T) {
 }
 
 func TestTaskSettingsDefaultsAndMinimums(t *testing.T) {
-	path := setup(t, map[string]string{"a.yaml": "name: a\nbackend: claude-code\n" + startup})
+	path := setup(t, map[string]string{"a.yaml": ccTemplate})
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, 30*time.Minute, cfg.Orchestrator.Tasks.UnresponsiveAfter)

@@ -31,7 +31,7 @@ func injectNode(t *testing.T, profile string, optFns ...func(*Options)) *node {
 	t.Helper()
 	t.Setenv("PAO_TEST_INJECT_SECRET", injectedValue)
 	no := false
-	return startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	return startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := strings.Replace(profile, "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
@@ -204,7 +204,7 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 	}
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *testConfig) {
 		cfg.Orchestrator.EgressLAN = []netip.Prefix{netip.MustParsePrefix("192.168.10.0/24")}
 		script := filepath.Join(dir, "auto.sh")
 		require.NoError(t, os.WriteFile(script, []byte(autoAgent), 0o700))
@@ -236,11 +236,7 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 		assert.Equal(t, "403", got["proxy"], "%s a restart, its own proxy is reached and refuses an explicitly blocked subnet", when)
 		assert.Equal(t, "refused", got["settings"], "%s a restart, its backend's settings cannot be written", when)
 		seen := strings.Split(strings.TrimSuffix(got["home"], ","), ",")
-		assert.Contains(t, seen, ".cache")
-		assert.Contains(t, seen, "go")
-		for _, entry := range seen {
-			assert.Contains(t, []string{".pao.claude", ".cache", "go"}, entry, "%s a restart, %s contains only private backend and cache paths", when, home)
-		}
+		assert.Equal(t, []string{".pao.claude"}, seen, "%s a restart, %s contains only the private backend path", when, home)
 		a, ok := nodeAgent(t, n, "a")
 		require.True(t, ok)
 		assert.False(t, a.ModeUnconfined, when)
@@ -254,26 +250,21 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 func TestASecretTaskUsesAFreshAgentWhenTheRunningAgentLacksItsPlaceholder(t *testing.T) {
 	t.Setenv("PAO_TEST_INJECT_SECRET", injectedValue)
 	no := false
-	var wd string
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
-		wd = filepath.Join(dir, "b-wd")
-		require.NoError(t, os.MkdirAll(wd, 0o755))
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *testConfig) {
 		script := filepath.Join(dir, "listens.sh")
 		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\necho \"READY>\"\nwhile IFS= read -r line; do :; done\n"), 0o700))
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 		cfg.Orchestrator.ProfilesDir = filepath.Join(dir, "profiles")
-		cfg.Orchestrator.AgentsDir = filepath.Join(dir, "agents")
 		require.NoError(t, os.MkdirAll(cfg.Orchestrator.ProfilesDir, 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(cfg.Orchestrator.ProfilesDir, "listen.yaml"), []byte("backend: claude-code\naccount: local\n"+
 			"startup:\n  command: \"sh "+script+"\"\n"+
-			"  ready_pattern: READY>\n  ready_timeout: 10s\ntranscript:\n  format: claude-code\n"), 0o600))
+			"  ready_pattern: READY>\n  ready_timeout: 10s\ntranscript:\n  format: claude-code\nworkdir:\n  files:\n    README.md: hello\n"), 0o600))
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "acme", Env: "PAO_TEST_INJECT_SECRET", Tags: []string{"vault"},
 			Inject: &config.SecretInject{Hosts: []string{"api.acme.example"}, Env: "ACME_TOKEN"}}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	_, err := n.client.CreateProfile(ctx, "name: b\nprofile: listen\nuser: alice\ntags: [team, alice]\nworkdir: "+wd+"\ntranscript:\n  path: "+filepath.Join(n.dir, "transcripts", "b.jsonl")+"\n")
+	_, err := n.client.Spawn(ctx, "listen", "b", "", "team")
 	require.NoError(t, err)
-	require.NoError(t, n.client.AgentAction(ctx, "b", "start"))
 	_, err = n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"vault"}})
 	require.NoError(t, err)
 

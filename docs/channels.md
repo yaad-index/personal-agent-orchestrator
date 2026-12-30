@@ -73,19 +73,9 @@ In **Conversations**, choose an agent under **answered by** to route incoming me
 
 Both directions take effect together and survive agent and node restarts. On nodes using the managed file, pao saves them under `routes.assignments` in `managed.yaml` (or the configured managed path). The stream control and **Output routing** write `routes.streams` and `routes.bindings`. Each section starts from its previous state file until its first managed change. An empty section stays empty after restart. With `managed: none` the state files remain in use.
 
-A channel is also one agent's: its default agent. Everything the owner writes there goes to that agent, and the channel shows that agent's words and pao's own, and no other agent's. Every line pao sends a person, in any channel, starts with `[pao]: `: a notice, a question, an error, the answer to a command or to a button, and a file's caption, so it is never taken for the agent's words. The mark is fixed. Addressing another agent from the channel, by name or by a tag, is answered `only <agent> is reached from this channel.` and goes nowhere. A channel with no default agent reaches none. Every agent belongs to a user, named in its profile (ADR-0078); an agent file without `user:` stops the node at start, naming the file:
+A channel is also one agent's: its default agent. Everything the owner writes there goes to that agent, and the channel shows that agent's words and pao's own, and no other agent's. Every line pao sends a person, in any channel, starts with `[pao]: `: a notice, a question, an error, the answer to a command or to a button, and a file's caption, so it is never taken for the agent's words. The mark is fixed. Addressing another agent from the channel, by name or by a tag, is answered `only <agent> is reached from this channel.` and goes nowhere. A channel with no default agent reaches none.
 
-```yaml
-# agents/notes.yaml
-name: notes
-profile: claude-code-sonnet
-tags: [alice]    # its owner tag, the same person as user:
-user: alice      # only a channel alice owns may be this agent's
-```
-
-An agent carries exactly one owner tag, the tag of its user's name (ADR-0065). Any tag equal to a person's name is taken as an owner tag, so an agent carrying another person's name, or two people's names, stops the node at start, naming the agent; a save from the UI is refused the same way.
-
-A temporary agent belongs to a user too, found from whoever launched it, and carries their owner tag (ADR-0078). The operator acts for the node's owner, named in `pao.yaml`:
+Every agent belongs to a user, found from whoever started it (ADR-0078). Only a channel its user owns may be its. The operator acts for the node's owner, named in `pao.yaml`:
 
 ```yaml
 # pao.yaml
@@ -94,28 +84,30 @@ owner: alice    # the person the operator's agents belong to
 
 At its first start, if no person of that name exists, pao adds the owner as a person and makes them an operator, and logs it. A person who already exists is left as they are. Until the owner has a channel of their own, pao asks and tells them on the local channel, which the UI shows.
 
-So an agent the operator spawns, from the command line, the UI, a chat command or a task the operator owns, is the owner's. `pao spawn --user <person>`, or the UI's "Belongs to", gives it to another person on the node instead; a name that is no person is refused. An agent an agent spawns is its launcher's user's. With no owner set and no user named, the operator's spawn is refused. Whoever launched a temporary agent reaches it while it exists, with no grant: it can message it, watch it and kill it, an agent's kill still asking the gate. The Access page lists it under its launcher.
+So an agent the operator spawns, from the command line, the UI, a chat command or a task the operator owns, is the owner's. `pao spawn --user <person>`, or the UI's "Belongs to", gives it to another person on the node instead; a name that is no person is refused. An agent an agent spawns is its launcher's user's. With no owner set and no user named, the operator's spawn is refused. Whoever launched an agent reaches it while it exists, with no grant: it can message it, watch it and kill it, an agent's kill still asking the gate. The Access page lists it under its launcher.
 
-An agent the operator launches onto a chat channel is that channel's agent too, from the one launch: it answers what is written there, as well as talking there (ADR-0079). The local channel has no default agent, so a launch onto it binds output only. A launch onto a channel that isn't its user's, or that is a log channel, is refused before anything is made. A channel that already has an agent refuses the launch unless it says take over: `pao spawn --take-over`, `/pao spawn <profile> [name] --take-over`, or Take over in the UI's form, which shows which agent answers there now. A launch that takes over answers on the channel until it ends, by its kill, or by its session ending while pao is down, and the agent it took the channel from then gets it back, unless the channel's default was changed in the meantime. An agent's launch and a task's one-off stay output only. The operator can [choose a one-off's channel](tasks.md#choosing-a-tasks-output-channel) at task creation and redirect it while it runs.
+An agent the operator launches onto a chat channel is that channel's agent too, from the one launch: it answers what is written there, as well as talking there (ADR-0079). The local channel has no default agent, so a launch onto it binds output only. A launch onto a channel that isn't its user's is refused before anything is made. A channel that already has an agent refuses the launch unless it says take over: `pao spawn --take-over`, `/pao spawn <profile> [name] --take-over`, or Take over in the UI's form, which shows which agent answers there now. A launch that takes over answers on the channel until it ends, by its kill, or by its session ending while pao is down, and the agent it took the channel from then gets it back, unless the channel's default was changed in the meantime. An agent's launch and a task's one-off stay output only. The operator can [choose a one-off's channel](tasks.md#choosing-a-tasks-output-channel) at task creation and redirect it while it runs.
 
 A person's name is a tag too: on an agent it marks the agent as theirs (ADR-0065). So a person can't be added under a name that an agent already carries as a tag, unless that agent's `user` is that person. Rename the tag or pick another name for the person first.
 
-Setting a channel's default agent is refused unless the agent's `user` is the channel's `owner`, a temporary agent's included, and unless you own the channel: the UI and the API set it as the node's `owner` (below). An agent is the default of one channel at a time: making it another's moves it there. pao warns at start about a channel whose owner is no subject it knows, since that channel acts on nothing until the subject is added.
+Setting a channel's default agent is refused unless the agent's `user` is the channel's `owner`, and unless you own the channel: the UI and the API set it as the node's `owner` (below). An agent is the default of one channel at a time: making it another's moves it there. pao warns at start about a channel whose owner is no subject it knows, since that channel acts on nothing until the subject is added.
 
 ### A channel's owner steers it
 
 A channel's owner steers it, whether or not they are an operator (ADR-0128). What they write there reaches the agents they reach. An operator reaches what the operator is granted. Anyone else reaches what they are granted as a person, `person:<name>` (`pao access grant person:bob --agent wasp`, or the People page's Access tab), and nothing until then. An agent of their own user that they are not granted is unknown to them.
 
-An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings`, `view` and `log`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Starting and stopping agents, answering a gate question and administration stay the operator's.
+An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings` and `view`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Starting and stopping agents, answering a gate question and administration stay the operator's.
 
 Binding an agent's output to a channel, by `/pao stream`, `/pao bind`, the UI or the API, and setting a channel's default agent are the owner's alone, the operator's included:
 
 - the agent must be the channel owner's own, by its `user`;
 - the operator binds or sets a default only on a channel they own, and only their own agents. On another person's channel, even to that person's agents, the answer is as for a channel that does not exist;
 - the UI, the API and the local channel act as the node's `owner`. With no `owner` set, they bind nothing and set no default;
-- a binding in `pao.yaml` must name an agent of its destination's owner. A `group:` is its channel's owner's, a `private:<person>` that person's and `channel:local` the node's `owner`'s. Otherwise the configuration doesn't load, naming the binding. A binding kept from before that breaks this is dropped at start, and the log says why.
+- a binding names an agent of its destination's owner. A `group:` is its channel's owner's, a `private:<person>` that person's and `channel:local` the node's `owner`'s. A binding kept from before that breaks this is dropped at start, and the log says why.
 
-The operator keeps `/pao view` and `/pao log` on every channel.
+Configuration names no agent (ADR-0146): a `bindings:` list in `pao.yaml`, and `bindings`, `streams` or `defaults` in a person's `routes.yaml`, stop the configuration loading, naming the entry. Set them on the running agent instead, from chat (`/pao bind`, `/pao stream`), the CLI (`pao bindings add`, `pao stream`, `pao channel default`) or the UI. pao keeps what is set this way across restarts, and drops one whose agent is gone when it next starts.
+
+The operator keeps `/pao view` on every channel.
 
 A non-operator owner's channel is their private conversation with the bot: a group's members are still operators only.
 
@@ -126,7 +118,7 @@ A conversation becomes a channel only by a claim (ADR-0083, ADR-0128 point 4). A
 - **For a named owner.** Only that person can post it, in that conversation, on that provider.
 - **Left open, for a group or a topic.** The first person pao knows who posts it there owns the channel. pao knows a person once they have registered with an invitation (`/register`). A sender bound to no one, or to an agent, cannot claim. An open token is given only for a conversation that is no channel yet, under a name no channel has. A private conversation is always one person's, so its owner is named.
 
-A claim never takes a channel that exists. To give a channel another owner, the operator names the new owner on the Conversations page. That gives a token only the new owner completes, by posting it in the channel's conversation; the current owner can't. Until they do, nothing changes. When they do, every binding, stream and default agent on the channel that names an agent of the former owner is cleared. If pao cannot clear them all then, it tries again each time it starts, and only ever clears the former owner's, so what the new owner sets meanwhile is kept. A binding in `pao.yaml` to the channel is the configuration's, so a token for a new owner is refused while one names the former owner's agent. Change `pao.yaml` first. The new owner, and the end of the former owner's, apply when pao next starts.
+A claim never takes a channel that exists. To give a channel another owner, the operator names the new owner on the Conversations page. That gives a token only the new owner completes, by posting it in the channel's conversation; the current owner can't. Until they do, nothing changes. When they do, every binding, stream and default agent on the channel that names an agent of the former owner is cleared. If pao cannot clear them all then, it tries again each time it starts, and only ever clears the former owner's, so what the new owner sets meanwhile is kept.
 
 A refused claim is answered only with "that claim was not accepted.", and every claim is in the record of rejected messages.
 
@@ -139,7 +131,7 @@ Under **Access → People → Edit**, choose a channel for each setting and save
 - **Notifications and task results** covers notices about agents, reminders, task results and node messages.
 - **Permission asks** covers gate questions and interactive prompts. For a non-operator's agent, operators also receive the question on their own permission-ask channels.
 
-Choose the same channel for both or pick different ones. **Use base channel** follows future changes to the base. An explicit selection stays fixed. Each choice must belong to the person and may be a group or topic. Log channels are excluded. If an override becomes unavailable, pao falls back to the base. If the base becomes unavailable, pao uses the private default.
+Choose the same channel for both or pick different ones. **Use base channel** follows future changes to the base. An explicit selection stays fixed. Each choice must belong to the person and may be a group or topic. If an override becomes unavailable, pao falls back to the base. If the base becomes unavailable, pao uses the private default.
 
 - **What an agent says unprompted:** an agent's words with no conversation to answer, such as after a message from another agent, go to each person once (ADR-0087). That is their base channel, where it shows that agent's words, and otherwise the first of their channels that does, a private one before a group's. A channel shows only its own agent's words, so a person whose channels are all another agent's doesn't see them in chat. The local channel shows them too. A reply to a message still goes where the message came from, and an agent's bindings still add their own places.
 - **What an agent says working on a task:** pao's message about a task, its brief, a comment, a cancel, a trigger firing it, starts the agent's turn for the task's owner (ADR-0088). What the agent says then goes to the people the task is for, each once, in the same way: the user of the agent that owns it, or, for a task the operator owns, the operators. It never goes to the conversation that last spoke to the agent, a group included. The next message to the agent from a channel starts its turn there again.
@@ -149,8 +141,6 @@ Some things are not affected:
 - an answer to a command goes where the command was sent;
 - an agent's bindings still show its output where they name;
 - the local channel still shows the node's messages.
-
-An agent may have a log channel, off by default: name it in the agent's profile with `log_channel: <channel>`. It is shown everything the agent says at the `log` level, tool calls and detail its own channel is not shown, and what is sent to the agent too, for watching and debugging it. It must be a group or topic channel of the agent's user, and no other agent's: the user's private conversation is where pao asks its questions, and a log channel takes no input at all. Anything written there, the owner's words, a command or a button press, is rejected and recorded, and none of it reaches the agent. A log channel has no default agent, can't be the channel a person is reached on, and is shown only its agent's output, never another's or a message pao sends to every channel. `/pao log <agent> pause` (or `pao log pause <agent>`) stops sending to it, and `resume` starts again. What the agent says while it is paused is not sent later; it stays in the agent's transcript. A pause lasts until it is resumed or pao starts again.
 
 ### Photos, files and voice
 
@@ -187,7 +177,7 @@ Without `speech`, a voice note or an audio file is refused, and the recording go
 
 Kept media lasts `inbox_days`, 30 by default, and is removed at start and daily after that. An agent's empty inbox is removed with it only once the agent is gone. The management UI never serves it.
 
-Media is taken for any agent of this node, configured or temporary, and only from someone the channel admits (ADR-0080). A sandboxed agent sees its own inbox and no other agent's. Anything else is refused with a reason and recorded on the Rejected page, never dropped unseen: voice without `speech`, a recording longer than `max_seconds`, a sticker or a location, media for an unknown agent, or one too large.
+Media is taken for any agent of this node, and only from someone the channel admits (ADR-0080). A sandboxed agent sees its own inbox and no other agent's. Anything else is refused with a reason and recorded on the Rejected page, never dropped unseen: voice without `speech`, a recording longer than `max_seconds`, a sticker or a location, media for an unknown agent, or one too large.
 
 The largest file taken is `inbox_max_mb`, 20 by default, at most 2000:
 
@@ -216,7 +206,7 @@ An agent sends its user files with `send_file`: a chart it drew, a report, a voi
 
 1. The conversation the agent's current turn came from, when it's on a channel the user owns.
 2. The channel the agent is bound to as a whole.
-3. The first standing binding of the agent's output to a channel the user owns. A log channel never counts.
+3. The first standing binding of the agent's output to a channel the user owns.
 4. The user's own channel, the one pao reaches them on. The file goes privately there, unless the user set a group channel as theirs.
 
 A place on someone else's channel, a group where a reader may not see the agent's output, or a channel that can't carry a file is passed over. The local channel carries text alone. If no place is left, the send is refused and the agent is told why. Nothing is queued or retried.

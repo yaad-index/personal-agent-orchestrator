@@ -73,7 +73,7 @@ func TestByDefaultTheAgentLoadsOnlyItsProfileAndPao(t *testing.T) {
 	assert.Contains(t, args, "--strict-mcp-config", "mcp")
 	assert.NotContains(t, args, "--disable-slash-commands", "slash commands stay on: pao compacts through one (ADR-0117 point 1)")
 	assert.Contains(t, env, "CLAUDE_CODE_SYNC_SKILLS=0", "skills synced from the account")
-	assert.Equal(t, "project,local", value(t, args, "--setting-sources"), "settings")
+	assert.Equal(t, "", value(t, args, "--setting-sources"), "settings: neither the user's nor any in the directory")
 	assert.Contains(t, env, "CLAUDE_CODE_SYNC_PLUGINS=0", "plugins synced from the account")
 	assert.Len(t, env, 2, "and nothing else")
 
@@ -106,6 +106,12 @@ func TestByDefaultTheAgentLoadsOnlyItsProfileAndPao(t *testing.T) {
 	assert.Equal(t, "Bearer ${PAO_AGENT_TOKEN}", srv.Headers["Authorization"], "a reference to the environment, never a token")
 }
 
+// noSettingSources reports whether args load no setting source at all.
+func noSettingSources(args []string) bool {
+	i := slices.Index(args, "--setting-sources")
+	return i >= 0 && i+1 < len(args) && args[i+1] == ""
+}
+
 func TestEachInheritedCategoryDropsExactlyItsOwnOption(t *testing.T) {
 	base := core.Profile{Name: "a", Backend: Name, Workdir: "/srv/agents/a"}
 	// Each way a category is shut out, by the category it belongs to.
@@ -118,7 +124,7 @@ func TestEachInheritedCategoryDropsExactlyItsOwnOption(t *testing.T) {
 		"--strict-mcp-config":        {backend.MCP, func(a, _ []string) bool { return slices.Contains(a, "--strict-mcp-config") }},
 		"--disable-slash-commands":   {"", func(a, _ []string) bool { return slices.Contains(a, "--disable-slash-commands") }},
 		"CLAUDE_CODE_SYNC_SKILLS=0":  {backend.Skills, func(_, e []string) bool { return slices.Contains(e, "CLAUDE_CODE_SYNC_SKILLS=0") }},
-		"--setting-sources":          {backend.Settings, func(a, _ []string) bool { return slices.Contains(a, "--setting-sources") }},
+		"--setting-sources \"\"":     {backend.Settings, func(a, _ []string) bool { return noSettingSources(a) }},
 		"CLAUDE_CODE_SYNC_PLUGINS=0": {backend.Settings, func(_, e []string) bool { return slices.Contains(e, "CLAUDE_CODE_SYNC_PLUGINS=0") }},
 		"autoMemoryEnabled":          {backend.Memory, func(a, _ []string) bool { return settingsOf(t, a).AutoMemory != nil }},
 	}
@@ -324,8 +330,8 @@ func TestTheTrustQuestionIsAnsweredWithYesByWhereTheCursorIs(t *testing.T) {
 	}
 }
 
-func TestAProvisionedDirectorysSettingsAreNotLoaded(t *testing.T) {
-	p := core.Profile{Name: "tmp", Backend: Name, Workdir: "/srv/agents/tmp", Provisioned: true}
+func TestTheAgentDirectorysSettingsAreNotLoaded(t *testing.T) {
+	p := core.Profile{Name: "tmp", Backend: Name, Workdir: "/srv/agents/tmp"}
 	args, env := launched(t, p)
 	assert.Equal(t, "", value(t, args, "--setting-sources"), "no setting source at all: nothing from the directory, nothing of the user's")
 	assert.Contains(t, env, "CLAUDE_CODE_SYNC_PLUGINS=0")
@@ -336,15 +342,8 @@ func TestAProvisionedDirectorysSettingsAreNotLoaded(t *testing.T) {
 	assert.Equal(t, "user", value(t, args, "--setting-sources"), "inheriting settings opens the user's own, still nothing from the directory")
 	assert.NotContains(t, env, "CLAUDE_CODE_SYNC_PLUGINS=0")
 
-	ps := Adapter{}.Prompts(core.Profile{Name: "tmp", Provisioned: true})
+	ps := Adapter{}.Prompts(core.Profile{Name: "tmp"})
 	assert.Len(t, ps, 3, "its trust question may be answered: nothing in the directory is loaded")
-}
-
-func TestAConfiguredAgentStillLoadsItsOwnDirectorysSettings(t *testing.T) {
-	args, _ := launched(t, core.Profile{Name: "a", Backend: Name, Workdir: "/srv/agents/a"})
-	assert.Equal(t, "project,local", value(t, args, "--setting-sources"))
-	args, _ = launched(t, core.Profile{Name: "a", Backend: Name, Workdir: "/srv/agents/a", Inherit: []string{"settings"}})
-	assert.NotContains(t, args, "--setting-sources", "inheriting settings opens every source, as before")
 }
 
 func TestTheBackendPassesItsModelsHostBehindTheEgressPlane(t *testing.T) {
@@ -450,28 +449,24 @@ func TestAMemoryFolderIsTheAgentsAutoMemoryDirectory(t *testing.T) {
 }
 
 func TestResumeRecordedConversation(t *testing.T) {
-	for name, temporary := range map[string]bool{"configured": false, "temporary": true} {
-		t.Run(name, func(t *testing.T) {
-			l := launch
-			l.Home = t.TempDir()
-			p := core.Profile{Name: "agent", Workdir: t.TempDir(), Provisioned: temporary}
-			p.Transcript.Path = TranscriptDir(l.Home, p)
-			require.NoError(t, os.MkdirAll(p.Transcript.Path, 0700))
-			const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-			path := filepath.Join(p.Transcript.Path, id+".jsonl")
-			require.NoError(t, os.WriteFile(path, []byte(`{"type":"user","sessionId":"`+id+`"}`+"\n"), 0600))
-			a := Adapter{}
-			got, err := a.ResumeSession(p, l)
-			require.NoError(t, err)
-			require.Equal(t, id, got)
-			p.ResumeID = got
-			s, err := a.Command(p, l)
-			require.NoError(t, err)
-			require.Contains(t, s.Command, "--resume")
-			require.Contains(t, s.Command, id)
-			require.NoError(t, os.Remove(path))
-			_, err = a.Command(p, l)
-			require.Error(t, err)
-		})
-	}
+	l := launch
+	l.Home = t.TempDir()
+	p := core.Profile{Name: "agent", Workdir: t.TempDir()}
+	p.Transcript.Path = TranscriptDir(l.Home, p)
+	require.NoError(t, os.MkdirAll(p.Transcript.Path, 0700))
+	const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	path := filepath.Join(p.Transcript.Path, id+".jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(`{"type":"user","sessionId":"`+id+`"}`+"\n"), 0600))
+	a := Adapter{}
+	got, err := a.ResumeSession(p, l)
+	require.NoError(t, err)
+	require.Equal(t, id, got)
+	p.ResumeID = got
+	s, err := a.Command(p, l)
+	require.NoError(t, err)
+	require.Contains(t, s.Command, "--resume")
+	require.Contains(t, s.Command, id)
+	require.NoError(t, os.Remove(path))
+	_, err = a.Command(p, l)
+	require.Error(t, err)
 }

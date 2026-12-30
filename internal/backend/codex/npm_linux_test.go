@@ -66,7 +66,7 @@ func TestHomeNPM(t *testing.T) {
 	p.Startup.Command += editOption + shellOption
 	start, err := a.Command(p, l)
 	require.NoError(t, err)
-	require.Contains(t, start.Command, "exec "+backend.ShellQuote(native)+" --model")
+	require.Contains(t, start.Command, "exec "+backend.ShellQuote(native)+chatLogin+" --model")
 	_, ro := a.SessionBinds(p, l.Home)
 	require.Equal(t, []string{filepath.Join(p.Transcript.Path, "live/hooks.json"), native, host}, ro)
 	_, ro = a.SessionBinds(p, t.TempDir())
@@ -88,7 +88,7 @@ func TestHomeNPMHoisted(t *testing.T) {
 	a := Adapter{}
 	start, err := a.Command(p, l)
 	require.NoError(t, err)
-	require.Contains(t, start.Command, "exec "+backend.ShellQuote(hoisted)+" --model")
+	require.Contains(t, start.Command, "exec "+backend.ShellQuote(hoisted)+chatLogin+" --model")
 	other := filepath.Join(filepath.Dir(hoisted), "../../unknown/bin/codex")
 	require.NoError(t, os.MkdirAll(filepath.Dir(other), 0700))
 	require.NoError(t, os.Rename(hoisted, other))
@@ -105,7 +105,7 @@ func TestHomeStandalone(t *testing.T) {
 	a := Adapter{}
 	start, err := a.Command(p, l)
 	require.NoError(t, err)
-	require.Contains(t, start.Command, "exec "+backend.ShellQuote(native)+" --model")
+	require.Contains(t, start.Command, "exec "+backend.ShellQuote(native)+chatLogin+" --model")
 	_, ro := a.SessionBinds(p, l.Home)
 	require.Equal(t, []string{filepath.Join(p.Transcript.Path, "live/hooks.json"), native, codeHost(native)}, ro)
 }
@@ -123,7 +123,7 @@ func TestHomeNPMAlias(t *testing.T) {
 		a := Adapter{}
 		start, err := a.Command(p, l)
 		require.NoError(t, err)
-		require.Contains(t, start.Command, "exec "+backend.ShellQuote(native)+" --model")
+		require.Contains(t, start.Command, "exec "+backend.ShellQuote(native)+chatLogin+" --model")
 		_, ro := a.SessionBinds(p, l.Home)
 		require.Contains(t, ro, native)
 	}

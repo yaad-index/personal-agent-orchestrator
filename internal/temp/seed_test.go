@@ -158,7 +158,7 @@ func TestASeedThatCannotBeHadRefusesTheLaunch(t *testing.T) {
 		t.Helper()
 		_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: profile, Name: "a", Seed: seed, Requester: access.Operator})
 		assert.Empty(t, dirs(t, e.prov.Root), "%s: no workdir", seed)
-		assert.Empty(t, e.reg.Temps(), "%s: nothing registered", seed)
+		assert.Empty(t, e.spawned(), "%s: nothing registered", seed)
 		return err
 	}
 	assert.ErrorIs(t, try("writer", SeedLatest), ErrBadRequest, "no harvest of the lineage yet")

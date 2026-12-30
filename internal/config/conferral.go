@@ -1,20 +1,15 @@
 package config
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
-
-	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 )
 
@@ -61,8 +56,7 @@ func (c Conferral) Problems() []string {
 }
 
 // PlanConferral finds what turning conferral on would change for cfg, given
-// the grants stored in the state directory and the agents in its agents
-// directory.
+// the grants stored in the state directory.
 func PlanConferral(cfg *Config) (Conferral, error) {
 	o := cfg.Orchestrator
 	var doc grants.Document
@@ -76,108 +70,23 @@ func PlanConferral(cfg *Config) (Conferral, error) {
 			return Conferral{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	confers := func(tag string) bool { return len(o.Tags[tag].Tools) > 0 || o.Tags[tag].Exec != nil }
-	agents := map[string][]string{}
-	for _, p := range cfg.Profiles {
-		agents[p.Name] = p.Tags
-	}
+	// No agent is listed in configuration (ADR-0146), so no grant converts to
+	// a tag it carries: each agent's tool grant is refused with its fix.
 	c := Conferral{Convert: map[string][]string{}}
-	granted := map[string]bool{}
 	for _, e := range doc.Grants {
 		agent, ok := strings.CutPrefix(e.Subject, "agent:")
 		if !ok || e.Kind != "tool" {
 			continue
 		}
-		switch _, known := agents[agent]; {
-		case e.Name != "":
+		if e.Name != "" {
 			c.Refused = append(c.Refused, fmt.Sprintf("agent:%s reaches the tool %s by name; an agent now reaches a tool only by a tag it carries: put the tool in a tag's bundle and the tag on the agent, or revoke the grant", agent, e.Name))
-		case !known:
-			c.Refused = append(c.Refused, fmt.Sprintf("agent:%s reaches tag %s, and no agent file here is %s; revoke the grant (pao access revoke agent:%s --tool-tag %s)", agent, e.Tag, agent, agent, e.Tag))
-		default:
-			granted[agent+":"+e.Tag] = true
-			c.Drop = append(c.Drop, e)
-			if !slices.Contains(agents[agent], e.Tag) {
-				c.Convert[agent] = append(c.Convert[agent], e.Tag)
-			}
+			continue
 		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(agents)) {
-		for _, t := range agents[name] {
-			if confers(t) && !granted[name+":"+t] {
-				c.Collisions = append(c.Collisions, name+":"+t)
-			}
-		}
+		c.Refused = append(c.Refused, fmt.Sprintf("agent:%s reaches tag %s; an agent now reaches a tool only by a tag it carries: start it with the tag, or revoke the grant (pao access revoke agent:%s --tool-tag %s)", agent, e.Tag, agent, e.Tag))
 	}
 	for a := range c.Convert {
 		sort.Strings(c.Convert[a])
 	}
 	sort.Strings(c.Refused)
 	return c, nil
-}
-
-// SetAgentMode sets an agent file's permission mode (ADR-0094 point 6),
-// keeping everything else in the file, its comments included.
-func SetAgentMode(b []byte, mode core.Mode) ([]byte, error) {
-	if err := core.CheckMode(mode); err != nil || mode == "" {
-		return nil, fmt.Errorf("mode %q is not one of %s", mode, core.ModeNames)
-	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(b, &doc); err != nil {
-		return nil, err
-	}
-	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, errors.New("an agent file is a mapping")
-	}
-	top := doc.Content[0]
-	for i := 0; i+1 < len(top.Content); i += 2 {
-		if top.Content[i].Value == "mode" {
-			v := top.Content[i+1]
-			v.Kind, v.Tag, v.Style, v.Value, v.Content = yaml.ScalarNode, "", 0, string(mode), nil
-			return encode(top)
-		}
-	}
-	top.Content = append(top.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "mode"}, &yaml.Node{Kind: yaml.ScalarNode, Value: string(mode)})
-	return encode(top)
-}
-
-// ChangeAgentTags removes remove from an agent file's tags and adds add, each
-// once, keeping everything else in the file, its comments included.
-func ChangeAgentTags(b []byte, add, remove []string) ([]byte, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(b, &doc); err != nil {
-		return nil, err
-	}
-	top := doc.Content[0]
-	var seq *yaml.Node
-	for i := 0; i+1 < len(top.Content); i += 2 {
-		if top.Content[i].Value == "tags" {
-			seq = top.Content[i+1]
-		}
-	}
-	if seq == nil {
-		seq = &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
-		// after name and profile, where an agent's tags are read
-		at := min(4, len(top.Content))
-		top.Content = append(top.Content[:at], append([]*yaml.Node{{Kind: yaml.ScalarNode, Value: "tags"}, seq}, top.Content[at:]...)...)
-	}
-	seq.Content = slices.DeleteFunc(seq.Content, func(n *yaml.Node) bool { return slices.Contains(remove, n.Value) })
-	for _, t := range add {
-		if !slices.ContainsFunc(seq.Content, func(n *yaml.Node) bool { return n.Value == t }) {
-			seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: t})
-		}
-	}
-	return encode(top)
-}
-
-func encode(n *yaml.Node) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(n); err != nil {
-		return nil, err
-	}
-	if err := enc.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }

@@ -75,7 +75,8 @@ func TestRuntimeLaunchAndAdoption(t *testing.T) {
 		follow:   rt.Output(),
 		files:    egress.AgentTokenFiles{Dir: t.TempDir()},
 		running:  func(string) error { return nil },
-	}.adopt(ctx, []core.Profile{p})
+		temps:    fakeRecords{p.Name: p},
+	}.adopt(ctx)
 	require.NoError(t, err)
 	require.Equal(t, []string{"a"}, found.adopted)
 	require.Equal(t, []string{"follow a"}, probe.events)

@@ -53,8 +53,6 @@ const (
 
 // Launch is what the node gives an adapter to start an agent.
 type Launch struct {
-	// ManagedHooks requests a gate mounted inside a private namespace.
-	ManagedHooks bool
 	// ProxyEnv names the variables supplied by the confined egress proxy.
 	// ProxyFiles are its public trust files. Neither contains secret values.
 	ProxyEnv, ProxyFiles []string
@@ -109,14 +107,11 @@ func ShellQuote(s string) string {
 // Start is how an agent is started: the shell command, and the environment
 // entries (KEY=value) it gets besides those the node gives every agent.
 type Start struct {
-	// Policy is required even if project settings are not placed.
-	Policy  *SystemPolicy
 	Command string
 	Env     []string
 	// Project offers a read-only settings directory for a confined agent.
-	// Configured agents can fall back to Command. For a provisioned
-	// directory this mount is mandatory and covers any source settings
-	// in that directory for the lifetime of the session (ADR-0033).
+	// The mount is mandatory and covers any source settings in the agent's
+	// provisioned directory for the lifetime of the session (ADR-0033).
 	Project *ProjectSettings
 }
 
@@ -136,8 +131,7 @@ type ProjectSettings struct {
 	Dir    string
 	Files  map[string][]byte
 	// ProvisionedMasks names other top-level dot directories this adapter
-	// loads from a checkout. Only provisioned agents see them empty
-	// and read-only. Configured projects retain their own files.
+	// loads from a checkout. The agent sees them empty and read-only.
 	ProvisionedMasks []string
 	Command          string
 }
@@ -443,10 +437,6 @@ func (t Table) CheckMemoryMount(p core.Profile) error {
 	return nil
 }
 
-// ErrConfiguredOnly indicates a valid configured runtime that cannot run
-// inside a fresh private directory without additional backend settings.
-var ErrConfiguredOnly = errors.New("configured agents only")
-
 // Check reports whether p can be started as ADR-0025 requires: its inherit list
 // names only categories, its command sets none of the options its backend's
 // adapter owns, and the adapter can shut out every category p does not
@@ -458,7 +448,7 @@ func (t Table) Check(p core.Profile) error {
 	}
 	a, ok := t[p.Backend]
 	if p.ProvisionedLogin {
-		if _, supported := a.(ProvisionedLogin); !p.Provisioned || !supported {
+		if _, supported := a.(ProvisionedLogin); !supported {
 			return fmt.Errorf("backend %q does not support profile login", p.Backend)
 		}
 	}

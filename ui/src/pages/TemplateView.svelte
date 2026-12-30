@@ -17,12 +17,12 @@
 </script>
 
 <section>
-  <p><a href="#/profiles">← Profiles</a></p>
+  <p><a href="#/profiles">← Templates</a></p>
   <div class="heading">
     <h1>{name}</h1>
     {#if t}<span class="badge" class:warn={!!t.error}>{t.error ? "Invalid" : t.backend}</span>{/if}
   </div>
-  <p class="muted">A template, read-only here: change it as the file {name}.yaml in the profiles directory. The node reads templates when it starts, so a change applies when pao restarts, or to one agent when its file is saved again here.</p>
+  <p class="muted">A template, read-only here: change it as the file {name}.yaml in the profiles directory. The node reads templates when it starts, so a change applies when pao restarts.</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if t?.error}<p class="error">{t.error}</p>{/if}
   {#if t}

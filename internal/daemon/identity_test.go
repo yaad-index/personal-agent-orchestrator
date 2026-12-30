@@ -16,7 +16,7 @@ import (
 )
 
 func TestTheOperatorManagesSubjectsAndBindingsOverTheLocalChannel(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{{Name: "chat", Kind: "bot", CredentialEnv: "UNUSED"}}
 	})
 	ctx := context.Background()
@@ -113,7 +113,7 @@ func TestAPermissionChannelIsOneOfTheSubjectsOwnChannels(t *testing.T) {
 }
 
 func TestAPersonIsNotAddedUnderANameSomethingAlreadyCarriesAsATag(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(tempProfileYAML(script, "fake", "READY>", "claude-code")), 0o600))
@@ -142,7 +142,7 @@ func TestAPersonIsNotAddedUnderANameSomethingAlreadyCarriesAsATag(t *testing.T) 
 }
 
 func TestProfileFilesCannotReserveAPersonTag(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte("name: broken\nprofile: {}\n"), 0o600))

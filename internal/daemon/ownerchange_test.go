@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
 )
 
@@ -19,7 +18,7 @@ import (
 func TestPaoFinishesAnUnfinishedChangeOfOwnerAsItStarts(t *testing.T) {
 	t.Setenv("PAO_TEST_BOT_CRED", "s3cret")
 	built := make(chan *botFake, 1)
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		withChannel(cfg)
 		state := cfg.Orchestrator.StateDir
 		defaults, err := defaultagent.Open(filepath.Join(state, defaultsFile))

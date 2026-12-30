@@ -20,7 +20,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
-// TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs pins ADR-0065 point 8,
+// TestWhatAnAgentCarriesDependsOnWhetherItIsAOneOff pins ADR-0065 point 8,
 // as ADR-0068 point 6 amends it, at the call: a one-off carries its profile's
 // tags and its task's, which it was started with, and only while it works the
 // task.
@@ -30,17 +30,17 @@ type grantsOf map[string][]access.Grant
 
 func (g grantsOf) Of(s access.Subject) []access.Grant { return g[s.String()] }
 
-func TestWhatAnAgentCarriesDependsOnWhatKindOfAgentItIs(t *testing.T) {
+func TestWhatAnAgentCarriesDependsOnWhetherItIsAOneOff(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "boss", Tags: []string{"ha", "alice"}}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "boss", Tags: []string{"ha", "alice"}}, registry.TempInfo{Created: time.Now(), Profile: "fake"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-a", Tags: []string{"temp", "ha"}}, registry.TempInfo{Created: time.Now(), Profile: "fake"}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "one", Tags: []string{"temp", "ha", "reports"}}, registry.TempInfo{Created: time.Now(), Profile: "fake", OneOff: true}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "fresh", Tags: []string{"temp", "ha"}}, registry.TempInfo{Created: time.Now(), Profile: "fake", OneOff: true}))
 	runs := map[string]task.Task{"one": {Tags: []string{"reports"}}}
 	carries := carriedTags(reg, func(a string) (task.Task, bool) { t, ok := runs[a]; return t, ok })
 
-	assert.Equal(t, []string{"ha", "alice"}, carries("boss"), "a configured agent: its file's tags")
-	assert.Equal(t, []string{"temp", "ha"}, carries("tmp-a"), "a temporary agent carries its launch tags")
+	assert.Equal(t, []string{"ha", "alice"}, carries("boss"), "an agent carries the tags it was started with")
+	assert.Equal(t, []string{"temp", "ha"}, carries("tmp-a"), "whoever launched it")
 	assert.Equal(t, []string{"temp", "ha", "reports"}, carries("one"), "the worker's actual tags while it has a task")
 	assert.Empty(t, carries("fresh"), "a one-off before its task: nothing")
 	assert.Empty(t, carries("ghost"))
@@ -64,27 +64,18 @@ func TestAToolGrantToAnAgentReachesNothingOnceTagsConfer(t *testing.T) {
 	assert.True(t, m.Allow(access.Agent("boss"), access.Route, access.AgentResource("bee", []string{"team"})), "reaching agents stays a grant")
 }
 
-func TestANodeStartsOnlyOnceCarryingConfersNothingUnseen(t *testing.T) {
+func TestANodeWithNoAgentToolGrantIsMarkedConverted(t *testing.T) {
 	state := t.TempDir()
 	cfg := &config.Config{
 		Orchestrator: config.Orchestrator{StateDir: state, ProfilesDir: filepath.Join(state, "profiles"),
 			Tags: map[string]config.Bundle{"ha": {Tools: []string{"ha__TurnOn"}}}},
-		Profiles: []core.Profile{{Name: "boss", Tags: []string{"ha", "alice"}}},
 	}
-	err := conferralGate(cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "boss:ha")
-	assert.Contains(t, err.Error(), "complete tag conversion")
+	require.NoError(t, conferralGate(cfg), "no grant to convert")
 	_, statErr := os.Stat(filepath.Join(state, config.ConferralMarker))
-	assert.True(t, os.IsNotExist(statErr), "nothing is taken as done")
-
-	cfg.Profiles[0].Tags = []string{"alice", "main"}
-	require.NoError(t, conferralGate(cfg), "tags that carry nothing confer nothing")
-	_, statErr = os.Stat(filepath.Join(state, config.ConferralMarker))
 	require.NoError(t, statErr, "the node is marked converted")
 
-	cfg.Profiles[0].Tags = []string{"ha"}
-	assert.NoError(t, conferralGate(cfg), "once converted, carrying a tag is the operator's choice")
+	require.NoError(t, os.WriteFile(filepath.Join(state, grantsFile), []byte(`{"version":1,"grants":[{"subject":"agent:boss","kind":"tool","tag":"ha"}]}`), 0o600))
+	assert.NoError(t, conferralGate(cfg), "once converted, nothing is checked again")
 }
 
 func TestANodeWithAnAgentsToolGrantDoesNotStartUnconverted(t *testing.T) {
@@ -92,18 +83,20 @@ func TestANodeWithAnAgentsToolGrantDoesNotStartUnconverted(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(state, grantsFile), []byte(`{"version":1,"grants":[{"subject":"agent:boss","kind":"tool","tag":"ha"}]}`), 0o600))
 	cfg := &config.Config{
 		Orchestrator: config.Orchestrator{StateDir: state, ProfilesDir: filepath.Join(state, "profiles")},
-		Profiles:     []core.Profile{{Name: "boss"}},
 	}
 	err := conferralGate(cfg)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "agent:boss holds tool-tag grants ha, which become tags on it")
+	assert.Contains(t, err.Error(), "agent:boss reaches tag ha")
+	assert.Contains(t, err.Error(), "complete tag conversion")
+	_, statErr := os.Stat(filepath.Join(state, config.ConferralMarker))
+	assert.True(t, os.IsNotExist(statErr), "nothing is taken as done")
 }
 
 func TestAOneOffReachesOnlyWhatItsTasksTagsCarry(t *testing.T) {
 	url, _ := searchUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
 	no := false
-	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		for _, name := range []string{"bare", "fake"} {
@@ -144,10 +137,11 @@ func TestAOneOffReachesOnlyWhatItsTasksTagsCarry(t *testing.T) {
 func TestANodeWithUnconvertedConferralDoesNotStart(t *testing.T) {
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state")
+	require.NoError(t, os.MkdirAll(state, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(state, grantsFile), []byte(`{"version":1,"grants":[{"subject":"agent:boss","kind":"tool","tag":"ha"}]}`), 0o600))
 	cfg := &config.Config{
 		Orchestrator: config.Orchestrator{Node: "n1", StateDir: state, ProfilesDir: filepath.Join(state, "profiles"), TmuxSocket: "pao-unused", MessageWindow: 10, Level: 1,
 			Tags: map[string]config.Bundle{"ha": {Tools: []string{"ha__TurnOn"}}}},
-		Profiles: []core.Profile{{Name: "boss", Tags: []string{"ha"}, Transcript: core.Transcript{Format: "claude-code"}}},
 	}
 	err := Run(context.Background(), cfg, token, Options{})
 	require.Error(t, err)

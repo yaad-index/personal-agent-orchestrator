@@ -29,19 +29,18 @@ tags:
 ```
 
 - **An agent reaches a tool by carrying a tag** whose bundle lists it, by the tool's pao-side name `<server>__<tool>`, or `exec` for pao's exec tool. No grant gives an agent a tool; `pao access grant agent:… --tool-tag …` is refused, and says which tag to put on the agent instead. What an agent carries depends on the agent:
-  - a configured agent: the tags in its file;
-  - a temporary agent: exactly the tags supplied at spawn;
+  - an agent: exactly the tags supplied when it was started, and any changed since;
   - a one-off: while it works its task, its task's tags, every one of which the task's owner held when it was started (ADR-0068). Before it has a task, and once the task is no longer its, it carries nothing.
 
-  A configured agent's tags are read at start, so an edit to its file applies when it is restarted. To change the tags of an agent while it runs, configured or temporary, use `pao agent tags <name> --add <tag> --remove <tag>` (ADR-0068). The change applies from the agent's next call, without a restart:
-  - for a configured agent, it is written to the agent's file, held to the same checks as a save from the UI, so a restart keeps it;
-  - a task the agent is working that needs a tag it lost is paused, and the operator and the task's owner are told; a configured agent is told to stop and the task is taken back from it, ready for `pao tasks resume`;
+  To change the tags of an agent while it runs, use `pao agent tags <name> --add <tag> --remove <tag>` (ADR-0068). The change applies from the agent's next call, without a restart:
+  - it is kept in the agent's record, so a pao restart keeps it;
+  - a task the agent is working that needs a tag it lost is paused, and the operator and the task's owner are told; the agent is told to stop and the task is taken back from it, ready for `pao tasks resume`;
   - a change to the folders the agent's tags mount waits for its next restart, and the command says so, one line per folder ([mount changes and cleanup](#mount-changes-and-cleanup));
   - only the operator's command line and API change tags, and no agent changes its own.
 
   A person carries tags too, kept on their record and changed the same way: `pao identity tags <user> --add <tag> --remove <tag>`.
 - **Who may put a tag on an agent** is the same for every tag, an owner tag such as `alice` as much as one that carries tools, since a tag on an agent decides which tasks it is given and which grants reach it:
-  - the operator, in an agent file or at launch;
+  - the operator, at launch or with `pao agent tags`;
   - a spawner, which may give an agent only tags it *holds*, each on its own (ADR-0068). The operator holds every tag. An agent holds a tag only when it both carries the tag and has a grant of its own reaching agents that carry it. Carrying alone never counts, so an agent tagged `alice` cannot start a child tagged `alice` without such a grant. A grant alone never counts either, so an agent gives only tags it has;
   - a one-off takes its task's tags, each of which the task's owner holds.
 
@@ -242,8 +241,8 @@ tags:
 - **Only agents use it.** The operator is no agent, so a call from the operator to a per-agent server's tool is refused. The server's tools are listed through the first agent that asks.
 - **A stopped agent** has its session closed. The server keeps its state, and the agent finds it again when it next starts.
 - **A removed agent** has its state dropped. pao sends `DELETE` to the server's URL, with the agent's handle in `Pao-Agent`, `Pao-Retire: 1` and the credential. A `2xx` answer, or a `404` for an agent the server keeps nothing for, counts as done. pao sends it:
-  - when a temporary agent's record is dropped;
-  - at start, for every agent with a handle that the node no longer has. A configured agent is removed by deleting its file while pao is down.
+  - when an agent's record is dropped;
+  - at start, for every agent with a handle that the node no longer has.
 
   A server that does not confirm is asked again every ten minutes, and at each start. The handle is not given to anyone meanwhile, so the wait is safe.
 - **Only pao may reach the server**, because the handle is pao's word and whoever can reach the server can name any agent. pao refuses `per_agent` on a server that has neither of these:
@@ -307,7 +306,7 @@ tags:
 - `sandbox` is the backend's own sandbox mode, written into its startup command in place of the one the profile's has. Codex takes `read-only` and `workspace-write`. Both modes enable the shell within confinement. Only `workspace-write` allows workspace edits. A backend without sandbox support refuses a launch if a tag sets a sandbox. Where several tags set one, the least permissive wins.
 - `loopback: true` on any carried tag lets a confined Codex shell bind local listeners for tests. The namespace provides IPv4 and IPv6 loopback alongside the proxy forwards. Unix sockets still follow filesystem permissions. The setting defaults to false and has no effect outside confinement or on outbound access.
 
-Both apply only to agents spawned from a profile, and only from their next launch. A configured agent's file sets its own.
+Both apply from an agent's next launch.
 
 Every tag a launch names must be in this registry, as before. A launch also carries a tag of its profile's name, which names the model it runs on, so a task can ask for that model by tag. It needs no entry: a tag the registry lacks is empty and grants nothing. Define one under that name to give every launch of the profile something, and ask for it in a task, which is checked against the registry. The caller must hold it, as for any tag the registry defines. Routing matches a running agent by tags alone, never by its profile.
 
@@ -352,7 +351,7 @@ The template names the file its backend reads as instructions at the start of a 
 instructions: CLAUDE.md
 ```
 
-For Codex, use `instructions: AGENTS.md` and [enable gated reads](multi-runtime.md#read-tag-skills-in-a-configured-workspace) to open the listed files.
+For Codex, use `instructions: AGENTS.md` and [enable gated reads](multi-runtime.md#read-tag-skills) to open the listed files.
 
 An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. So is a skill in neither source it looks in, when the agent is saved in the UI, a profile is loaded for a spawn, or `pao config check` runs. `pao config check` loads every profile as a spawn would and refuses one that names an account the node doesn't have. It looks only in the node's source, since a person's source is on their record in the running node, so it checks agents with a user only as far as the node's source reading as valid. A node starting doesn't refuse an agent for a missing skill or a broken index: it logs each one and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down.
 
@@ -423,7 +422,7 @@ Your memory is kept in `vault/.memory/`, inside a mounted folder, so it outlives
 <!-- pao:mounts:end -->
 ```
 
-It is written as the skills' block is: at each start before the backend, every minute while the agent runs, and at once when its tags change; only when it would change, never through a link, and taken away with the blank line before it when nothing is mounted. A shared read-write folder says so. At a start it lists what the agent's tags mount. While the agent runs it lists what is mounted in it, so a folder a tag taken away named stays listed until the agent's next start, when it is unmounted, and one a gained tag names is listed from that start, when it is mounted. pao records what is mounted in each confined agent, so after pao itself restarts the list is still what is mounted, not what the agent's tags now say. The memory folder listed is the one the agent's session started with, while the folder it is in is still mounted read-write: a gained tag's memory folder is listed from the next start, even if that tag names a folder already mounted. An agent started by a pao that kept no such record has nothing listed until it next starts, however its tags change meanwhile. An agent running unconfined has nothing mounted and nothing listed. A file whose mounts lines are out of order is left alone, and you are told; the skills are delivered all the same. The agent gets no notice when the list changes.
+It is written as the skills' block is: at each start before the backend, every minute while the agent runs, and at once when its tags change; only when it would change, never through a link, and taken away with the blank line before it when nothing is mounted. A shared read-write folder says so. At a start it lists what the agent's tags mount. While the agent runs it lists what is mounted in it, so a folder a tag taken away named stays listed until the agent's next start, when it is unmounted, and one a gained tag names is listed from that start, when it is mounted. pao records what is mounted in each confined agent, so after pao itself restarts the list is still what is mounted, not what the agent's tags now say. The memory folder listed is the one the agent's session started with, while the folder it is in is still mounted read-write: a gained tag's memory folder is listed from the next start, even if that tag names a folder already mounted. An agent started by a pao that kept no such record has nothing listed until it next starts, however its tags change meanwhile. A file whose mounts lines are out of order is left alone, and you are told; the skills are delivered all the same. The agent gets no notice when the list changes.
 
 A working directory under version control shows the block and `.pao/` as changes. Ignore `.pao/` there if you like, or name an instructions file the repository ignores. pao doesn't edit ignore files.
 
@@ -493,8 +492,7 @@ root tier protects the gate’s danger levels and permission modes.
 
 Create requires a new name. Edit replaces the entire definition, so leaving
 out a protected field such as `mode` also requires the root tier. Remove
-takes only the name. A profile still needed by a configured agent cannot be
-removed. The node checks the proposed files before asking and again before
+takes only the name. The node checks the proposed files before asking and again before
 writing. If the file changed during approval, ask again with the current
 definition. A profile inside a git working tree is committed and pushed
 like any other change on a git-sourced folder.

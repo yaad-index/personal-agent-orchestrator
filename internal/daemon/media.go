@@ -42,7 +42,7 @@ type transcriber interface {
 // beside its state, never in an agent's working directory: one directory per
 // agent, each file readable by pao's own user alone. The agent opens a file by
 // its path, as pao's gate allows its reads. Every agent of this node takes
-// media, a temporary one too; a confined agent's own directory is kept in its
+// media; a confined agent's own directory is kept in its
 // sight (ADR-0080).
 type inbox struct {
 	dir      string

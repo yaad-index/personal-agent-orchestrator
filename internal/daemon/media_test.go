@@ -49,7 +49,7 @@ func (f *fetchAdapter) Fetch(_ context.Context, ref string, max int64) ([]byte, 
 func inboxSetup(t *testing.T) (*inbox, *fetchAdapter, string) {
 	t.Helper()
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a"}, registry.TempInfo{}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "tmp-x"}, registry.TempInfo{Created: time.Now()}))
 	f := &fetchAdapter{files: map[string]string{"f1": "PNGDATA"}}
 	state := t.TempDir()
@@ -133,7 +133,7 @@ func TestMediaIsRefusedWhereItCannotBeTakenAndNothingIsFetched(t *testing.T) {
 
 func TestTheLargestFileTakenIsTheNodesOrItsChannelsIfLower(t *testing.T) {
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "a"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "a"}, registry.TempInfo{}))
 	open, limited := &fetchAdapter{files: map[string]string{"f1": "DATA"}}, &fetchAdapter{files: map[string]string{"f1": "DATA"}}
 	b := newInbox(t.TempDir(), map[string]adapter.Adapter{
 		"dc": open,
@@ -325,7 +325,7 @@ func TestTheSweepReachesIntoDirectoriesAnAgentSortedItsInboxInto(t *testing.T) {
 
 func TestKeptMediaIsSweptWhenTheNodeStarts(t *testing.T) {
 	var old string
-	startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) {
+	startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
 		dir := filepath.Join(cfg.Orchestrator.StateDir, "inbox", "bee")
 		require.NoError(t, os.MkdirAll(dir, 0o700))
 		old = filepath.Join(dir, "old.jpg")

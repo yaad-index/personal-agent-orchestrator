@@ -44,12 +44,11 @@ func conferralGate(cfg *config.Config) error {
 }
 
 // carriedTags are the tags an agent carries that confer their bundles' tools
-// (ADR-0065 points 2 and 8), by kind of agent, read afresh at each call:
+// (ADR-0065 points 2 and 8), read afresh at each call:
 //   - a one-off: while it works its task, its task's tags,
 //     every one of which the task's owner held when it was started (ADR-0068
 //     point 6); none before it has a task or once the task is not its;
-//   - another temporary agent: the tags supplied at launch;
-//   - a configured agent here: its own file's tags;
+//   - another agent: the tags it was started with, as changed since;
 //   - anything else: none.
 func carriedTags(reg *registry.Registry, runOf func(agent string) (task.Task, bool)) func(string) []string {
 	return func(name string) []string {
@@ -62,11 +61,7 @@ func carriedTags(reg *registry.Registry, runOf func(agent string) (task.Task, bo
 			}
 			return v.Profile.Tags
 		}
-		p, _, ok := reg.Lookup(name)
-		if !ok {
-			return nil
-		}
-		return p.Tags
+		return nil
 	}
 }
 
@@ -76,9 +71,6 @@ func launchTags(reg *registry.Registry) func(string) []string {
 	return func(name string) []string {
 		if v, ok := reg.TempOf(name); ok {
 			return v.Profile.Tags
-		}
-		if p, _, ok := reg.Lookup(name); ok {
-			return p.Tags
 		}
 		return nil
 	}

@@ -159,7 +159,6 @@ func (b bindings) Unbind(agent string) {
 // streamControl is what binds an agent's output to a channel, sets how it is
 // rendered, and carries a viewer's pause, resume and backtrack.
 type streamControl struct {
-	logs    func() map[string]string
 	formats transcriptReaders
 	// resolve derives the transcript path an agent is read at; nil keeps the stored one.
 	resolve func(core.Profile) (core.Profile, error)
@@ -195,9 +194,6 @@ func (c *streamControl) taskOutput(user, channel string) error {
 	owner, ok := c.owners.channel(channel)
 	if !ok || owner != user || !c.layer.HasChannel(channel) {
 		return fmt.Errorf("no channel %q", channel)
-	}
-	if c.logs != nil && c.logs()[channel] != "" {
-		return fmt.Errorf("channel %q is reserved for logs", channel)
 	}
 	return nil
 }

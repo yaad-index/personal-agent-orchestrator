@@ -57,10 +57,7 @@ func (Adapter) Isolates() []backend.Category { return []backend.Category{backend
 
 func (Adapter) TranscriptDir(home string, p core.Profile) string {
 	dir := transcriptDir(home, p.Workdir)
-	if p.Provisioned {
-		return filepath.Join(filepath.Dir(dir), "launch-"+filepath.Base(dir))
-	}
-	return dir
+	return filepath.Join(filepath.Dir(dir), "launch-"+filepath.Base(dir))
 }
 
 func transcriptDir(home, wd string) string {
@@ -169,7 +166,7 @@ func (a Adapter) LaunchError(p core.Profile, cause error) error {
 
 func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error) {
 	var zero backend.Start
-	if p.Provisioned && l.MCPURL == "" {
+	if l.MCPURL == "" {
 		return zero, errors.New("profile requires a confined MCP project")
 	}
 	if !startup.MatchString(p.Startup.Command) {
@@ -267,8 +264,8 @@ base_url = %q
 env_key = "OPENAI_API_KEY"
 wire_api = "responses"`, endpoint)
 	}
-	// Temporary agents require the managed settings and policy mounts before the
-	// terminal starts. Configured agents use an operator-owned workdir.
+	// Every agent requires the managed settings and policy mounts before the
+	// terminal starts.
 	sandbox, approval := `sandbox_mode = "read-only"`, "on-request"
 	mcpApproval := ""
 	if edits(p) || shellEnabled(p) {
@@ -297,7 +294,7 @@ wire_api = "responses"`, endpoint)
 ":minimal" = "read"
 %[2]q = "read"
 %[3]q = %[4]q`, profile, binary, p.Workdir, access)
-			network := len(l.ProxyEnv) > 0 && !p.Unconfined
+			network := len(l.ProxyEnv) > 0
 			if network {
 				for _, file := range l.ProxyFiles {
 					provider += fmt.Sprintf("\n%q = \"read\"", file)
@@ -385,32 +382,22 @@ trust_level = "trusted"
 	cmd := base + fmt.Sprintf(` -c "mcp_servers.%s={url=\"$%s\",bearer_token_env_var=\"%s\",required=true%s}"`, l.MCPServer, backend.EnvMCPURL, backend.EnvAgentToken, mcpApproval)
 	start := backend.Start{Command: cmd + suffix, Env: []string{"CODEX_HOME=" + home}}
 
-	if l.ManagedHooks && !p.Provisioned {
-		start.Policy, err = managedPolicy(p, l)
-		if err != nil {
-			return zero, err
-		}
-	}
-	if (p.AssignedHome || p.Provisioned) && l.MCPURL != "" {
-		local := fmt.Sprintf(`[mcp_servers.%s]
+	local := fmt.Sprintf(`[mcp_servers.%s]
 url = %q
 bearer_token_env_var = %q
 required = true
 `, l.MCPServer, l.MCPURL, backend.EnvAgentToken)
-		if mcpApproval != "" {
-			local += "default_tools_approval_mode = \"approve\"\n"
-		}
-		// Codex also discovers project skills outside its config directory.
-		start.Project = &backend.ProjectSettings{
-			Dir: ".codex", Files: map[string][]byte{"config.toml": []byte(local)},
-			ProvisionedMasks: []string{".agents"}, Command: base + suffix,
-		}
-		if p.Provisioned {
-			start.Project.Policy, err = managedPolicy(p, l)
-			if err != nil {
-				return zero, err
-			}
-		}
+	if mcpApproval != "" {
+		local += "default_tools_approval_mode = \"approve\"\n"
+	}
+	// Codex also discovers project skills outside its config directory.
+	start.Project = &backend.ProjectSettings{
+		Dir: ".codex", Files: map[string][]byte{"config.toml": []byte(local)},
+		ProvisionedMasks: []string{".agents"}, Command: base + suffix,
+	}
+	start.Project.Policy, err = managedPolicy(p, l)
+	if err != nil {
+		return zero, err
 	}
 	return start, nil
 }

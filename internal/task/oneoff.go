@@ -25,7 +25,7 @@ type Profile struct {
 	Checkouts bool
 }
 
-// OneOffs spawns and kills the temporary agents pao starts for tasks
+// OneOffs spawns and kills the agents pao starts for tasks
 // (ADR-0036 point 1). Both act for the task's owner as requester, so the
 // access matrix and the gate judge them as they would the owner's own spawn or
 // kill (ADR-0006 points 2 and 3).

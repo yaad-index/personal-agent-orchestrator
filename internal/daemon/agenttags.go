@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -14,17 +13,13 @@ import (
 )
 
 // agentTagger changes the tags an agent carries while it runs, from the
-// operator's surface alone (ADR-0068 point 7). A configured agent's file is
-// rewritten, so a restart neither undoes a removal nor drops an addition; a
-// temporary agent has no file and does not outlive the node, so its record
-// here is all there is. Either way what the agent carries is read afresh at
-// each call, so the change applies from its next one.
+// operator's surface alone (ADR-0068 point 7). The agent's record is
+// rewritten, so a restart neither undoes a removal nor drops an addition (ADR-0093).
+// What the agent carries is read afresh at each call, so the change applies
+// from its next one.
 type agentTagger struct {
 	reg     *registry.Registry
 	drivers backend.Table
-	// profiles rewrites a configured agent's file; nil where the node has no
-	// agents directory.
-	profiles *profileFiles
 	// pause pauses the runs that need a tag the agent no longer carries.
 	pause func(ctx context.Context, agent string, lost []string)
 	// changed tells the MCP sessions that what an agent reaches changed; nil
@@ -33,7 +28,7 @@ type agentTagger struct {
 	// skills delivers the agent's skills again, for its new tags (ADR-0070
 	// point 6); nil delivers none.
 	skills func(ctx context.Context, agent string)
-	// retag keeps a temporary agent's new tags in its record before they
+	// retag keeps an agent's new tags in its record before they
 	// apply, so a restart takes it back with them (ADR-0093); nil keeps none.
 	retag func(name string, tags []string) error
 	// announceMounts are the lines of the changes to a running agent's
@@ -80,26 +75,11 @@ func (a agentTagger) changeTags(ctx context.Context, name string, c local.TagCha
 			return nil, nil, translated{local.ErrBadRequest, fmt.Errorf("agent %q: %w", name, err)}
 		}
 	}
-	var after []string
-	if _, temp := a.reg.TempOf(name); temp {
-		after = changedTags(p.Tags, c)
-		if a.retag != nil {
-			if err := a.retag(name, after); err != nil {
-				return nil, nil, err
-			}
+	after := changedTags(p.Tags, c)
+	if a.retag != nil {
+		if err := a.retag(name, after); err != nil {
+			return nil, nil, err
 		}
-	} else {
-		if a.profiles == nil {
-			return nil, nil, translated{local.ErrBadRequest, errors.New("this node has no agents directory to write the change to")}
-		}
-		np, err := a.profiles.ChangeTags(name, c.Add, c.Remove)
-		if err != nil {
-			if errors.Is(err, local.ErrNotFound) {
-				return nil, nil, translated{local.ErrNotFound, err}
-			}
-			return nil, nil, translated{local.ErrBadRequest, err}
-		}
-		after = np.Tags
 	}
 	before, err := a.reg.SetTags(name, after)
 	if err != nil {

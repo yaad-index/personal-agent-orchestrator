@@ -53,7 +53,7 @@ func confirmingUpstream(t *testing.T, token string) string {
 func TestAnUpstreamsFormIsPutToTheOperatorAndTheAgentGetsOnlyTheResult(t *testing.T) {
 	url := confirmingUpstream(t, "upstream-secret")
 	t.Setenv(upstreamCredEnv, "upstream-secret")
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{
 			Name: "cal", URL: url, CredentialEnv: upstreamCredEnv,
 			Tools: map[string]config.UpstreamTool{"remove": {Tags: []string{"cal"}, Risk: gate.RiskRead}},

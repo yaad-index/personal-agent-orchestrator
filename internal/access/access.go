@@ -46,20 +46,20 @@ type Action string
 const (
 	// List shows that an agent exists (name, tags, state).
 	List Action = "list"
-	// ListLaunchProfiles shows which profiles a temporary agent can be spawned from.
+	// ListLaunchProfiles shows which profiles an agent can be spawned from.
 	ListLaunchProfiles Action = "list_profiles"
 	// Route delivers a message to an agent (ADR-0003, ADR-0012 point 4).
 	Route Action = "route"
-	// Spawn starts a temporary agent (ADR-0006 point 2).
+	// Spawn starts an agent (ADR-0006 point 2).
 	Spawn Action = "spawn"
-	// Kill tears a temporary agent down (ADR-0006 point 3).
+	// Kill tears an agent down (ADR-0006 point 3).
 	Kill Action = "kill"
 	// ReadHarvest reads a harvested slice (ADR-0006 point 4).
 	ReadHarvest Action = "read_harvest"
 	// Watch reads an agent's rendered output on demand (ADR-0131 point 3), or
 	// changes how it is shown.
 	Watch Action = "watch"
-	// Lifecycle starts, stops or restarts a configured agent (ADR-0007).
+	// Lifecycle starts, stops or restarts an agent (ADR-0007).
 	Lifecycle Action = "lifecycle"
 	// CallTool calls a tool pao offers on behalf of an upstream server (ADR-0024
 	// point 5).
@@ -196,7 +196,7 @@ type Grants interface {
 // grants covers the resource; anything else is denied (ADR-0005 point 1). This
 // holds for the operator too: the operator administers the grants, and is not
 // itself granted anything it was not given (ADR-0012 point 2). The one reach no
-// grant gives is to a temporary agent the subject launched, while that agent
+// grant gives is to an agent the subject launched, while that agent
 // exists (ADR-0078).
 type Matrix struct {
 	Grants Grants
@@ -205,7 +205,7 @@ type Matrix struct {
 	// reaches a tool only through them, never through a grant; nil leaves
 	// tools to grants, as before the conversion.
 	Carries func(agent string) []string
-	// Launched reports whether s launched the temporary agent of that name,
+	// Launched reports whether s launched the agent of that name,
 	// which it then reaches while the agent exists (ADR-0078). Nil reaches
 	// nothing by launching.
 	Launched func(s Subject, agent string) bool

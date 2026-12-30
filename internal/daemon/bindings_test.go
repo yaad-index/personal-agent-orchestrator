@@ -20,8 +20,8 @@ import (
 )
 
 // bindingRig is a binding set over a layer with the local channel and a channel
-// "chat", for the configured agents bee and wasp, the admitted group team and the
-// subject alice.
+// "chat", for the agents bee and wasp, the admitted group team and the subject
+// alice.
 type bindingRig struct {
 	dir   string
 	cfg   *config.Config
@@ -31,7 +31,11 @@ type bindingRig struct {
 	set   *bindingSet
 }
 
-func newBindingRig(t *testing.T, configured ...config.Binding) *bindingRig {
+// rigAgents are the rig's agents, each with the user it belongs to.
+var rigAgents = map[string]string{"bee": "alice", "wasp": "alice"}
+
+// newBindingRig is the rig with each of preset set at runtime.
+func newBindingRig(t *testing.T, preset ...config.Binding) *bindingRig {
 	t.Helper()
 	dir := t.TempDir()
 	reg := registry.New()
@@ -43,11 +47,14 @@ func newBindingRig(t *testing.T, configured ...config.Binding) *bindingRig {
 	r.layer.AddChannel(r.local)
 	r.layer.AddChannel(r.chat)
 	r.cfg = &config.Config{
-		Orchestrator: config.Orchestrator{Level: 2, Bindings: configured, Owner: "alice",
+		Orchestrator: config.Orchestrator{Level: 2, Owner: "alice",
 			Channels: []config.Channel{{Name: "chat", Owner: "alice", Groups: []config.Group{{ID: "-5", Name: "team", Members: config.MembersOperators}}}}},
-		Profiles: []core.Profile{{Name: "bee", User: "alice"}, {Name: "wasp", User: "alice"}},
 	}
 	r.set = r.load(t)
+	for _, b := range preset {
+		_, err := r.set.add(b)
+		require.NoError(t, err)
+	}
 	return r
 }
 
@@ -55,7 +62,7 @@ func (r *bindingRig) path() string { return filepath.Join(r.dir, "bindings.json"
 
 func (r *bindingRig) load(t *testing.T) *bindingSet {
 	t.Helper()
-	s, err := (routeFiles{}).loadBindingSet(r.path(), r.cfg, r.layer, func(name string) bool { return name == "alice" }, profilesIn(r.cfg), usersIn(r.cfg))
+	s, err := (routeFiles{}).loadBindingSet(r.path(), r.cfg, r.layer, func(name string) bool { return name == "alice" }, isAgentIn(rigAgents), usersIn(rigAgents))
 	require.NoError(t, err)
 	return s
 }
@@ -87,10 +94,10 @@ func TestABindingSetAtRuntimeIsRoutedListedAndKept(t *testing.T) {
 	_, err = r.set.add(config.Binding{Agent: "wasp", To: "private:alice"})
 	require.NoError(t, err)
 	assert.Equal(t, []listedBinding{
-		{config.Binding{Agent: "bee", Stream: "stdout", To: "group:team", Level: 2}, "config"},
+		{config.Binding{Agent: "bee", Stream: "stdout", To: "group:team", Level: 2}, "runtime"},
 		{config.Binding{Agent: "bee", Stream: "stderr", To: "channel:local"}, "runtime"},
 		{config.Binding{Agent: "wasp", Stream: "stdout", To: "private:alice", Level: 2}, "runtime"},
-	}, r.set.list(""), "the config's first, then the runtime's, defaults filled in")
+	}, r.set.list(""), "in the order they were set, defaults filled in")
 	assert.Len(t, r.set.list("wasp"), 1)
 
 	r.layer.SetBindings(nil)
@@ -99,14 +106,10 @@ func TestABindingSetAtRuntimeIsRoutedListedAndKept(t *testing.T) {
 	assert.Equal(t, []string{"local"}, r.notice(t), "and given to the layer on load")
 }
 
-func TestARuntimeBindingIsRemovedAndAConfigBindingIsNot(t *testing.T) {
+func TestARuntimeBindingIsRemoved(t *testing.T) {
 	r := newBindingRig(t, config.Binding{Agent: "bee", Stream: "stdout", To: "group:team", Level: 2})
 	_, err := r.set.add(config.Binding{Agent: "bee", Stream: "stderr", To: "channel:local"})
 	require.NoError(t, err)
-
-	_, err = r.set.remove("bee", "stdout", "group:team")
-	require.ErrorIs(t, err, local.ErrConflict)
-	assert.Contains(t, err.Error(), "by the config")
 
 	_, err = r.set.remove("bee", "", "channel:local")
 	require.ErrorIs(t, err, local.ErrNotFound, "an empty stream is stdout, and bee has no stdout binding to local")
@@ -124,7 +127,7 @@ func TestABindingSetAtRuntimeIsCheckedAsTheConfigChecksOne(t *testing.T) {
 		b    config.Binding
 		want error
 	}{
-		"config duplicate":  {config.Binding{Agent: "bee", To: "group:team"}, local.ErrConflict},
+		"duplicate":         {config.Binding{Agent: "bee", To: "group:team"}, local.ErrConflict},
 		"unknown agent":     {config.Binding{Agent: "moth", To: "group:team"}, local.ErrBadRequest},
 		"unknown group":     {config.Binding{Agent: "bee", To: "group:other"}, local.ErrBadRequest},
 		"unknown subject":   {config.Binding{Agent: "bee", To: "private:bob"}, local.ErrBadRequest},
@@ -171,7 +174,7 @@ func TestASavedBindingThatNoLongerChecksIsDroppedOnLoad(t *testing.T) {
 func TestAnUnreadableBindingsFileStopsTheNode(t *testing.T) {
 	r := newBindingRig(t)
 	require.NoError(t, os.WriteFile(r.path(), []byte(`{not json`), 0o600))
-	_, err := (routeFiles{}).loadBindingSet(r.path(), r.cfg, r.layer, func(string) bool { return true }, profilesIn(r.cfg), usersIn(r.cfg))
+	_, err := (routeFiles{}).loadBindingSet(r.path(), r.cfg, r.layer, func(string) bool { return true }, isAgentIn(rigAgents), usersIn(rigAgents))
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, os.ErrNotExist))
 }
@@ -187,27 +190,16 @@ func TestALevelIsReadAndWrittenAsTheConfigWritesIt(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// profilesIn says whether a name is one of cfg's profiles.
-// usersIn is the user each of cfg's agents belongs to.
-func usersIn(cfg *config.Config) func(string) string {
-	return func(name string) string {
-		for _, p := range cfg.Profiles {
-			if p.Name == name {
-				return p.User
-			}
-		}
-		return ""
-	}
+// usersIn is the user each of agents belongs to.
+func usersIn(agents map[string]string) func(string) string {
+	return func(name string) string { return agents[name] }
 }
 
-func profilesIn(cfg *config.Config) func(string) bool {
+// isAgentIn says whether a name is one of agents.
+func isAgentIn(agents map[string]string) func(string) bool {
 	return func(name string) bool {
-		for _, p := range cfg.Profiles {
-			if p.Name == name {
-				return true
-			}
-		}
-		return false
+		_, ok := agents[name]
+		return ok
 	}
 }
 
@@ -219,8 +211,8 @@ func TestTheBindingListingNamesTheChannelsEachStdoutBindingAnswersOn(t *testing.
 	_, err = r.set.add(config.Binding{Agent: "wasp", To: "channel:local"})
 	require.NoError(t, err)
 	reg := registry.New()
-	require.NoError(t, reg.Add(core.Profile{Name: "bee"}))
-	require.NoError(t, reg.Add(core.Profile{Name: "wasp"}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "bee"}, registry.TempInfo{}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "wasp"}, registry.TempInfo{}))
 
 	got, err := standingAPI{reg: reg, set: r.set}.Bindings(context.Background(), "")
 	require.NoError(t, err)

@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -54,7 +53,7 @@ func TestAnAgentKeepsItsBackendStateInItsOwnHome(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o700))
 			require.NoError(t, os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte("operator-settings"), 0o600))
 			var workdir string
-			n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *config.Config) {
+			n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *testConfig) {
 				script := filepath.Join(dir, "ownhome.sh")
 				require.NoError(t, os.WriteFile(script, []byte(ownHomeAgent), 0o700))
 				p := &cfg.Profiles[0]

@@ -17,7 +17,7 @@ func loadNode(t *testing.T, extra string) (*Config, error) {
 	t.Helper()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+extra)
-	write(t, filepath.Join(dir, "profiles", "a.yaml"), "name: a\nbackend: claude-code\n"+startup)
+	write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
 	return Load(filepath.Join(dir, "pao.yaml"))
 }
 

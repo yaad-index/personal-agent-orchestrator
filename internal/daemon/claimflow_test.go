@@ -32,7 +32,7 @@ func TestAGroupIsMadeAChannelByItsOwnersClaimPostedThere(t *testing.T) {
 	const person, other, stranger, group = 4242, 5151, 6161, -700
 
 	var pao string
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Providers = []config.Provider{botProvider("chat", "PAO_TEST_BOT_TOKEN", ts.URL)}
 		cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
 		// the configuration on disk, which the channel pages read and the

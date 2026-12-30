@@ -10,30 +10,13 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// TestMemoryScope pins that an agent's memory folder is used in whatever mode
-// it runs: the sandbox, not the mode, is what holds it to its mount.
+// TestMemoryScope pins that Codex's private memory works in whatever mode the
+// agent runs, and that an earlier launch's rollouts are kept for it but left
+// out of the conversation.
 func TestMemoryScope(t *testing.T) {
 	for _, mode := range []core.Mode{core.ModeAsk, core.ModePlan, core.ModeAuto, core.ModeSkip} {
 		t.Run(string(mode), func(t *testing.T) { checkMemoryScope(t, mode) })
 	}
-}
-
-// TestAnUnconfinedAgentHasNoMemoryFolder pins that an agent set unconfined,
-// which has no mount to reach a memory folder through, is refused one.
-func TestAnUnconfinedAgentHasNoMemoryFolder(t *testing.T) {
-	p, l := fixture(t, t.TempDir())
-	p.Startup.Command += memoryOption
-	p.Unconfined = true
-	_, err := (Adapter{}).Command(p, l)
-	require.NoError(t, err, "with no memory folder it starts")
-	l.Memory = filepath.Join(p.Workdir, "project", "notes")
-	l.MemorySource = t.TempDir()
-	_, err = (Adapter{}).Command(p, l)
-	require.ErrorContains(t, err, "codex memory requires a writable tag mount")
-	require.False(t, memoryMatches(p, l), "nor is it ready")
-	p.Unconfined = false
-	_, err = (Adapter{}).Command(p, l)
-	require.NoError(t, err, "sandboxed, the same folder is its")
 }
 
 func checkMemoryScope(t *testing.T, mode core.Mode) {
@@ -74,22 +57,6 @@ func checkMemoryScope(t *testing.T, mode core.Mode) {
 	got, err := (Reader{}).LocateTranscript(dir)
 	require.NoError(t, err)
 	require.Equal(t, second, got)
-	l.Memory = filepath.Join(p.Workdir, "project", "notes")
-	l.MemorySource = t.TempDir()
-	launch()
-	require.NoFileExists(t, db)
-	require.NoFileExists(t, first)
-	archives, err := filepath.Glob(filepath.Join(dir, "history-*", "memory-state", "state.sqlite"))
-	require.NoError(t, err)
-	require.Len(t, archives, 1)
-	target, err := os.Readlink(memories)
-	require.NoError(t, err)
-	require.Equal(t, l.Memory, target)
-	require.NoFileExists(t, filepath.Join(l.MemorySource, "memory_summary.md"))
-	l.MemorySource = t.TempDir()
-	require.False(t, memoryMatches(p, l))
-	launch()
-	l.Memory, l.MemorySource = "", ""
 	launch()
 	b, err := os.ReadFile(summary)
 	require.NoError(t, err)
@@ -103,15 +70,6 @@ func TestRejectUnsafeMemory(t *testing.T) {
 	a := Adapter{}
 	_, err := a.Command(p, l)
 	require.NoError(t, err)
-	l.MemorySource = t.TempDir()
-	l.Memory = filepath.Dir(p.Workdir)
-	_, err = a.Command(p, l)
-	require.Error(t, err)
-	l.Memory = filepath.Join(p.Workdir, "project")
-	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(l.MemorySource, "notes")))
-	_, err = a.Command(p, l)
-	require.Error(t, err)
-	l.Memory, l.MemorySource = "", ""
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(p.Transcript.Path, "live", "memory-state")))
 	_, err = a.Command(p, l)
 	require.Error(t, err)
@@ -120,7 +78,7 @@ func TestRejectUnsafeMemory(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestMemoryEnabledByProfileOrMount(t *testing.T) {
+func TestMemoryEnabledByProfile(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	p.Mode = core.ModeAuto
 	launch := func(want string) {
@@ -142,51 +100,16 @@ func TestMemoryEnabledByProfileOrMount(t *testing.T) {
 	p.Startup.Command = original
 	require.False(t, memoryMatches(p, l))
 	launch("false")
-	l.Memory = filepath.Join(p.Workdir, "project", "notes")
-	l.MemorySource = t.TempDir()
-	require.False(t, memoryMatches(p, l))
-	launch("true")
-	target, err := os.Readlink(filepath.Join(p.Transcript.Path, "live", "memories"))
-	require.NoError(t, err)
-	require.Equal(t, l.Memory, target)
-	launch("true")
-	l.Memory, l.MemorySource = "", ""
-	require.False(t, memoryMatches(p, l))
-	launch("false")
 }
 
-func TestMemoryMountRequiresConfinedConfiguredAgent(t *testing.T) {
+// TestCodexRefusesAMemoryMount pins that no codex agent is given a memory
+// folder: its private home goes away before Codex could extract from it.
+func TestCodexRefusesAMemoryMount(t *testing.T) {
 	p, l := fixture(t, t.TempDir())
 	l.Memory = filepath.Join(p.Workdir, "project", ".MEMORY")
 	l.MemorySource = t.TempDir()
-	l.MCPURL = "http://localhost/mcp"
+	require.Error(t, (Adapter{}).CheckMemoryMount(p))
+	require.False(t, memoryMatches(p, l), "a matching alias cannot authorize adoption")
 	_, err := (Adapter{}).Command(p, l)
-	require.NoError(t, err)
-	require.True(t, memoryMatches(p, l))
-	p.Provisioned = true
-	require.False(t, memoryMatches(p, l), "a matching alias cannot authorize adoption by a profile")
-	_, err = (Adapter{}).Command(p, l)
 	require.ErrorContains(t, err, "launch profiles")
-	p.Provisioned = false
-	p.Unconfined = true
-	_, err = (Adapter{}).Command(p, l)
-	require.ErrorContains(t, err, "writable tag mount")
-}
-
-func TestMemoryAdoptionRechecksSource(t *testing.T) {
-	p, l := fixture(t, t.TempDir())
-	l.Memory = filepath.Join(p.Workdir, "project", "notes")
-	l.MemorySource = t.TempDir()
-	_, err := (Adapter{}).Command(p, l)
-	require.NoError(t, err)
-	require.True(t, memoryMatches(p, l))
-
-	// The private alias and scope still match after a mount writer
-	// substitutes a link for the summary.
-	summary := filepath.Join(l.MemorySource, "memory_summary.md")
-	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "outside"), summary))
-	require.False(t, memoryMatches(p, l))
-	require.NoError(t, os.Remove(summary))
-	require.NoError(t, os.WriteFile(summary, []byte("ordinary memory"), 0600))
-	require.True(t, memoryMatches(p, l))
 }

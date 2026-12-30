@@ -95,11 +95,9 @@ skills in its working directory load. Each agent keeps Claude Code's state in
 a home of its own, under `~/.pao.claude`, not the user's `~/.claude`: the
 user's `skills` and `commands` folders are in it only for a profile that
 inherits `skills`, shown read-only, and a template can't inherit the user's
-MCP servers, which Claude Code keeps with the rest of its state. An agent that
-runs unconfined and inherits `settings` but not `skills` is still refused at
-start and by `pao config check` (for an agent whose own file sets
-`unconfined: true`): drop `unconfined`, inherit `skills` too, or stop
-inheriting `settings`.
+MCP servers, which Claude Code keeps with the rest of its state. Every agent
+runs in the sandbox, which keeps those folders hidden: a node that cannot
+sandbox starts no agent at all (ADR-0146).
 
 This is about what the backend is told to load. It does not stop an agent that
 may read files from reading the same files on purpose; that is the limit above.
@@ -130,8 +128,8 @@ agents: an agent reaches another agent only through a grant the operator made
 from upstream MCP servers are resources of the same matrix: a subject is offered,
 and can call, only the ones a grant reaches, one out of reach is answered as one
 that does not exist, and an agent's call is judged by the gate before pao makes
-it. A tag widens who reaches an agent, so a temporary agent can be given tags
-at spawn only when the spawner holds them.
+it. A tag widens who reaches an agent, so an agent can be given tags at launch
+only when its launcher holds them.
 The operator is behind
 grants too: a new node's operator reaches no agent until it grants itself in
 (`pao access grant operator --tag <tag>`), though administering the grants, the

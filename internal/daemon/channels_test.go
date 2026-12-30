@@ -90,7 +90,7 @@ func theBot(t *testing.T, built <-chan *botFake) *botFake {
 	}
 }
 
-func withChannel(cfg *config.Config) {
+func withChannel(cfg *testConfig) {
 	cfg.Orchestrator.Providers = []config.Provider{{Name: "chat", Kind: "bot", CredentialEnv: "PAO_TEST_BOT_CRED"}}
 	cfg.Orchestrator.Channels = []config.Channel{{ID: 1, Name: "chat", Provider: "chat", Owner: "alice", Target: config.TargetPrivate}}
 }
@@ -98,7 +98,7 @@ func withChannel(cfg *config.Config) {
 func TestAConfiguredChannelIsBuiltRunStoppedAndItsCredentialIsKeptFromAgents(t *testing.T) {
 	t.Setenv("PAO_TEST_BOT_CRED", "s3cret")
 	built := make(chan *botFake, 1)
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) { withChannel(cfg) },
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) { withChannel(cfg) },
 		func(o *Options) { o.Adapters = fakeTable(built) })
 	bot := theBot(t, built)
 	select {
@@ -130,7 +130,7 @@ func TestAConfiguredChannelIsBuiltRunStoppedAndItsCredentialIsKeptFromAgents(t *
 func TestInboundThroughAChannelIsRecordedRoutedAndAttributedBySubject(t *testing.T) {
 	t.Setenv("PAO_TEST_BOT_CRED", "x")
 	built := make(chan *botFake, 1)
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *config.Config) { withChannel(cfg) },
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) { withChannel(cfg) },
 		func(o *Options) { o.Adapters = fakeTable(built) })
 	bot := theBot(t, built)
 	ctx := context.Background()

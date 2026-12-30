@@ -23,8 +23,6 @@ type identityAPI struct {
 	providers []string
 	// owners holds the owner of each channel the node runs, by name.
 	owners map[string]string
-	// logs returns the agents' log channels, by channel name; nil for none.
-	logs func() map[string]string
 	// reaches says which one channel pao reaches a person on now (ADR-0081);
 	// nil says nothing.
 	reaches func(person string) (string, bool, bool)
@@ -82,11 +80,6 @@ func (a identityAPI) SetChannel(_ context.Context, name, purpose, channel string
 			return translated{local.ErrBadRequest, fmt.Errorf("no channel %q", channel)}
 		}
 		return translated{local.ErrBadRequest, fmt.Errorf("channel %q is %s's, not %s's: a delivery channel is one of the user's own", channel, owner, name)}
-	}
-	if a.logs != nil {
-		if of, ok := a.logs()[channel]; ok {
-			return translated{local.ErrBadRequest, fmt.Errorf("channel %q is agent %q's log channel, which takes no input, so no question there could be answered", channel, of)}
-		}
 	}
 	return identityErr(a.s.SetChannel(name, purpose, channel))
 }

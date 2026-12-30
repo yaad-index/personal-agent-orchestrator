@@ -53,16 +53,11 @@ func memoryScope(p core.Profile, l backend.Launch) string {
 // CheckMemoryMount refuses disposable workers until Codex can complete
 // extraction from the current thread before the private home goes away.
 func (Adapter) CheckMemoryMount(p core.Profile) error {
-	if p.Provisioned {
-		return errors.New("codex launch profiles do not support memory mounts")
-	}
-	return nil
+	return errors.New("codex launch profiles do not support memory mounts")
 }
 
 // A shared folder is reached through the existing revocable mount only.
-// Do not expose the host source to the command or grant another bind. Every
-// agent is sandboxed, whatever its mode, but one set unconfined, which has no
-// mount to reach it through (ADR-0130 point 3).
+// Do not expose the host source to the command or grant another bind.
 func checkMemoryTarget(p core.Profile, l backend.Launch) error {
 	if l.Memory == "" && l.MemorySource == "" {
 		return nil
@@ -71,7 +66,7 @@ func checkMemoryTarget(p core.Profile, l backend.Launch) error {
 		return err
 	}
 	rel, err := filepath.Rel(p.Workdir, l.Memory)
-	if p.Unconfined || err != nil || !filepath.IsLocal(rel) || rel == "." || filepath.Clean(l.Memory) != l.Memory || !filepath.IsAbs(l.MemorySource) || strings.ContainsAny(l.Memory, "\n\r\x00") {
+	if err != nil || !filepath.IsLocal(rel) || rel == "." || filepath.Clean(l.Memory) != l.Memory || !filepath.IsAbs(l.MemorySource) || strings.ContainsAny(l.Memory, "\n\r\x00") {
 		return errors.New("codex memory requires a writable tag mount inside the agent workdir")
 	}
 	return checkMemorySource(l.MemorySource)

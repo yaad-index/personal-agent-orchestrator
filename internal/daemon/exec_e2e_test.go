@@ -31,7 +31,7 @@ func callText(t *testing.T, res *mcp.CallToolResult) string {
 func TestAnAgentRunsACommandOnAHostItsTagNamesAsTheGateDecides(t *testing.T) {
 	keyFile := filepath.Join(t.TempDir(), "key")
 	require.NoError(t, os.WriteFile(keyFile, []byte("not a real key\n"), 0o600))
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(_, _ string, cfg *testConfig) {
 		// what a crash left of a run: swept at start
 		left := filepath.Join(cfg.Orchestrator.StateDir, "exec", "run-old")
 		require.NoError(t, os.MkdirAll(left, 0o700))
@@ -147,7 +147,7 @@ func TestKillingAOneOffEndsItsRunAndHarvestsWhatTheRunMade(t *testing.T) {
 	// an ssh that starts, says so, and waits to be ended
 	ssh := filepath.Join(t.TempDir(), "ssh")
 	require.NoError(t, os.WriteFile(ssh, []byte("#!/bin/sh\necho started half of it\nsleep 60\n"), 0o700))
-	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "fake.yaml"), []byte(strings.ReplaceAll(goodProfileYAML("fake"), "@@SCRIPT@@", script)), 0o600))
@@ -195,7 +195,7 @@ func TestKillingAOneOffEndsItsRunAndHarvestsWhatTheRunMade(t *testing.T) {
 func TestATagListingTheExecToolOffersItAndReachesNoHost(t *testing.T) {
 	keyFile := filepath.Join(t.TempDir(), "key")
 	require.NoError(t, os.WriteFile(keyFile, []byte("not a real key\n"), 0o600))
-	n := startNodeWith(t, map[string]string{"boss": "", "other": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"boss": "", "other": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Secrets = append(cfg.Orchestrator.Secrets, config.Secret{Name: "lab-key", File: keyFile})
 		cfg.Orchestrator.Hosts = map[string]action.Conn{"deploy@127.0.0.1": {Port: "1", Key: "lab-key", KnownHosts: "127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"}}
 		cfg.Orchestrator.Tags = map[string]config.Bundle{

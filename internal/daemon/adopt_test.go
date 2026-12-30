@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
@@ -43,7 +42,7 @@ func noticesAfterStop(t *testing.T, n *node) []string {
 }
 
 func TestARestartedPaoTakesBackARunningAgentAsItWas(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Temp.UnusedAfter = time.Nanosecond
 		cfg.Orchestrator.Temp.IdleAfter = time.Nanosecond
 	})
@@ -57,7 +56,7 @@ func TestARestartedPaoTakesBackARunningAgentAsItWas(t *testing.T) {
 
 	a, ok := nodeAgent(t, n, "a")
 	require.True(t, ok)
-	assert.Equal(t, "idle", a.Flag, "an adopted session counts as used before its next delivery")
+	assert.Equal(t, "unused", a.Flag, "an adopted session is judged by its launch record, as every agent is, until its next delivery")
 
 	assert.Equal(t, pid, panePID(t, n, "a"), "the agent was not started again")
 	assert.Equal(t, token, agentToken(t, n, "a"), "it keeps the token it was started with")
@@ -109,11 +108,19 @@ type fakeFollow struct{ started []string }
 
 func (f *fakeFollow) Follow(p core.Profile) { f.started = append(f.started, p.Name) }
 
+// fakeRecords is the records of a set of launched agents, by name.
+type fakeRecords map[string]core.Profile
+
+func (f fakeRecords) Restore(name string) (core.Profile, bool, error) {
+	p, ok := f[name]
+	return p, ok, nil
+}
+
 type fakeTokens map[string]string
 
 func (f fakeTokens) Restore(agent, token string) { f[agent] = token }
 
-func TestAdoptionTakesBackOnlyConfiguredAgentsWithALiveSession(t *testing.T) {
+func TestAdoptionTakesBackOnlyRecordedAgentsWithALiveSession(t *testing.T) {
 	files := egress.AgentTokenFiles{Dir: t.TempDir()}
 	tok := strings.Repeat("cd", 32)
 	require.NoError(t, files.Write("a", tok))
@@ -126,13 +133,14 @@ func TestAdoptionTakesBackOnlyConfiguredAgentsWithALiveSession(t *testing.T) {
 		files:    files,
 		follow:   follow,
 		running:  func(a string) error { running = append(running, a); return nil },
-	}.adopt(context.Background(), []core.Profile{{Name: "a"}, {Name: "b"}, {Name: "c"}})
+		temps:    fakeRecords{"a": {Name: "a"}, "b": {Name: "b"}, "c": {Name: "c"}},
+	}.adopt(context.Background())
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"a", "b"}, found.adopted, "configured agents with a session; c has none")
+	assert.Equal(t, []string{"a", "b"}, found.adopted, "recorded agents with a session; c has none")
 	assert.Equal(t, []string{"b"}, found.tokenless)
 	assert.Equal(t, []string{"a", "b"}, found.stale, "every agent taken back: no MCP session outlives the process")
-	assert.Equal(t, []string{"ghost"}, found.unknown, "a session of no configured agent")
+	assert.Equal(t, []string{"ghost"}, found.unknown, "a session of no recorded agent")
 	assert.ElementsMatch(t, []string{"a", "b"}, follow.started)
 	assert.ElementsMatch(t, []string{"a", "b"}, running)
 	assert.Equal(t, fakeTokens{"a": tok}, tokens, "a token is restored only from the agent's own file")
@@ -157,7 +165,8 @@ func TestATokenFileThatHoldsNoTokenIsNotRestored(t *testing.T) {
 		sessions: func(context.Context) ([]string, error) { return []string{"a"}, nil },
 		tokens:   tokens, files: files, follow: &fakeFollow{},
 		running: func(string) error { return nil },
-	}.adopt(context.Background(), []core.Profile{{Name: "a"}})
+		temps:   fakeRecords{"a": {Name: "a"}},
+	}.adopt(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, tokens)
 	assert.Equal(t, []string{"a"}, found.tokenless)
@@ -203,7 +212,8 @@ func TestAdoptionLeavesUnreadySessionUnknown(t *testing.T) {
 		files:    files,
 		follow:   follow,
 		running:  func(string) error { t.Error("unready agent marked running"); return nil },
-	}.adopt(t.Context(), []core.Profile{{Name: "a"}})
+		temps:    fakeRecords{"a": {Name: "a"}},
+	}.adopt(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a"}, found.unknown)
 	assert.Empty(t, found.adopted)
@@ -211,22 +221,13 @@ func TestAdoptionLeavesUnreadySessionUnknown(t *testing.T) {
 	assert.Empty(t, tokens)
 }
 
+// TestRestartDoesNotReassignLiveSession pins that a live session is taken back
+// only by the agent it was started for: one whose record now names another
+// user or workdir is left running, refused, and restarted only when asked.
 func TestRestartDoesNotReassignLiveSession(t *testing.T) {
-	for _, change := range []string{"owner", "workdir", "backend"} {
+	for _, change := range []string{"owner", "workdir"} {
 		t.Run(change, func(t *testing.T) {
 			n := startNode(t, map[string]string{"a": ""})
-			p := &n.cfg.Profiles[0]
-			original := *p
-			if change == "backend" {
-				home := t.TempDir()
-				t.Setenv("HOME", home)
-				t.Setenv("PATH", home+":"+os.Getenv("PATH"))
-				t.Setenv("OPENAI_API_KEY", "synthetic")
-				writeCodexFixture(t, home, rolloutCLI)
-				n.stop(t)
-				configureRollout(t, home, p)
-				n.runAt(t, strings.TrimPrefix(n.url, "http://"))
-			}
 			ctx := t.Context()
 			require.NoError(t, n.client.AgentAction(ctx, "a", "start"))
 			pid := panePID(t, n, "a")
@@ -235,16 +236,15 @@ func TestRestartDoesNotReassignLiveSession(t *testing.T) {
 				require.NoError(t, n.client.AddSubject(ctx, "bob"))
 			}
 			n.stop(t)
-			switch change {
-			case "owner":
-				p.User = "bob"
-				p.Tags = []string{"team", "bob"}
-			case "workdir":
-				p.Workdir = t.TempDir()
-			case "backend":
-				original.Workdir = p.Workdir
-				*p = original
-			}
+			n.editRecord(t, "a", func(p *core.Profile) {
+				switch change {
+				case "owner":
+					p.User = "bob"
+					p.Tags = []string{"team", "bob"}
+				case "workdir":
+					p.Workdir = t.TempDir()
+				}
+			})
 			n.runAt(t, strings.TrimPrefix(n.url, "http://"))
 			assert.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, token))
 			assert.ErrorContains(t, n.client.AgentAction(ctx, "a", "start"), "session")
@@ -272,70 +272,4 @@ func TestSessionLabelFollowsAccountAndWorkspace(t *testing.T) {
 	assert.NotEqual(t, label, sessionLabel(p))
 	p.Account, p.WorkspaceID = "owner", "two"
 	assert.NotEqual(t, label, sessionLabel(p))
-}
-
-func TestLiveAssignedHome(t *testing.T) {
-	for _, backend := range []string{"claude-code", "codex"} {
-		t.Run(backend, func(t *testing.T) {
-			home := t.TempDir()
-			t.Setenv("HOME", home)
-			t.Setenv("PATH", home+":"+os.Getenv("PATH"))
-			t.Setenv("OPENAI_API_KEY", "synthetic")
-			writeCodexFixture(t, home, rolloutCLI)
-			n := startNodeWith(t, map[string]string{"research": ""}, func(_, script string, cfg *config.Config) {
-				template := core.Profile{Backend: backend, Inherit: []string{"instructions", "skills", "settings"},
-					Startup:    core.Startup{Command: backend, ReadyPattern: "READY>", ReadyTimeout: 3 * time.Second},
-					Transcript: core.Transcript{Format: backend}}
-				if backend == "claude-code" {
-					template.Inherit = append(template.Inherit, "memory")
-				} else {
-					// Claude Code's own home does not share the user's MCP
-					// servers, so only Codex inherits them.
-					template.Inherit = append(template.Inherit, "mcp")
-				}
-				p, err := config.ParseAgent([]byte("name: research\nuser: alice\nprofile: test\ntags: [team, alice]\n"), config.Templates{"test": template}, cfg.Orchestrator)
-				require.NoError(t, err)
-				require.True(t, p.AssignedHome)
-				if backend == "claude-code" {
-					require.NoError(t, os.MkdirAll(p.Transcript.Path, 0700))
-					p.Startup.Command = fmt.Sprintf("env TRANSCRIPT=%s sh %s", filepath.Join(p.Transcript.Path, "session.jsonl"), script)
-				}
-				cfg.Profiles[0] = p
-			})
-			ctx := t.Context()
-			dir := n.cfg.Profiles[0].Workdir
-			require.NoError(t, n.client.AgentAction(ctx, "research", "start"))
-			pid := panePID(t, n, "research")
-			token := agentToken(t, n, "research")
-			n.restartInPlace(t)
-			require.Equal(t, http.StatusOK, mcpStatus(t, n.url, token))
-			blocked := func() {
-				t.Helper()
-				rep, err := n.client.Post(ctx, "human", "blocked", "name", "research")
-				require.NoError(t, err)
-				require.Len(t, rep.Results, 1)
-				require.Contains(t, rep.Results[0].Error, "readiness")
-			}
-			require.NoError(t, os.Chmod(dir, 0755))
-			blocked()
-			require.NoError(t, os.Chmod(dir, 0700))
-			require.NoError(t, os.Rename(dir, dir+".old"))
-			require.NoError(t, os.Symlink(t.TempDir(), dir))
-			blocked()
-			require.NoError(t, os.Remove(dir))
-			blocked()
-			n.restartInPlace(t)
-			require.Equal(t, http.StatusUnauthorized, mcpStatus(t, n.url, token))
-			require.ErrorContains(t, n.client.AgentAction(ctx, "research", "start"), "session home")
-			require.NoDirExists(t, dir)
-			require.Equal(t, pid, panePID(t, n, "research"))
-			require.NoError(t, os.Rename(dir+".old", dir))
-			require.NoError(t, n.client.AgentAction(ctx, "research", "restart"))
-			require.NotEqual(t, pid, panePID(t, n, "research"))
-			rep, err := n.client.Post(ctx, "human", "fresh", "name", "research")
-			require.NoError(t, err)
-			require.Empty(t, rep.Results[0].Error)
-			require.Equal(t, "echo: [human]: fresh", n.next(t).Text)
-		})
-	}
 }

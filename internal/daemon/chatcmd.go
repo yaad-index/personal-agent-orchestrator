@@ -18,7 +18,7 @@ import (
 )
 
 // chatCommands is what pao's chat commands run (ADR-0026 point 2): the operator
-// surface's own stream, binding, view, temporary-agent and gate operations, with the same checks, so a
+// surface's own stream, binding, view, agent and gate operations, with the same checks, so a
 // command can do nothing from chat that the operator could not do at the node.
 type chatCommands struct {
 	nb       nodeBackends
@@ -31,10 +31,6 @@ type chatCommands struct {
 	auth     access.Authorizer
 	// profiles finds an agent of this node by name, for its working directory.
 	profiles func(name string) (core.Profile, core.State, bool)
-	// logs pauses and resumes the agents' log channels.
-	logs interface {
-		PauseLog(agent string, pause bool) error
-	}
 	// mode is an agent's permission mode (ADR-0094); nil shows none.
 	mode func(agent string) core.Mode
 	// modes reads and sets an agent's own mode (ADR-0094 point 6).
@@ -120,23 +116,6 @@ func (c chatCommands) View(ctx context.Context, by command.By, agent, action str
 	return c.streams.viewBy(ctx, by, agent, action)
 }
 
-// Log pauses or resumes the agent's log channel: the operator's on every
-// channel, and anyone else's for an agent they reach whose log channel they own
-// (ADR-0128 point 2).
-func (c chatCommands) Log(_ context.Context, by command.By, agent, action string) error {
-	if !by.Operator {
-		p, _, ok := c.profiles(agent)
-		if !ok || !access.Allowed(c.auth, subjectOf(by), access.Route, access.AgentResource(p.Name, p.Tags)) {
-			return translated{local.ErrNotFound, fmt.Errorf("no agent %q", agent)}
-		}
-		owner, known := c.owners.channel(p.LogChannel)
-		if err := steers(by, owner, p.LogChannel != "" && known, fmt.Errorf("agent %q has no log channel of yours", agent)); err != nil {
-			return err
-		}
-	}
-	return c.logs.PauseLog(agent, action == "pause")
-}
-
 func (c chatCommands) Decide(_ context.Context, id, decision, reason string) error {
 	ans, ok := gate.ParseAnswer(decision, reason)
 	if !ok {
@@ -215,7 +194,7 @@ func (c chatCommands) Kill(ctx context.Context, name string, noCollect bool) (co
 	if err != nil {
 		return command.Killed{}, err
 	}
-	out := command.Killed{Harvest: k.Harvest.ID, WorkdirKept: k.WorkdirKept, NotCollected: k.NotCollected, WorkdirRetained: k.WorkdirRetained}
+	out := command.Killed{Harvest: k.Harvest.ID, WorkdirKept: k.WorkdirKept, NotCollected: k.NotCollected}
 	if !k.NotCollected {
 		out.Report = k.Harvest.Summary()
 	}

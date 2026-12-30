@@ -61,7 +61,7 @@ func TestAServersCredentialIsReadAfreshFromItsSecret(t *testing.T) {
 }
 
 func TestATaskOnTheNodeCannotNameAServersSecret(t *testing.T) {
-	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "srv", Env: "PAO_TEST_SRV_SECRET"}, {Name: "mine", Env: "PAO_TEST_MINE_SECRET"}}
 		cfg.Orchestrator.MCPUpstreams = []config.MCPUpstream{{Name: "s", URL: "http://127.0.0.1:1/mcp", Secret: "srv", Tools: map[string]config.UpstreamTool{"q": {}}}}
 	})

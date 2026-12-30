@@ -10,8 +10,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
 // lockedBuffer is a log the node's goroutines write while the test reads it.
@@ -42,7 +40,7 @@ func TestAFailedRestartSaysWhichStepFailedAndIsLogged(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(old) })
 
 	var marker string
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *config.Config) {
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(dir, _ string, cfg *testConfig) {
 		marker = filepath.Join(dir, "started-once")
 		cfg.Profiles[0].Startup.Command = `sh -c 'if [ -e ` + marker + ` ]; then exit 1; fi; touch ` + marker + `; echo "READY>"; exec sleep 300' sh`
 	})
