@@ -130,7 +130,7 @@ func (l AccountLogins) Check(p core.Profile) (bool, error) {
 type refusals struct {
 	loader config.Loader
 	o      config.Orchestrator
-	tell   func(text string)
+	tell   func(kind, text string)
 
 	mu      sync.Mutex
 	refused map[string]bool
@@ -162,10 +162,10 @@ func (r *refusals) answered(a proxy.Answer) {
 	if refused {
 		slog.Warn("egress: a host refused a secret pao put in", "agent", agent, "secret", secret, "host", host, "method", a.Method, "path", a.Path, "status", status)
 		if account != "" {
-			r.tell(fmt.Sprintf("Account %q's login token was refused by %s (HTTP 401), on a call of agent %s: it has expired or been revoked, and its agents' calls fail until it is replaced. %s", account, host, agent, renewal(login, secret)))
+			r.tell(core.NoticeLoginFailed, fmt.Sprintf("Account %q's login token was refused by %s (HTTP 401), on a call of agent %s: it has expired or been revoked, and its agents' calls fail until it is replaced. %s", account, host, agent, renewal(login, secret)))
 			return
 		}
-		r.tell(fmt.Sprintf("Secret %q was refused by %s (HTTP 401), on a call of agent %s: it may have expired or been revoked.", secret, host, agent))
+		r.tell(core.NoticeSecretRefused, fmt.Sprintf("Secret %q was refused by %s (HTTP 401), on a call of agent %s: it may have expired or been revoked.", secret, host, agent))
 		return
 	}
 	slog.Info("egress: a host accepts a secret again", "secret", secret, "host", host)
@@ -173,7 +173,7 @@ func (r *refusals) answered(a proxy.Answer) {
 	if account != "" {
 		what = fmt.Sprintf("Account %q's login token", account)
 	}
-	r.tell(fmt.Sprintf("%s is accepted by %s again.", what, host))
+	r.tell(core.NoticeNode, fmt.Sprintf("%s is accepted by %s again.", what, host))
 }
 
 // loginOf finds the account and its reader's login instructions, if any.
@@ -199,12 +199,14 @@ func renewal(login *backend.Login, secret string) string {
 // first told of it.
 const loginWarnAhead = 30 * 24 * time.Hour
 
+type loginNotice struct{ kind, text string }
+
 // loginExpiries are the notices for accounts whose login token expires within
 // loginWarnAhead of now, or has expired: the token carries no expiry pao can
 // read back, so it is reckoned from the day it was issued and how long the
 // backend's tokens last (ADR-0111 point 6).
-func loginExpiries(loader config.Loader, o config.Orchestrator, now time.Time) []string {
-	var out []string
+func loginExpiries(loader config.Loader, o config.Orchestrator, now time.Time) []loginNotice {
+	var out []loginNotice
 	for _, a := range o.Accounts {
 		if a.Login == nil {
 			continue
@@ -218,9 +220,9 @@ func loginExpiries(loader config.Loader, o config.Orchestrator, now time.Time) [
 		renew := renewal(bl, a.Login.Secret)
 		switch {
 		case !now.Before(ends):
-			out = append(out, fmt.Sprintf("Account %q's login token, issued %s, expired about %s. %s", a.Name, a.Login.Issued, ends.Format(config.LoginIssuedLayout), renew))
+			out = append(out, loginNotice{core.NoticeLoginFailed, fmt.Sprintf("Account %q's login token, issued %s, expired about %s. %s", a.Name, a.Login.Issued, ends.Format(config.LoginIssuedLayout), renew)})
 		case ends.Sub(now) <= loginWarnAhead:
-			out = append(out, fmt.Sprintf("Account %q's login token, issued %s, expires about %s, in %d days. %s", a.Name, a.Login.Issued, ends.Format(config.LoginIssuedLayout), int(ends.Sub(now).Hours()/24), renew))
+			out = append(out, loginNotice{core.NoticeLoginExpiring, fmt.Sprintf("Account %q's login token, issued %s, expires about %s, in %d days. %s", a.Name, a.Login.Issued, ends.Format(config.LoginIssuedLayout), int(ends.Sub(now).Hours()/24), renew)})
 		}
 	}
 	return out
@@ -228,11 +230,11 @@ func loginExpiries(loader config.Loader, o config.Orchestrator, now time.Time) [
 
 // WatchLoginExpiries tells the operator of each account login near or past
 // its expiry at start, and once a day after, until ctx ends.
-func WatchLoginExpiries(ctx context.Context, loader config.Loader, o config.Orchestrator, tell func(string), now func() time.Time) {
+func WatchLoginExpiries(ctx context.Context, loader config.Loader, o config.Orchestrator, tell func(kind, text string), now func() time.Time) {
 	for {
-		for _, text := range loginExpiries(loader, o, now()) {
-			slog.Warn("an account's login token is near or past its expiry", "notice", text)
-			tell(text)
+		for _, notice := range loginExpiries(loader, o, now()) {
+			slog.Warn("an account's login token is near or past its expiry", "notice", notice.text)
+			tell(notice.kind, notice.text)
 		}
 		select {
 		case <-ctx.Done():

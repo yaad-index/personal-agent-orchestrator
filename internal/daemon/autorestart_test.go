@@ -54,7 +54,7 @@ func TestAutomaticResume(t *testing.T) {
 	a := autoRestart{execs: &execer{}, life: lifecycle{reg: reg, plane: probe, router: route.New(reg, probe, nil)},
 		env:   compactEnv{reg: reg, gates: gates, menus: prompt.NewPending(nil), work: &sync.Map{}},
 		tasks: &task.Service{Store: &task.Store{Root: t.TempDir()}},
-		orch:  func() config.Orchestrator { return cfg }, tell: func(s string) { notices = append(notices, s) },
+		orch:  func() config.Orchestrator { return cfg }, tell: func(_, s string) { notices = append(notices, s) },
 		idle: func(context.Context, core.Profile) bool { return idle }}
 	waiting := map[string]time.Time{}
 	pass := func() { a.pass(t.Context(), waiting) }
@@ -124,7 +124,7 @@ func TestAutomaticResumeSkipsAOneOff(t *testing.T) {
 	a := autoRestart{execs: &execer{}, life: lifecycle{reg: reg, plane: probe, router: route.New(reg, probe, nil)},
 		env:   compactEnv{reg: reg, gates: gates, menus: prompt.NewPending(nil), work: &sync.Map{}},
 		tasks: &task.Service{Store: &task.Store{Root: t.TempDir()}},
-		orch:  func() config.Orchestrator { return cfg }, tell: func(s string) { notices = append(notices, s) },
+		orch:  func() config.Orchestrator { return cfg }, tell: func(_, s string) { notices = append(notices, s) },
 		idle: func(context.Context, core.Profile) bool { return true }}
 	a.life.session = func(core.Profile) (string, error) { return "conversation", nil }
 	waiting := map[string]time.Time{p.Name: time.Now().Add(-time.Second)}

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 )
 
 // reloadingNode runs a node from a configuration file it loaded itself, so a
@@ -29,26 +30,15 @@ func reloadingNode(t *testing.T, fixed ...string) (*node, func(extra string)) {
 		loaded, _, err := config.LoadForStartup(path)
 		require.NoError(t, err)
 		cfg.Config = loaded
+		// Keep the default chat level instead of seeding the owner at info.
+		ids, err := identity.Open(filepath.Join(cfg.Orchestrator.StateDir, "identity.db"))
+		require.NoError(t, err)
+		require.NoError(t, ids.Close())
 	}, func(o *Options) { o.ConfigPath = path })
 	return n, func(extra string) { require.NoError(t, os.WriteFile(path, []byte(base+extra), 0o600)) }
 }
 
-func operatorTold(t *testing.T, n *node, want string) {
-	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		select {
-		case m := <-n.events:
-			if strings.Contains(m.Text, want) {
-				return
-			}
-		case <-deadline:
-			t.Fatalf("the operator was not told %q", want)
-		}
-	}
-}
-
-func TestARunningNodeReloadsWhenAskedAndOnSIGHUP(t *testing.T) {
+func TestReloadAndSIGHUP(t *testing.T) {
 	n, write := reloadingNode(t)
 	ctx := context.Background()
 
@@ -60,7 +50,8 @@ func TestARunningNodeReloadsWhenAskedAndOnSIGHUP(t *testing.T) {
 	got, err = n.client.Reload(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"level", "tags"}, got.Applied)
-	operatorTold(t, n, "the configuration was reloaded: level, tags changed")
+	assert.Contains(t, filedKinds(t, n, "alice", ""), "config-reloaded info")
+	require.NoError(t, n.client.SetChatLevel(ctx, "alice", "info"))
 
 	write("level: 3\ntags:\n  ops: {}\nmessage_window: 9\n")
 	_, err = n.client.Reload(ctx)
@@ -69,7 +60,18 @@ func TestARunningNodeReloadsWhenAskedAndOnSIGHUP(t *testing.T) {
 
 	write("level: 2\ntags:\n  ops: {}\n")
 	require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGHUP))
-	operatorTold(t, n, "the configuration was reloaded: level changed")
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case m := <-n.events:
+			assert.NotContains(t, m.Text, "level, tags changed", "the first reload belongs only in the operational folder")
+			if strings.Contains(m.Text, "the configuration was reloaded: level changed") {
+				return
+			}
+		case <-deadline:
+			t.Fatal("the second reload did not reach chat at info")
+		}
+	}
 }
 
 func TestAReloadPutsTheTagsInEffectInTheBundlesPage(t *testing.T) {

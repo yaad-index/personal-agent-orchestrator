@@ -57,54 +57,72 @@ func ParseNoticeLevel(s string) (NoticeLevel, error) {
 // The kinds of notice pao sends a person, each with its level in
 // NoticeKindLevels. A new kind of notice is added here, with its level.
 const (
-	NoticeTaskPickedUp  = "task-picked-up"
-	NoticeTaskStatus    = "task-status"
-	NoticeTaskDone      = "task-done"
-	NoticeTaskComment   = "task-comment"
-	NoticeTaskEdited    = "task-edited"
-	NoticeTaskCanceled  = "task-canceled"
-	NoticeTaskBlocked   = "task-blocked"
-	NoticeTaskWaiting   = "task-waiting"
-	NoticeTaskTakenBack = "task-taken-back"
-	NoticeTaskRetried   = "task-retried"
-	NoticeTaskFailed    = "task-failed"
-	NoticeTaskPaused    = "task-paused"
-	NoticeTriggerFailed = "trigger-failed"
-	NoticeReminder      = "reminder"
-	NoticeBudgetUnknown = "budget-unreadable"
-	NoticeRestart       = "restart"
-	NoticeUpdate        = "update"
-	NoticeUpdateFailed  = "update-failed"
-	NoticeConfigRefused = "config-refused"
-	NoticeAgent         = "agent"
-	NoticeAgentFailed   = "agent-failed"
-	NoticeNode          = "node"
+	NoticeTaskPickedUp         = "task-picked-up"
+	NoticeTaskStatus           = "task-status"
+	NoticeTaskDone             = "task-done"
+	NoticeTaskComment          = "task-comment"
+	NoticeTaskEdited           = "task-edited"
+	NoticeTaskCanceled         = "task-canceled"
+	NoticeTaskBlocked          = "task-blocked"
+	NoticeTaskWaiting          = "task-waiting"
+	NoticeTaskTakenBack        = "task-taken-back"
+	NoticeTaskRetried          = "task-retried"
+	NoticeTaskFailed           = "task-failed"
+	NoticeTaskPaused           = "task-paused"
+	NoticeTriggerFailed        = "trigger-failed"
+	NoticeReminder             = "reminder"
+	NoticeBudgetUnknown        = "budget-unreadable"
+	NoticeRestart              = "restart"
+	NoticeUpdate               = "update"
+	NoticeUpdateFailed         = "update-failed"
+	NoticeConfigRefused        = "config-refused"
+	NoticeAgent                = "agent"
+	NoticeAgentFailed          = "agent-failed"
+	NoticeConfigReloaded       = "config-reloaded"
+	NoticeSecretRefused        = "secret-refused"
+	NoticeLoginExpiring        = "login-expiring"
+	NoticeLoginFailed          = "login-failed"
+	NoticeNodeChange           = "node-change"
+	NoticeNodeChangeFailed     = "node-change-failed"
+	NoticeMountLeftovers       = "mount-leftovers"
+	NoticeRestartPending       = "restart-pending"
+	NoticeSharedLoginWithdrawn = "shared-login-withdrawn"
+	NoticeNode                 = "node"
 )
 
 // NoticeKindLevels is each kind's level. docs/notices.md lists the same.
 var NoticeKindLevels = map[string]NoticeLevel{
-	NoticeTaskPickedUp:  NoticeInfo,
-	NoticeTaskStatus:    NoticeInfo,
-	NoticeTaskDone:      NoticeInfo,
-	NoticeTaskComment:   NoticeInfo,
-	NoticeTaskEdited:    NoticeInfo,
-	NoticeTaskCanceled:  NoticeInfo,
-	NoticeRestart:       NoticeInfo,
-	NoticeUpdate:        NoticeInfo,
-	NoticeAgent:         NoticeInfo,
-	NoticeNode:          NoticeInfo,
-	NoticeTaskBlocked:   NoticeWarn,
-	NoticeTaskWaiting:   NoticeWarn,
-	NoticeTaskTakenBack: NoticeWarn,
-	NoticeTaskRetried:   NoticeWarn,
-	NoticeTaskPaused:    NoticeWarn,
-	NoticeBudgetUnknown: NoticeWarn,
-	NoticeReminder:      NoticeWarn,
-	NoticeTriggerFailed: NoticeWarn,
-	NoticeTaskFailed:    NoticeError,
-	NoticeConfigRefused: NoticeError,
-	NoticeUpdateFailed:  NoticeError,
-	NoticeAgentFailed:   NoticeError,
+	NoticeTaskPickedUp:         NoticeInfo,
+	NoticeTaskStatus:           NoticeInfo,
+	NoticeTaskDone:             NoticeInfo,
+	NoticeTaskComment:          NoticeInfo,
+	NoticeTaskEdited:           NoticeInfo,
+	NoticeTaskCanceled:         NoticeInfo,
+	NoticeRestart:              NoticeInfo,
+	NoticeUpdate:               NoticeInfo,
+	NoticeAgent:                NoticeInfo,
+	NoticeConfigReloaded:       NoticeInfo,
+	NoticeNode:                 NoticeInfo,
+	NoticeSecretRefused:        NoticeWarn,
+	NoticeLoginExpiring:        NoticeWarn,
+	NoticeNodeChange:           NoticeWarn,
+	NoticeMountLeftovers:       NoticeWarn,
+	NoticeRestartPending:       NoticeWarn,
+	NoticeSharedLoginWithdrawn: NoticeWarn,
+	NoticeTaskBlocked:          NoticeWarn,
+	NoticeTaskWaiting:          NoticeWarn,
+	NoticeTaskTakenBack:        NoticeWarn,
+	NoticeTaskRetried:          NoticeWarn,
+	NoticeTaskPaused:           NoticeWarn,
+	NoticeBudgetUnknown:        NoticeWarn,
+	NoticeReminder:             NoticeWarn,
+	NoticeTriggerFailed:        NoticeWarn,
+	NoticeLoginFailed:          NoticeError,
+	NoticeNodeChangeFailed:     NoticeError,
+	NoticeTaskFailed:           NoticeError,
+	NoticeConfigRefused:        NoticeError,
+	NoticeUpdateFailed:         NoticeError,
+	NoticeAgentFailed:          NoticeError,
 }
 
 // Notice is what a notice of pao's is about, beside its text: its level, its

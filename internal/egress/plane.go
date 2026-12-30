@@ -895,7 +895,7 @@ func (e *Plane) SandboxError() error { return e.why }
 func (e *Plane) Holds(agent, secret string) bool { return e.drv.Holds(agent, secret) }
 
 // WatchRefusals connects login notices before serving any agent.
-func (e *Plane) WatchRefusals(loader config.Loader, o config.Orchestrator, tell func(string)) {
+func (e *Plane) WatchRefusals(loader config.Loader, o config.Orchestrator, tell func(kind, text string)) {
 	e.drv.Answered = (&refusals{loader: loader, o: o, tell: tell}).answered
 }
 
