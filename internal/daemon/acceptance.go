@@ -78,13 +78,14 @@ func (a *taskAcceptance) Settled(t task.Task, outcome string) {
 }
 
 func (a *taskAcceptance) answer(ctx context.Context, id string, ans gate.Answer) error {
-	if _, ok := a.receipts.Load(id); !ok || ans.Remember {
+	t, _, err := a.tasks.Store.Get(id)
+	if err != nil || ans.Remember || !t.AwaitsAcceptance || t.Maker == "" || t.Trigger != "" {
 		return gate.ErrNoSuchQuestion
 	}
 	if ans.Allow {
 		_, err := a.tasks.Accept(ctx, access.Operator, id)
 		return err
 	}
-	_, err := a.tasks.Reject(ctx, access.Operator, id, ans.Reason)
+	_, err = a.tasks.Reject(ctx, access.Operator, id, ans.Reason)
 	return err
 }

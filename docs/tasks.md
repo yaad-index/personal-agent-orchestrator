@@ -157,7 +157,7 @@ Every such act goes to the gate, and the request carries the whole of what is ma
 
 When an agent creates a task for you without your answer, look on the **Permission asks** channel you chose in Access → People → Edit. The question shows the title, maker, tags and profile. Read the full description on the task page or with `pao tasks show <id>` before deciding. Choose **Accept** (`/pao allow <id>`) to let dispatch proceed or **Reject** (`/pao deny <id>`) to cancel it. Use the task ID shown in the question.
 
-This decision has no `gate.ask_timeout`. You can leave the task waiting and answer later. Answering in chat, on the task page or with the CLI closes the chat buttons. Your operational folder keeps the waiting notice with the description and records the answer. There is no second waiting message on your notification channel.
+This decision has no `gate.ask_timeout`. You can leave the task waiting and answer later. Answering in chat, on the task page or with the CLI closes the chat buttons. After a daemon restart, you can still answer the original question, but its buttons may stay visible after the decision. Further answers have no effect. Your operational folder keeps the waiting notice with the description and records the answer. There is no second waiting message on your notification channel.
 
 You are told of anything made without your answer. A task or trigger made this way records the agent that made it (`made by` in `pao tasks show` and `pao triggers show`), and its log says whether you approved it or what allowed it. A replaced trigger's log keeps its earlier definition.
 

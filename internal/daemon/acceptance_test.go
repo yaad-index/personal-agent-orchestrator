@@ -47,7 +47,7 @@ func (c *acceptanceChat) CloseActions(_ context.Context, id, outcome string) err
 }
 
 func TestTaskAcceptance(t *testing.T) {
-	for _, via := range []string{"Accept", "Reject", "UI", "CLI"} {
+	for _, via := range []string{"Accept", "Reject", "UI", "CLI", "RestartAccept", "RestartReject"} {
 		t.Run(via, func(t *testing.T) {
 			c := &acceptanceChat{asked: make(chan core.Message, 1), delivered: make(chan struct{}), closed: make(chan string, 1)}
 			s := &task.Service{Store: &task.Store{Root: t.TempDir()}, Gate: acceptanceGate{}, Carries: func(string) []string { return []string{"admin"} }, TaskAdmin: func(tag string) bool { return tag == "admin" }, Notify: func(context.Context, string, core.Notice, string) { t.Fatal("duplicate notice") }}
@@ -72,6 +72,12 @@ func TestTaskAcceptance(t *testing.T) {
 			require.Error(t, cmd.Decide(ctx, made.ID, "always", ""))
 			require.Len(t, c.records, 1)
 			require.Contains(t, c.records[0].Text, made.Description)
+			actionLabel, restarted := strings.CutPrefix(via, "Restart")
+			if restarted {
+				fresh := &taskAcceptance{tasks: s, layer: c, label: a.label}
+				s.Acceptance = fresh
+				cmd.acceptance = fresh
+			}
 			switch via {
 			case "UI":
 				_, err = s.Accept(ctx, access.Operator, made.ID)
@@ -79,7 +85,7 @@ func TestTaskAcceptance(t *testing.T) {
 				_, err = s.Reject(ctx, access.Operator, made.ID, "")
 			default:
 				for _, action := range m.Actions {
-					if action.Label == via {
+					if action.Label == actionLabel {
 						parts := strings.Fields(action.Command)
 						err = cmd.Decide(ctx, parts[2], parts[1], "")
 					}
@@ -91,7 +97,7 @@ func TestTaskAcceptance(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, got.AwaitsAcceptance)
 			outcome := "accepted"
-			if via == "Reject" || via == "CLI" {
+			if actionLabel == "Reject" || via == "CLI" {
 				outcome = "rejected"
 				require.Equal(t, task.Canceled, got.Status)
 				require.Equal(t, task.FolderArchive, folder)
@@ -101,13 +107,16 @@ func TestTaskAcceptance(t *testing.T) {
 			}
 			require.Len(t, c.records, 2)
 			require.Contains(t, c.records[1].Text, outcome)
+			require.ErrorIs(t, cmd.Decide(ctx, made.ID, "allow", ""), gate.ErrNoSuchQuestion)
+			if restarted {
+				return
+			}
 			select {
 			case result := <-c.closed:
 				require.Equal(t, "receipt "+outcome, result)
 			case <-time.After(time.Second):
 				t.Fatal("buttons still open")
 			}
-			require.Error(t, cmd.Decide(ctx, made.ID, "allow", ""))
 		})
 	}
 }
