@@ -154,7 +154,7 @@ func installOperations(s *nodeadmin.Service, h http.Handler, token, path string,
 			if err := json.Unmarshal(body, &tags); err != nil {
 				return nil, nodeadmin.ErrInvalid
 			}
-			if len(tags.Tags) > 0 && s.TierOf(tags.Tags) != config.NodeNone {
+			if len(tags.Tags) > 0 && (s.TierOf == nil || s.TierOf(tags.Tags) != config.NodeNone) {
 				op.tier = config.NodeRoot
 			}
 		}

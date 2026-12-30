@@ -172,9 +172,13 @@ func (e *Engine) FireWithInput(ctx context.Context, who access.Subject, name str
 		return task.Task{}, fmt.Errorf("%w: %q", ErrNotFound, name)
 	case t.Owner != access.Operator.String():
 		return task.Task{}, fmt.Errorf("%w: trigger %q is not the operator's", ErrForbidden, name)
-	case t.Signal.Kind == SignalCall && !admin:
-		return task.Task{}, fmt.Errorf("%w: trigger %q is fired by a call with its key; an agent fires only a manual or scheduled trigger", ErrInvalid, name)
-	case t.State == Paused:
+	case t.Signal.Kind == SignalCall:
+		if e.NodeAdmin == nil || e.NodeAdmin.Tier(who) < config.NodeAdmin {
+			return task.Task{}, fmt.Errorf("%w: manual runs of call templates require node management", ErrInvalid)
+		}
+		admin = true
+	}
+	if t.State == Paused {
 		return task.Task{}, fmt.Errorf("%w: trigger %q", ErrPaused, name)
 	}
 	if err := e.checkAgentTrigger(t); err != nil {
