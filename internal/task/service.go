@@ -835,6 +835,7 @@ func (s *Service) retry(who access.Subject, id string) (Task, error) {
 }
 
 func (t *Task) setStatus(status Status) {
+	t.DispatchWait = nil
 	if t.Status != status {
 		t.Status = status
 		t.Dismissed = false

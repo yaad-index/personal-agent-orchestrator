@@ -26,7 +26,7 @@ Each kind of notice has one level:
 | `agent` | info | An automatic restart succeeded, or a kill harvested work for the person who asked. |
 | `node` | info | Anything else pao says about the node, such as an account's budget reading again, a secret being accepted again or mounts waiting for a restart. |
 | `task-blocked` | warn | The agent reported the task blocked. |
-| `task-waiting` | warn | A task waits on you. An agent-made task awaiting acceptance gets a folder entry and a permission ask in chat. A task no agent can take still sends a notice. |
+| `task-waiting` | warn | A task waits on you. An agent-made task awaiting acceptance gets a folder entry and a permission ask in chat. A task no agent can take still sends a notice. The owner also gets one warning when a dispatch wait exceeds `tasks.wait_warn_after` in `pao.yaml` (default `15m`). Tasks with the same owner and reason are grouped. A busy agent or a folder held by a running task is exempt. |
 | `task-paused` | warn | A task was paused. |
 | `task-taken-back` | warn | A task was taken back from its agent, such as when the agent exited or someone released it. |
 | `task-retried` | warn | A task was dispatched again, by pao after a failed attempt or by a person. |
