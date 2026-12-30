@@ -34,9 +34,8 @@ pao ships these groups:
 | `public-writes` | yellow | nothing as shipped: the node's own tools that post publicly as you go here |
 | `pao-writes` | yellow | `pao.route` and the task tools that create, promote, edit, cancel, comment on, accept or release a task |
 
-Two things are classified outside the groups:
+The following rules apply outside the groups:
 - Every upstream server's tool is yellow, unless its `risk` in the server's configuration is `read`, which makes it green. Only the node's own `risk` counts, not what the server says of its tool. A group naming the tool decides instead.
-- The log read `pao.node_admin.read_node_log` stays in the yellow group.
 - A node-admin act the policy reads as a read (as shipped, `pao.node_admin.read_tag`, which lists tags or reads one, and `pao.node_admin.list_mounts`) is green: the shipped `node-admin` group's own `pao.node_admin.*` pattern passes over it. Any other group still raises it, whether it names the act in full, by a pattern you configured (`pao.node_admin.read_*`, or `pao.node_admin.*` in a group of another name or in a configured `node-admin` group that replaces the shipped one), or by a match on its input. It runs unasked as any read does, and the operator is not told of it; the log still records it.
 - pao's tools on files (`pao.copy_file`, `pao.move_file`, `pao.remove_file`) on a file the agent doesn't own are red, and no setting changes that. They run with pao's reach, outside the agent's confinement. On the agent's own files they run as before.
 

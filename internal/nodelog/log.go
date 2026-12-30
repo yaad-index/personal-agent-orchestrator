@@ -147,10 +147,10 @@ func Read(dir string, q Filter) (Result, error) {
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		stamp, rest, _ := strings.Cut(line, " ")
-		name, _, _ := strings.Cut(rest, " ")
+		name, message, _ := strings.Cut(rest, " ")
 		at, e := time.Parse(time.RFC3339Nano, stamp)
 		var level slog.Level
-		if e == nil && !at.Before(since) && (until.IsZero() || !at.After(until)) && level.UnmarshalText([]byte(name)) == nil && level >= min && strings.Contains(line, q.Text) {
+		if e == nil && !at.Before(since) && (until.IsZero() || !at.After(until)) && level.UnmarshalText([]byte(name)) == nil && level >= min && strings.Contains(message, q.Text) {
 			out.Lines = append(out.Lines, line)
 		}
 	}

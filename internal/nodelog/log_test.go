@@ -67,6 +67,11 @@ func TestRotationRestartAndFilters(t *testing.T) {
 	require.Len(t, got.Lines, 3)
 	require.Contains(t, got.Lines[0], "failed")
 	at, _, _ := strings.Cut(got.Lines[1], " ")
+	for _, text := range []string{at, "WARN"} {
+		matches, err := Read(dir, Filter{Text: text})
+		require.NoError(t, err)
+		require.Empty(t, matches.Lines)
+	}
 	one, err := Read(dir, Filter{Since: at, Until: at})
 	require.NoError(t, err)
 	require.Equal(t, got.Lines[1:2], one.Lines)

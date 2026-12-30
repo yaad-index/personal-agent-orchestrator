@@ -1,4 +1,4 @@
-# ADR 0145: Node administrators can read the node log
+# ADR 0146: Node administrators can read the node log
 
 **Status:** Proposed
 
