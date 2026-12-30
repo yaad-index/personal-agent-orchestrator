@@ -302,7 +302,7 @@ type NodeLogCmd struct {
 }
 
 func (c NodeLogCmd) Run() error {
-	cfg, err := config.Load(c.Path)
+	cfg, _, err := config.LoadForStartup(c.Path)
 	if err != nil {
 		return err
 	}

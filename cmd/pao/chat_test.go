@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -199,4 +201,13 @@ func TestChatLineMarksEachNoticeLevel(t *testing.T) {
 		assert.Equal(t, c.bold, chatLine(j, true), "bold %q: only a notice's mark is bold", c.notice)
 	}
 	assert.Equal(t, "[a]: hi", chatLine(local.MessageJSON{Sender: "a", Text: "hi"}, true), "another sender's line is never bold")
+}
+
+func TestNodeLogWorksWithAnUnknownSkill(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "profiles"), 0o755))
+	path := filepath.Join(dir, "pao.yaml")
+	const node = "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  books:\n    skills: [missing]\n"
+	require.NoError(t, os.WriteFile(path, []byte(node), 0o600))
+	require.NoError(t, NodeLogCmd{Path: path}.Run())
 }

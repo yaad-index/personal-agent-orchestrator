@@ -46,6 +46,8 @@ func TestTheOperatorAuthorizesAnUpstreamAndItsRefreshTokenIsWrittenToItsFile(t *
 	}))
 	t.Cleanup(ts.Close)
 	cfg, refreshFile := oauthNode(t, ts.URL+"/token")
+	// A broken default skills source must leave authorization available.
+	require.NoError(t, os.Mkdir(filepath.Join(filepath.Dir(cfg), "skills"), 0o755))
 
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
