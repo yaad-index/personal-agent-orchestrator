@@ -188,3 +188,15 @@ func TestInstallRequiresSupervisorAndRegularFile(t *testing.T) {
 	require.ErrorContains(t, Install(t.Context(), tag, link, &supervisor{t: t}), "regular executable")
 	assert.Equal(t, "old", read(t, path))
 }
+
+func TestDownloadFailureOmitsSignedRedirect(t *testing.T) {
+	client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/asset" {
+			return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"/file?signature=private-value"}}, Body: http.NoBody}, nil
+		}
+		return nil, errors.New("connection refused")
+	})}
+	err := fetch(t.Context(), client, "https://example.invalid/asset", io.Discard, 100)
+	require.ErrorContains(t, err, "connection refused")
+	assert.NotContains(t, err.Error(), "private-value")
+}

@@ -324,16 +324,21 @@ func (b *Bot) describe(err error) error {
 			if errors.Is(err, k) {
 				msg = k.Error()
 				if _, said, ok := strings.Cut(err.Error(), k.Error()+", "); ok {
-					msg += ": " + truncate(said, 200)
+					msg += ": " + truncate(maskCredential(said, b.token), 200)
 				}
 				break
 			}
 		}
 	}
-	if b.token != "" {
-		msg = strings.ReplaceAll(msg, b.token, "***")
+	return errors.New(maskCredential(msg, b.token))
+}
+
+// Mask before shortening a service response so a cut cannot expose a token prefix.
+func maskCredential(msg, token string) string {
+	if token == "" {
+		return msg
 	}
-	return errors.New(msg)
+	return strings.ReplaceAll(msg, token, "***")
 }
 
 // pollFailed logs a failed poll. The library retries it with a growing pause, and

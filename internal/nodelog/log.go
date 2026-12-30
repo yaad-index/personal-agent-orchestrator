@@ -2,14 +2,11 @@
 package nodelog
 
 import (
-	"context"
 	"errors"
 	"io"
-	"log"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -29,47 +26,28 @@ type Result struct {
 	Lines []string `json:"lines"`
 }
 
-type handler struct {
+type mirror struct {
 	dir    string
 	stderr io.Writer
-	fields string
 }
 
 func New(dir string, stderr io.Writer) *slog.Logger {
-	console := slog.NewTextHandler(stderr, nil)
-	if dir == "" {
-		return slog.New(console)
+	if dir != "" {
+		stderr = mirror{dir, stderr}
 	}
-	return slog.New(slog.NewMultiHandler(console, handler{dir: dir, stderr: stderr}))
+	return slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		// Preserve precision for inclusive time filters on closely spaced records.
+		if len(groups) == 0 && a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime {
+			return slog.String(a.Key, a.Value.Time().UTC().Format(time.RFC3339Nano))
+		}
+		return a
+	}}))
 }
 
-// Only operational identifiers and numeric codes belong in the agent-readable
-// history. Never stringify arbitrary values such as errors or request bodies.
-func field(a slog.Attr) string {
-	switch a.Key {
-	case "agent", "tier", "action", "provider":
-		if a.Value.Kind() == slog.KindString {
-			return " " + a.Key + "=" + strconv.Quote(a.Value.String())
-		}
-	case "code":
-		if a.Value.Kind() == slog.KindInt64 || a.Value.Kind() == slog.KindUint64 {
-			return " code=" + a.Value.String()
-		}
-	}
-	return ""
-}
-
-func (h handler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	for _, a := range attrs {
-		h.fields += field(a)
-	}
-	return h
-}
-func (h handler) WithGroup(string) slog.Handler                { return h }
-func (h handler) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelInfo }
-func (h handler) Handle(_ context.Context, r slog.Record) error {
-	r.Attrs(func(a slog.Attr) bool { h.fields += field(a); return true })
-	line := r.Time.UTC().Format(time.RFC3339Nano) + " " + r.Level.String() + " " + strings.ReplaceAll(r.Message, "\n", " ") + h.fields + "\n"
+// TextHandler serializes writes and escapes embedded newlines. Bound each
+// complete record once so both destinations see exactly the same bytes.
+func (h mirror) Write(p []byte) (int, error) {
+	line := string(p)
 	if len(line) > segment {
 		end := segment - 1
 		for end > 0 && !utf8.RuneStart(line[end]) {
@@ -77,6 +55,7 @@ func (h handler) Handle(_ context.Context, r slog.Record) error {
 		}
 		line = line[:end] + "\n"
 	}
+	_, consoleErr := io.WriteString(h.stderr, line)
 	if e := locked(h.dir, func(path string) error {
 		info, e := os.Stat(path)
 		if e == nil && info.Size()+int64(len(line)) > segment {
@@ -92,9 +71,9 @@ func (h handler) Handle(_ context.Context, r slog.Record) error {
 		return errors.Join(e, f.Close())
 	}); e != nil {
 		_, _ = io.WriteString(h.stderr, "node log write failed\n")
-		return e
+		return len(p), errors.Join(consoleErr, e)
 	}
-	return nil
+	return len(p), consoleErr
 }
 
 // Supervisor and child overlap. Lock a stable inode across rotation.
@@ -148,9 +127,9 @@ func Read(dir string, q Filter) (Result, error) {
 	for _, line := range strings.Split(string(data), "\n") {
 		stamp, rest, _ := strings.Cut(line, " ")
 		name, message, _ := strings.Cut(rest, " ")
-		at, e := time.Parse(time.RFC3339Nano, stamp)
+		at, e := time.Parse(time.RFC3339Nano, strings.TrimPrefix(stamp, "time="))
 		var level slog.Level
-		if e == nil && !at.Before(since) && (until.IsZero() || !at.After(until)) && level.UnmarshalText([]byte(name)) == nil && level >= min && strings.Contains(message, q.Text) {
+		if e == nil && !at.Before(since) && (until.IsZero() || !at.After(until)) && level.UnmarshalText([]byte(strings.TrimPrefix(name, "level="))) == nil && level >= min && strings.Contains(strings.TrimPrefix(message, "msg="), q.Text) {
 			out.Lines = append(out.Lines, line)
 		}
 	}
@@ -158,9 +137,7 @@ func Read(dir string, q Filter) (Result, error) {
 	return out, nil
 }
 
-// Install also prevents unstructured library logs from being forwarded as
-// event names by the standard library's log-to-slog bridge.
+// Install routes standard library logging through the same handler.
 func Install(dir string) {
 	slog.SetDefault(New(dir, os.Stderr))
-	log.SetOutput(os.Stderr)
 }

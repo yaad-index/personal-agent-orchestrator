@@ -1,4 +1,4 @@
-# ADR 0146: Node administrators can read the node log
+# ADR 0147: Node administrators can read the node log
 
 **Status:** Proposed
 
@@ -9,8 +9,15 @@ The service manager's journal is outside the agent's sandbox and may include
 unrelated services.
 
 Keep a bounded history in node state alongside standard error. The supervisor
-and daemon write to the same history through restarts. Keep structured diagnostics on standard error. Store fixed event messages
-and selected operational fields in the file. Mask credentials at the source.
+and daemon write to the same history through restarts.
+Format each record once and write the same line to standard error and the
+file. Include error text and outbound connection details so a reader can
+diagnose an update failure across restarts.
+
+Each source must omit or mask credentials before logging, including before
+truncating a response. Keep library diagnostics with credentials masked.
+Omit request bodies, signed download URLs and raw command input. Test both
+outputs with credentials present.
 
 Reading these events is node-admin upkeep. Gate each read under the shipped
 yellow node-admin group, without the green exception for ordinary reads.

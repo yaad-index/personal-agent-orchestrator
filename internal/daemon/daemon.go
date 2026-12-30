@@ -613,7 +613,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	skillsRef := newSkillRefresher(skillDeliverer{o: orch, ids: ids, held: egressPl.HeldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
 		func(ctx context.Context, text string) {
 			if err := tellOperators(ctx, layer, text); err != nil {
-				slog.Warn("could not tell the operator of an agent's skills", "error", err, "text", text)
+				slog.Warn("could not tell the operator of an agent's skills", "error", err)
 			}
 		},
 		func(ctx context.Context, agent, text string) error {
@@ -729,7 +729,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	for _, r := range policy.Dropped {
 		// The per-grant exec tools are gone (ADR-0074 point 5): what was
 		// remembered for one is asked again, and remembered on its host.
-		slog.Warn("dropped a remembered approval for a removed exec tool", "tool", r.Tool, "match", r.Match, "command", r.Command)
+		slog.Warn("dropped a remembered approval for a removed exec tool", "tool", r.Tool)
 	}
 	// A run's key and host keys live in a directory of its own for the run
 	// alone; at start no run is under way, so whatever is left is swept.

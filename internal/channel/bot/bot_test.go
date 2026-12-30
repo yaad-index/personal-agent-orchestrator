@@ -881,6 +881,12 @@ func TestTheTokenIsScrubbedFromWhatTheServiceSays(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), tok)
 	assert.Equal(t, "bad request: your token *** is bad", err.Error())
+	prefix := strings.Repeat("x", 196)
+	s.mu.Lock()
+	s.describe = prefix + tok
+	s.mu.Unlock()
+	_, err = b.send(t.Context(), addr{chat: 900}, piece{text: "x"}, nil)
+	require.EqualError(t, err, "bad request: "+prefix+"***")
 }
 
 func TestTheRawPayloadKeptForTheRecordIsBounded(t *testing.T) {

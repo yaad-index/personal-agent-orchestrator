@@ -705,7 +705,7 @@ func (a *Adapter) describe(err error) error {
 		}
 		msg = fmt.Sprintf("refused with status %d", code)
 		if re.Message != "" {
-			msg += ": " + truncate(re.Message, 200)
+			msg += ": " + truncate(maskCredential(re.Message, a.token), 200)
 		}
 	case errors.As(err, &ue):
 		msg = "transport: " + ue.Err.Error()
@@ -714,10 +714,15 @@ func (a *Adapter) describe(err error) error {
 	default:
 		msg = "the service's answer could not be used"
 	}
-	if a.token != "" {
-		msg = strings.ReplaceAll(msg, a.token, "***")
+	return errors.New(maskCredential(msg, a.token))
+}
+
+// Mask before shortening a service response so a cut cannot expose a token prefix.
+func maskCredential(msg, token string) string {
+	if token == "" {
+		return msg
 	}
-	return errors.New(msg)
+	return strings.ReplaceAll(msg, token, "***")
 }
 
 // errTooLarge is a response past maxResponse.

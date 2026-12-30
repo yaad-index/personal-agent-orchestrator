@@ -4,44 +4,31 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestNodeLogSeparatesOperatorDiagnostics(t *testing.T) {
+func TestNodeLogMirrorsOperatorDiagnostics(t *testing.T) {
 	dir := t.TempDir()
 	var stderr bytes.Buffer
-	l := New(dir, &stderr).With("agent", "worker", "detail", "operator only")
-	l.WithGroup("request").Error("update failed", "code", 503, "error", errors.New("connection refused"), "url", "private endpoint")
-	require.Contains(t, stderr.String(), "operator only")
+	l := New(dir, &stderr).With("agent", "worker", "detail", "install")
+	l.WithGroup("request").Error("update failed", "code", 503, "error", errors.New("connection refused"), "host", "example.invalid", "port", 443, "ip", "192.0.2.1")
+	require.Contains(t, stderr.String(), "install")
 	require.Contains(t, stderr.String(), `request.error="connection refused"`)
 	b, err := os.ReadFile(filepath.Join(dir, "node.log"))
 	require.NoError(t, err)
-	_, event, _ := strings.Cut(string(b), " ")
-	require.Equal(t, "ERROR update failed agent=\"worker\" code=503\n", event)
-}
-
-func TestNodeLogExcludesCredentialFields(t *testing.T) {
-	dir := t.TempDir()
-	l := New(dir, io.Discard).With("Authorization", "Bearer private-token")
-	l.WithGroup("request").Error("update failed", "url", "https://user:password@host", "error", errors.New("secret-value"), "credential", "private-key")
-	b, err := os.ReadFile(filepath.Join(dir, "node.log"))
-	require.NoError(t, err)
-	_, event, _ := strings.Cut(string(b), " ")
-	require.Equal(t, "ERROR update failed\n", event)
+	require.Equal(t, stderr.String(), string(b))
+	require.Contains(t, string(b), "request.host=example.invalid request.port=443 request.ip=192.0.2.1")
 }
 
 func TestOversizeMessageEndsOnRuneBoundary(t *testing.T) {
 	dir := t.TempDir()
-	r := slog.NewRecord(time.Unix(0, 0), slog.LevelInfo, strings.Repeat("界", segment/3), 0)
-	require.NoError(t, (handler{dir: dir, stderr: io.Discard}).Handle(t.Context(), r))
+	New(dir, io.Discard).Info(strings.Repeat("界", segment/3))
 	b, err := os.ReadFile(filepath.Join(dir, "node.log"))
 	require.NoError(t, err)
 	require.True(t, utf8.Valid(b))
@@ -67,6 +54,7 @@ func TestRotationRestartAndFilters(t *testing.T) {
 	require.Len(t, got.Lines, 3)
 	require.Contains(t, got.Lines[0], "failed")
 	at, _, _ := strings.Cut(got.Lines[1], " ")
+	at = strings.TrimPrefix(at, "time=")
 	for _, text := range []string{at, "WARN"} {
 		matches, err := Read(dir, Filter{Text: text})
 		require.NoError(t, err)

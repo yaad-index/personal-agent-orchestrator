@@ -19,6 +19,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
@@ -185,7 +186,8 @@ func TestRuntimeConformance(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", key)
 	logs := &lockedBuffer{}
 	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	logDir := t.TempDir()
+	slog.SetDefault(nodelog.New(logDir, logs))
 	t.Cleanup(func() { slog.SetDefault(old) })
 	writeCodexFixture(t, home, rolloutCLI)
 	secret := rand.Text()
@@ -271,8 +273,11 @@ func TestRuntimeConformance(t *testing.T) {
 		require.False(t, tmuxHasSession(t, n, name))
 	}
 	n.stop(t)
+	disk, err := os.ReadFile(filepath.Join(logDir, "node.log"))
+	require.NoError(t, err)
 	for _, value := range sensitive {
-		require.False(t, strings.Contains(logs.String(), value), "credential in node log")
+		require.False(t, strings.Contains(logs.String(), value), "credential on stderr")
+		require.False(t, strings.Contains(string(disk), value), "credential in node log")
 	}
 }
 
