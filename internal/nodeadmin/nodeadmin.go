@@ -71,7 +71,9 @@ type Gate interface {
 
 // Service carries an agent's asking to manage the node.
 type Service struct {
-	LogDir string
+	Operator   func(context.Context, access.Subject, OperatorInput) (any, error)
+	Operations string
+	LogDir     string
 	// Store is the one writer of the configuration folder (ADR-0133 point 4).
 	Store *config.Store
 	// Carries says which tags an agent carries now, read afresh at each act.
@@ -662,4 +664,12 @@ func (s *Service) ReadLog(ctx context.Context, who access.Subject, q nodelog.Fil
 	result, err := nodelog.Read(s.LogDir, q)
 	s.Finish(ctx, who, out, err)
 	return result, err
+}
+
+// OperatorInput names a single operation. Only the daemon chooses the route.
+type OperatorInput struct {
+	Operation string            `json:"operation"`
+	Name      string            `json:"name,omitempty" jsonschema:"Target name or ID"`
+	Query     map[string]string `json:"query,omitempty" jsonschema:"Local API query parameters"`
+	Body      map[string]any    `json:"body,omitempty" jsonschema:"Local API JSON object"`
 }

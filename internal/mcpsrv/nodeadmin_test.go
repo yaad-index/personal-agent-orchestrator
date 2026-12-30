@@ -1,6 +1,7 @@
 package mcpsrv
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -416,4 +417,14 @@ func TestNodeLog(t *testing.T) {
 		}](t, connect(t, url, key), "read_node_log", map[string]any{"level": "warn"})
 		assert.Equal(t, []string{"2026-01-02T00:00:00Z ERROR update failed"}, got.Lines)
 	}
+}
+
+func TestOperateNode(t *testing.T) {
+	svc := &nodeadmin.Service{Carries: func(string) []string { return []string{"ops"} }, TierOf: func([]string) config.NodeTier { return config.NodeAdmin },
+		Operator: func(_ context.Context, who access.Subject, in nodeadmin.OperatorInput) (any, error) {
+			return []string{who.Name, in.Operation}, nil
+		}}
+	u := serve(t, sampleOps, staticResolver{"a": access.Agent("helper")}, WithNodeAdmin(svc, nil))
+	out := structured[map[string][]string](t, connect(t, u, "a"), "operate_node", map[string]any{"operation": "node"})
+	require.Equal(t, []string{"helper", "node"}, out["result"])
 }

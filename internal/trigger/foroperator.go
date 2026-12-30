@@ -145,14 +145,21 @@ func replaceable(old Trigger, found, admin bool) error {
 }
 
 // FireForOperator fires the operator's manual or scheduled trigger name now,
-// any but a call trigger, with an optional payload for its task to read, at
+// including manual runs of call templates for node managers, at
 // the asking of who, an agent carrying a task-admin or node management tag.
 // The gate is always asked, shown the trigger, its owner, its task's title
 // and tags and the payload (point 4).
 // The task it makes is as accepted as the trigger is, and records who fired it
 // (points 5 and 6); the operator is told of a firing no operator answered for.
 func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, payload string) (task.Task, error) {
-	admin := !e.Tasks.IsTaskAdmin(who)
+	return e.FireWithInput(ctx, who, name, FireInput{Payload: payload})
+}
+
+// FireWithInput permits node managers to supply the same title and duplicate
+// target as a manual CLI run. It never authenticates an incoming signal.
+func (e *Engine) FireWithInput(ctx context.Context, who access.Subject, name string, in FireInput) (task.Task, error) {
+	payload := in.Payload
+	admin := in.Title != "" || in.Target != "" || !e.Tasks.IsTaskAdmin(who)
 	if admin && (e.NodeAdmin == nil || e.NodeAdmin.Tier(who) < config.NodeAdmin) {
 		return task.Task{}, fmt.Errorf("%w: only an agent carrying a task-admin or node management tag fires a trigger for the operator", ErrForbidden)
 	}
@@ -165,7 +172,7 @@ func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, 
 		return task.Task{}, fmt.Errorf("%w: %q", ErrNotFound, name)
 	case t.Owner != access.Operator.String():
 		return task.Task{}, fmt.Errorf("%w: trigger %q is not the operator's", ErrForbidden, name)
-	case t.Signal.Kind == SignalCall:
+	case t.Signal.Kind == SignalCall && !admin:
 		return task.Task{}, fmt.Errorf("%w: trigger %q is fired by a call with its key; an agent fires only a manual or scheduled trigger", ErrInvalid, name)
 	case t.State == Paused:
 		return task.Task{}, fmt.Errorf("%w: trigger %q", ErrPaused, name)
@@ -174,6 +181,9 @@ func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, 
 		return task.Task{}, err
 	}
 	detail := map[string]any{"name": t.Name, "owner": t.Owner, "payload": cut(payload)}
+	if admin {
+		detail["input"] = in
+	}
 	if t.Notify != "" {
 		detail["notify"] = t.Notify
 	} else {
@@ -185,7 +195,7 @@ func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, 
 		return task.Task{}, err
 	}
 	answered := task.OperatorAnswered(d)
-	made, err := e.fireAnswered(ctx, who, t, payload, how(answered, d))
+	made, err := e.fireAnswered(ctx, who, t, in, how(answered, d))
 	finish(err)
 	if err != nil {
 		return made, err
@@ -204,7 +214,7 @@ func (e *Engine) FireForOperator(ctx context.Context, who access.Subject, name, 
 
 // fireAnswered fires t, with e.mu held, once the gate has let an agent's
 // asking through: only if the trigger is still the one the gate was shown.
-func (e *Engine) fireAnswered(ctx context.Context, who access.Subject, was Trigger, payload, how string) (task.Task, error) {
+func (e *Engine) fireAnswered(ctx context.Context, who access.Subject, was Trigger, in FireInput, how string) (task.Task, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	t, found, err := e.current(was.Name)
@@ -214,7 +224,7 @@ func (e *Engine) fireAnswered(ctx context.Context, who access.Subject, was Trigg
 	if !found || !sameDefinition(t, was) {
 		return task.Task{}, ErrChanged
 	}
-	return e.fireLocked(ctx, t, firing{kind: SignalManual, payload: payload, maker: who.String(), how: how})
+	return e.fireLocked(ctx, t, firing{kind: SignalManual, payload: in.Payload, title: in.Title, target: in.Target, maker: who.String(), how: how})
 }
 
 // Accept is the operator accepting a trigger as it stands, so each task it
@@ -223,6 +233,10 @@ func (e *Engine) fireAnswered(ctx context.Context, who access.Subject, was Trigg
 func (e *Engine) Accept(name string) (Trigger, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.accept(name)
+}
+
+func (e *Engine) accept(name string) (Trigger, error) {
 	t, err := e.Store.Get(name)
 	if err != nil {
 		return Trigger{}, err

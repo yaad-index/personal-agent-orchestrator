@@ -23,6 +23,8 @@ These pages are how to set up, run and use a pao node, written from what the cod
 
 ## Operating it
 
+- [Node operator tools](node-operations.md) lists the operations available to a node manager.
+
 - [Running pao as a service](running.md): systemd, what a restart keeps, and attaching to an agent's terminal.
 - [Notices and the operational folder](notices.md): the level of each notice pao sends, the folder that keeps every one, its rotation, and choosing what chat shows.
 - [Updating pao itself](self-update.md): the node moving itself to a newer release, checked before the swap and rolled back if it does not start.

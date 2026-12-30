@@ -175,6 +175,14 @@ func (s *Server) syncNodeTools(o *offer, enabled, root bool) {
 	}
 	o.admin = enabled
 	if !enabled {
+		o.srv.RemoveTools("operate_node")
+	} else if s.admin.Operator != nil {
+		mcp.AddTool(o.srv, &mcp.Tool{Name: "operate_node", Description: "One gated operator action on this node. Supply name for {name}, query and body as in the local API. " + s.admin.Operations}, func(ctx context.Context, req *mcp.CallToolRequest, in nodeadmin.OperatorInput) (*mcp.CallToolResult, map[string]any, error) {
+			v, err := s.admin.Operator(ctx, subject(req), in)
+			return nil, map[string]any{"result": v}, err
+		})
+	}
+	if !enabled {
 		o.srv.RemoveTools(nodeadmin.KindReadLog, ToolRestartNode, ToolUpdateNode, nodeadmin.KindReadTag, nodeadmin.KindListMounts, nodeadmin.KindCleanMounts)
 	} else if s.admin.Store != nil {
 		mcp.AddTool(o.srv, &mcp.Tool{Name: nodeadmin.KindReadTag, Description: "List defined tag names or supply name to read one complete YAML bundle for edit_tag. Reads the saved configuration through the node administration gate. Secret bindings are listed separately by name only.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},

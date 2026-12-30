@@ -34,8 +34,8 @@ func (f fakeTriggers) SetForOperator(_ context.Context, who access.Subject, t tr
 	return t, f.err
 }
 
-func (f fakeTriggers) FireForOperator(_ context.Context, who access.Subject, name, payload string) (task.Task, error) {
-	*f.calls = append(*f.calls, "fire "+who.String()+" "+name+" "+payload)
+func (f fakeTriggers) FireWithInput(_ context.Context, who access.Subject, name string, in trigger.FireInput) (task.Task, error) {
+	*f.calls = append(*f.calls, "fire "+who.String()+" "+name+" "+in.Payload)
 	return f.fired, f.err
 }
 

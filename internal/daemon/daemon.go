@@ -1225,6 +1225,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if err != nil {
 		return err
 	}
+	if admin != nil {
+		installOperations(admin, srv.Handler(), token, opts.ConfigPath, layer)
+	}
 	layer.AddChannel(srv)
 
 	table := opts.Adapters
