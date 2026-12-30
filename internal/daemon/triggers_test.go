@@ -329,10 +329,10 @@ func TestTriggerConfigReloadAndRuntime(t *testing.T) {
 	assert.NoFileExists(t, runtime)
 }
 
-type triggerAdminGate struct{}
+type triggerAdminGate struct{ via string }
 
-func (triggerAdminGate) Decide(context.Context, gate.Request) gate.Decision {
-	return gate.Decision{Allow: true}
+func (g triggerAdminGate) Decide(context.Context, gate.Request) gate.Decision {
+	return gate.Decision{Allow: true, Via: g.via}
 }
 
 func TestManageConfiguredTrigger(t *testing.T) {
@@ -382,7 +382,7 @@ func TestRootTriggerRenameAndPromotion(t *testing.T) {
 	path, r := reloadNode(t, "")
 	store := &trigger.Store{Dir: filepath.Join(filepath.Dir(path), "state", "triggers"), Live: r.Live}
 	promoted := false
-	svc := &nodeadmin.Service{Store: config.NewStore(path, r.nb.Loader, r.Live), Gate: triggerAdminGate{}, Carries: func(string) []string { return []string{"ops"} }, TierOf: func(tags []string) config.NodeTier {
+	svc := &nodeadmin.Service{Store: config.NewStore(path, r.nb.Loader, r.Live), Gate: triggerAdminGate{via: "operator"}, Carries: func(string) []string { return []string{"ops"} }, TierOf: func(tags []string) config.NodeTier {
 		for _, tag := range tags {
 			if tag == "ops" || promoted {
 				return config.NodeRoot
