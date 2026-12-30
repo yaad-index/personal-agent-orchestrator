@@ -586,3 +586,25 @@ func TestATagTakenAwayStaysListedUntilTheRestart(t *testing.T) {
 	assert.Contains(t, got, "- `vault/`: read-write\n")
 	assert.Contains(t, got, "Your memory is kept in `vault/.memory/`")
 }
+
+func TestSkillFolderFollowsUserLookupAndKeepsATagMountWithOneWarning(t *testing.T) {
+	src := skillDir(t, "voice")
+	folder := filepath.Join(src, "tools")
+	require.NoError(t, os.Mkdir(folder, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills: [{name: voice, file: voice.md, description: speak, folder: tools}]"), 0600))
+	o := config.Orchestrator{Skills: skillDir(t, "voice"), Tags: map[string]config.Bundle{"talk": {Skills: []string{"voice"}}}}
+	p := skilled("a", "u", "talk")
+	p.Workdir = t.TempDir()
+	r, told := deliverer(o, sourced{"u": src})
+	assert.Equal(t, []config.Mount{{At: "voice", Folder: folder, Tags: []string{"talk"}}}, r.d.mounts(p))
+	r.atStart(t.Context(), p)
+	assert.Contains(t, readFile(t, filepath.Join(p.Workdir, p.Instructions)), ".pao/skills/voice.md, voice/")
+	assert.Empty(t, *told)
+	o.Tags["legacy"] = config.Bundle{Mounts: []config.TagMount{{At: "voice", Folder: t.TempDir(), Mode: config.MountReadWrite}}}
+	p.Tags = append(p.Tags, "legacy")
+	assert.Equal(t, o.Mounts(p.Tags), r.d.mounts(p))
+	r.atStart(t.Context(), p)
+	r.atStart(t.Context(), p)
+	require.Len(t, *told, 1)
+	assert.Contains(t, (*told)[0], "keeping the tag mount at voice/")
+}

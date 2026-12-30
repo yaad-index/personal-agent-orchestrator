@@ -262,3 +262,38 @@ func TestStateSaysWhereAGitFolderStands(t *testing.T) {
 	_, err = Folder{Config: filepath.Join(plain, "pao.yaml")}.State(context.Background())
 	assert.Error(t, err, "a folder outside git has no state to sync")
 }
+
+func TestSyncValidatesAndInstallsPinnedSkillSubmodules(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	origin, clone, f := setup(t)
+	nested := t.TempDir()
+	run(t, nested, "init", "-q")
+	commit(t, nested, "nested")
+	source := t.TempDir()
+	run(t, source, "init", "-q")
+	run(t, source, "submodule", "add", nested, "tools")
+	require.NoError(t, os.WriteFile(filepath.Join(source, "index.yaml"), []byte("skills: []"), 0600))
+	pinned := commit(t, source, "first")
+	run(t, origin, "submodule", "add", source, "skills")
+	commit(t, origin, "with skills")
+	latest := commit(t, source, "second")
+	run(t, filepath.Join(origin, "skills"), "fetch")
+	f.Check = func(path string) error {
+		dir := filepath.Join(filepath.Dir(path), "skills")
+		if _, err := os.Stat(filepath.Join(dir, "tools", "pao.yaml")); err != nil {
+			return err
+		}
+		_, err := os.Stat(filepath.Join(dir, "index.yaml"))
+		return err
+	}
+	for _, want := range []string{pinned, latest} {
+		run(t, filepath.Join(origin, "skills"), "checkout", want)
+		if want == latest {
+			commit(t, origin, "updated skills")
+		}
+		_, err := f.Sync(t.Context(), "", "")
+		require.NoError(t, err)
+		assert.Equal(t, want, run(t, filepath.Join(clone, "skills"), "rev-parse", "HEAD"))
+		require.NoError(t, f.Check(f.Config))
+	}
+}

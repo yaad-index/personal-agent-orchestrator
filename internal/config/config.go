@@ -130,7 +130,7 @@ type Orchestrator struct {
 	// Skills is the global skills source (ADR-0070 point 1): a directory with
 	// an index, the base every agent's skills are looked up in. A relative
 	// path is resolved against the directory of the orchestrator config.
-	// Empty means the node keeps none.
+	// Defaults to skills/ beside the configuration file when present.
 	Skills string `yaml:"skills"`
 	// Gate configures the approval gate (ADR-0004).
 	Gate Gate `yaml:"gate"`
@@ -1477,8 +1477,17 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		o.StateDir = filepath.Join(filepath.Dir(path), o.StateDir)
 	}
 
-	if o.Skills != "" && !filepath.IsAbs(o.Skills) {
-		o.Skills = filepath.Join(filepath.Dir(path), o.Skills)
+	skillsRoot, rootErr := filepath.Abs(filepath.Dir(path))
+	if rootErr != nil {
+		return nil, rootErr
+	}
+	if o.Skills == "" {
+		dir := filepath.Join(skillsRoot, "skills")
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			o.Skills = dir
+		}
+	} else if !filepath.IsAbs(o.Skills) {
+		o.Skills = filepath.Join(skillsRoot, o.Skills)
 	}
 	src := source{root: filepath.Dir(path), overlay: ld.overlay}
 	var (
@@ -1642,6 +1651,9 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	// The directory as a path the node can use after start, when the
 	// management UI reads templates there.
 	o.ProfilesDir = dir
+	if err := o.checkSkillSource(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	if err := checkMounts(path, &o); err != nil {
 		return nil, err
 	}

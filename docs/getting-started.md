@@ -149,6 +149,7 @@ Everything the operator decides lives in one folder of text files, so it can sit
 
 ```
 pao.yaml                  node settings                                [you; pao rewrites only accounts:, tags:, gate: and secrets:]
+skills/index.yaml         optional skill bundles and their paths       [you]
 access.yaml               grants beyond ownership                      [pao]
 people/<name>/
   index.yaml              operator flag, one handle per provider, base channel, tags, skills   [you or pao]

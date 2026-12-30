@@ -112,7 +112,7 @@ func TestAReloadThatChangesChannelsIsRefusedWhole(t *testing.T) {
 func TestAReloadPutsTheSkillsSourceInEffectOnTheSkillsPage(t *testing.T) {
 	n, write := reloadingNode(t)
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := skillDir(t)
 
 	write("skills: " + dir + "\n")
 	got, err := n.client.Reload(ctx)
@@ -121,6 +121,12 @@ func TestAReloadPutsTheSkillsSourceInEffectOnTheSkillsPage(t *testing.T) {
 	v, err := n.client.Skills(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, dir, v.Node.Dir, "the skills page lists the source the reload set")
+	write("skills: " + t.TempDir() + "\n")
+	_, err = n.client.Reload(ctx)
+	require.ErrorContains(t, err, "index.yaml")
+	v, err = n.client.Skills(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, dir, v.Node.Dir)
 }
 
 func TestReloadingTagsKeepsLaunchSettings(t *testing.T) {

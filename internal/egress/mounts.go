@@ -37,6 +37,8 @@ const heldFile = "mounts.json"
 // tagMounts are the folders tags mount into the confined agents that carry
 // them (ADR-0112), and who holds each read-write.
 type tagMounts struct {
+	profileMounts func(core.Profile) []config.Mount
+	users         map[string]string
 	// of gives the mounts a set of tags gives; folders are every folder any
 	// tag mounts, hidden from a confined agent that carries no tag naming it.
 	Of      func(tags []string) []config.Mount
@@ -98,6 +100,7 @@ func (p madePoint) is() bool {
 // NewTagMounts tracks held folders and reads current grants on each change.
 func NewTagMounts(o func() config.Orchestrator) *tagMounts {
 	return &tagMounts{
+		users:   map[string]string{},
 		Of:      func(tags []string) []config.Mount { return o().Mounts(tags) },
 		Folders: func() []string { return o().MountFolders() },
 		writer:  map[string]string{}, held: map[string][]config.Mount{}, home: map[string]string{},
@@ -108,6 +111,17 @@ func NewTagMounts(o func() config.Orchestrator) *tagMounts {
 			m, _ := o().MemoryFolder(tags)
 			return m
 		}}
+}
+
+func (t *tagMounts) forProfile(p core.Profile) []config.Mount {
+	if t.profileMounts != nil {
+		return t.profileMounts(p)
+	}
+	return t.Of(p.Tags)
+}
+
+func (t *tagMounts) desired(agent string, tags []string) []config.Mount {
+	return t.forProfile(core.Profile{Name: agent, User: t.users[agent], Tags: tags})
 }
 
 // mountTags names the tags of ms.
@@ -174,6 +188,7 @@ func (t *tagMounts) claim(agent, home string, ms []config.Mount) error {
 // lock.
 func (t *tagMounts) release(agent string) {
 	delete(t.held, agent)
+	delete(t.users, agent)
 	delete(t.home, agent)
 	delete(t.unsure, agent)
 	delete(t.memory, agent)

@@ -16,6 +16,7 @@ import (
 
 func TestTagsGateAndSecretsAreRewrittenAloneKeepingTheRest(t *testing.T) {
 	pao, _ := folderNode(t, nil)
+	require.NoError(t, os.Rename(skillSource(t, "upkeep"), filepath.Join(filepath.Dir(pao), "skills")))
 	write(t, pao, "# my node, my words\n"+paoHead+providerPool+"\n# the tags I keep\ntags:\n  review: {}   # reads only\n")
 	s := NewStore(pao, Loader{}, NewLive(mustLoad(t, pao)))
 

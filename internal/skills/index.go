@@ -45,7 +45,8 @@ type Skill struct {
 	// Name is how a tag names the skill.
 	Name string `yaml:"name"`
 	// File is the skill's file, relative to the source.
-	File string `yaml:"file"`
+	File   string `yaml:"file"`
+	Folder string `yaml:"folder,omitempty"`
 	// Description says what the skill is for and when to read it.
 	Description string `yaml:"description"`
 }
@@ -110,6 +111,18 @@ func Load(dir string) (Index, error) {
 		}
 		if err := isFileIn(dir, s.File); err != nil {
 			return Index{}, fmt.Errorf("%s (%s): %w", at, s.Name, err)
+		}
+		if s.Folder != "" {
+			if !fs.ValidPath(s.Folder) || s.Folder == "." || strings.Contains(s.Folder, "\\") {
+				return Index{}, fmt.Errorf("%s: folder %q must be inside the source", at, s.Folder)
+			}
+			p := dir
+			for part := range strings.SplitSeq(s.Folder, "/") {
+				p = filepath.Join(p, part)
+				if err := isDir(p); err != nil {
+					return Index{}, fmt.Errorf("%s (%s): folder %q: %w", at, s.Name, s.Folder, err)
+				}
+			}
 		}
 		x.skills[s.Name] = s
 	}
@@ -205,7 +218,11 @@ func Resolve(names []string, layers ...Index) (ds []Delivery, missing []string) 
 		found := false
 		for _, x := range layers {
 			if s, ok := x.Get(n); ok {
-				ds = append(ds, Delivery{Skill: s, From: x.Path(s)})
+				d := Delivery{Skill: s, From: x.Path(s)}
+				if s.Folder != "" {
+					d.Folder = filepath.Join(x.Dir, s.Folder)
+				}
+				ds = append(ds, d)
 				found = true
 				break
 			}
