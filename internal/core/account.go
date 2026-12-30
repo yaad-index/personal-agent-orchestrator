@@ -31,6 +31,9 @@ type BudgetReport struct {
 type BudgetAdmission struct {
 	Allowed   bool
 	Bootstrap bool
+	Rule      string
+	// Release returns a reserved bootstrap if dispatch fails before delivery.
+	Release func()
 }
 
 // AccountReader reads one account's figure. Its error never carries a

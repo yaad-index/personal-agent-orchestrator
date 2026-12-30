@@ -309,7 +309,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 				}
 				if owner, err := access.ParseSubject(t.Owner); err == nil && d.begin(d.spawning, t.ID) {
 					account, rule := d.profileBudget(profile)
-					note, ok := d.admit(t, account, rule)
+					note, release, ok := d.admit(t, account, rule)
 					if !ok {
 						d.end(d.spawning, t.ID)
 						continue
@@ -318,6 +318,11 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 					ps, prev := d.queueSpawn(t.Tags)
 					d.inflight.Go(func() {
 						defer d.finishSpawn(ps)
+						defer func() {
+							if release != nil {
+								release()
+							}
+						}()
 						for _, p := range prev {
 							select {
 							case <-p.done:
@@ -332,7 +337,9 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 							d.end(d.spawning, t.ID)
 							return
 						}
-						d.spawnFor(ctx, t, profile, owner, note)
+						rollback := release
+						release = nil
+						d.spawnFor(ctx, t, profile, owner, note, rollback)
 					})
 				}
 				continue
@@ -354,7 +361,13 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			continue
 		}
 		account, rule := candidateBudget(candidates, agent)
-		if note, ok := d.admit(t, account, rule); ok && d.assign(ctx, t.ID, agent, note) {
+		if note, release, ok := d.admit(t, account, rule); ok {
+			if !d.assign(ctx, t.ID, agent, note) {
+				if release != nil {
+					release()
+				}
+				continue
+			}
 			live[t.ID] = true
 			busy[agent] = true
 			d.end(d.told, t.ID)
@@ -653,7 +666,7 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	case len(free) == 0:
 		return "", agentsBusy
 	case len(withHeadroom) == 0:
-		return "", "no agent that could run it has budget headroom"
+		return "", "held: no agent that could run it has budget headroom"
 	}
 	sort.SliceStable(withHeadroom, func(i, j int) bool {
 		if withHeadroom[i].Running != withHeadroom[j].Running {
@@ -714,6 +727,9 @@ func (d *Dispatcher) noteWait(id, why, holder string, busy bool) {
 		return
 	}
 	t.DispatchWait = &dispatchWait{Reason: why, Since: d.Svc.now(), Holder: holder, Busy: busy}
+	if strings.Contains(why, "held: ") {
+		slog.Info("dispatch: budget held", "task", id, "why", why)
+	}
 	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryLog, Text: text})
 	if err := d.Svc.Store.Put(folder, t); err != nil {
 		slog.Warn("dispatch: could not note why a task waits", "task", id, "error", err)
@@ -754,29 +770,31 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent, budgetNote string) b
 
 // admit checks the chosen account immediately before assignment or spawn.
 // A priority exemption still applies when headroom changed after selection.
-func (d *Dispatcher) admit(t Task, account string, rule core.BudgetRule) (string, bool) {
+func (d *Dispatcher) admit(t Task, account string, rule core.BudgetRule) (string, func(), bool) {
 	ps := d.Svc.priorities()
 	if d.Budget == nil {
-		return "", ps.IsExempt(ps.Of(t))
+		return "", nil, ps.IsExempt(ps.Of(t))
 	}
 	decision := d.Budget.Admit(account, rule)
 	if !decision.Allowed {
 		if ps.IsExempt(ps.Of(t)) {
-			return fmt.Sprintf(", under priority %s, which the budget does not hold back: account %s has no budget headroom", ps.Of(t), account), true
+			return fmt.Sprintf(", under priority %s, which the budget does not hold back: account %s has no budget headroom", ps.Of(t), account), nil, true
 		}
-		d.wait(t.ID, fmt.Sprintf("account %s could not admit the task under its budget", account))
-		return "", false
+		d.wait(t.ID, fmt.Sprintf("held: account %s could not admit the task under its budget", account))
+		return "", nil, false
 	}
 	if decision.Bootstrap {
-		return fmt.Sprintf(", with account %s's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", account), true
+		return fmt.Sprintf(", bootstrap to refresh account %s's unknown budget figure", account), decision.Release, true
 	}
-	return "", true
+	if decision.Rule != "" {
+		return ", budget: " + decision.Rule, nil, true
+	}
+	return "", nil, true
 }
 
-// logBudgetNote logs a dispatch that ran without a real budget read.
 func logBudgetNote(id, agent, note string) {
 	if note != "" {
-		slog.Warn("dispatch: a task was dispatched without a real budget read", "task", id, "agent", agent, "why", strings.TrimPrefix(note, ", "))
+		slog.Info("dispatch: budget decision", "task", id, "agent", agent, "why", strings.TrimPrefix(note, ", "))
 	}
 }
 

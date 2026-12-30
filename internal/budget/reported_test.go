@@ -41,14 +41,11 @@ func reported(week, five float64) Report {
 	return Report{Figure: &f, Called: true}
 }
 
-func TestNeverReportedAccountNeedsNoReservation(t *testing.T) {
+func TestNeverReportedAccountUsesOneBootstrap(t *testing.T) {
 	b, _ := reportedBook(t, "", &clock{now: t0})
 	rule := core.BudgetRule{Floor: 99}
-	for range 3 {
-		require.True(t, b.Headroom("sub", rule))
-		require.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("sub", rule))
-	}
-	require.Zero(t, b.Status("sub").Bootstrap)
+	require.True(t, b.Admit("sub", rule).Bootstrap)
+	require.False(t, b.Headroom("sub", rule))
 	require.NoError(t, b.Report("sub", reported(0, 0)))
 	require.False(t, b.Headroom("sub", rule))
 	require.False(t, b.Admit("sub", rule).Allowed)
@@ -310,7 +307,7 @@ func TestWorkspaceObservationLifetime(t *testing.T) {
 	require.True(t, at.Equal(saved.ReadAt))
 	require.Equal(t, Unknown, open("two").Status("work").State)
 	c.now = t0.Add(time.Hour)
-	require.Equal(t, Unknown, b.Status("work").State)
+	require.Equal(t, Readable, b.Status("work").State)
 }
 
 func TestStaleAllowanceReservationSurvivesRestart(t *testing.T) {
@@ -323,8 +320,8 @@ func TestStaleAllowanceReservationSurvivesRestart(t *testing.T) {
 	}
 	b := open("one")
 	rule := core.BudgetRule{}
-	b.ReportWorkspace("work", "one", fig(80, 40), c.Now())
-	b.ReportWorkspace("other", "two", fig(80, 40), c.Now())
+	b.ReportWorkspace("work", "one", fig(80, 4), c.Now())
+	b.ReportWorkspace("other", "two", fig(80, 4), c.Now())
 	c.add(2 * time.Hour)
 	probeAt := c.Now()
 	results := make(chan core.BudgetAdmission, 16)
@@ -355,13 +352,13 @@ func TestStaleAllowanceReservationSurvivesRestart(t *testing.T) {
 	b = open("one")
 	require.True(t, b.Admit("work", rule).Bootstrap)
 	require.False(t, b.Admit("other", rule).Allowed)
-	b.ReportWorkspace("work", "one", fig(80, 40), c.Now())
+	b.ReportWorkspace("work", "one", fig(80, 4), c.Now())
 	b = open("one")
-	require.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("work", rule))
+	require.Equal(t, core.BudgetAdmission{Allowed: true, Rule: "fresh figure"}, b.Admit("work", rule))
 	require.True(t, c.Now().Equal(b.Status("work").Bootstrap))
 	b = open("three")
 	require.True(t, b.Status("work").Bootstrap.IsZero())
-	require.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("work", rule))
+	require.True(t, b.Admit("work", rule).Bootstrap)
 	require.False(t, b.Admit("other", rule).Allowed)
 }
 
@@ -370,7 +367,7 @@ func TestBootstrapSaveFailureHoldsDispatchUntilStorageRecovers(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	path := filepath.Join(dir, "figures.json")
 	b := restarted(t, path, c)
-	require.NoError(t, b.Report("sub", reported(80, 40)))
+	require.NoError(t, b.Report("sub", reported(80, 4)))
 	c.add(time.Hour)
 	rule := core.BudgetRule{}
 	require.True(t, b.Headroom("sub", rule))
@@ -418,7 +415,7 @@ func TestFreshReportSupersedesAStaleReset(t *testing.T) {
 	c.add(time.Hour)
 	require.False(t, b.Admit("sub", core.BudgetRule{}).Allowed)
 	require.NoError(t, b.Report("sub", reported(70, 50)))
-	require.Equal(t, core.BudgetAdmission{Allowed: true}, b.Admit("sub", core.BudgetRule{}))
+	require.Equal(t, core.BudgetAdmission{Allowed: true, Rule: "fresh figure"}, b.Admit("sub", core.BudgetRule{}))
 }
 
 func TestWeeklyMeterSurvivesNoLimitsFault(t *testing.T) {

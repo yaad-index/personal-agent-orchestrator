@@ -83,8 +83,9 @@ func budgetJSON(b *budget.Book) func() []local.BudgetJSON {
 	return func() []local.BudgetJSON {
 		var out []local.BudgetJSON
 		for _, s := range b.All() {
-			j := local.BudgetJSON{Account: s.Account, State: string(s.State), Fault: s.Fault, Unknown: s.Unknown, Bootstrap: s.Bootstrap,
-				Retrying: s.Retrying, RetryAt: s.RetryAt, Since: s.Since, Headroom: b.Headroom(s.Account, core.BudgetRule{})}
+			decision := b.Preview(s.Account, core.BudgetRule{})
+			j := local.BudgetJSON{Rule: decision.Rule, Account: s.Account, State: string(s.State), Fault: s.Fault, Unknown: s.Unknown, Bootstrap: s.Bootstrap,
+				Retrying: s.Retrying, RetryAt: s.RetryAt, Since: s.Since, Headroom: decision.Allowed}
 			if s.State == budget.Readable || (s.State == budget.Unknown && !s.ReadAt.IsZero()) {
 				j.Week = &local.BudgetWindowJSON{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets}
 				if !s.WeeklyOnly {

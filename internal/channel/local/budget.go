@@ -15,6 +15,7 @@ type BudgetWindowJSON struct {
 
 // BudgetJSON is one account's budget as last known (ADR-0035).
 type BudgetJSON struct {
+	Rule    string `json:"rule,omitempty"`
 	Account string `json:"account"`
 	// State is "unmetered", "readable", "unknown" or "fault".
 	State    string            `json:"state"`

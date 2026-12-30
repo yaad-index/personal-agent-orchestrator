@@ -59,7 +59,7 @@ func TestAnExemptPriorityIsDispatchedWithoutHeadroomAndSaysSo(t *testing.T) {
 	d.Pass(ctx)
 	assert.Equal(t, "assigned to ant, under priority high, which the budget does not hold back: account spent has no budget headroom", last(get(t, s, exempt.ID)).Text)
 	assert.Empty(t, get(t, s, gated.ID).Assignee, "a gated task waits, though bee is free")
-	assert.Equal(t, "waiting: no agent that could run it has budget headroom", last(get(t, s, gated.ID)).Text)
+	assert.Equal(t, "waiting: held: no agent that could run it has budget headroom", last(get(t, s, gated.ID)).Text)
 	assert.Equal(t, "assigned to wasp", last(get(t, s, plain.ID)).Text, "with real headroom, nothing to say")
 
 	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "spent"}}}

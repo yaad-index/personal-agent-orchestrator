@@ -199,15 +199,25 @@ func (b *Book) reportNoLimits(account string) {
 	}
 }
 
-// agedReport is a reported figure as of now: one older than the stale limit
-// is unknown from that moment, the figure kept to show (point 6). The caller
-// holds b.mu.
+const staleMargin = 5 // percentage points above each weighed floor
+
+func nearFloor(s Status, rule core.BudgetRule) bool {
+	return rule.Weighs(core.WindowWeek) && s.Figure.Week.Left <= rule.Floor+staleMargin ||
+		!s.WeeklyOnly && rule.Weighs(core.WindowFiveHour) && s.Figure.FiveHour.Left <= rule.Floor+staleMargin
+}
+
+// agedReport uses the default floor for display. Admission rechecks the agent rule.
+// The caller holds b.mu.
 func (b *Book) agedReport(s Status) Status {
 	stale := s.ReadAt.Add(b.maxStale)
 	if !b.now().After(stale) {
 		return s
 	}
-	return Status{Account: s.Account, WeeklyOnly: s.WeeklyOnly, State: Unknown, Figure: s.Figure, ReadAt: s.ReadAt, Since: stale,
+	s.Old = true
+	if !nearFloor(s, core.BudgetRule{}) {
+		return s
+	}
+	return Status{Old: true, Account: s.Account, WeeklyOnly: s.WeeklyOnly, State: Unknown, Figure: s.Figure, ReadAt: s.ReadAt, Since: stale,
 		Unknown: fmt.Sprintf("the last figure, reported %s, is older than %s", s.ReadAt.UTC().Format(time.RFC3339), b.maxStale)}
 }
 
@@ -216,6 +226,19 @@ func (b *Book) agedReport(s Status) Status {
 func (b *Book) bootstrapFree(account string) bool {
 	at, ok := b.bootstrapAt[account]
 	return !ok || b.now().Sub(at) >= b.maxStale
+}
+
+// releaseBootstrap cannot undo a later dispatch after the interval elapsed.
+func (b *Book) releaseBootstrap(account string, at time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.bootstrapAt[account] != at {
+		return
+	}
+	delete(b.bootstrapAt, account)
+	if err := b.saveFigures(); err != nil {
+		slog.Warn("budget: cannot persist bootstrap release", "account", account, "error", err)
+	}
 }
 
 // reserveBootstrap records the next dispatch before work starts. A failed
