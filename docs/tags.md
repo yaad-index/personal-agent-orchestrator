@@ -622,6 +622,20 @@ minimum (INFO, WARN or ERROR). Text is a case-sensitive substring. The last
 text filter to see stops, starts and when the new build began serving.
 
 The daemon and supervisor write event messages to standard error and keep
-`node.log` and one previous segment `node.log.1` in the state directory, each
-at most 1 MiB. Both outputs carry the same structured records, including failure
+`node.log` in the state directory at info, warn and error levels. Both outputs carry the same structured records, including failure
 reasons and connection details. Credential handling happens before logging.
+
+Set rotation in `pao.yaml` next to `state_dir`. Omitted or zero values use
+these defaults. Restart the node to apply changes.
+
+```yaml
+log_rotation:
+  max_bytes: 1048576
+  backups: 5
+```
+
+Before a record would exceed the limit, pao moves older backups up one
+number, drops those beyond the count and moves the active file to
+`node.log.1`. The count excludes the active file. A single larger record
+occupies its own file (node records are capped at 1 MiB). Reads include
+all retained files. No external rotation service is needed.

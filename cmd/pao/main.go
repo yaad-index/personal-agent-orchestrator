@@ -186,14 +186,13 @@ func main() {
 	if confine.IsInner() {
 		os.Exit(confine.Inner())
 	}
-	nodelog.Install("")
+	slog.SetDefault(nodelog.New("", os.Stderr))
 	ctx := kong.Parse(&CLI{},
 		kong.Name("pao"),
 		kong.Description("personal-agent-orchestrator: routes input to coding-agent harnesses."),
 	)
 	err := ctx.Run()
 	if err != nil && strings.HasPrefix(ctx.Command(), "run ") {
-		// The node log excludes the error attribute, keeping the cause on stderr.
 		slog.Error("node failed to run", "error", err)
 		os.Exit(1)
 	}

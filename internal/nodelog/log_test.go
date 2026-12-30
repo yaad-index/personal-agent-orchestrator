@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/rotatelog"
 )
 
 func TestNodeLogMirrorsOperatorDiagnostics(t *testing.T) {
@@ -28,11 +30,11 @@ func TestNodeLogMirrorsOperatorDiagnostics(t *testing.T) {
 
 func TestOversizeMessageEndsOnRuneBoundary(t *testing.T) {
 	dir := t.TempDir()
-	New(dir, io.Discard).Info(strings.Repeat("界", segment/3))
+	New(dir, io.Discard).Info(strings.Repeat("界", maxRecord/3))
 	b, err := os.ReadFile(filepath.Join(dir, "node.log"))
 	require.NoError(t, err)
 	require.True(t, utf8.Valid(b))
-	require.LessOrEqual(t, len(b), segment)
+	require.LessOrEqual(t, len(b), maxRecord)
 	require.Equal(t, byte('\n'), b[len(b)-1])
 }
 
@@ -40,14 +42,14 @@ func TestRotationRestartAndFilters(t *testing.T) {
 	dir := t.TempDir()
 	for range 3 {
 		l := New(dir, io.Discard)
-		l.Info(strings.Repeat("x", segment/2))
+		l.Info(strings.Repeat("x", maxRecord/2))
 		l.Warn("update started")
 		l.Error("update failed")
 	}
 	for _, name := range []string{"node.log", "node.log.1"} {
 		st, err := os.Stat(filepath.Join(dir, name))
 		require.NoError(t, err)
-		require.LessOrEqual(t, st.Size(), int64(segment))
+		require.LessOrEqual(t, st.Size(), int64(maxRecord))
 	}
 	got, err := Read(dir, Filter{Level: "warn", Text: "update", Last: 3})
 	require.NoError(t, err)
@@ -66,5 +68,22 @@ func TestRotationRestartAndFilters(t *testing.T) {
 	for _, q := range []Filter{{Last: -1}, {Last: 1001}, {Level: "bad"}, {Since: "bad"}} {
 		_, err = Read(dir, q)
 		require.Error(t, err)
+	}
+}
+
+func TestConfiguredHistoryAcrossHandoff(t *testing.T) {
+	dir := t.TempDir()
+	policy := rotatelog.Policy{MaxBytes: 100, Backups: 2}
+	parent := newLogger(dir, io.Discard, policy)
+	parent.Info("discarded")
+	child := newLogger(dir, io.Discard, policy)
+	child.Info("started")
+	parent.Warn("handoff")
+	child.Error("failed")
+	got, err := Read(dir, Filter{})
+	require.NoError(t, err)
+	require.Len(t, got.Lines, 3)
+	for i, msg := range []string{"started", "handoff", "failed"} {
+		require.Contains(t, got.Lines[i], msg)
 	}
 }

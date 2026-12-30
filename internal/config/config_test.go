@@ -1026,3 +1026,18 @@ func TestSelfUpdateRejects(t *testing.T) {
 		assert.Contains(t, err.Error(), c.want, name)
 	}
 }
+
+func TestLogRotationSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pao.yaml")
+	const base = "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\nlog_rotation:\n"
+	write(t, path, base+"  max_bytes: 4096\n  backups: 3\n")
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, 4096, cfg.Orchestrator.LogRotation.MaxBytes)
+	assert.Equal(t, 3, cfg.Orchestrator.LogRotation.Backups)
+	for _, key := range []string{"max_bytes", "backups"} {
+		write(t, path, base+"  "+key+": -1\n")
+		_, err = Load(path)
+		require.ErrorContains(t, err, "log_rotation")
+	}
+}

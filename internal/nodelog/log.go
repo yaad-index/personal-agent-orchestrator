@@ -2,18 +2,20 @@
 package nodelog
 
 import (
+	"bufio"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/rotatelog"
 )
 
-const segment = 1 << 20
+const maxRecord = 1 << 20
 
 type Filter struct {
 	Last  int    `json:"last,omitempty"`
@@ -27,13 +29,17 @@ type Result struct {
 }
 
 type mirror struct {
+	policy rotatelog.Policy
 	dir    string
 	stderr io.Writer
 }
 
 func New(dir string, stderr io.Writer) *slog.Logger {
+	return newLogger(dir, stderr, rotatelog.Policy{})
+}
+func newLogger(dir string, stderr io.Writer, policy rotatelog.Policy) *slog.Logger {
 	if dir != "" {
-		stderr = mirror{dir, stderr}
+		stderr = mirror{policy, dir, stderr}
 	}
 	return slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 		// Preserve precision for inclusive time filters on closely spaced records.
@@ -48,45 +54,19 @@ func New(dir string, stderr io.Writer) *slog.Logger {
 // complete record once so both destinations see exactly the same bytes.
 func (h mirror) Write(p []byte) (int, error) {
 	line := string(p)
-	if len(line) > segment {
-		end := segment - 1
+	if len(line) > maxRecord {
+		end := maxRecord - 1
 		for end > 0 && !utf8.RuneStart(line[end]) {
 			end--
 		}
 		line = line[:end] + "\n"
 	}
 	_, consoleErr := io.WriteString(h.stderr, line)
-	if e := locked(h.dir, func(path string) error {
-		info, e := os.Stat(path)
-		if e == nil && info.Size()+int64(len(line)) > segment {
-			if e = os.Rename(path, path+".1"); e != nil {
-				return e
-			}
-		}
-		f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-		if e != nil {
-			return e
-		}
-		_, e = f.WriteString(line)
-		return errors.Join(e, f.Close())
-	}); e != nil {
+	if e := h.policy.Append(filepath.Join(h.dir, "node.log"), []byte(line)); e != nil {
 		_, _ = io.WriteString(h.stderr, "node log write failed\n")
 		return len(p), errors.Join(consoleErr, e)
 	}
 	return len(p), consoleErr
-}
-
-// Supervisor and child overlap. Lock a stable inode across rotation.
-func locked(dir string, fn func(string) error) error {
-	f, err := os.OpenFile(filepath.Join(dir, "node.log.lock"), os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
-	return fn(filepath.Join(dir, "node.log"))
 }
 
 func Read(dir string, q Filter) (Result, error) {
@@ -110,34 +90,39 @@ func Read(dir string, q Filter) (Result, error) {
 	if !until.IsZero() && since.After(until) {
 		return out, errors.New("since exceeds until")
 	}
-	var data []byte
-	err := locked(dir, func(path string) error {
-		for _, p := range []string{path + ".1", path} {
-			b, e := os.ReadFile(p)
-			if e != nil && !errors.Is(e, os.ErrNotExist) {
-				return e
-			}
-			data = append(data, b...)
+	err := rotatelog.Visit(filepath.Join(dir, "node.log"), func(path string) error {
+		f, e := os.Open(path)
+		if errors.Is(e, os.ErrNotExist) {
+			return nil
 		}
-		return nil
+		if e != nil {
+			return e
+		}
+		defer func() { _ = f.Close() }()
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(nil, maxRecord+1)
+		for scanner.Scan() {
+			line := scanner.Text()
+			stamp, rest, _ := strings.Cut(line, " ")
+			name, message, _ := strings.Cut(rest, " ")
+			at, e := time.Parse(time.RFC3339Nano, strings.TrimPrefix(stamp, "time="))
+			var level slog.Level
+			if e == nil && !at.Before(since) && (until.IsZero() || !at.After(until)) && level.UnmarshalText([]byte(strings.TrimPrefix(name, "level="))) == nil && level >= min && strings.Contains(strings.TrimPrefix(message, "msg="), q.Text) {
+				out.Lines = append(out.Lines, line)
+			}
+			if len(out.Lines) > q.Last {
+				out.Lines = out.Lines[1:]
+			}
+		}
+		return scanner.Err()
 	})
 	if err != nil {
-		return out, errors.New("cannot read node log")
+		return Result{}, errors.New("cannot read node log")
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		stamp, rest, _ := strings.Cut(line, " ")
-		name, message, _ := strings.Cut(rest, " ")
-		at, e := time.Parse(time.RFC3339Nano, strings.TrimPrefix(stamp, "time="))
-		var level slog.Level
-		if e == nil && !at.Before(since) && (until.IsZero() || !at.After(until)) && level.UnmarshalText([]byte(strings.TrimPrefix(name, "level="))) == nil && level >= min && strings.Contains(strings.TrimPrefix(message, "msg="), q.Text) {
-			out.Lines = append(out.Lines, line)
-		}
-	}
-	out.Lines = out.Lines[max(0, len(out.Lines)-q.Last):]
 	return out, nil
 }
 
 // Install routes standard library logging through the same handler.
-func Install(dir string) {
-	slog.SetDefault(New(dir, os.Stderr))
+func Install(dir string, policy rotatelog.Policy) {
+	slog.SetDefault(newLogger(dir, os.Stderr, policy))
 }

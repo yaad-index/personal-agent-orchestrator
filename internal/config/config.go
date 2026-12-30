@@ -30,6 +30,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/rotatelog"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
@@ -79,7 +80,8 @@ type Orchestrator struct {
 	ProfilesDir string `yaml:"profiles_dir"`
 	// StateDir holds pao's own state (the message store). A relative path is
 	// resolved against the directory of the orchestrator config.
-	StateDir string `yaml:"state_dir"`
+	StateDir    string           `yaml:"state_dir"`
+	LogRotation rotatelog.Policy `yaml:"log_rotation,omitempty"`
 	// Owner is the person who owns the node. The operator acts for them: an
 	// agent the operator spawns belongs to them unless the spawn names another
 	// user (ADR-0078).
@@ -1349,6 +1351,9 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	}
 	if o.ProfilesDir == "" {
 		return nil, fmt.Errorf("%s: profiles_dir is required", path)
+	}
+	if err := o.LogRotation.Validate(); err != nil {
+		return nil, err
 	}
 	if o.StateDir == "" {
 		return nil, fmt.Errorf("%s: state_dir is required", path)
