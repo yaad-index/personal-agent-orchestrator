@@ -238,4 +238,14 @@ func TestAnOperatorWithNoChannelStillHasEveryNoticeFiled(t *testing.T) {
 	_, err = l.NotifyAgent(context.Background(), "b", noticeOf(core.NoticeAgentFailed, "b failed"))
 	require.NoError(t, err)
 	assert.Len(t, filed(t, n.Folders, "olive"), 3)
+	assert.Len(t, filed(t, n.Folders, "bob"), 1)
+
+	// A notice about an agent whose user is an operator is that user's alone:
+	// the other operators are not told, so their folders don't keep it.
+	id.operators["bob"] = true
+	_, err = l.NotifyAgent(context.Background(), "b", noticeOf(core.NoticeAgentFailed, "b failed again"))
+	require.NoError(t, err)
+	assert.Len(t, filed(t, n.Folders, "bob"), 2, "the agent's user keeps it")
+	assert.Len(t, filed(t, n.Folders, "olive"), 3, "another operator doesn't")
+	assert.Len(t, filed(t, n.Folders, "alice"), 3)
 }
