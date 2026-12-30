@@ -167,13 +167,31 @@ func TestPaosControlPlaneAndFilesTheAgentDoesNotOwnAreRed(t *testing.T) {
 	}
 }
 
-func TestAHookCallOfPaosOwnToolIsNotTheModes(t *testing.T) {
-	m := core.ModeAuto
-	g, _, _ := moded(t, "", &m)
-	g.Rejudged = func(tool string) bool { return strings.HasPrefix(tool, "mcp__pao__") }
-	d := g.Decide(context.Background(), req("mcp__pao__send_message", `{}`))
-	assert.False(t, d.Allow, "judged again as pao's act, so not the mode's here")
-	assert.NotEqual(t, ViaMode, d.Via)
+// A call of pao's own tool at the agent's hook passes there in every mode,
+// with no question: pao judges it again as its own act, by its level and the
+// agent's mode, so asking here too would ask twice, or ask about what the mode
+// runs unasked. A deny or an ask rule on it still binds at the hook.
+func TestAHookCallOfPaosOwnToolIsLeftToPaosJudgement(t *testing.T) {
+	for _, m := range []core.Mode{"", core.ModeAsk, core.ModeAuto, core.ModeSkip, core.ModePlan} {
+		g, judge, asker := moded(t, `[{"tool":"mcp__pao__kill_agent","effect":"deny"},{"tool":"mcp__pao__create_task","effect":"ask"}]`, &m)
+		g.Rejudged = func(tool string) bool { return strings.HasPrefix(tool, "mcp__pao__") }
+		for _, tool := range []string{"mcp__pao__read_node_log", "mcp__pao__send_message", "mcp__pao__spawn_agent", "mcp__pao__edit_tag"} {
+			d := g.Decide(context.Background(), req(tool, `{}`))
+			assert.True(t, d.Allow, "%s: %s", m, tool)
+			assert.Equal(t, ViaPao, d.Via, "%s: %s", m, tool)
+		}
+		assert.Zero(t, judge.calls, m)
+		assert.Empty(t, asker.asked(), m)
+
+		d := g.Decide(context.Background(), req("mcp__pao__kill_agent", `{}`))
+		assert.False(t, d.Allow, "%s: a deny rule", m)
+		assert.Equal(t, "rule", d.Via, m)
+		d = g.Decide(context.Background(), req("mcp__pao__create_task", `{}`))
+		assert.Equal(t, "operator", d.Via, "%s: an ask rule", m)
+
+		d = g.Decide(context.Background(), req("mcp__other__tool", `{}`))
+		assert.NotEqual(t, ViaPao, d.Via, "%s: another server's tool is not pao's", m)
+	}
 }
 
 func TestAutoRunsWhatItOnceAskedAbout(t *testing.T) {

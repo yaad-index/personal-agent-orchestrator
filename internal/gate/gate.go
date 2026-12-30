@@ -110,7 +110,8 @@ type Decision struct {
 	Allow  bool   `json:"allow"`
 	Reason string `json:"reason"`
 	// Via says how it was decided: "rule", "standing", "workdir", "judge",
-	// "operator" or "closed".
+	// "operator", "closed", "mode" or "pao" (a call pao decides again as its
+	// own act).
 	Via string `json:"via"`
 }
 
@@ -218,8 +219,9 @@ type Gate struct {
 	// Nil runs every agent in ask mode.
 	Mode func(agent string) core.Mode
 	// Rejudged says which tools are calls of pao's own tools at the agent's
-	// hook, which pao judges again as its own act: the mode does not reach
-	// them there. Nil is none.
+	// hook, which pao judges again as its own act: the hook passes them, past
+	// a deny or an ask rule, and leaves the decision to that judgement, so a
+	// call is decided once, by the agent's mode. Nil is none.
 	Rejudged func(tool string) bool
 	// Groups are the node's danger groups, each with its level (ADR-0106);
 	// an action no group names is green. Nil names nothing.
@@ -299,6 +301,13 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	// would let it run unasked, a task's standing authorization included.
 	if _, ask := g.Policy.Asks(req.Tool, canon); ask {
 		return g.ask(ctx, req, canon, nil)
+	}
+	// A call of pao's own tool at the agent's hook is judged again as pao's
+	// own act, by its level and the agent's mode (ADR-0105 point 3): deciding
+	// it here as well would ask about it twice, or ask about what the mode
+	// runs unasked.
+	if g.Rejudged != nil && g.Rejudged(req.Tool) {
+		return Decision{Allow: true, Via: ViaPao, Reason: "pao decides it as its own act"}
 	}
 	// Plan mode refuses what does not read ahead of everything that would
 	// let it run unasked; only a deny or an ask rule comes first (ADR-0094
