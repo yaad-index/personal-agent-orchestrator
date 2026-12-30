@@ -235,8 +235,13 @@ func (l *Layer) permissionTargets(agent, user string, m core.Message, purpose de
 	}
 	// An operator pao reaches on no channel of theirs, as the node's owner is
 	// before they have one, is told where the node's operator reads: on the
-	// channels no one owns (ADR-0082 point 3).
-	if len(out) == 0 && operator && !l.heldBack(user, m, purpose) && l.unownedWants(m, purpose) {
+	// channels no one owns (ADR-0082 point 3). Those are the node owner's, so
+	// a notice below the owner's chat level is not shown there; it is filed in
+	// both folders, and that is its delivery (ADR-0148).
+	if len(out) == 0 && operator && !l.heldBack(user, m, purpose) {
+		if !l.unownedWants(m, purpose) {
+			return nil, nil
+		}
 		out = l.unowned(agent)
 	}
 	if len(out) == 0 && l.heldBack(user, m, purpose) {

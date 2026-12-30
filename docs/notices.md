@@ -94,7 +94,7 @@ pao identity chat-level alice error  # only failures in chat
 pao identity chat-level alice        # back to the default, warn
 ```
 
-The channels no one owns, such as the local channel, are the node owner's: they show the notices at or above the owner's chat level.
+The channels no one owns, such as the local channel, are the node owner's: they show the notices at or above the owner's chat level. That holds for an operator user's agent notice shown there too: it must pass both the user's chat level and the owner's to be shown, and below the owner's it is kept in both folders and shown nowhere, which counts as delivered.
 
 ## A failed write
 
