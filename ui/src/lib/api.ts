@@ -947,6 +947,10 @@ export interface Person {
   permission?: string;
   notification_channel?: string;
   permission_ask_channel?: string;
+  // chat_level is the least level of pao's notices their chat shows; every
+  // notice is kept in operational_dir whatever it is (ADR-0148)
+  chat_level?: NoticeLevel;
+  operational_dir?: string;
   // reaches is the channel pao reaches them on now: the chosen one, or the
   // first of theirs, privately
   reaches?: string;
@@ -954,6 +958,8 @@ export interface Person {
   // skills is the person's own skills source, empty for none
   skills?: string;
 }
+
+export type NoticeLevel = "info" | "warn" | "error";
 
 // SenderBinding ties a sender id on a provider to a person; the field
 // "channel" holds the provider's name.
@@ -995,6 +1001,7 @@ export const removePerson = (name: string) => call<void>("DELETE", person(name))
 export const setOperator = (name: string, operator: boolean) => call<void>("PUT", `${person(name)}/operator`, { operator });
 export const setDeliveryChannel = (name: string, purpose: "notification" | "permission-ask", channel: string) =>
   call<void>("PUT", `${person(name)}/channels/${purpose}`, { channel });
+export const setChatLevel = (name: string, level: NoticeLevel) => call<void>("PUT", `${person(name)}/chat-level`, { level });
 export const setPermission = (name: string, channel: string) => call<void>("PUT", `${person(name)}/permission`, { channel });
 export const changePersonTags = (name: string, add: string[], remove: string[]) =>
   call<{ tags: string[] }>("PATCH", `${person(name)}/tags`, { add, remove });

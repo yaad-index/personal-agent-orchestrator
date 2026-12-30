@@ -16,6 +16,7 @@
     setOperator,
     setPermission,
     setDeliveryChannel,
+    setChatLevel,
     changePersonTags,
     setPersonSkills,
     senderBindings,
@@ -34,6 +35,7 @@
     type ChannelConfigEntry,
     type Grant,
     type Invitation,
+    type NoticeLevel,
     type Person,
     type SenderBinding,
   } from "../lib/api";
@@ -76,6 +78,12 @@
   ] as const;
   let draftChannels = $state({ permission: "", notification_channel: "", permission_ask_channel: "" });
   let draftSkills = $state("");
+  let draftLevel: NoticeLevel = $state("info");
+  const levels: { value: NoticeLevel; label: string }[] = [
+    { value: "info", label: "Info and above: every notice" },
+    { value: "warn", label: "Warnings and errors" },
+    { value: "error", label: "Errors only" },
+  ];
 
   // the new person, sender, invitation and grant
   let newName = $state("");
@@ -164,6 +172,7 @@
     draftTags = [...(p.tags ?? [])];
     for (const { field } of routes) draftChannels[field] = p[field] ?? "";
     draftSkills = p.skills ?? "";
+    draftLevel = p.chat_level ?? "info";
   }
 
   function add(e: SubmitEvent) {
@@ -203,6 +212,14 @@
       if (route.purpose === "base") await setPermission(p.name, channel);
       else await setDeliveryChannel(p.name, route.purpose, channel);
       return `Saved ${route.label.toLowerCase()} for ${p.name}.`;
+    });
+  }
+
+  function saveLevel(p: Person) {
+    const level = draftLevel;
+    run(async () => {
+      await setChatLevel(p.name, level);
+      return `${p.name}'s chat now shows ${levels.find((l) => l.value === level)?.label.toLowerCase()}. Every notice stays in their operational folder.`;
     });
   }
 
@@ -444,6 +461,8 @@
                     <span class="opacity-70">Base channel</span><span class="wrap-any">{p.permission || (p.reaches ? `${p.reaches}, privately` : "nowhere yet")}</span>
                     <span class="opacity-70">Notifications</span><span class="wrap-any">{p.notification_channel || "Base channel"}</span>
                     <span class="opacity-70">Permission asks</span><span class="wrap-any">{p.permission_ask_channel || "Base channel"}</span>
+                    <span class="opacity-70">Chat level</span><span class="wrap-any">{p.chat_level ?? "info"}</span>
+                    {#if p.operational_dir}<span class="opacity-70">Operational folder</span><code class="wrap-any">{p.operational_dir}</code>{/if}
                     {#if own.length}<span class="opacity-70">Owns</span><span class="wrap-any">{own.join(", ")}</span>{/if}
                     {#if p.skills}<span class="opacity-70">Skills</span><code class="wrap-any">{p.skills}</code>{/if}
                   </div>
@@ -474,6 +493,16 @@
                       </div>
                     </div>
                   {/each}
+                  <div class="flex flex-col gap-1">
+                    <label for="chat-level">Notices shown in chat</label>
+                    <div class="flex gap-2">
+                      <select id="chat-level" class="d-select d-select-sm min-w-0 flex-1" bind:value={draftLevel}>
+                        {#each levels as l (l.value)}<option value={l.value}>{l.label}</option>{/each}
+                      </select>
+                      <button class="d-btn d-btn-sm" aria-label="Save notices shown in chat" disabled={busy || draftLevel === (current.chat_level ?? "info")} onclick={() => saveLevel(current)}>Save</button>
+                    </div>
+                    <span class="text-xs opacity-70">Every notice, at every level, is kept in {current.operational_dir ?? "their operational folder"}. Permission asks always show in chat.</span>
+                  </div>
                   <div class="flex flex-col gap-1">
                     <TagPicker bind:value={draftTags} mode="known" legend="Tags they can give" {onLost} />
                     <div><button class="d-btn d-btn-sm" disabled={busy} onclick={() => saveTags(current)}>Save tags</button></div>
