@@ -314,6 +314,12 @@ func (op operation) invoke(ctx context.Context, h http.Handler, token string, in
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code < 200 || w.Code >= 300 {
+		var reply struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(w.Body.Bytes(), &reply) == nil && reply.Error != "" {
+			return nil, fmt.Errorf("%s refused (status %d): %s", in.Operation, w.Code, reply.Error)
+		}
 		return nil, fmt.Errorf("%s refused (status %d)", in.Operation, w.Code)
 	}
 	switch in.Operation {
