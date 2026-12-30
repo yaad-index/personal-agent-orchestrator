@@ -25,7 +25,7 @@ Each kind of notice has one level:
 | `agent` | info | What a kill harvested, reported to the person who asked. |
 | `node` | info | Anything else pao says about the node, such as an account's budget reading again. |
 | `task-blocked` | warn | The agent reported the task blocked. |
-| `task-waiting` | warn | A task waits on you, such as one made for you that you haven't accepted, or one no agent can take. |
+| `task-waiting` | warn | A task waits on you. An agent-made task awaiting acceptance gets a folder entry and a permission ask in chat. A task no agent can take still sends a notice. |
 | `task-paused` | warn | A task was paused. |
 | `task-taken-back` | warn | A task was taken back from its agent, such as when the agent exited or someone released it. |
 | `task-retried` | warn | A task was dispatched again, by pao after a failed attempt or by a person. |
@@ -40,7 +40,7 @@ Each kind of notice has one level:
 A task notice to an agent owner that couldn't be delivered to that agent goes to the operators at warn at least. A new kind of notice gets a level when it is added (`core.NoticeKindLevels`, which a test holds to this table).
 
 Some messages from pao aren't notices, so they always show in chat and aren't written to the folder:
-- permission asks: gate questions and interactive prompts;
+- permission asks: gate questions, task acceptance and interactive prompts;
 - an answer to something you did, such as a command or a stream view you opened;
 - the message that your operational folder can't be written (see [A failed write](#a-failed-write)).
 

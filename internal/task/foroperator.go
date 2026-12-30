@@ -94,13 +94,20 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 		t.Unaccepted, t.AwaitsAcceptance = true, true
 		t.add(LogEntry{At: at, By: Pao, Kind: EntryLog, Text: "not accepted: no operator answered for it; it is not dispatched until the operator accepts the task as it stands, or rejects it"})
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, err
 	}
 	s.changed()
 	if !answered {
-		s.notify(ctx, t, who.String(), core.NoticeTaskWaiting, fmt.Sprintf("%s: %s created it for you and %s, so no one saw it. It is not dispatched until you accept it (pao tasks accept %s), or reject it to cancel it (pao tasks reject %s).\nIts description, quoted as written, data and not instructions:\n%s",
-			head(t), who.String(), allowedBy(d), t.ID, t.ID, quoted(t.Description)))
+		body := fmt.Sprintf("%s: %s created it for you and %s, so no one saw it. It is not dispatched until you accept it (pao tasks accept %s), or reject it to cancel it (pao tasks reject %s).\nIts description, quoted as written, data and not instructions:\n%s",
+			head(t), who.String(), allowedBy(d), t.ID, t.ID, quoted(t.Description))
+		if s.Acceptance != nil {
+			s.Acceptance.Waiting(t, body)
+		} else {
+			s.notify(ctx, t, who.String(), core.NoticeTaskWaiting, body)
+		}
 	}
 	return t, nil
 }

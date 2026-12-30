@@ -42,6 +42,13 @@ type Gate interface {
 // the access matrix decides who may create a task for which tags and who may
 // see one, and the gate judges an agent's request (ADR-0016 point 4).
 type Service struct {
+	// Acceptance tracks decisions on agent-made tasks. Calls are serialized
+	// with task writes and must not wait on chat delivery.
+	Acceptance interface {
+		Waiting(Task, string)
+		Settled(Task, string)
+	}
+
 	// CheckProfile checks the current runtime configuration at submission and dispatch.
 	CheckProfile func(name, checkout string, owner access.Subject) error
 	// CheckOutput validates an operator-selected launch channel.
@@ -539,6 +546,9 @@ func (s *Service) cancel(ctx context.Context, who access.Subject, id, reason str
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Canceled, Text: reason})
 	if err := s.Store.Put(FolderArchive, t); err != nil {
 		return Task{}, err
+	}
+	if t.AwaitsAcceptance && s.Acceptance != nil {
+		s.Acceptance.Settled(t, "canceled")
 	}
 	s.changed()
 	return t, nil
