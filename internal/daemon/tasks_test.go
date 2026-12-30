@@ -1061,3 +1061,16 @@ func writeNativeRollout(t *testing.T, bin, home, live, workdir string, env []str
 		return strings.Contains(string(data), marker)
 	}, 10*time.Second, 50*time.Millisecond)
 }
+
+// A task's one-off is marked as one in the fleet, so dispatch never hands it
+// another task, from its registration until after its removal (#1071).
+func TestTheFleetMarksATasksOneOff(t *testing.T) {
+	reg := registry.New()
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "job", Tags: []string{"team"}}, registry.TempInfo{OneOff: true}))
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "temp", Tags: []string{"team"}}, registry.TempInfo{}))
+	oneOff := map[string]bool{}
+	for _, c := range (taskFleet{reg: reg}).Candidates() {
+		oneOff[c.Name] = c.OneOff
+	}
+	assert.Equal(t, map[string]bool{"job": true, "temp": false}, oneOff)
+}

@@ -26,6 +26,10 @@ type Candidate struct {
 	// Running says its session is up. A stopped agent is still a
 	// candidate: delivering to it starts it, as routing does.
 	Running bool
+	// OneOff says the dispatcher started the agent for a task (ADR-0068). It is
+	// registered from before its task is assigned to it until after it is
+	// removed, but it never takes another task (#1071).
+	OneOff bool
 }
 
 // Fleet is the node's agents as dispatch sees them.
@@ -187,19 +191,9 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 	// parked holds, for each trigger, the one-offs of its tasks that wait on
 	// the operator and so hold no turn.
 	parked := map[string][]string{}
-	// A one-off is started for its task and removed when that is over
-	// (ADR-0068 point 6). One still starting, or one whose task is over and
-	// which is being removed, is registered and so among the candidates, but
-	// it never takes another task (#1071).
-	for name := range d.launchingSet() {
-		busy[name] = true
-	}
 	var open []Task
 	for _, e := range all {
 		t := e.Task
-		if t.OneOff && t.Assignee != "" {
-			busy[t.Assignee] = true
-		}
 		switch {
 		case t.Assignee != "" && !t.stopped():
 			if d.assigneeGone(ctx, t) || d.assigneeUnresponsive(ctx, t) {
@@ -381,18 +375,6 @@ func (d *Dispatcher) finishSpawn(ps *pendingStart) {
 	d.starts = slices.DeleteFunc(d.starts, func(p *pendingStart) bool { return p == ps })
 	d.mu.Unlock()
 	close(ps.done)
-}
-
-// launchingSet is the names of the one-offs being started, before their
-// tasks are assigned to them.
-func (d *Dispatcher) launchingSet() map[string]bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	out := make(map[string]bool, len(d.launches))
-	for name := range d.launches {
-		out[name] = true
-	}
-	return out
 }
 
 // stillOpen says the task is still open and has no assignee.
@@ -606,6 +588,13 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	var blockedTool string
 	var routeBlocked bool
 	for _, c := range candidates {
+		// A one-off runs only the task it was started for. Its registration,
+		// not the tasks the pass read, says so: a start that ends during the
+		// pass is among the candidates while the tasks it read show its task
+		// unassigned (#1071).
+		if c.OneOff {
+			continue
+		}
 		// A running agent is matched by tags alone: the task's profile only picks
 		// the model a one-off starts on, and a task that wants an agent of that
 		// profile asks for the tag it carries by that name (#914).

@@ -934,7 +934,7 @@ func (r *registeredOneOffs) Spawn(ctx context.Context, owner access.Subject, pro
 	}
 	p, err := r.fakeOneOffs.Spawn(ctx, owner, profile, secret, checkout, channel, tags, starting)
 	if err == nil {
-		r.fleet.candidates = append(r.fleet.candidates, Candidate{Profile: profile, Name: p.Name, Tags: p.Tags, Account: "sub", Running: true})
+		r.fleet.candidates = append(r.fleet.candidates, Candidate{Profile: profile, Name: p.Name, Tags: p.Tags, Account: "sub", Running: true, OneOff: true})
 	}
 	return p, err
 }
@@ -996,4 +996,97 @@ func TestAWaitingTaskGoesToAFreshOneOffNotTheOneBeingRemoved(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{"assigned to writer-b, a one-off from profile writer"}, assigned, "one assignment, to the fresh one-off")
+}
+
+// startingOneOffs starts a one-off as the node does: it names the agent
+// through starting, waits on gate, then registers it in the fleet as a
+// one-off and returns. A start is refused while any one-off is registered or
+// being started, as a read-write folder it holds would refuse it.
+type startingOneOffs struct {
+	*fakeOneOffs
+	fleet *fakeFleet
+	gate  chan struct{}
+	mu    sync.Mutex
+	busy  bool
+}
+
+func (o *startingOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string, starting func(string)) (core.Profile, error) {
+	o.mu.Lock()
+	o.fleet.mu.Lock()
+	held := o.busy || len(o.fleet.candidates) > 0
+	o.fleet.mu.Unlock()
+	if held {
+		o.mu.Unlock()
+		return core.Profile{}, fmt.Errorf("%w: folder /srv/data is held read-write", core.ErrUnavailable)
+	}
+	o.busy = true
+	o.mu.Unlock()
+	starting(profile + "-a")
+	<-o.gate
+	p, err := o.fakeOneOffs.Spawn(ctx, owner, profile, secret, checkout, channel, tags, starting)
+	if err == nil {
+		o.fleet.mu.Lock()
+		o.fleet.candidates = append(o.fleet.candidates, Candidate{Profile: profile, Name: p.Name, Tags: p.Tags, Account: "sub", Running: true, OneOff: true})
+		o.fleet.mu.Unlock()
+	}
+	return p, err
+}
+
+// handoffFleet runs hook, once armed, as a pass reads the candidates: after
+// the pass has read the tasks.
+type handoffFleet struct {
+	*fakeFleet
+	hook func()
+}
+
+func (f *handoffFleet) Candidates() []Candidate {
+	if h := f.hook; h != nil {
+		f.hook = nil
+		h()
+	}
+	return f.fakeFleet.Candidates()
+}
+
+// TestAOneOffThatFinishesStartingDuringAPassTakesNoOtherTask pins the handoff
+// in #1071: a start ends after a pass read the tasks and before it read the
+// candidates. The pass's snapshot shows the first task unassigned and the
+// launch is over, but the fleet already lists the one-off. It must not take
+// the second task.
+func TestAOneOffThatFinishesStartingDuringAPassTakesNoOtherTask(t *testing.T) {
+	inner := &fakeFleet{}
+	fleet := &handoffFleet{fakeFleet: inner}
+	o := &startingOneOffs{fakeOneOffs: &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}, fleet: inner, gate: make(chan struct{})}
+	d, s := dispatcher(t, opGrants("r"), inner, headroomOf{"sub": true})
+	d.Fleet = fleet
+	d.OneOffs = o
+	t.Cleanup(d.Wait)
+	release := releaseOnCleanup(t, o.gate)
+
+	first := create(t, s, access.Operator, "r")
+	d.Pass(t.Context())
+	require.Eventually(t, func() bool { return d.launching("writer-a") }, 5*time.Second, time.Millisecond, "the one-off is named before it is registered")
+	second := create(t, s, access.Operator, "r")
+
+	fleet.hook = func() {
+		release()
+		require.Eventually(t, func() bool {
+			return get(t, s, first.ID).Assignee == "writer-a" && !d.launching("writer-a")
+		}, 5*time.Second, time.Millisecond)
+	}
+	d.Pass(t.Context())
+	require.Nil(t, fleet.hook, "the pass read the candidates")
+	d.Wait()
+
+	assert.Equal(t, "writer-a", get(t, s, first.ID).Assignee)
+	assert.NotEqual(t, "writer-a", get(t, s, second.ID).Assignee, "a one-off takes only the task it was started for")
+	assert.Len(t, inner.sent("writer-a"), 1, "the one-off is told of its own task only")
+}
+
+// launching says the named one-off is being started: named, its task not yet
+// assigned to it.
+func (d *Dispatcher) launching(name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, ok := d.launches[name]
+	return ok
 }

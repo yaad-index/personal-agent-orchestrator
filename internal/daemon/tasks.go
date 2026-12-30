@@ -236,7 +236,7 @@ func (f taskFleet) Candidates() []task.Candidate {
 		if f.unavailable != nil && f.unavailable(p.Name) {
 			continue
 		}
-		out = append(out, task.Candidate{Profile: p.TemplateName, Name: p.Name, Tags: p.Tags, Account: p.Account, Budget: p.Budget, Running: a.State == core.Running})
+		out = append(out, task.Candidate{Profile: p.TemplateName, Name: p.Name, Tags: p.Tags, Account: p.Account, Budget: p.Budget, Running: a.State == core.Running, OneOff: a.Info.OneOff})
 	}
 	return out
 }
