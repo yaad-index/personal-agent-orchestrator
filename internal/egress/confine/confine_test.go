@@ -246,6 +246,19 @@ func inside(act string) int {
 		}
 		data, err = os.ReadFile("/etc/hosts")
 		return check(err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == os.Getenv("HOSTS"), "lost existing hosts file: %v", err)
+	case "operational":
+		// a person's operational folder, mounted by a tag from inside pao's
+		// masked state, reads; the rest of the state stays hidden (ADR-0148
+		// point 5)
+		if _, err := os.Stat(os.Getenv("STATE_FILE")); err == nil {
+			return check(false, "the rest of the state is seen")
+		}
+		b, err := os.ReadFile(filepath.Join(os.Getenv("OPS_AT"), "notices.jsonl"))
+		if err != nil || !strings.Contains(string(b), `"kind":"task-done"`) {
+			return check(false, "the notices read %q, %v", b, err)
+		}
+		b, err = os.ReadFile(filepath.Join(os.Getenv("OPS_AT"), "notices.jsonl.1"))
+		return check(err == nil && strings.Contains(string(b), `"kind":"task-picked-up"`), "the rotated notices read %q, %v", b, err)
 	case "placed":
 		// a tag's folder inside the home, read-write and read-only; its own
 		// path hidden (ADR-0121 point 5)
@@ -440,6 +453,19 @@ func TestConfined(t *testing.T) {
 		entries, err := os.ReadDir(rwAt)
 		require.NoError(t, err)
 		assert.Empty(t, entries, "the home holds only the empty place it was mounted at")
+	})
+	t.Run("an operational folder in the masked state is read where its tag mounts it", func(t *testing.T) {
+		state := t.TempDir()
+		ops := filepath.Join(state, "operational", "alice")
+		require.NoError(t, os.MkdirAll(ops, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(state, "identity.db"), []byte("secret"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(ops, "notices.jsonl"), []byte(`{"level":"info","kind":"task-done","text":"done"}`+"\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(ops, "notices.jsonl.1"), []byte(`{"level":"info","kind":"task-picked-up","text":"picked up"}`+"\n"), 0o600))
+		home := t.TempDir()
+		at := filepath.Join(home, "operational")
+		require.NoError(t, os.Mkdir(at, 0o700))
+		pl := Spec{Socket: sock, Mask: []string{state, ops}, Keep: []string{home}, Places: []Place{{From: ops, At: at}}}
+		assert.Equal(t, 0, run(t, self, pl, "operational", "STATE_FILE="+filepath.Join(state, "identity.db"), "OPS_AT="+at))
 	})
 	t.Run("a hidden path stays hidden inside a kept directory", func(t *testing.T) {
 		home := t.TempDir()

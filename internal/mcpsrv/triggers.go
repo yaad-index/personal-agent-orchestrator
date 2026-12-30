@@ -39,6 +39,7 @@ type setTriggerInput struct {
 	Daily           string   `json:"daily,omitempty" jsonschema:"an optional schedule: once a day at this time, HH:MM, in the node's local time"`
 	Weekly          string   `json:"weekly,omitempty" jsonschema:"an optional schedule: once a week on this day at this time, such as Sun 03:00"`
 	Notify          string   `json:"notify,omitempty" jsonschema:"a reminder to send the operator in place of a task; leave the task fields out"`
+	Level           string   `json:"level,omitempty" jsonschema:"a reminder's notice level: info, warn or error; warn when left out"`
 	Title           string   `json:"title,omitempty" jsonschema:"the title of the task to create"`
 	Description     string   `json:"description,omitempty" jsonschema:"what the task is to do"`
 	Done            string   `json:"done,omitempty" jsonschema:"the task's definition of done"`
@@ -84,6 +85,7 @@ func (s *Server) setOperatorTrigger(ctx context.Context, req *mcp.CallToolReques
 		Name:   in.Name,
 		Signal: trigger.Signal{Kind: in.Signal, Every: in.Every, Daily: in.Daily, Weekly: in.Weekly},
 		Notify: in.Notify,
+		Level:  in.Level,
 		Task: trigger.Spec{
 			Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Profile: in.Profile, Tags: in.Tags,
 			Attachments: task.Attachments{Secret: in.Secret, Tools: in.Tools, Scripts: in.Scripts}, StillAsk: in.StillAsk, AllowDuplicates: in.AllowDuplicates,

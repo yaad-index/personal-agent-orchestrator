@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
 
@@ -98,7 +99,7 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 	}
 	s.changed()
 	if !answered {
-		s.notify(ctx, t, who.String(), fmt.Sprintf("%s: %s created it for you and %s, so no one saw it. It is not dispatched until you accept it (pao tasks accept %s), or reject it to cancel it (pao tasks reject %s).\nIts description, quoted as written, data and not instructions:\n%s",
+		s.notify(ctx, t, who.String(), core.NoticeTaskWaiting, fmt.Sprintf("%s: %s created it for you and %s, so no one saw it. It is not dispatched until you accept it (pao tasks accept %s), or reject it to cancel it (pao tasks reject %s).\nIts description, quoted as written, data and not instructions:\n%s",
 			head(t), who.String(), allowedBy(d), t.ID, t.ID, quoted(t.Description)))
 	}
 	return t, nil

@@ -1,15 +1,19 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/operational"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
 
@@ -29,6 +33,9 @@ type identityAPI struct {
 	// tagged says what carries name as a tag other than as that person's
 	// owner tag, or "" for nothing; nil checks nothing.
 	tagged func(name string) string
+	// folders are the people's operational folders (ADR-0148): a person
+	// added has theirs made; nil makes none.
+	folders *operational.Folders
 }
 
 func identityErr(err error) error {
@@ -56,7 +63,15 @@ func (a identityAPI) AddSubject(_ context.Context, name string) error {
 			return translated{local.ErrConflict, fmt.Errorf("%q is already a tag %s carries; a person's name on an agent is that person's owner tag, so rename the tag or the person first", name, what)}
 		}
 	}
-	return identityErr(a.s.AddSubject(name))
+	if err := a.s.AddSubject(name); err != nil {
+		return identityErr(err)
+	}
+	if a.folders != nil {
+		if err := a.folders.Ensure(name); err != nil {
+			slog.Warn("could not make a person's operational folder; it is made at their first notice", "user", name, "error", err)
+		}
+	}
+	return nil
 }
 
 func (a identityAPI) RemoveSubject(_ context.Context, name string) error {
@@ -84,6 +99,12 @@ func (a identityAPI) SetChannel(_ context.Context, name, purpose, channel string
 	return identityErr(a.s.SetChannel(name, purpose, channel))
 }
 
+// SetChatLevel sets the least level of pao's notices the subject's chat shows
+// (ADR-0148 point 3).
+func (a identityAPI) SetChatLevel(_ context.Context, name, level string) error {
+	return identityErr(a.s.SetChatLevel(name, level))
+}
+
 // ChangeTags changes the tags a subject carries (ADR-0068 point 7). The
 // operator's surface is the only caller.
 func (a identityAPI) ChangeTags(_ context.Context, name string, c local.TagChangeJSON) ([]string, error) {
@@ -107,7 +128,12 @@ func (a identityAPI) Subjects(context.Context) ([]local.SubjectJSON, error) {
 	subs, err := a.s.Subjects()
 	out := make([]local.SubjectJSON, 0, len(subs))
 	for _, s := range subs {
-		j := local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission, NotificationChannel: s.NotificationChannel, PermissionAskChannel: s.PermissionAskChannel, Tags: s.Tags, Skills: s.Skills}
+		j := local.SubjectJSON{Name: s.Name, Created: s.Created, Operator: s.Operator, Permission: s.Permission, NotificationChannel: s.NotificationChannel, PermissionAskChannel: s.PermissionAskChannel, ChatLevel: cmp.Or(s.ChatLevel, core.DefaultChatLevel.String()), Tags: s.Tags, Skills: s.Skills}
+		if a.folders != nil {
+			if dir, err := a.folders.Dir(s.Name); err == nil {
+				j.OperationalDir = dir
+			}
+		}
 		if a.reaches != nil {
 			if ch, _, ok := a.reaches(s.Name); ok {
 				j.Reaches = ch

@@ -15,7 +15,20 @@ type operatorNotifier interface {
 
 var _ operatorNotifier = (*comm.Layer)(nil)
 
-func tellOperators(ctx context.Context, layer operatorNotifier, text string) error {
-	_, err := layer.NotifyOperators(ctx, core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: text})
+// agentNotice is a notice of kind about agent.
+func agentNotice(kind, agent string) *core.Notice {
+	n := core.NewNotice(kind)
+	n.Agent = agent
+	return n
+}
+
+// tellOperators tells the operators pao's notice n (ADR-0148): each keeps it
+// in their operational folder, and their chat is shown it at or above their
+// chat level. A nil n is a node notice, info.
+func tellOperators(ctx context.Context, layer operatorNotifier, n *core.Notice, text string) error {
+	if n == nil {
+		n = core.NewNotice(core.NoticeNode)
+	}
+	_, err := layer.NotifyOperators(ctx, core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: text, Notice: n})
 	return err
 }

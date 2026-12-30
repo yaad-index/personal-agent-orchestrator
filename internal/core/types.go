@@ -292,6 +292,10 @@ type Message struct {
 	// sender's name: a standing binding's prefix (ADR-0029 point 5). It is never
 	// stored and an agent never reads it.
 	Label string
+	// Notice, on pao's own notice to a person, is its level and what it is
+	// about (ADR-0148): it decides where the notice goes and is written to
+	// the person's operational folder. It is never stored with the message.
+	Notice *Notice `json:"-"`
 }
 
 // Line renders the message as the one line the agent reads: `[sender]: text`

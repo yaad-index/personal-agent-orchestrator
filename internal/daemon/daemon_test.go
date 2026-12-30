@@ -25,6 +25,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
@@ -255,6 +256,7 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 	if adjust != nil {
 		adjust(dir, scriptPath, cfg)
 	}
+	seedOwnerAtInfo(t, cfg.Orchestrator.StateDir, cfg.Orchestrator.Owner)
 	// The registry alone defines a tag (ADR-0136): the tags the test agents
 	// and tasks use are in it, empty unless a test gave one a bundle. A node
 	// that runs a configuration file keeps the file's registry.
@@ -291,6 +293,27 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 	// whichever run is current, so a restarted node is stopped too.
 	t.Cleanup(func() { n.stop(t) })
 	return n
+}
+
+// seedOwnerAtInfo adds the node's owner with their chat level at info, so the
+// tests about something else see every notice of pao's on the stream, as they
+// did before chat levels (ADR-0148 point 3). A test that wrote its own identity
+// store, such as one about the default chat level, keeps it.
+func seedOwnerAtInfo(t *testing.T, stateDir, owner string) {
+	t.Helper()
+	path := filepath.Join(stateDir, "identity.db")
+	if owner == "" || stateDir == "" {
+		return
+	}
+	if _, err := os.Stat(path); err == nil {
+		return
+	}
+	require.NoError(t, os.MkdirAll(stateDir, 0o700))
+	ids, err := identity.Open(path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, ids.Close()) }()
+	require.NoError(t, ids.AddOperator(owner))
+	require.NoError(t, ids.SetChatLevel(owner, core.NoticeInfo.String()))
 }
 
 // run starts the daemon on the node's config and waits until its stream and

@@ -9,16 +9,21 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
 func TestSelfUpdateOutcomeIsReportedOnce(t *testing.T) {
 	dir := t.TempDir()
 	var told []string
-	notify := func(_ context.Context, text string) { told = append(told, text) }
+	var levels []core.NoticeLevel
+	notify := func(_ context.Context, n *core.Notice, text string) {
+		told, levels = append(told, text), append(levels, n.Level)
+	}
 	require.NoError(t, update.RecordOutcome(dir, update.Outcome{From: "pao-v0.34.1", To: "pao-v0.35.0", Updated: true}))
 	reportSelfUpdate(t.Context(), dir, notify)
 	require.Equal(t, []string{"pao updated itself from pao-v0.34.1 to pao-v0.35.0."}, told)
+	assert.Equal(t, []core.NoticeLevel{core.NoticeInfo}, levels, "an update that went through is info (ADR-0148)")
 
 	reportSelfUpdate(t.Context(), dir, notify)
 	assert.Len(t, told, 1, "a restart does not report it again")
@@ -28,8 +33,10 @@ func TestSelfUpdateRollbackIsReported(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, update.RecordOutcome(dir, update.Outcome{From: "pao-v0.34.1", To: "pao-v0.35.0", Reason: "rolled back update: start updated build: the build stopped before it served"}))
 	var told []string
-	reportSelfUpdate(t.Context(), dir, func(_ context.Context, text string) { told = append(told, text) })
+	var level core.NoticeLevel
+	reportSelfUpdate(t.Context(), dir, func(_ context.Context, n *core.Notice, text string) { told, level = append(told, text), n.Level })
 	require.Len(t, told, 1)
+	assert.Equal(t, core.NoticeError, level, "an update that did not come back is an error (ADR-0148)")
 	assert.Contains(t, told[0], "did not update itself from pao-v0.34.1 to pao-v0.35.0: rolled back update")
 	assert.Contains(t, told[0], "will not try pao-v0.35.0 again automatically")
 }

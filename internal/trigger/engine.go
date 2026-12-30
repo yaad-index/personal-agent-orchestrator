@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
@@ -56,8 +57,9 @@ type Engine struct {
 	Tasks Tasks
 	// Warn tells the operator of a trigger pao paused (ADR-0060 point 4).
 	Warn func(text string)
-	// Tell sends a reminder's message to its owner (ADR-0060 point 6).
-	Tell func(ctx context.Context, owner access.Subject, text string) error
+	// Tell sends a reminder's message to its owner (ADR-0060 point 6), as the
+	// notice n (ADR-0148).
+	Tell func(ctx context.Context, owner access.Subject, n core.Notice, text string) error
 	// Now tells the time; nil is the clock.
 	Now func() time.Time
 	// Gate judges an agent's asking to set or fire the operator's trigger
@@ -299,7 +301,7 @@ func (e *Engine) remind(ctx context.Context, t Trigger, owner access.Subject, f 
 	if payload != "" {
 		text += "\n" + cut(payload)
 	}
-	if err := e.Tell(ctx, owner, text); err != nil {
+	if err := e.Tell(ctx, owner, t.Notice(), text); err != nil {
 		return e.skip(t, now, err, fmt.Sprintf("a %s firing could not send its reminder: %v", kind, err))
 	}
 	t.Fired = now

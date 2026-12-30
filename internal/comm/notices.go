@@ -36,9 +36,13 @@ func (l *Layer) NotifyAgent(ctx context.Context, agent string, m core.Message) (
 
 func (l *Layer) sendAgentNotice(ctx context.Context, agent string, m core.Message, purpose deliveryPurpose) (core.Message, error) {
 	m.Kind = core.MessageSystemEvent
+	defer l.sent(ctx, agent, m)
 	targets, err := l.stderrTargets(agent, m, purpose)
 	if err != nil {
 		return core.Message{}, err
+	}
+	if len(targets) == 0 && m.Notice != nil {
+		return m, nil
 	}
 	stored, err := l.store.Add(m)
 	if err != nil {
@@ -92,10 +96,19 @@ func (l *Layer) operatorsPrivately(agent string, m core.Message, purpose deliver
 		return out
 	}
 	// A channel no one owns, the local channel, shows the node's messages as
-	// it always has: it is the node's own record, not a person's place.
-	out := l.unowned(agent)
-	// Each operator is reached once, on their one channel (ADR-0081).
-	for _, op := range l.operatorOwners() {
+	// it always has, by the node owner's chat level (ADR-0148).
+	var out []target
+	if l.unownedWants(m, purpose) {
+		out = l.unowned(agent)
+	}
+	// Each operator is reached once, on their one channel (ADR-0081). Every
+	// operator is asked, not only those who own a channel: deciding a notice
+	// for one writes it to their operational folder, which they have whether
+	// or not pao can reach them in chat (ADR-0148 point 2).
+	if l.identity == nil {
+		return out
+	}
+	for _, op := range l.identity.OperatorSubjects() {
 		if t, ok := l.reachTarget(op, agent, m, purpose); ok {
 			out = append(out, t)
 		}
@@ -180,6 +193,9 @@ func (l *Layer) ownChannel(person, ch string) bool {
 // reachTarget is where pao's message m about agent goes for person: their one
 // channel, privately, or in the group that channel is when they chose it.
 func (l *Layer) reachTarget(person, agent string, m core.Message, purpose deliveryPurpose) (target, bool) {
+	if purpose == notificationChannel && !l.chatWants(person, m) {
+		return target{}, false
+	}
 	ch, set, ok := l.deliveryChannel(person, purpose)
 	if !ok {
 		return target{}, false
@@ -219,9 +235,21 @@ func (l *Layer) permissionTargets(agent, user string, m core.Message, purpose de
 	}
 	// An operator pao reaches on no channel of theirs, as the node's owner is
 	// before they have one, is told where the node's operator reads: on the
-	// channels no one owns (ADR-0082 point 3).
-	if len(out) == 0 && operator {
+	// channels no one owns (ADR-0082 point 3). Those are the node owner's, so
+	// a notice below the owner's chat level is not shown there; it is filed in
+	// both folders, and that is its delivery (ADR-0148).
+	if len(out) == 0 && operator && !l.heldBack(user, m, purpose) {
+		if !l.unownedWants(m, purpose) {
+			return nil, nil
+		}
 		out = l.unowned(agent)
+	}
+	// A notice that reaches no chat because the chat level of someone it was
+	// decided for held it back, the user's, an operator's or the node owner's,
+	// was filed in their folder: that is its delivery (ADR-0148). A permission
+	// ask is never held back, so one that reaches no one stays an error.
+	if len(out) == 0 && purpose == notificationChannel && m.Notice != nil && l.shown.heldFromAnyone(m.Notice) {
+		return nil, nil
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("agent %q: its user %s has no permission channel pao can show a message in", agent, user)
@@ -244,11 +272,16 @@ func (l *Layer) noticeMay(at origin, m core.Message) bool {
 // stored in no agent's scope.
 func (l *Layer) NotifyOperators(ctx context.Context, m core.Message) (core.Message, error) {
 	m.Kind = core.MessageSystemEvent
+	defer l.sent(ctx, "", m)
+	targets := l.operatorsPrivately("", m, notificationChannel)
+	if len(targets) == 0 && m.Notice != nil {
+		return m, nil
+	}
 	stored, err := l.store.Add(m)
 	if err != nil {
 		return core.Message{}, err
 	}
-	return stored, l.sendRouted(ctx, stored, outRoute{targets: l.operatorsPrivately("", m, notificationChannel)})
+	return stored, l.sendRouted(ctx, stored, outRoute{targets: targets})
 }
 
 // NotifyOperatorsOn is NotifyOperators on the one channel named: each operator's

@@ -48,7 +48,7 @@ func (e *Engine) SetForOperator(ctx context.Context, who access.Subject, t Trigg
 		return Trigger{}, fmt.Errorf("%w: only an agent carrying a task-admin or node management tag sets a trigger for the operator", ErrForbidden)
 	}
 	// Only what the trigger does is the agent's to write: pao sets the rest.
-	t = Trigger{Name: t.Name, Owner: access.Operator.String(), Signal: t.Signal, Task: t.Task, Notify: t.Notify}
+	t = Trigger{Name: t.Name, Owner: access.Operator.String(), Signal: t.Signal, Task: t.Task, Notify: t.Notify, Level: t.Level}
 	if !admin && t.Signal.Kind == SignalCall {
 		return Trigger{}, fmt.Errorf("%w: a task-admin agent cannot make a call trigger; node access is required", ErrInvalid)
 	}

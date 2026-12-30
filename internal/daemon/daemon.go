@@ -599,11 +599,16 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return access.Allowed(auth, access.Person(person), access.Route, access.AgentResource(p.Name, p.Tags))
 	})
 	layer.SetLocalPerson(cfg.Orchestrator.Owner)
+	// Every notice is kept in its person's operational folder; their chat is
+	// shown those at or above their chat level (ADR-0148).
+	folders := operationalFolders(cfg.Orchestrator)
+	ensureFolders(folders, ids)
+	layer.SetNoticeLog(noticeLog{Folders: folders, ids: ids})
 	node.layer = layer
 	// A host that refuses a secret pao put in is told to the operator, an
 	// account's expired login among them (ADR-0111 point 6).
 	notifyOperator := func(text string) {
-		if err := tellOperators(ctx, layer, text); err != nil {
+		if err := tellOperators(ctx, layer, core.NewNotice(core.NoticeAgentFailed), text); err != nil {
 			slog.Warn("could not tell the operator", "error", err)
 		}
 	}
@@ -612,7 +617,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// runs (ADR-0070 points 4 to 7).
 	skillsRef := newSkillRefresher(skillDeliverer{o: orch, ids: ids, held: egressPl.HeldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
 		func(ctx context.Context, text string) {
-			if err := tellOperators(ctx, layer, text); err != nil {
+			if err := tellOperators(ctx, layer, core.NewNotice(core.NoticeConfigRefused), text); err != nil {
 				slog.Warn("could not tell the operator of an agent's skills", "error", err)
 			}
 		},
@@ -756,7 +761,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	compactor := &compact.Compactor{Env: compactState,
 		Log: compactLog(ctx, layer, output.views, level),
 		Tell: func(agent, text string) {
-			if err := tellOperators(ctx, layer, text); err != nil {
+			if err := tellOperators(ctx, layer, core.NewNotice(core.NoticeAgentFailed), text); err != nil {
 				slog.Warn("could not tell the operator a compaction did not complete", "agent", agent, "error", err)
 			}
 		},
@@ -1034,18 +1039,21 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	link.runs, link.pause = tasks, dispatcher.PauseRun
 	runOfTasks := tasks.RunOf
 	runOf.Store(&runOfTasks)
-	warnOperators := func(text string) {
-		if err := tellOperators(budgetCtx, layer, text); err != nil {
-			slog.Warn("could not warn the operator", "error", err)
+	warnAs := func(kind string) func(text string) {
+		return func(text string) {
+			if err := tellOperators(budgetCtx, layer, core.NewNotice(kind), text); err != nil {
+				slog.Warn("could not warn the operator", "error", err)
+			}
 		}
 	}
+	warnOperators := warnAs(core.NoticeTaskWaiting)
 	dispatcher.OneOffs = taskOneOffs{nb: nb, mgr: mgr, egress: egressPl, orch: cfg.Orchestrator, warn: warnOperators}
 	dispatcher.UserOf = func(agent string) string {
 		p, _, _ := reg.Lookup(agent)
 		return p.User
 	}
 	dispatcher.SecretPath = secrets.Path
-	triggers.Warn, triggers.Tell = warnOperators, remindOwner(layer, notifyLabel)
+	triggers.Warn, triggers.Tell = warnAs(core.NoticeTriggerFailed), remindOwner(layer, notifyLabel)
 	localOpts = append(localOpts, local.WithTriggers(triggersAPI{triggers}))
 	dispatcher.Injected = func(secret string) (string, []string, bool) {
 		r := egress.InjectRule(cfg.Orchestrator, secret)
@@ -1110,12 +1118,15 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		default: // a restart is already on its way
 		}
 	}
-	selfNotify := func(ctx context.Context, text string) {
-		if err := tellOperators(ctx, layer, text); err != nil {
+	selfNotify := func(ctx context.Context, n *core.Notice, text string) {
+		if err := tellOperators(ctx, layer, n, text); err != nil {
 			slog.Warn("could not tell the operator about a self-update", "error", err)
 		}
 	}
-	updates := newNodeUpdates(cfg.Orchestrator.SelfUpdate, cfg.Orchestrator.StateDir, opts, selfNotify, func(*update.Staged) {
+	// What the self-update says while the node runs is that it could not
+	// update (ADR-0148 point 1).
+	updateFailed := func(ctx context.Context, text string) { selfNotify(ctx, core.NewNotice(core.NoticeUpdateFailed), text) }
+	updates := newNodeUpdates(cfg.Orchestrator.SelfUpdate, cfg.Orchestrator.StateDir, opts, updateFailed, func(*update.Staged) {
 		slog.Info("pao stopping to update itself")
 		updating.Store(true)
 		askRestart()
@@ -1202,7 +1213,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 		}()
 	}
-	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), tagged: taggedBy(reg, mgr), reaches: layer.Reaches}),
+	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), tagged: taggedBy(reg, mgr), reaches: layer.Reaches, folders: &folders}),
 		local.WithDefaults(defaultsCtl), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy),
 		local.WithMount("/mcp", mcpHandler),
 		// The management UI (ADR-0047), on this same listener: its session is the
@@ -1337,7 +1348,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}()
 	}
 	if text := found.notice(); text != "" {
-		if err := tellOperators(ctx, layer, text); err != nil {
+		if err := tellOperators(ctx, layer, core.NewNotice(core.NoticeRestart), text); err != nil {
 			slog.Warn("could not tell the operator what was found running", "error", err)
 		}
 	}
@@ -1464,7 +1475,7 @@ func surface(layer *comm.Layer, router *route.Router) temp.Surface {
 	return func(ctx context.Context, who access.Subject, text string) {
 		switch who.Kind {
 		case access.KindOperator:
-			if err := tellOperators(ctx, layer, text); err != nil {
+			if err := tellOperators(ctx, layer, core.NewNotice(core.NoticeAgent), text); err != nil {
 				slog.Warn("could not report a harvest to the operator", "error", err)
 			}
 		case access.KindAgent:
@@ -1615,7 +1626,7 @@ func (f *followers) follow(p core.Profile, adopted bool) {
 				// A failed turn is a notice for this agent's stderr, never
 				// a reply from the agent or a reason to resend the task.
 				text := fmt.Sprintf("Agent %q: %s", p.Name, e.Text)
-				if _, err := f.layer.NotifyAgent(ctx, p.Name, core.Message{Sender: core.Pao, Text: text}); err != nil {
+				if _, err := f.layer.NotifyAgent(ctx, p.Name, core.Message{Sender: core.Pao, Text: text, Notice: agentNotice(core.NoticeAgentFailed, p.Name)}); err != nil {
 					slog.Warn("could not report a failed turn", "agent", p.Name, "error", err)
 				}
 				return

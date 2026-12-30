@@ -29,6 +29,7 @@ type template struct {
 	Signal Signal `yaml:"signal"`
 	Task   Spec   `yaml:"task,omitempty"`
 	Notify string `yaml:"notify,omitempty"`
+	Level  string `yaml:"level,omitempty"`
 }
 
 func decodeTemplate(name string, b []byte) (Trigger, error) {
@@ -53,7 +54,7 @@ func decodeTemplate(name string, b []byte) (Trigger, error) {
 	if _, err := access.ParseSubject(d.Owner); err != nil {
 		return Trigger{}, err
 	}
-	t := Trigger{Name: name, Owner: d.Owner, Task: d.Task, Signal: d.Signal, Notify: d.Notify, State: Active}
+	t := Trigger{Name: name, Owner: d.Owner, Task: d.Task, Signal: d.Signal, Notify: d.Notify, Level: d.Level, State: Active}
 	return t, t.Validate()
 }
 
@@ -180,7 +181,7 @@ func (e *Engine) edit(name string, t *Trigger, maker string) error {
 	var b []byte
 	var err error
 	if t != nil {
-		b, err = yaml.Marshal(template{name, t.Owner, t.Signal, t.Task, t.Notify})
+		b, err = yaml.Marshal(template{name, t.Owner, t.Signal, t.Task, t.Notify, t.Level})
 		if err != nil {
 			return err
 		}

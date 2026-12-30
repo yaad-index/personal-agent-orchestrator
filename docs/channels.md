@@ -128,7 +128,7 @@ Each person has a **base channel**. Notifications and permission asks both follo
 
 Under **Access → People → Edit**, choose a channel for each setting and save it. Changes apply to the next delivery.
 - **Base channel** is the default for both settings. You can also set it with `pao identity add <user> --permission <channel>` or `pao identity permission <user> [<channel>]`. Without a selection, pao writes privately on the first of the person's channels in configuration order, preferring a private channel.
-- **Notifications and task results** covers notices about agents, reminders, task results and node messages.
+- **Notifications and task results** covers notices about agents, reminders, task results and node messages. It shows only the notices at or above the person's **chat level**, warn by default, so warn and error, with info kept only in the folder. Every notice, at every level, is also kept in the person's operational folder, `<state_dir>/operational/<user>/notices.jsonl`. See [Notices and the operational folder](notices.md).
 - **Permission asks** covers gate questions and interactive prompts. For a non-operator's agent, operators also receive the question on their own permission-ask channels.
 
 Choose the same channel for both or pick different ones. **Use base channel** follows future changes to the base. An explicit selection stays fixed. Each choice must belong to the person and may be a group or topic. If an override becomes unavailable, pao falls back to the base. If the base becomes unavailable, pao uses the private default.
@@ -140,7 +140,7 @@ Some things are not affected:
 - an agent's stderr binding, where it has one, still decides where pao's messages about that agent go;
 - an answer to a command goes where the command was sent;
 - an agent's bindings still show its output where they name;
-- the local channel still shows the node's messages.
+- the local channel still shows the node's messages, the notices among them at or above the node owner's chat level.
 
 ### Photos, files and voice
 

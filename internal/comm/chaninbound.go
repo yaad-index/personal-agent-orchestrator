@@ -59,6 +59,9 @@ type Identity interface {
 	// Operators returns the sender ids on the channel that resolve to an
 	// operator-flagged subject, read afresh.
 	Operators(channel string) []string
+	// OperatorSubjects returns every subject flagged operator, by name, read
+	// afresh, whether or not they own a channel.
+	OperatorSubjects() []string
 	// Senders returns the sender ids on the channel bound to the subject, read
 	// afresh.
 	Senders(subject, channel string) []string

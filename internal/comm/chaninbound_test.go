@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,6 +56,17 @@ func (f *fakeIdentity) Operators(ch string) []string {
 			out = append(out, snd)
 		}
 	}
+	return out
+}
+
+func (f *fakeIdentity) OperatorSubjects() []string {
+	var out []string
+	for s, op := range f.operators {
+		if op {
+			out = append(out, s)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 

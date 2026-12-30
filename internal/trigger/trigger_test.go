@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
@@ -467,8 +468,10 @@ func TestAReminderTellsItsOwnerWithNoTaskEachTimeItFires(t *testing.T) {
 		text  string
 	}
 	var sent []told
-	e.Tell = func(_ context.Context, owner access.Subject, text string) error {
+	var levels []core.NoticeLevel
+	e.Tell = func(_ context.Context, owner access.Subject, n core.Notice, text string) error {
 		sent = append(sent, told{owner, text})
+		levels = append(levels, n.Level)
 		return nil
 	}
 	_, _, err := e.Set(access.Operator, Trigger{Name: "stretch", Signal: Signal{Kind: SignalTime, Every: "1h"}, Notify: "stand up and stretch"})
@@ -481,6 +484,7 @@ func TestAReminderTellsItsOwnerWithNoTaskEachTimeItFires(t *testing.T) {
 	assert.Empty(t, ft.made, "no task, no agent")
 	require.Len(t, sent, 2, "it fires every time: there is no task to wait on")
 	assert.Equal(t, told{access.Operator, "Reminder (stretch): stand up and stretch"}, sent[0])
+	assert.Equal(t, core.NoticeWarn, levels[0], "a reminder is warn by default (ADR-0148)")
 	got, _ := e.Store.Get("stretch")
 	assert.Equal(t, Active, got.State, "and it never pauses: it reaches only its owner")
 	assert.Equal(t, "reminded its owner, by a time signal", got.Log[len(got.Log)-1].Text)
@@ -489,7 +493,7 @@ func TestAReminderTellsItsOwnerWithNoTaskEachTimeItFires(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Reminder (stretch): stand up and stretch\nthe meeting moved", sent[2].text)
 
-	e.Tell = func(context.Context, access.Subject, string) error { return errors.New("no channel") }
+	e.Tell = func(context.Context, access.Subject, core.Notice, string) error { return errors.New("no channel") }
 	_, err = e.Fire(context.Background(), "stretch", FireInput{})
 	assert.ErrorContains(t, err, "no channel")
 	got, _ = e.Store.Get("stretch")

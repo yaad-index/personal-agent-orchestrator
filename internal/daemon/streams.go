@@ -353,7 +353,10 @@ func (c *streamControl) notice(ctx context.Context, agent, text string) error {
 		_, err := c.layer.NotifyOperatorsOn(ctx, ch, m)
 		return err
 	}
-	return tellOperators(ctx, c.layer, text)
+	// What a view says answers the viewer's own action: it is no notice
+	// (ADR-0148), and always shows.
+	_, err := c.layer.NotifyOperators(ctx, core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: text})
+	return err
 }
 
 // Backtrack re-renders the last entries of the agent's transcript that are visible

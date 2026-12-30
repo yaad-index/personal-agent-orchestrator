@@ -371,6 +371,19 @@ func checkMounts(path string, o *Orchestrator) error {
 					continue
 				}
 				p = filepath.Clean(p)
+				// The people's operational folders are folders a tag may mount
+				// read-only, though they are in pao's state (ADR-0148 point 5):
+				// a place that holds them is no reason to refuse one, while
+				// one that holds a place of pao's still is. Read-write is
+				// refused: pao writes there with its own permissions, and an
+				// agent that could swap a log or its lock for a symlink could
+				// steer those writes out of the folder.
+				if op := filepath.Clean(o.OperationalDir()); within(m.Folder, op) && within(op, p) && !within(p, m.Folder) {
+					if m.Mode != MountReadOnly {
+						return fmt.Errorf("%s: folder %s is in the operational folders, which a tag may mount read-only only (mode: %s)", at, m.Folder, MountReadOnly)
+					}
+					continue
+				}
 				if within(m.Folder, p) || within(p, m.Folder) {
 					return fmt.Errorf("%s: folder %s overlaps %s, one of pao's own places, which no agent may be given", at, m.Folder, p)
 				}
@@ -379,6 +392,12 @@ func checkMounts(path string, o *Orchestrator) error {
 		o.Tags[name] = b
 	}
 	return checkTargets(path, o)
+}
+
+// OperationalDir is the folder holding each person's operational folder
+// (ADR-0148): <state_dir>/operational.
+func (o Orchestrator) OperationalDir() string {
+	return filepath.Join(o.StateDir, "operational")
 }
 
 // checkMountTarget checks where in an agent's home a mount goes (ADR-0121 point

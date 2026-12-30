@@ -9,6 +9,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
@@ -19,7 +20,7 @@ const selfUpdateFirstLook = 10 * time.Minute
 // reportSelfUpdate tells the log and the operator how the last self-update
 // went, once. It runs after the node has said it serves (servingThenReport),
 // so a supervisor that started this build has recorded the outcome by then.
-func reportSelfUpdate(ctx context.Context, stateDir string, notify func(context.Context, string)) {
+func reportSelfUpdate(ctx context.Context, stateDir string, notify func(context.Context, *core.Notice, string)) {
 	o, err := update.TakeOutcome(stateDir)
 	if err != nil {
 		slog.Warn("self-update: the record could not be read", "error", err)
@@ -33,7 +34,11 @@ func reportSelfUpdate(ctx context.Context, stateDir string, notify func(context.
 	} else {
 		slog.Error("self-update: not updated", "from", o.From, "to", o.To, "reason", o.Reason)
 	}
-	notify(ctx, o.Text())
+	n := core.NewNotice(core.NoticeUpdate)
+	if !o.Updated {
+		n = core.NewNotice(core.NoticeUpdateFailed)
+	}
+	notify(ctx, n, o.Text())
 }
 
 // legacySupervisorText is what the operator is told when the node would

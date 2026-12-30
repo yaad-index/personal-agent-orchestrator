@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 func open(t *testing.T) *Store {
@@ -229,6 +231,18 @@ func TestOperatorsAreTheFlaggedSubjectsSendersOnThatChannelOnly(t *testing.T) {
 	assert.Empty(t, s.Operators("chat"), "cleared, it is read afresh")
 }
 
+func TestOperatorSubjectsAreEveryFlaggedSubjectBoundOrNot(t *testing.T) {
+	s := open(t)
+	require.NoError(t, s.AddOperator("olive"))
+	require.NoError(t, s.AddSubject("bob"))
+	require.NoError(t, s.AddOperator("alice"))
+	require.NoError(t, s.Bind("chat", "1", "alice"))
+	assert.Equal(t, []string{"alice", "olive"}, s.OperatorSubjects(), "olive is bound on no channel, bob is not flagged")
+
+	require.NoError(t, s.SetOperator("olive", false))
+	assert.Equal(t, []string{"alice"}, s.OperatorSubjects(), "read afresh")
+}
+
 func rekeySetup(t *testing.T) (*Store, string) {
 	t.Helper()
 	s := open(t)
@@ -404,4 +418,31 @@ func TestChannelOverridesSurviveReopenAndBaseChanges(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	base, notice, ask := s.Channels("user")
 	assert.Equal(t, []string{"dm", "news", "asks"}, []string{base, notice, ask})
+}
+
+// A person's chat level is warn until they set it, and kept with them as set,
+// info included (ADR-0148 point 3).
+func TestAChatLevelIsWarnUntilSet(t *testing.T) {
+	s := open(t)
+	require.NoError(t, s.AddSubject("alice"))
+	assert.Equal(t, core.NoticeWarn, s.ChatLevel("alice"))
+	assert.Equal(t, core.NoticeWarn, s.ChatLevel("nobody"))
+	subs, err := s.Subjects()
+	require.NoError(t, err)
+	assert.Empty(t, subs[0].ChatLevel, "a new person has set none")
+	require.NoError(t, s.SetChannel("alice", "notification", "chat"))
+	require.NoError(t, s.SetChatLevel("alice", "error"))
+	assert.Equal(t, core.NoticeError, s.ChatLevel("alice"))
+	subs, err = s.Subjects()
+	require.NoError(t, err)
+	assert.Equal(t, "error", subs[0].ChatLevel)
+	assert.Equal(t, "chat", subs[0].NotificationChannel, "setting the level keeps the channels")
+	require.NoError(t, s.SetChatLevel("alice", "info"))
+	assert.Equal(t, core.NoticeInfo, s.ChatLevel("alice"), "info opted into is kept")
+	subs, _ = s.Subjects()
+	assert.Equal(t, "info", subs[0].ChatLevel, "an explicit info is stored, not cleared")
+	require.NoError(t, s.SetChatLevel("alice", ""))
+	assert.Equal(t, core.NoticeWarn, s.ChatLevel("alice"), "clearing it is the default again")
+	assert.ErrorIs(t, s.SetChatLevel("alice", "loud"), ErrInvalid)
+	assert.ErrorIs(t, s.SetChatLevel("nobody", "warn"), ErrNoSubject)
 }

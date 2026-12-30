@@ -82,7 +82,9 @@ type Orchestrator struct {
 	// StateDir holds pao's own state (the message store). A relative path is
 	// resolved against the directory of the orchestrator config.
 	StateDir string `yaml:"state_dir"`
-	Logs     Logs   `yaml:"logs"`
+	// Logs is how pao rotates the logs it keeps: the node log, and each
+	// person's notices.jsonl in their operational folder (ADR-0148).
+	Logs Logs `yaml:"logs"`
 	// Owner is the person who owns the node. The operator acts for them: an
 	// agent the operator spawns belongs to them unless the spawn names another
 	// user (ADR-0078).
@@ -1355,9 +1357,9 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	}
 	switch {
 	case o.Logs.MaxSizeMB < 0 || o.Logs.MaxSizeMB > MaxLogMaxSizeMB:
-		return nil, fmt.Errorf("%s: logs.max_size_mb must be 1 to %d", path, MaxLogMaxSizeMB)
+		return nil, fmt.Errorf("%s: logs.max_size_mb must be 1 to %d, or 0 or left out for the default, %d", path, MaxLogMaxSizeMB, DefaultLogMaxSizeMB)
 	case o.Logs.Keep < 0 || o.Logs.Keep > MaxLogKeep:
-		return nil, fmt.Errorf("%s: logs.keep must be 1 to %d", path, MaxLogKeep)
+		return nil, fmt.Errorf("%s: logs.keep must be 1 to %d, or 0 or left out for the default, %d", path, MaxLogKeep, DefaultLogKeep)
 	}
 	if o.StateDir == "" {
 		return nil, fmt.Errorf("%s: state_dir is required", path)

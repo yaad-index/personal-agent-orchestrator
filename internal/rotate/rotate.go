@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -92,7 +93,7 @@ func (f File) Append(p []byte) error {
 // the live log to Path.1. The caller holds the lock.
 func (f File) rotate() error {
 	keep := f.keep()
-	if err := os.Remove(f.name(keep)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := f.prune(keep); err != nil {
 		return err
 	}
 	for i := keep - 1; i >= 1; i-- {
@@ -101,6 +102,30 @@ func (f File) rotate() error {
 		}
 	}
 	return os.Rename(f.Path, f.name(1))
+}
+
+// prune deletes every rotated file numbered from keep up, so that after the
+// shift none is left beyond Keep: those a process with a larger Keep left, as
+// well as the oldest one. The caller holds the lock.
+func (f File) prune(keep int) error {
+	entries, err := os.ReadDir(filepath.Dir(f.Path))
+	if err != nil {
+		return err
+	}
+	prefix := filepath.Base(f.Path) + "."
+	for _, e := range entries {
+		rest, ok := strings.CutPrefix(e.Name(), prefix)
+		if !ok {
+			continue
+		}
+		if n, err := strconv.Atoi(rest); err != nil || n < keep || strconv.Itoa(n) != rest {
+			continue
+		}
+		if err := os.Remove(filepath.Join(filepath.Dir(f.Path), e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // name is the rotated file n, or the live log for 0.

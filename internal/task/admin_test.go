@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // adminService is a node where the operator is granted tag r, bee is granted r,
@@ -117,7 +118,9 @@ func TestATaskAdminAgentCancelsATaskInItsViewThroughTheGate(t *testing.T) {
 		told = append(told, agent+": "+text)
 		return nil
 	}
-	s.Notify = func(_ context.Context, owner, body string) { notified = append(notified, owner+": "+body) }
+	s.Notify = func(_ context.Context, owner string, _ core.Notice, body string) {
+		notified = append(notified, owner+": "+body)
+	}
 	bees, err := s.Create(ctx, access.Agent("bee"), newTask("r"))
 	require.NoError(t, err)
 	bees.Assignee, bees.Status = "bee", Assigned

@@ -169,3 +169,78 @@ func TestAFolderClashesWhenEitherWouldHoldItReadWriteAlone(t *testing.T) {
 		}
 	}
 }
+
+// The people's operational folders are pao's, in its state, yet a tag may
+// mount them like any folder, and only them there (ADR-0148 point 5).
+func TestATagMayMountAnOperationalFolder(t *testing.T) {
+	for name, c := range map[string]struct {
+		folder string
+		ok     bool
+	}{
+		"one person's": {"DIR/state/operational/alice", true},
+		"everyone's":   {"DIR/state/operational", true},
+		"a file there": {"DIR/state/operational/alice/notices.jsonl", true},
+		"a neighbour":  {"DIR/state/operationalx", false},
+		"the state":    {"DIR/state", false},
+		"other state":  {"DIR/state/identity.db", false},
+	} {
+		dir := t.TempDir()
+		folder := strings.ReplaceAll(c.folder, "DIR", dir)
+		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  ops:\n    mounts:\n      - {folder: "+folder+", mode: ro}\n")
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
+		cfg, err := Load(filepath.Join(dir, "pao.yaml"))
+		if !c.ok {
+			if assert.Error(t, err, name) {
+				assert.Contains(t, err.Error(), "one of pao's own places", name)
+			}
+			continue
+		}
+		require.NoError(t, err, name)
+		assert.Equal(t, filepath.Join(dir, "state", "operational"), cfg.Orchestrator.OperationalDir(), name)
+		assert.Equal(t, folder, cfg.Orchestrator.Tags["ops"].Mounts[0].Folder, name)
+	}
+}
+
+// An operational folder is mounted read-only only: pao writes the logs and
+// their locks there with its own permissions (ADR-0148 point 5).
+func TestAnOperationalFolderMayNotBeMountedReadWrite(t *testing.T) {
+	for name, folder := range map[string]string{
+		"everyone's":   "DIR/state/operational",
+		"one person's": "DIR/state/operational/alice",
+	} {
+		dir := t.TempDir()
+		folder = strings.ReplaceAll(folder, "DIR", dir)
+		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  ops:\n    mounts:\n      - {folder: "+folder+", mode: rw}\n")
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
+		_, err := Load(filepath.Join(dir, "pao.yaml"))
+		if assert.Error(t, err, name) {
+			assert.Contains(t, err.Error(), "read-only only", name)
+		}
+	}
+}
+
+func TestTheLogsRotationIsANodeSettingWithDefaults(t *testing.T) {
+	assert.Equal(t, int64(10<<20), Logs{}.MaxSize())
+	assert.Equal(t, 5, Logs{}.Kept())
+	assert.Equal(t, int64(3<<20), Logs{MaxSizeMB: 3}.MaxSize())
+	assert.Equal(t, 2, Logs{Keep: 2}.Kept())
+	for body, want := range map[string]string{
+		"logs:\n  max_size_mb: 4\n  keep: 2\n": "",
+		"logs:\n  max_size_mb: -1\n":           "logs.max_size_mb must be 1 to 1024",
+		"logs:\n  max_size_mb: 2000\n":         "logs.max_size_mb must be 1 to 1024",
+		"logs:\n  keep: 101\n":                 "logs.keep must be 1 to 100",
+	} {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "pao.yaml"), "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+body)
+		write(t, filepath.Join(dir, "profiles", "a.yaml"), ccTemplate)
+		cfg, err := Load(filepath.Join(dir, "pao.yaml"))
+		if want != "" {
+			if assert.Error(t, err, body) {
+				assert.Contains(t, err.Error(), want)
+			}
+			continue
+		}
+		require.NoError(t, err)
+		assert.Equal(t, Logs{MaxSizeMB: 4, Keep: 2}, cfg.Orchestrator.Logs)
+	}
+}

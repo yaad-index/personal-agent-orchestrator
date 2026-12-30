@@ -174,6 +174,13 @@ type Layer struct {
 	// channelIDs and composites are the composite message id (ADR-0021).
 	channelIDs map[string]int
 	composites *compositeMap
+
+	// notices keeps each person's notices in their operational folder and
+	// says which reach their chat (ADR-0148); nil files none and holds none
+	// back. folders are the people whose folder is failing.
+	notices NoticeLog
+	folders folderFailures
+	shown   shownFor
 }
 
 // New returns a Layer.

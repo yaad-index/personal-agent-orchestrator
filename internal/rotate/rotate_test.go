@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -104,6 +105,42 @@ func TestRotationCarriesOnAcrossARestart(t *testing.T) {
 	got := lines(t, File{Path: path, MaxSize: 20, Keep: 3})
 	if len(got) != 7 || got[0] != "line 0002" || got[6] != "line 0008" {
 		t.Errorf("lines after restarts = %q", got)
+	}
+}
+
+// A restart with a smaller Keep deletes the rotated files beyond it at the
+// next rotation; Files would not list them, so the directory is read.
+func TestARestartWithALowerKeepPrunesTheFilesBeyondIt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "log")
+	for i := range 4 {
+		if err := (File{Path: path, MaxSize: 10, Keep: 3}).Append([]byte(fmt.Sprintf("old %04d\n", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []string{"log.1", "log.2", "log.3"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Fatalf("before the restart: %v", err)
+		}
+	}
+	for i := range 4 {
+		if err := (File{Path: path, MaxSize: 10, Keep: 1}).Append([]byte(fmt.Sprintf("new %04d\n", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := []string{"log", "log.1", "log.lock"}; !slices.Equal(names, want) {
+		t.Errorf("files after lowering keep = %q, want %q", names, want)
+	}
+	if got := lines(t, File{Path: path, MaxSize: 10, Keep: 1}); !slices.Equal(got, []string{"new 0002", "new 0003"}) {
+		t.Errorf("lines = %q", got)
 	}
 }
 

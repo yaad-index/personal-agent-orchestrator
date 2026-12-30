@@ -467,7 +467,7 @@ func (d *Dispatcher) PauseRunsOn(ctx context.Context, agent string, lost []strin
 	for _, r := range runs {
 		t := r.Task
 		warn := fmt.Sprintf("Task %s (%s) is paused: its agent %s no longer carries tag %q. Resume it (pao tasks resume %s) to dispatch it again, or cancel it.", t.ID, t.Title, agent, r.Tag, t.ID)
-		d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s is paused: the agent working it, %s, no longer carries tag %q, which the task needs. Only the operator can resume it.", head(t), agent, r.Tag))
+		d.Svc.notify(ctx, t, Pao, core.NoticeTaskPaused, fmt.Sprintf("%s is paused: the agent working it, %s, no longer carries tag %q, which the task needs. Only the operator can resume it.", head(t), agent, r.Tag))
 		if !t.OneOff && d.Svc.Tell != nil {
 			if err := d.Svc.Tell(ctx, agent, t.Owner, fmt.Sprintf("Task %s (%s) is paused: you no longer carry tag %q. Stop working on it.", t.ID, t.Title, r.Tag)); err != nil {
 				slog.Warn("dispatch: could not tell an agent to stop a paused task", "agent", agent, "task", t.ID, "error", err)
@@ -493,7 +493,7 @@ func (d *Dispatcher) PauseRunOf(ctx context.Context, agent, why string) bool {
 	if !paused {
 		return false
 	}
-	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s is paused: %s. Only the operator can resume it.", head(t), why))
+	d.Svc.notify(ctx, t, Pao, core.NoticeTaskPaused, fmt.Sprintf("%s is paused: %s. Only the operator can resume it.", head(t), why))
 	warn := fmt.Sprintf("Task %s (%s) is paused: %s. Resume it (pao tasks resume %s) to dispatch it again, or cancel it.", t.ID, t.Title, why, t.ID)
 	if d.Warn != nil {
 		d.Warn(warn)
@@ -517,7 +517,7 @@ func (d *Dispatcher) tellPaused(ctx context.Context, t Task, tag string) {
 	// The operator holds every tag (ADR-0068 point 4), so the owner of a
 	// paused task is never the operator.
 	warn := fmt.Sprintf("Task %s (%s) is paused: its owner %s no longer holds tag %q. Grant the tag again and resume it (pao tasks resume %s), or cancel it.", t.ID, t.Title, t.Owner, tag, t.ID)
-	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s is paused: you no longer hold tag %q, which it carries. Only the operator can resume it.", head(t), tag))
+	d.Svc.notify(ctx, t, Pao, core.NoticeTaskPaused, fmt.Sprintf("%s is paused: you no longer hold tag %q, which it carries. Only the operator can resume it.", head(t), tag))
 	if d.Warn != nil {
 		d.Warn(warn)
 		return
@@ -774,7 +774,7 @@ func (d *Dispatcher) pickedUp(ctx context.Context, t Task) {
 	if t.Owner == access.Agent(t.Assignee).String() {
 		return
 	}
-	d.Svc.notify(ctx, t, Pao, fmt.Sprintf("%s: picked up by agent %s.", head(t), t.Assignee))
+	d.Svc.notify(ctx, t, Pao, core.NoticeTaskPickedUp, fmt.Sprintf("%s: picked up by agent %s.", head(t), t.Assignee))
 }
 
 // releaseGone returns a regular assignment to the queue without delivering
@@ -799,7 +799,7 @@ func (d *Dispatcher) releaseGone(ctx context.Context, before Task) bool {
 		slog.Warn("dispatch: could not release a dead agent's task", "task", t.ID, "error", err)
 		return false
 	}
-	d.Svc.notify(ctx, t, Pao, head(t)+": "+why)
+	d.Svc.notify(ctx, t, Pao, core.NoticeTaskTakenBack, head(t)+": "+why)
 	return true
 }
 

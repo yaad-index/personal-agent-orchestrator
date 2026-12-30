@@ -696,21 +696,21 @@ func TestATaskNoticeGoesIntoARunningOwnersSessionElseToTheOperators(t *testing.T
 	notify := notifyOwner(fleet, inbox, func() string { return "[auto]" })
 	ctx := context.Background()
 
-	notify(ctx, "agent:boss", "Task t-1 (x): picked up by agent bee.")
+	notify(ctx, "agent:boss", core.Notice{}, "Task t-1 (x): picked up by agent bee.")
 	assert.Equal(t, []string{"boss: [auto] Task t-1 (x): picked up by agent bee."}, fleet.got, "into the owner agent's own session")
 	assert.Equal(t, []string{"agent:boss"}, fleet.owners, "for the owner: its own task")
 	assert.Empty(t, inbox.got)
 
-	notify(ctx, "operator", "Task t-2 (y): agent:bee reported it done.")
+	notify(ctx, "operator", core.Notice{}, "Task t-2 (y): agent:bee reported it done.")
 	m := <-inbox.got
 	assert.Equal(t, task.Pao, m.Sender)
 	assert.Equal(t, "[auto] Task t-2 (y): agent:bee reported it done.", m.Text)
 
-	notify(ctx, "agent:sleepy", "Task t-3 (z): agent:bee reported it done.")
+	notify(ctx, "agent:sleepy", core.Notice{}, "Task t-3 (z): agent:bee reported it done.")
 	assert.Equal(t, "[auto] For agent:sleepy, which is not running: Task t-3 (z): agent:bee reported it done.", (<-inbox.got).Text, "a stopped owner is neither woken nor queued for")
 
 	fleet.fail = fmt.Errorf("pane gone")
-	notify(ctx, "agent:boss", "Task t-4 (w): agent:bee reported it done.")
+	notify(ctx, "agent:boss", core.Notice{}, "Task t-4 (w): agent:bee reported it done.")
 	assert.Equal(t, "[auto] For agent:boss, which could not be told: Task t-4 (w): agent:bee reported it done.", (<-inbox.got).Text)
 	assert.Len(t, fleet.got, 1)
 }
