@@ -103,3 +103,27 @@ func TestBudgetWaitGroupsSeparateAccounts(t *testing.T) {
 	d.Pass(t.Context())
 	require.Len(t, *bodies, 2)
 }
+
+func TestBudgetWaitWarningWithBusyAgent(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{{Name: "bee", Profile: "writer", Tags: []string{"r"}, Running: true, Account: "sub"}}}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
+	h := headroomOf{"sub": true}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, h, o)
+	d.Warn = func(string) {}
+	holder := create(t, s, access.Operator, "r")
+	d.Pass(t.Context())
+	_, err := s.Report(t.Context(), access.Agent("bee"), holder.ID, Report{Status: Running})
+	require.NoError(t, err)
+
+	h["sub"] = false
+	job := create(t, s, access.Operator, "r")
+	bodies := waitWarnings(t, s)
+	now := at
+	s.Now = func() time.Time { return now }
+	d.Pass(t.Context())
+	now = now.Add(time.Hour)
+	d.Pass(t.Context())
+	require.Len(t, *bodies, 1)
+	require.Contains(t, (*bodies)[0], job.ID)
+	require.Contains(t, (*bodies)[0], "no budget headroom (account sub)")
+}

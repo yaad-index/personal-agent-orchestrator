@@ -289,7 +289,6 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			continue
 		}
 		agent, why := d.pick(t, candidates, busy)
-		agentBusy := why == agentsBusy
 		if agent == "" && d.OneOffs != nil {
 			profile, rwhy, detail := d.selectedProfile(t)
 			if profile != "" && d.spawnHeld(t.ID) {
@@ -343,7 +342,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			d.noOneOff(t, rwhy+detail)
 		}
 		if agent == "" {
-			d.noteWait(t.ID, why, "", agentBusy)
+			d.noteWait(t.ID, why, "", why == agentsBusy)
 			continue
 		}
 		account, rule := candidateBudget(candidates, agent)
