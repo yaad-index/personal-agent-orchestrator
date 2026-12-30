@@ -377,3 +377,42 @@ func TestManageConfiguredTrigger(t *testing.T) {
 	}
 	require.Empty(t, r.Live.Current().TriggerFiles)
 }
+
+func TestRootTriggerRenameAndPromotion(t *testing.T) {
+	path, r := reloadNode(t, "")
+	store := &trigger.Store{Dir: filepath.Join(filepath.Dir(path), "state", "triggers"), Live: r.Live}
+	promoted := false
+	svc := &nodeadmin.Service{Store: config.NewStore(path, r.nb.Loader, r.Live), Gate: triggerAdminGate{}, Carries: func(string) []string { return []string{"ops"} }, TierOf: func(tags []string) config.NodeTier {
+		for _, tag := range tags {
+			if tag == "ops" || promoted {
+				return config.NodeRoot
+			}
+		}
+		return config.NodeNone
+	}}
+	e := &trigger.Engine{Store: store, NodeAdmin: svc, Tasks: &task.Service{Store: &task.Store{Root: t.TempDir()}}}
+	ctx, who := t.Context(), access.Agent("helper")
+	tr, err := e.SetForOperator(ctx, who, manualTrigger("queue", "ops"))
+	require.NoError(t, err)
+	tr.State, tr.Unaccepted = trigger.Paused, true
+	require.NoError(t, store.Put(tr))
+	_, err = e.ManageTriggers(ctx, who, "rename", "queue", "next")
+	require.NoError(t, err)
+	got, err := store.Get("next")
+	require.NoError(t, err)
+	require.Equal(t, trigger.Paused, got.State)
+	require.True(t, got.Unaccepted)
+	require.Equal(t, who.String(), got.Maker)
+	_, err = e.ManageTriggers(ctx, who, "resume", "next", "")
+	require.NoError(t, err)
+	made, err := e.Fire(ctx, "next", trigger.FireInput{})
+	require.NoError(t, err)
+	require.NotEmpty(t, made.ID)
+	_, err = e.ManageTriggers(ctx, who, "remove", "next", "")
+	require.NoError(t, err)
+	_, err = e.SetForOperator(ctx, who, manualTrigger("ordinary", "team"))
+	require.NoError(t, err)
+	promoted = true
+	_, err = e.Fire(ctx, "ordinary", trigger.FireInput{})
+	require.ErrorIs(t, err, trigger.ErrForbidden)
+}
