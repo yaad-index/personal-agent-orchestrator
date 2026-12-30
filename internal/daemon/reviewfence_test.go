@@ -204,11 +204,20 @@ func TestAReviewerUnderAPersonsIdentityNeverApprovesNorMergesUnasked(t *testing.
 		`{` + pr + `, "event" : "REQUEST` + u("005f") + `CHANGES"}`,
 		`{` + pr + `,"event":"approve"}`,
 		`{` + pr + `,"Event":"APPROVE"}`,
-		`{` + pr + `,"event":"COMMENT","event":"APPROVE"}`,
 	} {
 		res := wait(call(review, args))
 		assert.True(t, res.IsError, "%s is refused", args)
 		assert.Contains(t, callText(t, res), "denied by policy", "%s is refused by the rule", args)
+	}
+	// Either order is ambiguous, even when the last value would trigger a deny.
+	for _, args := range []string{
+		`{"event":"APPROVE","event":"COMMENT"}`,
+		`{` + pr + `,"event":"COMMENT","event":"APPROVE"}`,
+		`{"reviews":[{"event":"APPROVE","event":"COMMENT"}]}`,
+	} {
+		res := wait(call(review, args))
+		assert.True(t, res.IsError, args)
+		assert.Contains(t, callText(t, res), "duplicate key", args)
 	}
 	qs, err := n.client.Questions(ctx)
 	require.NoError(t, err)

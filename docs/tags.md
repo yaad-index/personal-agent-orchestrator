@@ -151,7 +151,8 @@ tags:
 ]
 ```
 
-- **The deny** is checked before anything else: an operator's answer and a task's standing authorization don't reach past it. It refuses an approval or a change request.
+- **Duplicate keys** in any argument object, including one inside an array, cause pao to refuse the call before checking rules or forwarding it. Send each key once so pao and the server agree on its value.
+- **The deny** is checked first among rules: an operator's answer and a task's standing authorization don't reach past it. It refuses an approval or a change request.
 - **The red groups** are asked in every mode, ahead of an "always" answer and a task's standing authorization, for that once alone; one no one answers within `ask_timeout` is refused.
   - `housekeeping` keeps the tool to posting a review unless you say otherwise: deleting a pending review, and resolving or unresolving a thread, are asked. It lists the methods it names, so a method a later version of the server adds is not named. Check the tool's methods when you upgrade the server.
   - `merge` puts every merge to you, even for a task under standing authorization.
