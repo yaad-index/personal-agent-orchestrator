@@ -37,6 +37,8 @@ Each kind of notice has one level:
 | `update-failed` | error | pao couldn't update itself, or the update was rolled back. |
 | `agent-failed` | error | An agent couldn't start, a turn of its failed, a host refused a secret it was given, or a compaction didn't complete. |
 
+A refused secret is told when a host answers HTTP 401 to a call pao filled the secret into, once per secret until a call with it is accepted again, and then its acceptance. A 401 whose challenge (`WWW-Authenticate`) doesn't offer the scheme the secret was sent in refused the form, not the secret, and isn't told; github.com's Git endpoint answers that way to a token sent as `Bearer`, because it takes a token only as `Basic`. Each refusal is logged with the request's method and path, never its query.
+
 A task notice to an agent owner that couldn't be delivered to that agent goes to the operators at warn at least. A new kind of notice gets a level when it is added (`core.NoticeKindLevels`, which a test holds to this table).
 
 Some messages from pao aren't notices, so they always show in chat and aren't written to the folder:

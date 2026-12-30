@@ -1,6 +1,8 @@
 package egress
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 )
 
 // loginConfig has account "sub" whose login is delivered at the proxy,
@@ -132,24 +135,24 @@ func TestAnAccountsLoginIsResolvedOnlyForTheProxy(t *testing.T) {
 func TestARefusedSecretIsToldOnceAndItsAcceptanceAgain(t *testing.T) {
 	var told []string
 	r := &refusals{o: loginConfig(t), tell: func(s string) { told = append(told, s) }}
-	r.answered("a", "claude-login", "api.anthropic.com", http.StatusOK)
+	r.answered(proxy.Answer{Agent: "a", Secret: "claude-login", Host: "api.anthropic.com", Status: http.StatusOK})
 	assert.Empty(t, told)
-	r.answered("a", "claude-login", "api.anthropic.com", http.StatusUnauthorized)
-	r.answered("b", "claude-login", "api.anthropic.com", http.StatusUnauthorized)
+	r.answered(proxy.Answer{Agent: "a", Secret: "claude-login", Host: "api.anthropic.com", Status: http.StatusUnauthorized})
+	r.answered(proxy.Answer{Agent: "b", Secret: "claude-login", Host: "api.anthropic.com", Status: http.StatusUnauthorized})
 	require.Len(t, told, 1, "once, however many calls are refused")
 	assert.Contains(t, told[0], `Account "sub"'s login token was refused by api.anthropic.com (HTTP 401), on a call of agent a`)
 	assert.Contains(t, told[0], "Run `claude setup-token`, put the new token in secret \"claude-login\"")
-	r.answered("a", "claude-login", "api.anthropic.com", http.StatusTooManyRequests)
-	r.answered("a", "claude-login", "api.anthropic.com", http.StatusForbidden)
+	r.answered(proxy.Answer{Agent: "a", Secret: "claude-login", Host: "api.anthropic.com", Status: http.StatusTooManyRequests})
+	r.answered(proxy.Answer{Agent: "a", Secret: "claude-login", Host: "api.anthropic.com", Status: http.StatusForbidden})
 	assert.Len(t, told, 1, "another error is not an acceptance")
-	r.answered("a", "claude-login", "api.anthropic.com", http.StatusOK)
+	r.answered(proxy.Answer{Agent: "a", Secret: "claude-login", Host: "api.anthropic.com", Status: http.StatusOK})
 	require.Len(t, told, 2)
 	assert.Equal(t, `Account "sub"'s login token is accepted by api.anthropic.com again.`, told[1])
 
-	r.answered("a", "tool", "tool.test", http.StatusUnauthorized)
+	r.answered(proxy.Answer{Agent: "a", Secret: "tool", Host: "tool.test", Status: http.StatusUnauthorized})
 	require.Len(t, told, 3)
 	assert.Equal(t, `Secret "tool" was refused by tool.test (HTTP 401), on a call of agent a: it may have expired or been revoked.`, told[2])
-	r.answered("a", "tool", "tool.test", http.StatusNoContent)
+	r.answered(proxy.Answer{Agent: "a", Secret: "tool", Host: "tool.test", Status: http.StatusNoContent})
 	assert.Equal(t, `Secret "tool" is accepted by tool.test again.`, told[3])
 }
 
@@ -172,4 +175,35 @@ func TestRenewalUsesTheAccountReaderCommand(t *testing.T) {
 	const tail = ` the new token in secret "login", set the account's login issued day, and restart its agents.`
 	assert.Equal(t, "Run `example renew`, put"+tail, renewal(&backend.Login{RenewCommand: "example renew"}, "login"))
 	assert.Equal(t, "Put"+tail, renewal(&backend.Login{}, "login"))
+}
+
+// A Git push that sends the token as Bearer to a host that takes it only as
+// Basic is refused, then pushes with Basic: the secret works, so no one is told,
+// and the refusal of the form is logged with its method and path (#1059).
+func TestARefusalOfTheFormASecretWasSentInIsNotToldAndIsLoggedWithItsRequest(t *testing.T) {
+	var logs bytes.Buffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(was) })
+	var told []string
+	r := &refusals{o: loginConfig(t), tell: func(s string) { told = append(told, s) }}
+	refs := proxy.Answer{Agent: "a", Secret: "forge_github", Host: "github.com", Method: http.MethodGet, Path: "/o/r.git/info/refs"}
+	bearer := refs
+	bearer.Status, bearer.FormRefused = http.StatusUnauthorized, true
+	r.answered(bearer)
+	basic := refs
+	basic.Status = http.StatusOK
+	r.answered(basic)
+	pack := basic
+	pack.Method, pack.Path = http.MethodPost, "/o/r.git/git-receive-pack"
+	r.answered(pack)
+	assert.Empty(t, told, "the secret was never refused")
+	assert.Contains(t, logs.String(), `level=INFO msg="egress: a host refused the form a secret was sent in, not the secret"`)
+	assert.Contains(t, logs.String(), "method=GET path=/o/r.git/info/refs status=401")
+
+	refused := refs
+	refused.Method, refused.Path, refused.Status = http.MethodPost, "/o/r.git/git-receive-pack", http.StatusUnauthorized
+	r.answered(refused)
+	require.Len(t, told, 1, "a 401 to the form the host asks for is a refusal")
+	assert.Contains(t, logs.String(), `level=WARN msg="egress: a host refused a secret pao put in" agent=a secret=forge_github host=github.com method=POST path=/o/r.git/git-receive-pack status=401`)
 }

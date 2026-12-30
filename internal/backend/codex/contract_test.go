@@ -124,8 +124,8 @@ func proxyFixtureEnv(t *testing.T, name, variable string, resolve func() string,
 			}
 			return []byte(resolve()), nil
 		}),
-		Answered: func(agent, secret, host string, status int) {
-			if agent == name && secret == "research-key" && host == "a.test" && status == http.StatusOK {
+		Answered: func(a egressproxy.Answer) {
+			if a.Agent == name && a.Secret == "research-key" && a.Host == "a.test" && a.Status == http.StatusOK {
 				fills.Add(1)
 			}
 		},
