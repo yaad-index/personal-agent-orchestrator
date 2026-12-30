@@ -4,24 +4,49 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestBothDestinationsExcludeCredentials(t *testing.T) {
+func TestNodeLogSeparatesOperatorDiagnostics(t *testing.T) {
 	dir := t.TempDir()
 	var stderr bytes.Buffer
-	l := New(dir, &stderr).With("Authorization", "Bearer private-token")
+	l := New(dir, &stderr).With("agent", "worker", "detail", "operator only")
+	l.WithGroup("request").Error("update failed", "code", 503, "error", errors.New("connection refused"), "url", "private endpoint")
+	require.Contains(t, stderr.String(), "operator only")
+	require.Contains(t, stderr.String(), `request.error="connection refused"`)
+	b, err := os.ReadFile(filepath.Join(dir, "node.log"))
+	require.NoError(t, err)
+	_, event, _ := strings.Cut(string(b), " ")
+	require.Equal(t, "ERROR update failed agent=\"worker\" code=503\n", event)
+}
+
+func TestNodeLogExcludesCredentialFields(t *testing.T) {
+	dir := t.TempDir()
+	l := New(dir, io.Discard).With("Authorization", "Bearer private-token")
 	l.WithGroup("request").Error("update failed", "url", "https://user:password@host", "error", errors.New("secret-value"), "credential", "private-key")
 	b, err := os.ReadFile(filepath.Join(dir, "node.log"))
 	require.NoError(t, err)
-	require.Equal(t, stderr.String(), string(b))
 	_, event, _ := strings.Cut(string(b), " ")
 	require.Equal(t, "ERROR update failed\n", event)
+}
+
+func TestOversizeMessageEndsOnRuneBoundary(t *testing.T) {
+	dir := t.TempDir()
+	r := slog.NewRecord(time.Unix(0, 0), slog.LevelInfo, strings.Repeat("界", segment/3), 0)
+	require.NoError(t, (handler{dir: dir, stderr: io.Discard}).Handle(t.Context(), r))
+	b, err := os.ReadFile(filepath.Join(dir, "node.log"))
+	require.NoError(t, err)
+	require.True(t, utf8.Valid(b))
+	require.LessOrEqual(t, len(b), segment)
+	require.Equal(t, byte('\n'), b[len(b)-1])
 }
 
 func TestRotationRestartAndFilters(t *testing.T) {

@@ -9,9 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const segment = 1 << 20
@@ -30,25 +32,50 @@ type Result struct {
 type handler struct {
 	dir    string
 	stderr io.Writer
+	fields string
 }
 
 func New(dir string, stderr io.Writer) *slog.Logger {
-	return slog.New(handler{dir, stderr})
+	console := slog.NewTextHandler(stderr, nil)
+	if dir == "" {
+		return slog.New(console)
+	}
+	return slog.New(slog.NewMultiHandler(console, handler{dir: dir, stderr: stderr}))
 }
 
-// Only fixed event messages cross the logging boundary. Never format
-// attributes (including inherited values, errors, URLs and request bodies).
-func (h handler) WithAttrs([]slog.Attr) slog.Handler           { return h }
+// Only operational identifiers and numeric codes belong in the agent-readable
+// history. Never stringify arbitrary values such as errors or request bodies.
+func field(a slog.Attr) string {
+	switch a.Key {
+	case "agent", "tier", "action", "provider":
+		if a.Value.Kind() == slog.KindString {
+			return " " + a.Key + "=" + strconv.Quote(a.Value.String())
+		}
+	case "code":
+		if a.Value.Kind() == slog.KindInt64 || a.Value.Kind() == slog.KindUint64 {
+			return " code=" + a.Value.String()
+		}
+	}
+	return ""
+}
+
+func (h handler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	for _, a := range attrs {
+		h.fields += field(a)
+	}
+	return h
+}
 func (h handler) WithGroup(string) slog.Handler                { return h }
 func (h handler) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelInfo }
 func (h handler) Handle(_ context.Context, r slog.Record) error {
-	line := r.Time.UTC().Format(time.RFC3339Nano) + " " + r.Level.String() + " " + strings.ReplaceAll(r.Message, "\n", " ") + "\n"
+	r.Attrs(func(a slog.Attr) bool { h.fields += field(a); return true })
+	line := r.Time.UTC().Format(time.RFC3339Nano) + " " + r.Level.String() + " " + strings.ReplaceAll(r.Message, "\n", " ") + h.fields + "\n"
 	if len(line) > segment {
-		line = line[:segment-1] + "\n"
-	}
-	_, err := io.WriteString(h.stderr, line)
-	if h.dir == "" {
-		return err
+		end := segment - 1
+		for end > 0 && !utf8.RuneStart(line[end]) {
+			end--
+		}
+		line = line[:end] + "\n"
 	}
 	if e := locked(h.dir, func(path string) error {
 		info, e := os.Stat(path)
@@ -67,7 +94,7 @@ func (h handler) Handle(_ context.Context, r slog.Record) error {
 		_, _ = io.WriteString(h.stderr, "node log write failed\n")
 		return e
 	}
-	return err
+	return nil
 }
 
 // Supervisor and child overlap. Lock a stable inode across rotation.
@@ -135,5 +162,5 @@ func Read(dir string, q Filter) (Result, error) {
 // event names by the standard library's log-to-slog bridge.
 func Install(dir string) {
 	slog.SetDefault(New(dir, os.Stderr))
-	log.SetOutput(io.Discard)
+	log.SetOutput(os.Stderr)
 }

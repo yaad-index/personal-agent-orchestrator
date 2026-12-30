@@ -623,5 +623,5 @@ text filter to see stops, starts and when the new build began serving.
 
 The daemon and supervisor write event messages to standard error and keep
 `node.log` and one previous segment `node.log.1` in the state directory, each
-at most 1 MiB. Free-form attributes including underlying errors are omitted
-from both destinations to keep credentials out of the log.
+at most 1 MiB. Standard error retains structured diagnostics. The files keep
+only event messages, agent, tier, action, provider and numeric code fields.

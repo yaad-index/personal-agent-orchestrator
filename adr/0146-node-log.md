@@ -9,8 +9,8 @@ The service manager's journal is outside the agent's sandbox and may include
 unrelated services.
 
 Keep a bounded history in node state alongside standard error. The supervisor
-and daemon write to the same history through restarts. Emit fixed event messages
-without arbitrary error strings, request contents or credentials at either sink.
+and daemon write to the same history through restarts. Keep structured diagnostics on standard error. Store fixed event messages
+and selected operational fields in the file. Mask credentials at the source.
 
 Reading these events is node-admin upkeep. Gate each read under the shipped
 yellow node-admin group, without the green exception for ordinary reads.
