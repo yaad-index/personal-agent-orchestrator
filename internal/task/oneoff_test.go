@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -912,4 +913,87 @@ func TestMountWaitIgnoresFreshWorkerNames(t *testing.T) {
 	got := get(t, s, job.ID)
 	require.Equal(t, Assigned, got.Status)
 	require.Len(t, got.Log, start+4)
+}
+
+// registeredOneOffs keeps each one-off it starts in the fleet's candidates, as
+// the registry does, until it is killed. While one is registered, the folder it
+// holds read-write is held: a start for another task is refused. kill, when
+// set, holds a kill before the one-off leaves the registry.
+type registeredOneOffs struct {
+	*fakeOneOffs
+	fleet   *fakeFleet
+	kill    chan struct{}
+	killing chan struct{}
+}
+
+func (r *registeredOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string, starting func(string)) (core.Profile, error) {
+	r.fleet.mu.Lock()
+	defer r.fleet.mu.Unlock()
+	if len(r.fleet.candidates) > 0 {
+		return core.Profile{}, fmt.Errorf("%w: folder /srv/data is held read-write by agent %q", core.ErrUnavailable, r.fleet.candidates[0].Name)
+	}
+	p, err := r.fakeOneOffs.Spawn(ctx, owner, profile, secret, checkout, channel, tags, starting)
+	if err == nil {
+		r.fleet.candidates = append(r.fleet.candidates, Candidate{Profile: profile, Name: p.Name, Tags: p.Tags, Account: "sub", Running: true})
+	}
+	return p, err
+}
+
+func (r *registeredOneOffs) Kill(ctx context.Context, owner access.Subject, agent, transcript string) (string, bool, error, error) {
+	close(r.killing)
+	<-r.kill
+	r.fleet.mu.Lock()
+	r.fleet.candidates = slices.DeleteFunc(r.fleet.candidates, func(c Candidate) bool { return c.Name == agent })
+	r.fleet.mu.Unlock()
+	return r.fakeOneOffs.Kill(ctx, owner, agent, transcript)
+}
+
+// TestAWaitingTaskGoesToAFreshOneOffNotTheOneBeingRemoved pins #1071: two
+// tasks need the same read-write folder. When the first one-off finishes, it
+// stays registered while it is removed, but it is never a candidate for the
+// second task, which goes straight to a new one-off.
+func TestAWaitingTaskGoesToAFreshOneOffNotTheOneBeingRemoved(t *testing.T) {
+	fleet := &fakeFleet{}
+	r := &registeredOneOffs{fakeOneOffs: &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}, fleet: fleet, kill: make(chan struct{}), killing: make(chan struct{})}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, r.fakeOneOffs)
+	d.OneOffs = r
+	release := releaseOnCleanup(t, r.kill)
+
+	first := create(t, s, access.Operator, "r")
+	passUntil(t, d, func() bool { return get(t, s, first.ID).Assignee != "" })
+	require.Equal(t, "writer-a", get(t, s, first.ID).Assignee)
+	second := create(t, s, access.Operator, "r")
+	passUntil(t, d, func() bool {
+		return slices.ContainsFunc(get(t, s, second.ID).Log, func(e LogEntry) bool { return strings.Contains(e.Text, "held read-write by agent") })
+	})
+
+	_, err := s.Report(t.Context(), access.Agent("writer-a"), first.ID, Report{Status: Done})
+	require.NoError(t, err)
+	// The first one-off is being removed and is still registered: passes in
+	// this window must not hand it the second task.
+	passUntil(t, d, func() bool {
+		select {
+		case <-r.killing:
+			return true
+		default:
+			return false
+		}
+	})
+	for range 3 {
+		d.Pass(t.Context())
+	}
+	assert.Empty(t, get(t, s, second.ID).Assignee, "a one-off being removed is no candidate")
+
+	release()
+	passUntil(t, d, func() bool { return get(t, s, second.ID).Assignee != "" })
+	got := get(t, s, second.ID)
+	assert.Equal(t, "writer-b", got.Assignee)
+	var assigned []string
+	for _, e := range got.Log {
+		assert.NotContains(t, e.Text, "writer-a could not be told", "no failed delivery to the removed one-off")
+		if strings.HasPrefix(e.Text, "assigned to ") {
+			assigned = append(assigned, e.Text)
+		}
+	}
+	assert.Equal(t, []string{"assigned to writer-b, a one-off from profile writer"}, assigned, "one assignment, to the fresh one-off")
 }

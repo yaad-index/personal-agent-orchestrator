@@ -187,9 +187,19 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 	// parked holds, for each trigger, the one-offs of its tasks that wait on
 	// the operator and so hold no turn.
 	parked := map[string][]string{}
+	// A one-off is started for its task and removed when that is over
+	// (ADR-0068 point 6). One still starting, or one whose task is over and
+	// which is being removed, is registered and so among the candidates, but
+	// it never takes another task (#1071).
+	for name := range d.launchingSet() {
+		busy[name] = true
+	}
 	var open []Task
 	for _, e := range all {
 		t := e.Task
+		if t.OneOff && t.Assignee != "" {
+			busy[t.Assignee] = true
+		}
 		switch {
 		case t.Assignee != "" && !t.stopped():
 			if d.assigneeGone(ctx, t) || d.assigneeUnresponsive(ctx, t) {
@@ -371,6 +381,18 @@ func (d *Dispatcher) finishSpawn(ps *pendingStart) {
 	d.starts = slices.DeleteFunc(d.starts, func(p *pendingStart) bool { return p == ps })
 	d.mu.Unlock()
 	close(ps.done)
+}
+
+// launchingSet is the names of the one-offs being started, before their
+// tasks are assigned to them.
+func (d *Dispatcher) launchingSet() map[string]bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make(map[string]bool, len(d.launches))
+	for name := range d.launches {
+		out[name] = true
+	}
+	return out
 }
 
 // stillOpen says the task is still open and has no assignee.
