@@ -498,3 +498,10 @@ func (s *syncBuffer) String() string {
 func LookupPublic(context.Context, string, string) ([]netip.Addr, error) {
 	return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil
 }
+
+// Client returns a client and the environment delivered to the agent.
+func Client(t *testing.T, eg core.Egress) (*http.Client, map[string]string) {
+	t.Helper()
+	env := envMap(eg.Env)
+	return agentClient(t, eg, env), env
+}

@@ -114,7 +114,8 @@ type Driver struct {
 	LookupNetIP func(context.Context, string, string) ([]netip.Addr, error)
 	// Carries gives the tags an agent carries now, read at each request
 	// that would put in a secret with tags (ADR-0109). Nil carries none, so
-	// only a secret with no tags is put in.
+	// only a secret with no tags is put in. A nil result indicates no
+	// active identity, an empty non-nil slice a live agent without tags.
 	Carries func(agent string) []string
 
 	mu   sync.Mutex

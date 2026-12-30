@@ -65,6 +65,27 @@ func carriedTags(reg *registry.Registry, runOf func(agent string) (task.Task, bo
 	}
 }
 
+// egressTags distinguishes a missing run (nil) from a live agent
+// carrying no tags. Only injection includes the pre-assignment window.
+func egressTags(reg *registry.Registry, dispatcher func() *task.Dispatcher) func(string) []string {
+	return func(name string) []string {
+		v, ok := reg.TempOf(name)
+		if !ok {
+			return nil
+		}
+		if v.Info.OneOff {
+			d := dispatcher()
+			if d == nil || !d.EgressRun(name, v.Profile.Tags) {
+				return nil
+			}
+		}
+		if v.Profile.Tags == nil {
+			return []string{}
+		}
+		return v.Profile.Tags
+	}
+}
+
 // launchTags gives the tags an agent starts with: its profile's, a one-off's
 // included before its run is recorded, as its launch comes first.
 func launchTags(reg *registry.Registry) func(string) []string {

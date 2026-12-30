@@ -298,7 +298,7 @@ func (o taskOneOffs) LaunchProfiles() []task.Profile {
 	return out
 }
 
-func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string) (worker core.Profile, err error) {
+func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string, starting func(string)) (worker core.Profile, err error) {
 	if channel == "" {
 		channel = "local"
 	}
@@ -310,6 +310,7 @@ func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, s
 		return core.Profile{}, err
 	}
 	req.Name = name
+	starting(name)
 	if o.egress != nil {
 		switch err := o.egress.Register(name); {
 		case errors.Is(err, egress.ErrUnconfined):
