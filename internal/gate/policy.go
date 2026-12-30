@@ -144,8 +144,9 @@ type Policy struct {
 	rules []Rule
 	// builtin is how many rules at the end of rules are builtin: never stored.
 	builtin int
-	// Dropped are the stored rules loading took out, for exec tools that no
-	// longer exist (ADR-0074 point 5).
+	// Dropped are the stored rules loading took out: those for exec tools
+	// that no longer exist (ADR-0074 point 5), and remembered approvals of a
+	// command with a scope this pao does not know (ADR-0091).
 	Dropped []Rule
 }
 
@@ -183,6 +184,7 @@ func LoadPolicy(path string, extra ...Rule) (*Policy, error) {
 	if err := p.dropLegacyExec(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	p.dropUnknownScopes()
 	stored := len(p.rules)
 	for i := range p.rules {
 		if err := p.rules[i].compile(); err != nil {
@@ -194,7 +196,7 @@ func LoadPolicy(path string, extra ...Rule) (*Policy, error) {
 	}
 	if len(p.Dropped) > 0 {
 		if err := p.persist(p.rules[:stored]); err != nil {
-			return nil, fmt.Errorf("%s: dropping the rules for removed exec tools: %w", path, err)
+			return nil, fmt.Errorf("%s: dropping lapsed rules: %w", path, err)
 		}
 	}
 	return p, nil
@@ -246,6 +248,24 @@ func (p *Policy) dropLegacyExec() error {
 	}
 	p.rules = kept
 	return nil
+}
+
+// dropUnknownScopes takes out of the stored rules the remembered approvals of
+// a command with a scope this pao does not know, as one written by a later
+// version leaves after a rollback, and keeps them in Dropped for the caller to
+// report. Only a command rule that allows has a scope, so what lapses is a
+// grant, asked again, never a restriction; any other rule with an unknown
+// scope is left to fail loading.
+func (p *Policy) dropUnknownScopes() {
+	kept := p.rules[:0]
+	for _, r := range p.rules {
+		if r.Command != nil && r.Effect == EffectAllow && !r.Scope.Valid() {
+			p.Dropped = append(p.Dropped, r)
+			continue
+		}
+		kept = append(kept, r)
+	}
+	p.rules = kept
 }
 
 // Lookup returns the first rule matching the action.

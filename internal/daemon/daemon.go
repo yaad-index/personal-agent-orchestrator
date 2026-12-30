@@ -734,6 +734,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	for _, r := range policy.Dropped {
+		if !r.Scope.Valid() {
+			// A scope from a later pao (ADR-0091): the command is asked again.
+			slog.Warn("dropped a remembered approval with a scope this pao does not know", "tool", r.Tool, "binary", r.Command.Binary, "scope", r.Scope)
+			continue
+		}
 		// The per-grant exec tools are gone (ADR-0074 point 5): what was
 		// remembered for one is asked again, and remembered on its host.
 		slog.Warn("dropped a remembered approval for a removed exec tool", "tool", r.Tool)

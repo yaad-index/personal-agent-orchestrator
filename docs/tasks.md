@@ -274,6 +274,8 @@ A shell command is decided command by command. The line is parsed the way the sh
 
 A pao from before scopes refuses a policy file that holds such a rule, as it refuses any field it does not know, and does not start. Before rolling a node back to such a version, take back its approvals remembered with any arguments.
 
+A pao that knows scopes but not the one a rule holds, as after a rollback below a later scope, drops that approval when it starts and warns of it: the command is asked again.
+
 A line that only reads runs unasked, wherever reads do (`read` in `gate.auto_allow`, the default). Every command in it must be a plain call of a reader: `ls`, `cat`, `head`, `tail`, `wc`, `stat`, `file`, `du`, `df`, `tree`, `realpath`, `readlink`, `basename`, `dirname`, `pwd`, `grep`, `rg`, `fd`, `find`, `which`, `type`, `whereis`, `sort`, `uniq`, `cut`, `tr`, `nl`, `tac`, `column`, `diff`, `comm`, `jq`, `date`, `whoami`, `id`, `uname`, `hostname`, `uptime`, `free`, `ps`, `printenv`, `echo`, `printf` or `cd`. A plain call is:
 - run by name, not by a path;
 - not under `sudo`, a wrapper or an environment assignment;
