@@ -119,6 +119,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0143 — Optional echo of voice notes](0143-voice-note-echo.md) (#1025)
 - [0144 — A running agent's mounts change only at its next start](0144-a-running-agents-mounts-change-only-at-its-next-start.md) (amends 0112 point 6, 0116 point 5; #1024)
 - [0145 — Trigger templates belong in configuration](0145-trigger-templates-in-configuration.md) (refines 0060 point 7, #1035)
+- [0146 — Configured agents are withdrawn; every agent starts from a profile](0146-configured-agents-are-withdrawn.md) (amends 0065 points 5 and 7, 0058 points 7 and 8, 0130 point 2, 0142; #1020)
 
 ## Withdrawn
 
