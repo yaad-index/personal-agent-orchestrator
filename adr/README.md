@@ -123,6 +123,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0147 — Node administrators can read the node log](0147-node-log.md) (amends 0137, #1033)
 - [0148 — Notice levels, with every notice kept in a person's operational folder](0148-notice-levels-and-the-operational-folder.md) (amends 0061's delivery to operators, 0112 point 7; #1040)
 - [0149 — Node management covers the operator’s whole node](0149-node-operator-coverage.md) (proposed amendment to 0137, #1030)
+- [0150 — Ask the operator to accept an agent-made task](0150-task-acceptance.md) (proposed amendment to 0073 and 0148, #1050)
 
 ## Withdrawn
 

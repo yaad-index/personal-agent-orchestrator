@@ -271,9 +271,13 @@ func (l *Layer) noticeMay(at origin, m core.Message) bool {
 // binding. Never to every conversation as Notify does. Like Notify, it is
 // stored in no agent's scope.
 func (l *Layer) NotifyOperators(ctx context.Context, m core.Message) (core.Message, error) {
+	return l.sendOperators(ctx, m, notificationChannel)
+}
+
+func (l *Layer) sendOperators(ctx context.Context, m core.Message, purpose deliveryPurpose) (core.Message, error) {
 	m.Kind = core.MessageSystemEvent
 	defer l.sent(ctx, "", m)
-	targets := l.operatorsPrivately("", m, notificationChannel)
+	targets := l.operatorsPrivately("", m, purpose)
 	if len(targets) == 0 && m.Notice != nil {
 		return m, nil
 	}
@@ -345,4 +349,15 @@ func (l *Layer) AgentRestarted(ctx context.Context, agent, text string) error {
 		return err
 	}
 	return l.sendRouted(ctx, m, r)
+}
+
+// AskOperators sends an operator decision on each operator's permission channel.
+func (l *Layer) AskOperators(ctx context.Context, m core.Message) (core.Message, error) {
+	return l.sendOperators(ctx, m, permissionAskChannel)
+}
+
+// RecordOperators files an event whose chat delivery is handled by an ask.
+func (l *Layer) RecordOperators(ctx context.Context, m core.Message) {
+	defer l.sent(ctx, "", m)
+	l.operatorsPrivately("", m, notificationChannel)
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
 )
@@ -21,14 +22,15 @@ import (
 // surface's own stream, binding, view, agent and gate operations, with the same checks, so a
 // command can do nothing from chat that the operator could not do at the node.
 type chatCommands struct {
-	nb       nodeBackends
-	prompts  *prompt.Pending
-	streams  *streamAPI
-	standing *standingAPI
-	temps    *tempAPI
-	decider  *gate.Pending
-	agents   interface{ Agents() []mcpsrv.AgentInfo }
-	auth     access.Authorizer
+	nb         nodeBackends
+	prompts    *prompt.Pending
+	streams    *streamAPI
+	standing   *standingAPI
+	temps      *tempAPI
+	decider    *gate.Pending
+	acceptance *taskAcceptance
+	agents     interface{ Agents() []mcpsrv.AgentInfo }
+	auth       access.Authorizer
 	// profiles finds an agent of this node by name, for its working directory.
 	profiles func(name string) (core.Profile, core.State, bool)
 	// mode is an agent's permission mode (ADR-0094); nil shows none.
@@ -116,10 +118,13 @@ func (c chatCommands) View(ctx context.Context, by command.By, agent, action str
 	return c.streams.viewBy(ctx, by, agent, action)
 }
 
-func (c chatCommands) Decide(_ context.Context, id, decision, reason string) error {
+func (c chatCommands) Decide(ctx context.Context, id, decision, reason string) error {
 	ans, ok := gate.ParseAnswer(decision, reason)
 	if !ok {
 		return fmt.Errorf(`decision must be "allow", "always" or "deny", not %q`, decision)
+	}
+	if c.acceptance != nil && task.ValidID(id) {
+		return c.acceptance.answer(ctx, id, ans)
 	}
 	return c.decider.Answer(id, ans)
 }

@@ -306,3 +306,23 @@ func TestAnOperatorWithNoChannelStillHasEveryNoticeFiled(t *testing.T) {
 	assert.Empty(t, shownLocally())
 	assert.Empty(t, taken(chs), "no chat shows it")
 }
+
+func TestTaskAcceptanceFilesTheWaitAndAnswerAndOnlyChatsTheAsk(t *testing.T) {
+	l, id, chs := twoProviders(t)
+	id.asks = map[string]string{"alice": "dcdm"}
+	n := levelLog{Folders: operational.Folders{Root: t.TempDir()}, levels: map[string]core.NoticeLevel{"alice": core.NoticeInfo}}
+	l.SetNoticeLog(n)
+	ctx := t.Context()
+	l.RecordOperators(ctx, noticeOf(core.NoticeTaskWaiting, "full description"))
+	_, err := l.AskOperators(ctx, question)
+	require.NoError(t, err)
+	l.RecordOperators(ctx, noticeOf(core.NoticeTaskStatus, "accepted"))
+	assert.Equal(t, map[string]map[string][]string{"dcdm": {"od": {"allow?"}}}, taken(chs))
+	lines := filed(t, n.Folders, "alice")
+	require.Len(t, lines, 2)
+	assert.Contains(t, lines[0], "full description")
+	assert.Contains(t, lines[1], "accepted")
+	_, err = l.NotifyOperators(ctx, noticeOf(core.NoticeTaskWaiting, "no agent"))
+	require.NoError(t, err)
+	assert.Contains(t, taken(chs)["chat"]["op"], "no agent")
+}

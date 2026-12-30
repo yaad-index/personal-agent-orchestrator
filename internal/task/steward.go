@@ -342,10 +342,14 @@ func (s *Service) Accept(ctx context.Context, who access.Subject, id string) (Ta
 	if t.AwaitsAcceptance {
 		text = "accepted as it stands: standing authorization on, and it is dispatched"
 	}
+	waiting := t.AwaitsAcceptance
 	t.Unaccepted, t.AwaitsAcceptance = false, false
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryLog, Text: text})
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, err
+	}
+	if waiting && s.Acceptance != nil {
+		s.Acceptance.Settled(t, "accepted")
 	}
 	s.changed()
 	return t, nil
@@ -402,11 +406,15 @@ func (s *Service) reject(ctx context.Context, who access.Subject, id, reason str
 	if reason != "" {
 		text += ": " + reason
 	}
+	waiting := t.AwaitsAcceptance
 	t.AwaitsAcceptance = false
 	t.setStatus(Canceled)
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Canceled, Text: truncate(text)})
 	if err := s.Store.Put(FolderArchive, t); err != nil {
 		return Task{}, err
+	}
+	if waiting && s.Acceptance != nil {
+		s.Acceptance.Settled(t, "rejected")
 	}
 	s.changed()
 	return t, nil

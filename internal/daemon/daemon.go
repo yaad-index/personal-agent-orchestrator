@@ -1015,7 +1015,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 
 	var localOpts []local.Option
 
-	layer.SetCommands(chatCommands{nb: nb, prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, mode: gt.Mode, modes: agentModer{reg: reg, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)}, views: browserViews{handles: handles, upstreams: proxy}, owners: ownersOf(cfg)})
+	acceptance := &taskAcceptance{layer: layer, label: notifyLabel, tasks: tasks}
+	layer.SetCommands(chatCommands{acceptance: acceptance, nb: nb, prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, mode: gt.Mode, modes: agentModer{reg: reg, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)}, views: browserViews{handles: handles, upstreams: proxy}, owners: ownersOf(cfg)})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
@@ -1073,6 +1074,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	dispatcher.Gone = sessions.gone
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
 	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
+	tasks.Acceptance = acceptance
 	tasks.Deliver = func(ctx context.Context, agent, owner, text string) error {
 		return fleet.Deliver(ctx, agent, owner, notifyLabel()+" "+text)
 	}
