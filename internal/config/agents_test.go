@@ -152,12 +152,14 @@ func testAgentFilesRefused(t *testing.T, path string) {
 func TestAutoRestartPerAgentIsRefusedAtLoad(t *testing.T) {
 	path := setup(t, map[string]string{"cc.yaml": ccTemplate})
 	base := "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"
-	write(t, path, base+"auto_restart:\n  enabled: true\n  agents:\n    notes: false\n")
-	_, err := Load(path)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "auto_restart.agents is withdrawn")
-	assert.ErrorContains(t, err, "auto_restart.profiles")
-	assert.ErrorContains(t, err, "ADR-0146")
+	for _, agents := range []string{" \n    notes: false", " {}", " null", "", " []"} {
+		write(t, path, base+"auto_restart:\n  enabled: true\n  agents:"+agents+"\n")
+		_, err := Load(path)
+		require.Error(t, err, "agents:%s is refused whenever the key is present", agents)
+		assert.ErrorContains(t, err, "auto_restart.agents is withdrawn")
+		assert.ErrorContains(t, err, "auto_restart.profiles")
+		assert.ErrorContains(t, err, "ADR-0146")
+	}
 
 	write(t, path, base+"auto_restart:\n  enabled: true\n  profiles:\n    cc: false\n")
 	cfg, err := Load(path)
@@ -175,7 +177,6 @@ func TestAutoRestartIsSwitchedByProfile(t *testing.T) {
 	off := AutoRestart{Profiles: map[string]bool{"cc": true}}
 	assert.True(t, off.Allows("cc"), "a profile switched on where the node's is off")
 	assert.False(t, off.Allows("other"))
-	assert.False(t, AutoRestart{Agents: map[string]bool{"cc": true}}.Allows("cc"), "the withdrawn per-agent switch is never read")
 }
 
 func TestTheNodeMayNameItsOwner(t *testing.T) {

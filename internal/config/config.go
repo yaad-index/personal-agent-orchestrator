@@ -39,8 +39,10 @@ import (
 type AutoRestart struct {
 	Enabled  bool            `yaml:"enabled"`
 	Profiles map[string]bool `yaml:"profiles"`
-	// Agents was the switch by configured agent name. It is refused at load.
-	Agents map[string]bool `yaml:"agents"`
+	// Agents was the switch by configured agent name. It is kept as the node
+	// it was written as, so it is refused at load whenever its key is present,
+	// even empty or null.
+	Agents yaml.Node `yaml:"agents,omitempty"`
 }
 
 // Allows reports whether an agent started from profile may be resumed
@@ -1618,7 +1620,7 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	if err := checkNoAgentFiles(path, o); err != nil {
 		return nil, err
 	}
-	if len(o.AutoRestart.Agents) > 0 {
+	if o.AutoRestart.Agents.Kind != 0 {
 		return nil, fmt.Errorf("%s: auto_restart.agents is withdrawn: it switched automatic resume per configured agent, and agents are no longer configured (ADR-0146); remove it and set auto_restart.profiles by the profile agents start from", path)
 	}
 	templates, err := ld.LoadTemplates(dir)
