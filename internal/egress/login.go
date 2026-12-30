@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 )
 
 // AccountLogins puts an account's long-lived login token into its agents'
@@ -123,7 +124,9 @@ func (l AccountLogins) Check(p core.Profile) (bool, error) {
 // refusals tells each operator, privately, when a host refuses a secret pao
 // put into a call (HTTP 401): an expired account login or a revoked key, seen
 // at the boundary rather than guessed (ADR-0111 point 6). It tells once per
-// secret, and again once a call with it is answered otherwise.
+// secret, and again once a call with it is answered otherwise. A 401 that
+// refused only the form the secret was sent in is logged and told to no one
+// (#1059).
 type refusals struct {
 	loader config.Loader
 	o      config.Orchestrator
@@ -133,7 +136,12 @@ type refusals struct {
 	refused map[string]bool
 }
 
-func (r *refusals) answered(agent, secret, host string, status int) {
+func (r *refusals) answered(a proxy.Answer) {
+	if a.FormRefused {
+		slog.Info("egress: a host refused the form a secret was sent in, not the secret", "agent", a.Agent, "secret", a.Secret, "host", a.Host, "method", a.Method, "path", a.Path, "status", a.Status)
+		return
+	}
+	agent, secret, host, status := a.Agent, a.Secret, a.Host, a.Status
 	refused := status == http.StatusUnauthorized
 	r.mu.Lock()
 	if r.refused == nil {
@@ -152,7 +160,7 @@ func (r *refusals) answered(agent, secret, host string, status int) {
 	r.mu.Unlock()
 	account, login := r.loginOf(secret)
 	if refused {
-		slog.Warn("egress: a host refused a secret pao put in", "agent", agent, "secret", secret, "host", host, "status", status)
+		slog.Warn("egress: a host refused a secret pao put in", "agent", agent, "secret", secret, "host", host, "method", a.Method, "path", a.Path, "status", status)
 		if account != "" {
 			r.tell(fmt.Sprintf("Account %q's login token was refused by %s (HTTP 401), on a call of agent %s: it has expired or been revoked, and its agents' calls fail until it is replaced. %s", account, host, agent, renewal(login, secret)))
 			return

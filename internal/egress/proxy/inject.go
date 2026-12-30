@@ -96,7 +96,12 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 			ModifyResponse: func(resp *http.Response) error {
 				if d.Answered != nil {
 					for _, p := range pairs {
-						d.Answered(r.agent, p.secret, host, resp.StatusCode)
+						d.Answered(Answer{
+							Agent: r.agent, Secret: p.secret, Host: host,
+							Method: req.Method, Path: req.URL.Path,
+							Status:      resp.StatusCode,
+							FormRefused: formRefused(req, string(p.placeholder), resp),
+						})
 					}
 				}
 				return scrub(resp, echoes)
@@ -118,6 +123,104 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 		}
 		rp.ServeHTTP(w, req)
 	}), transport
+}
+
+// Answer is one response to a call a secret was filled into.
+type Answer struct {
+	Agent, Secret, Host string
+	// Method and Path are the agent's request's, with the placeholder if the
+	// path carries one and never the query, so a refusal can be traced.
+	Method, Path string
+	Status       int
+	// FormRefused says the host answered 401 with a challenge that does not
+	// offer the scheme the secret was sent in: it refused the form, such as
+	// a token sent as Bearer to github.com's Git endpoint, which takes only
+	// Basic, and did not judge the secret (#1059).
+	FormRefused bool
+}
+
+// formRefused reports whether resp is a 401 whose challenges name none of
+// the scheme of the Authorization header that carries ph. A secret sent
+// elsewhere, or a 401 with no challenge, was judged.
+func formRefused(req *http.Request, ph string, resp *http.Response) bool {
+	if resp.StatusCode != http.StatusUnauthorized {
+		return false
+	}
+	challenges := resp.Header.Values("WWW-Authenticate")
+	if len(challenges) == 0 {
+		return false
+	}
+	scheme := ""
+	for _, v := range req.Header.Values("Authorization") {
+		dec, _ := basic(v)
+		if strings.Contains(v, ph) || strings.Contains(dec, ph) {
+			scheme, _, _ = strings.Cut(strings.TrimSpace(v), " ")
+			break
+		}
+	}
+	if scheme == "" {
+		return false
+	}
+	for _, v := range challenges {
+		if slices.ContainsFunc(schemes(v), func(s string) bool { return strings.EqualFold(s, scheme) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// schemes is the auth schemes a WWW-Authenticate value offers (RFC 9110
+// section 11.6.1). The value is split at commas outside quoted strings; an
+// element that begins with a token followed by "=" is a parameter of the
+// challenge before it, and any other element begins a challenge whose scheme
+// is its leading token. A scheme named inside a quoted parameter, such as a
+// realm, is not offered.
+func schemes(v string) []string {
+	var out []string
+	for _, el := range splitOutsideQuotes(v) {
+		el = strings.TrimLeft(el, " \t")
+		n := strings.IndexFunc(el, func(r rune) bool { return !isTchar(r) })
+		if n < 0 {
+			n = len(el)
+		}
+		if n == 0 {
+			continue
+		}
+		if rest := strings.TrimLeft(el[n:], " \t"); strings.HasPrefix(rest, "=") {
+			continue
+		}
+		out = append(out, el[:n])
+	}
+	return out
+}
+
+// splitOutsideQuotes splits v at commas that are not inside a quoted string,
+// where a backslash escapes the next character of a quoted string.
+func splitOutsideQuotes(v string) []string {
+	var out []string
+	start, quoted := 0, false
+	for i := 0; i < len(v); i++ {
+		switch c := v[i]; {
+		case quoted && c == '\\':
+			i++
+		case c == '"':
+			quoted = !quoted
+		case !quoted && c == ',':
+			out = append(out, v[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, v[start:])
+}
+
+// isTchar reports whether r may appear in an HTTP token (RFC 9110 section
+// 5.6.2).
+func isTchar(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	}
+	return strings.ContainsRune("!#$%&'*+-.^_`|~", r)
 }
 
 // pick is the one secret for host that the placeholder ph stands for now:

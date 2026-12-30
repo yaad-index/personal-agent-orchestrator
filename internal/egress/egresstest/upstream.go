@@ -152,6 +152,24 @@ func (u *upstream) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Trailer", "X-Echo-Trailer")
 		_, _ = io.WriteString(w, "body\n")
 		w.Header().Set("X-Echo-Trailer", cred)
+	case "/git/info/refs":
+		// As github.com's Git endpoint: a token is taken only as Basic, and
+		// any other form is refused with a Basic challenge (#1059).
+		if !strings.HasPrefix(cred, "Basic ") {
+			w.Header().Set("WWW-Authenticate", `Basic realm="GitHub"`)
+			http.Error(w, "invalid credentials", http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, "refs\n")
+	case "/realm-names-bearer":
+		// A Basic-only challenge whose realm names another scheme, which
+		// is not offered.
+		w.Header().Set("WWW-Authenticate", `Basic realm="GitHub, Bearer unavailable"`)
+		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+	case "/basic-and-bearer":
+		// A genuine second challenge offers Bearer too.
+		w.Header().Set("WWW-Authenticate", `Basic realm="GitHub", Bearer`)
+		http.Error(w, "token expired", http.StatusUnauthorized)
 	case "/refuse":
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		http.Error(w, "token expired", http.StatusUnauthorized)

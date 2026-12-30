@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 )
 
 // Fixture is what the contract hands a driver under test. Every upstream host
@@ -47,7 +48,7 @@ type Fixture struct {
 	// Carries gives the tags an agent carries now.
 	Carries func(agent string) []string
 	// Answered is told of each response to a call a secret was filled into.
-	Answered func(agent, secret, host string, status int)
+	Answered func(proxy.Answer)
 }
 
 // answer is one response the driver told Fixture.Answered of.
@@ -72,17 +73,26 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 	carried := map[string][]string{}
 	var answersMu sync.Mutex
 	var answers []answer
+	var told []proxy.Answer
 	answered := func() []answer {
 		answersMu.Lock()
 		defer answersMu.Unlock()
 		out := answers
-		answers = nil
+		answers, told = nil, nil
+		return out
+	}
+	toldInFull := func() []proxy.Answer {
+		answersMu.Lock()
+		defer answersMu.Unlock()
+		out := told
+		answers, told = nil, nil
 		return out
 	}
 	f := Fixture{
-		Answered: func(agent, secret, host string, status int) {
+		Answered: func(a proxy.Answer) {
 			answersMu.Lock()
-			answers = append(answers, answer{agent, secret, host, status})
+			answers = append(answers, answer{a.Agent, a.Secret, a.Host, a.Status})
+			told = append(told, a)
 			answersMu.Unlock()
 		},
 		Carries: func(agent string) []string {
@@ -231,6 +241,30 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 		assert.Equal(t, []answer{{"agent-1", "a", "a.test", http.StatusUnauthorized}, {"agent-1", "b", "b.test", http.StatusOK}}, answered(),
 			"by the secret's name; a call nothing was filled into, and a tunnel, tell nothing")
 		assert.NotContains(t, logBuf.String(), strings.TrimSpace(ValueA))
+	})
+	t.Run("a 401 that refuses the form a secret was sent in, not the secret, is told as such", func(t *testing.T) {
+		// A Git push sequence against a host that takes a token only as Basic
+		// (#1059): the token sent as Bearer is refused with a Basic challenge,
+		// a bare request is challenged, and the token as Basic is accepted.
+		answered()
+		target := "https://a.test/git/info/refs?service=git-receive-pack&k=" + phA
+		got := up.get(t, client, target, "Authorization", "Bearer "+phA)
+		assert.Equal(t, http.StatusUnauthorized, got.status)
+		up.get(t, client, target, "Accept", "*/*")
+		cred := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + phA))
+		got = up.get(t, client, target, "Authorization", "Basic "+cred)
+		assert.Equal(t, http.StatusOK, got.status)
+		up.get(t, client, "https://a.test/refuse", "Authorization", "Bearer "+phA)
+		up.get(t, client, "https://a.test/realm-names-bearer", "Authorization", "Bearer "+phA)
+		up.get(t, client, "https://a.test/basic-and-bearer", "Authorization", "Bearer "+phA)
+		assert.Equal(t, []proxy.Answer{
+			{Agent: "agent-1", Secret: "a", Host: "a.test", Method: http.MethodGet, Path: "/git/info/refs", Status: http.StatusUnauthorized, FormRefused: true},
+			{Agent: "agent-1", Secret: "a", Host: "a.test", Method: http.MethodGet, Path: "/git/info/refs", Status: http.StatusOK},
+			{Agent: "agent-1", Secret: "a", Host: "a.test", Method: http.MethodGet, Path: "/refuse", Status: http.StatusUnauthorized},
+			{Agent: "agent-1", Secret: "a", Host: "a.test", Method: http.MethodGet, Path: "/realm-names-bearer", Status: http.StatusUnauthorized, FormRefused: true},
+			{Agent: "agent-1", Secret: "a", Host: "a.test", Method: http.MethodGet, Path: "/basic-and-bearer", Status: http.StatusUnauthorized},
+		}, toldInFull(), "the path is told without its query; a challenge for the scheme sent is a refusal of the secret, "+
+			"and a scheme named only inside a quoted realm is not offered")
 	})
 	t.Run("a tunnelled host is reached untouched", func(t *testing.T) {
 		got := up.get(t, client, "https://pass.test/echo", "Authorization", "Bearer "+phA)

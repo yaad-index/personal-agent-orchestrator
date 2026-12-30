@@ -167,7 +167,7 @@ accounts:
 - **No other credential in the agents' view, in either mode:** an agent on the account does not start while the node user's home holds `~/.claude/.credentials.json` (an interactive login, whose rotating refresh token every agent would refresh), a saved API key in `~/.claude.json`, or an `apiKeyHelper` in its settings or its working directory's. So once the token is in place, remove the interactive login from the node user's home. Every Claude agent on the node shares that home, so all of them move to the token together. An agent whose startup command names `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX` does not start either, and those variables are unset in every such agent's launch, so none it would inherit can outrank the token or move its calls elsewhere.
 - **No refresh:** the token has none, and pao does none.
 - **Its expiry:** a token lasts about a year from `issued`. Each operator is told, privately, from 30 days before, at the node's start and once a day after, and again once it has expired. To renew it: run `claude setup-token`, put the new token in the secret, set `issued` to the day, and restart the account's agents.
-- **Any injected secret:** a host's 401 on a call pao filled a secret into is told once, and its acceptance after.
+- **Any injected secret:** a host's 401 on a call pao filled a secret into is told once, and its acceptance after. A 401 that refused only the form the secret was sent in is not told ([notices](notices.md#levels)).
 
 ## Faults
 
