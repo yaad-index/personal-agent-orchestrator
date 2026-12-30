@@ -79,7 +79,7 @@ func newFixture(t *testing.T) *fixture {
 		Carries: func(a string) []string { return f.tags[a] },
 		TierOf:  func(tags []string) config.NodeTier { return live.Current().Orchestrator.NodeTierOf(tags) },
 		Gate:    f.gate,
-		Warn:    func(_ context.Context, text string) { f.warns = append(f.warns, text) },
+		Warn:    func(_ context.Context, _, text string) { f.warns = append(f.warns, text) },
 		Log:     slog.New(slog.NewTextHandler(f.log, nil)),
 	}
 	return f

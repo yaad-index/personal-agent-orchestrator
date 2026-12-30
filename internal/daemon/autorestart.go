@@ -64,7 +64,7 @@ type autoRestart struct {
 	tasks *task.Service
 	orch  orchestrator
 	idle  func(context.Context, core.Profile) bool
-	tell  func(string)
+	tell  func(kind, text string)
 }
 
 var errWaiting = errors.New("waiting for a safe restart")
@@ -140,14 +140,14 @@ func (a *autoRestart) pass(ctx context.Context, waiting map[string]time.Time) {
 		case err == nil:
 			delete(waiting, n)
 			slog.Info("automatically resumed agent", "agent", n, "reason", "stale tool connection")
-			a.tell(fmt.Sprintf("Automatically restarted agent %q with resume because its tool connection was stale.", n))
+			a.tell(core.NoticeAgent, fmt.Sprintf("Automatically restarted agent %q with resume because its tool connection was stale.", n))
 		case !a.env.reg.Stale(n):
 			if _, state, _ := a.env.reg.Lookup(n); state == core.Running {
 				delete(waiting, n)
 				continue
 			}
 			slog.Warn("automatic resume did not complete", "agent", n, "error", err)
-			a.tell(fmt.Sprintf("Automatic resume of agent %q failed after its stale session stopped. Check the session.", n))
+			a.tell(core.NoticeAgentFailed, fmt.Sprintf("Automatic resume of agent %q failed after its stale session stopped. Check the session.", n))
 		default:
 			deadline, seen := waiting[n]
 			if !seen {
@@ -159,7 +159,7 @@ func (a *autoRestart) pass(ctx context.Context, waiting map[string]time.Time) {
 			}
 			waiting[n] = time.Time{} // Already notified.
 			slog.Info("automatic resume deferred", "agent", n, "error", err)
-			a.tell(fmt.Sprintf("Agent %q still has a stale tool connection. Waiting for a safe point and a resumable conversation.", n))
+			a.tell(core.NoticeRestartPending, fmt.Sprintf("Agent %q still has a stale tool connection. Waiting for a safe point and a resumable conversation.", n))
 		}
 	}
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/configsync"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
 )
@@ -85,7 +86,7 @@ type Service struct {
 	Gate Gate
 	// Warn tells the operator of an act no operator answered for (ADR-0137
 	// point 7). Nil tells no one; the log still records it.
-	Warn func(ctx context.Context, text string)
+	Warn func(ctx context.Context, kind, text string)
 	// Log records each act, who made it and how it was let through. Nil is
 	// slog.Default.
 	Log *slog.Logger
@@ -322,7 +323,7 @@ func (s *Service) commit(ctx context.Context, who access.Subject, out *Outcome, 
 		notes = append(notes, fmt.Sprintf("written but not committed (%v); commit or discard it before the next 'pao config sync'", out.CommitErr))
 		s.log().Warn("node change not committed", "maker", who.String(), "action", out.Action, "err", out.CommitErr)
 		if s.Warn != nil {
-			s.Warn(ctx, fmt.Sprintf("%s, asked for by %s, was written to the git-sourced configuration folder but not committed: %v. Commit or discard it, or the next 'pao config sync' is refused.", out.Action, who.String(), out.CommitErr))
+			s.Warn(ctx, core.NoticeNodeChangeFailed, fmt.Sprintf("%s, asked for by %s, was written to the git-sourced configuration folder but not committed: %v. Commit or discard it, or the next 'pao config sync' is refused.", out.Action, who.String(), out.CommitErr))
 		}
 	}
 	if len(notes) == 0 {
@@ -400,13 +401,15 @@ func (s *Service) Finish(ctx context.Context, who access.Subject, out Outcome, f
 		return
 	}
 	var b strings.Builder
+	kind := core.NoticeNodeChange
 	if failure != nil {
+		kind = core.NoticeNodeChangeFailed
 		fmt.Fprintf(&b, "%s, asked for by %s, failed: %v", out.Action, who.String(), failure)
 	} else {
 		fmt.Fprintf(&b, "%s, asked for by %s, was done.", out.Action, who.String())
 	}
 	writeDetail(&b, out.Detail)
-	s.Warn(ctx, b.String())
+	s.Warn(ctx, kind, b.String())
 }
 
 // authorized logs an act Act allowed, with the details approved, and tells the
@@ -425,7 +428,7 @@ func (s *Service) authorized(ctx context.Context, who access.Subject, out Outcom
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s was authorized on the node for %s, %s, so no one saw it. It is not done yet; its outcome follows.", out.Action, who.String(), how)
 	writeDetail(&b, out.Detail)
-	s.Warn(ctx, b.String())
+	s.Warn(ctx, core.NoticeNodeChange, b.String())
 }
 
 // callerKeys are the keys of an act's detail the caller gave, in order, leaving
@@ -530,7 +533,7 @@ func (s *Service) record(ctx context.Context, who access.Subject, out Outcome, c
 	if out.Result.Note != "" {
 		fmt.Fprintf(&b, "\n(%s)", out.Result.Note)
 	}
-	s.Warn(ctx, b.String())
+	s.Warn(ctx, core.NoticeNodeChange, b.String())
 }
 
 // howAllowed says how an act was let through.

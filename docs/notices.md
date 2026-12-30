@@ -20,22 +20,31 @@ Each kind of notice has one level:
 | `task-comment` | info | Someone commented on the task. |
 | `task-edited` | info | Someone edited the task or changed its priority. |
 | `task-canceled` | info | The task was canceled. |
+| `config-reloaded` | info | The configuration reloaded, including any mount changes waiting for a restart. |
 | `restart` | info | What pao found running when it started again. |
 | `update` | info | pao updated itself. |
-| `agent` | info | What a kill harvested, reported to the person who asked. |
-| `node` | info | Anything else pao says about the node, such as an account's budget reading again. |
+| `agent` | info | An automatic restart succeeded, or a kill harvested work for the person who asked. |
+| `node` | info | Anything else pao says about the node, such as an account's budget reading again, a secret being accepted again or mounts waiting for a restart. |
 | `task-blocked` | warn | The agent reported the task blocked. |
 | `task-waiting` | warn | A task waits on you. An agent-made task awaiting acceptance gets a folder entry and a permission ask in chat. A task no agent can take still sends a notice. |
 | `task-paused` | warn | A task was paused. |
 | `task-taken-back` | warn | A task was taken back from its agent, such as when the agent exited or someone released it. |
 | `task-retried` | warn | A task was dispatched again, by pao after a failed attempt or by a person. |
+| `shared-login-withdrawn` | warn | A shared login was withdrawn and the agent stopped for review. |
+| `restart-pending` | warn | An agent with a stale tool connection is waiting for a safe restart. |
+| `mount-leftovers` | warn | Mounts remain that no live agent owns. |
+| `node-change` | warn | A node action was authorized or carried out without operator review. |
+| `login-expiring` | warn | An account login expires within 30 days. |
+| `secret-refused` | warn | A host refused a secret. |
 | `budget-unreadable` | warn | An account's budget can't be read. |
 | `reminder` | warn | A reminder trigger fired. Its trigger may set another level. |
 | `trigger-failed` | warn | A trigger was paused, or made or fired for you by an agent without anyone seeing it. |
 | `task-failed` | error | The agent reported the task failed, or pao gave up on it. |
+| `node-change-failed` | error | A node action or the commit of a configuration change failed. |
+| `login-failed` | error | An account login expired or the host refused its token. |
 | `config-refused` | error | Part of the configuration was refused, such as an agent's skills source that doesn't read. |
 | `update-failed` | error | pao couldn't update itself, or the update was rolled back. |
-| `agent-failed` | error | An agent couldn't start, a turn of its failed, a host refused a secret it was given, or a compaction didn't complete. |
+| `agent-failed` | error | An agent couldn't start, a turn of its failed, its session could not restart, or a compaction didn't complete. |
 
 A refused secret is told when a host answers HTTP 401 to a call pao filled the secret into, once per secret until a call with it is accepted again, and then its acceptance. A 401 whose challenge (`WWW-Authenticate`) doesn't offer the scheme the secret was sent in refused the form, not the secret, and isn't told; github.com's Git endpoint answers that way to a token sent as `Bearer`, because it takes a token only as `Basic`. Each refusal is logged with the request's method and path, never its query.
 

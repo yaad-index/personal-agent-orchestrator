@@ -134,7 +134,7 @@ func TestAnAccountsLoginIsResolvedOnlyForTheProxy(t *testing.T) {
 // the account and what to do, and told again once it is accepted.
 func TestARefusedSecretIsToldOnceAndItsAcceptanceAgain(t *testing.T) {
 	var told []string
-	r := &refusals{o: loginConfig(t), tell: func(s string) { told = append(told, s) }}
+	r := &refusals{o: loginConfig(t), tell: func(_, s string) { told = append(told, s) }}
 	r.answered(proxy.Answer{Agent: "a", Secret: "claude-login", Host: "api.anthropic.com", Status: http.StatusOK})
 	assert.Empty(t, told)
 	r.answered(proxy.Answer{Agent: "a", Secret: "claude-login", Host: "api.anthropic.com", Status: http.StatusUnauthorized})
@@ -165,10 +165,12 @@ func TestALoginsExpiryIsToldAheadOfTime(t *testing.T) {
 	assert.Empty(t, loginExpiries(config.Loader{}, o, ends.Add(-31*24*time.Hour)))
 	got := loginExpiries(config.Loader{}, o, ends.Add(-30*24*time.Hour))
 	require.Len(t, got, 2, "each account with a login, in either delivery; the one with none has none")
-	assert.Equal(t, `Account "sub"'s login token, issued 2026-12-19, expires about 2027-12-19, in 30 days. Run `+"`claude setup-token`"+`, put the new token in secret "claude-login", set the account's login issued day, and restart its agents.`, got[0])
+	assert.Equal(t, `Account "sub"'s login token, issued 2026-12-19, expires about 2027-12-19, in 30 days. Run `+"`claude setup-token`"+`, put the new token in secret "claude-login", set the account's login issued day, and restart its agents.`, got[0].text)
+	assert.Equal(t, core.NoticeLoginExpiring, got[0].kind)
 	got = loginExpiries(config.Loader{}, o, ends)
 	require.Len(t, got, 2)
-	assert.Contains(t, got[0], `Account "sub"'s login token, issued 2026-12-19, expired about 2027-12-19.`)
+	assert.Equal(t, core.NoticeLoginFailed, got[0].kind)
+	assert.Contains(t, got[0].text, `Account "sub"'s login token, issued 2026-12-19, expired about 2027-12-19.`)
 }
 
 func TestRenewalUsesTheAccountReaderCommand(t *testing.T) {
@@ -186,7 +188,7 @@ func TestARefusalOfTheFormASecretWasSentInIsNotToldAndIsLoggedWithItsRequest(t *
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(was) })
 	var told []string
-	r := &refusals{o: loginConfig(t), tell: func(s string) { told = append(told, s) }}
+	r := &refusals{o: loginConfig(t), tell: func(_, s string) { told = append(told, s) }}
 	refs := proxy.Answer{Agent: "a", Secret: "forge_github", Host: "github.com", Method: http.MethodGet, Path: "/o/r.git/info/refs"}
 	bearer := refs
 	bearer.Status, bearer.FormRefused = http.StatusUnauthorized, true

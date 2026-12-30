@@ -609,8 +609,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	node.layer = layer
 	// A host that refuses a secret pao put in is told to the operator, an
 	// account's expired login among them (ADR-0111 point 6).
-	notifyOperator := func(text string) {
-		if err := tellOperators(ctx, layer, core.NewNotice(core.NoticeAgentFailed), text); err != nil {
+	notifyOperator := func(kind, text string) {
+		if err := tellOperators(ctx, layer, core.NewNotice(kind), text); err != nil {
 			slog.Warn("could not tell the operator", "error", err)
 		}
 	}
@@ -986,7 +986,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 		admin = &nodeadmin.Service{LogDir: cfg.Orchestrator.StateDir, Store: writer, Gate: gt, Carries: carried,
 			TierOf:          func(tags []string) config.NodeTier { return orch().NodeTierOf(tags) },
-			Warn:            func(_ context.Context, text string) { notifyOperator(text) },
+			Warn:            func(_ context.Context, kind, text string) { notifyOperator(kind, text) },
 			UpstreamHistory: &nodeadmin.FileHistory{Path: filepath.Join(cfg.Orchestrator.StateDir, "mcp-upstreams-removed.json")},
 		}
 	}
@@ -997,7 +997,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		// A tag's mounts the change edited wait for the agents running with
 		// it to restart, and are said (ADR-0144).
 		if lines := mounts.announce(); len(lines) > 0 {
-			notifyOperator(strings.Join(lines, "\n"))
+			notifyOperator(core.NoticeNode, strings.Join(lines, "\n"))
 		}
 	}), mcpsrv.WithMounts(mounts), mcpsrv.WithAuthorizer(auth), mcpsrv.WithGate(gt), mcpsrv.WithProxy(proxy),
 		mcpsrv.WithTasks(tasks), mcpsrv.WithReportTurn(func(agent string, meta map[string]any) string {
@@ -1168,7 +1168,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		announceMounts: egressPl.AnnounceMounts,
 		drivers:        nb.Drivers(),
 		memory:         memoryIn(orch),
-		remember:       egress.MemoryLoss{Registry: reg, Pause: dispatcher.PauseRunOf, Restart: life.restartSession, Tell: notifyOperator}.Lost}))
+		remember:       egress.MemoryLoss{Registry: reg, Pause: dispatcher.PauseRunOf, Restart: life.restartSession, Tell: func(text string) { notifyOperator(core.NoticeAgentFailed, text) }}.Lost}))
 	// A reload puts a new configuration in effect whole or not at all
 	// (ADR-0120). What reads the configuration at each use sees it at once;
 	// what is made from it once is made again here, and the operator is told
@@ -1192,7 +1192,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		got.Mounts = mounts.announce()
 		slog.Info("reloaded", "applied", got.Applied)
 		if len(got.Applied) > 0 {
-			notifyOperator(reloadReport(got))
+			notifyOperator(core.NoticeConfigReloaded, reloadReport(got))
 		}
 		return got, nil
 	}
@@ -1210,7 +1210,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 					return
 				case <-hup:
 					if _, err := reload(); err != nil {
-						notifyOperator(err.Error())
+						notifyOperator(core.NoticeConfigRefused, err.Error())
 					}
 				}
 			}
@@ -1240,7 +1240,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if table == nil {
 		table = builtin.Table()
 	}
-	shared := egress.SharedLogins{Term: term, Tasks: tasks, Tell: notifyOperator, StopSession: life.stopSharedSession}
+	shared := egress.SharedLogins{Term: term, Tasks: tasks, Tell: func(text string) { notifyOperator(core.NoticeSharedLoginWithdrawn, text) }, StopSession: life.stopSharedSession}
 	if err := shared.Load(ctx, cfg.Orchestrator.StateDir); err != nil {
 		return fmt.Errorf("withdraw the shared logins of agent files: %w", err)
 	}
@@ -1288,10 +1288,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// What mounts left behind that no live agent owns is checked for once
 	// the agents still running are known, and reported (ADR-0144).
 	if lines := mounts.announce(); len(lines) > 0 {
-		notifyOperator(strings.Join(lines, "\n"))
+		notifyOperator(core.NoticeNode, strings.Join(lines, "\n"))
 	}
 	if ls := mounts.startupLeftovers(); len(ls) > 0 {
-		notifyOperator(fmt.Sprintf("pao found %d mount leftover(s) that no live agent owns: `pao mounts list` shows them and `pao mounts clean` removes them.", len(ls)))
+		notifyOperator(core.NoticeMountLeftovers, fmt.Sprintf("pao found %d mount leftover(s) that no live agent owns: `pao mounts list` shows them and `pao mounts clean` removes them.", len(ls)))
 	}
 	// An agent with a handle that the node no longer has, registered or kept
 	// on record, was removed while pao was not running: its per-agent state is
