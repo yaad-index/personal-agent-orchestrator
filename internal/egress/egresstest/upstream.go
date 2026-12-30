@@ -161,6 +161,15 @@ func (u *upstream) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = io.WriteString(w, "refs\n")
+	case "/realm-names-bearer":
+		// A Basic-only challenge whose realm names another scheme, which
+		// is not offered.
+		w.Header().Set("WWW-Authenticate", `Basic realm="GitHub, Bearer unavailable"`)
+		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+	case "/basic-and-bearer":
+		// A genuine second challenge offers Bearer too.
+		w.Header().Set("WWW-Authenticate", `Basic realm="GitHub", Bearer`)
+		http.Error(w, "token expired", http.StatusUnauthorized)
 	case "/refuse":
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		http.Error(w, "token expired", http.StatusUnauthorized)

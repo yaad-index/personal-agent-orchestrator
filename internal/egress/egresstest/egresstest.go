@@ -255,11 +255,16 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 		got = up.get(t, client, target, "Authorization", "Basic "+cred)
 		assert.Equal(t, http.StatusOK, got.status)
 		up.get(t, client, "https://a.test/refuse", "Authorization", "Bearer "+phA)
+		up.get(t, client, "https://a.test/realm-names-bearer", "Authorization", "Bearer "+phA)
+		up.get(t, client, "https://a.test/basic-and-bearer", "Authorization", "Bearer "+phA)
 		assert.Equal(t, []proxy.Answer{
 			{Agent: "agent-1", Secret: "a", Host: "a.test", Method: http.MethodGet, Path: "/git/info/refs", Status: http.StatusUnauthorized, FormRefused: true},
 			{Agent: "agent-1", Secret: "a", Host: "a.test", Method: http.MethodGet, Path: "/git/info/refs", Status: http.StatusOK},
 			{Agent: "agent-1", Secret: "a", Host: "a.test", Method: http.MethodGet, Path: "/refuse", Status: http.StatusUnauthorized},
-		}, toldInFull(), "the path is told without its query; a challenge for the scheme sent is a refusal of the secret")
+			{Agent: "agent-1", Secret: "a", Host: "a.test", Method: http.MethodGet, Path: "/realm-names-bearer", Status: http.StatusUnauthorized, FormRefused: true},
+			{Agent: "agent-1", Secret: "a", Host: "a.test", Method: http.MethodGet, Path: "/basic-and-bearer", Status: http.StatusUnauthorized},
+		}, toldInFull(), "the path is told without its query; a challenge for the scheme sent is a refusal of the secret, "+
+			"and a scheme named only inside a quoted realm is not offered")
 	})
 	t.Run("a tunnelled host is reached untouched", func(t *testing.T) {
 		got := up.get(t, client, "https://pass.test/echo", "Authorization", "Bearer "+phA)

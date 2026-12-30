@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -162,8 +161,66 @@ func formRefused(req *http.Request, ph string, resp *http.Response) bool {
 	if scheme == "" {
 		return false
 	}
-	offered := regexp.MustCompile(`(?i)(^|,)\s*` + regexp.QuoteMeta(scheme) + `(\s|,|$)`)
-	return !slices.ContainsFunc(challenges, offered.MatchString)
+	for _, v := range challenges {
+		if slices.ContainsFunc(schemes(v), func(s string) bool { return strings.EqualFold(s, scheme) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// schemes is the auth schemes a WWW-Authenticate value offers (RFC 9110
+// section 11.6.1). The value is split at commas outside quoted strings; an
+// element that begins with a token followed by "=" is a parameter of the
+// challenge before it, and any other element begins a challenge whose scheme
+// is its leading token. A scheme named inside a quoted parameter, such as a
+// realm, is not offered.
+func schemes(v string) []string {
+	var out []string
+	for _, el := range splitOutsideQuotes(v) {
+		el = strings.TrimLeft(el, " \t")
+		n := strings.IndexFunc(el, func(r rune) bool { return !isTchar(r) })
+		if n < 0 {
+			n = len(el)
+		}
+		if n == 0 {
+			continue
+		}
+		if rest := strings.TrimLeft(el[n:], " \t"); strings.HasPrefix(rest, "=") {
+			continue
+		}
+		out = append(out, el[:n])
+	}
+	return out
+}
+
+// splitOutsideQuotes splits v at commas that are not inside a quoted string,
+// where a backslash escapes the next character of a quoted string.
+func splitOutsideQuotes(v string) []string {
+	var out []string
+	start, quoted := 0, false
+	for i := 0; i < len(v); i++ {
+		switch c := v[i]; {
+		case quoted && c == '\\':
+			i++
+		case c == '"':
+			quoted = !quoted
+		case !quoted && c == ',':
+			out = append(out, v[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, v[start:])
+}
+
+// isTchar reports whether r may appear in an HTTP token (RFC 9110 section
+// 5.6.2).
+func isTchar(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	}
+	return strings.ContainsRune("!#$%&'*+-.^_`|~", r)
 }
 
 // pick is the one secret for host that the placeholder ph stands for now:

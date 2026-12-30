@@ -77,3 +77,18 @@ func TestHeaderValue(t *testing.T) {
 	_, _ = headerValue(raw)
 	assert.True(t, bytes.Equal(raw, make([]byte, 4)), "the resolved buffer is cleared")
 }
+
+func TestSchemesAreTheChallengesOfferedOutsideQuotedStrings(t *testing.T) {
+	for v, want := range map[string][]string{
+		`Basic realm="GitHub"`: {"Basic"},
+		`Bearer`:               {"Bearer"},
+		`Basic realm="GitHub, Bearer unavailable"`:                                      {"Basic"},
+		`Basic realm="a \", Bearer x", charset="UTF-8"`:                                 {"Basic"},
+		`Basic realm="GitHub", Bearer`:                                                  {"Basic", "Bearer"},
+		`Newauth realm="apps", type=1, title="Login to \"apps\"", Basic realm="simple"`: {"Newauth", "Basic"},
+		`Bearer realm="x", error="invalid_token", Negotiate abc==`:                      {"Bearer", "Negotiate"},
+		``: nil,
+	} {
+		assert.Equal(t, want, schemes(v), v)
+	}
+}
