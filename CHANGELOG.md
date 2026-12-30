@@ -5,6 +5,20 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.45.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.44.0...pao-v0.45.0) (2026-12-30)
+
+
+### Features
+
+* **nodeadmin:** gate operator actions across the local UI and CLI ([#1047](https://github.com/yaad-index/personal-agent-orchestrator/issues/1047)) ([12de4e7](https://github.com/yaad-index/personal-agent-orchestrator/commit/12de4e731ca832472711228dfab68795a8e0e95a))
+* **nodeadmin:** manage trigger definitions and runtime across the node ([#1043](https://github.com/yaad-index/personal-agent-orchestrator/issues/1043)) ([269245b](https://github.com/yaad-index/personal-agent-orchestrator/commit/269245b976e9aa68e4538fd1bc9fe1e2b5448fa7))
+* **task:** ask operators to accept agent-made tasks on their permission channel ([#1051](https://github.com/yaad-index/personal-agent-orchestrator/issues/1051)) ([a70151c](https://github.com/yaad-index/personal-agent-orchestrator/commit/a70151c564c7f449f9ad95a2b385da18dd01f9a6))
+
+
+### Bug Fixes
+
+* **gate:** leave a hook call of pao's tool to pao's own judgement ([#1049](https://github.com/yaad-index/personal-agent-orchestrator/issues/1049)) ([b5ee559](https://github.com/yaad-index/personal-agent-orchestrator/commit/b5ee559e202c25fb4c3f4d007ed41161582cb714))
+
 ## [0.44.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.43.0...pao-v0.44.0) (2026-12-30)
 
 
