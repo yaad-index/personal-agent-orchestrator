@@ -231,7 +231,7 @@ func (e *Engine) ManageTriggers(ctx context.Context, who access.Subject, op, nam
 	}
 	read := op == "list" || op == "show"
 	switch op {
-	case "list", "show", "resume", "remove", "rename":
+	case "list", "show", "accept", "resume", "remove", "rename":
 	default:
 		return nil, ErrInvalid
 	}
@@ -282,8 +282,18 @@ func (e *Engine) ManageTriggers(ctx context.Context, who access.Subject, op, nam
 	if !sameDefinition(t, old) || t.State != old.State || e.triggerTier(t) > tier {
 		return nil, ErrChanged
 	}
-	if op == "resume" {
-		t, err = e.resume(name)
+	if op == "resume" || op == "accept" {
+		if op == "accept" {
+			if !out.Answered {
+				return nil, fmt.Errorf("%w: acceptance requires an operator answer", ErrDenied)
+			}
+			if !old.Unaccepted {
+				return nil, ErrInvalid
+			}
+			t, err = e.accept(name)
+		} else {
+			t, err = e.resume(name)
+		}
 		if err != nil {
 			return nil, err
 		}

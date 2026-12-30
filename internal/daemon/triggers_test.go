@@ -343,11 +343,18 @@ func TestManageConfiguredTrigger(t *testing.T) {
 	who := access.Agent("helper")
 	tr, err := e.SetForOperator(ctx, who, trigger.Trigger{Name: "alert", Signal: trigger.Signal{Kind: trigger.SignalCall}, Notify: "hello", Level: "error"})
 	require.NoError(t, err)
+	tr.Unaccepted = true
 	tr.KeyHash = "private"
 	tr.State = trigger.Paused
 	tr.LastTask = "prior"
 	require.NoError(t, store.Put(tr))
-	for _, op := range []string{"list", "show", "resume", "rename", "remove"} {
+	_, err = e.ManageTriggers(ctx, who, "accept", "alert", "")
+	require.ErrorIs(t, err, trigger.ErrDenied)
+	pending, err := store.Get("alert")
+	require.NoError(t, err)
+	require.True(t, pending.Unaccepted)
+	e.NodeAdmin.Gate = triggerAdminGate{via: "operator"}
+	for _, op := range []string{"list", "show", "accept", "resume", "rename", "remove"} {
 		name, to := "alert", ""
 		switch op {
 		case "list":
@@ -364,6 +371,9 @@ func TestManageConfiguredTrigger(t *testing.T) {
 			continue
 		}
 		require.Len(t, ts, 1)
+		if op == "accept" {
+			require.False(t, ts[0].Unaccepted)
+		}
 		require.Empty(t, ts[0].KeyHash)
 		if op == "rename" {
 			require.Empty(t, ts[0].LastTask)

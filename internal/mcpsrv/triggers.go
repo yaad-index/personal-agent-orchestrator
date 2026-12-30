@@ -17,7 +17,7 @@ import (
 type Triggers interface {
 	ManageTriggers(context.Context, access.Subject, string, string, string) ([]trigger.Trigger, error)
 	SetForOperator(ctx context.Context, who access.Subject, t trigger.Trigger) (trigger.Trigger, error)
-	FireForOperator(ctx context.Context, who access.Subject, name, payload string) (task.Task, error)
+	FireWithInput(ctx context.Context, who access.Subject, name string, in trigger.FireInput) (task.Task, error)
 }
 
 // WithTriggers offers the trigger tools to every subject.
@@ -61,6 +61,8 @@ type triggerOutput struct {
 }
 
 type fireTriggerInput struct {
+	Title   string `json:"title,omitempty" jsonschema:"Node management only: task title for this run"`
+	Target  string `json:"target,omitempty" jsonschema:"Node management only: duplicate target for this run"`
 	Name    string `json:"name" jsonschema:"the name of the operator's manual or scheduled trigger"`
 	Payload string `json:"payload,omitempty" jsonschema:"text for the task to read, as data after its description; it changes nothing else of the task"`
 }
@@ -71,16 +73,16 @@ type fireTriggerOutput struct {
 }
 
 func (s *Server) addTriggerTools(srv *mcp.Server) {
-	mcp.AddTool(srv, &mcp.Tool{Name: ToolManageNodeTriggers, Description: "Node management only. Every operation including list and show uses the default yellow management gate. List every template with runtime, show one by name, resume, remove or rename (new_name). Rename retires history and call key. Protected template mutations require node-root."}, s.manageTriggers)
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolManageNodeTriggers, Description: "Node management only. Every operation including list and show uses the default yellow management gate. List every template with runtime, show one by name, accept, resume, remove or rename (new_name). Rename retires history and call key. Protected template mutations require node-root."}, s.manageTriggers)
 	notDestructive := false
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolSetOperatorTrigger,
-		Description: "Only for an agent carrying a task-admin or node management tag: ask to make, or replace by its name, a trigger the operator owns: a manual, time or call signal, optionally with a schedule, and the task to create or a reminder to the operator. You need not hold the task's tags, but it may carry no task-admin tag. Only node-root can edit templates with node management tags. Only node-admin or node-root can attach a named secret or create or replace a call trigger. Editing never reveals or changes a key. Use manage_node_triggers to resume, remove or rename. A replace keeps the trigger's history and does not resume a paused one. Every such set goes to the gate with the whole trigger and what it changes; an unanswered question refuses it. If a rule allowed it without asking, the trigger is unaccepted until the operator accepts it, and each task it fires meanwhile is not dispatched until the operator accepts that task.",
+		Description: "Only for an agent carrying a task-admin or node management tag: ask to make, or replace by its name, a trigger the operator owns: a manual, time or call signal, optionally with a schedule, and the task to create or a reminder to the operator. You need not hold the task's tags, but it may carry no task-admin tag. Only node-root can edit templates with node management tags. Only node-admin or node-root can attach a named secret or create or replace a call trigger. Editing never reveals or changes a key. Use manage_node_triggers to accept, resume, remove or rename. A replace keeps the trigger's history and does not resume a paused one. Every such set goes to the gate with the whole trigger and what it changes; an unanswered question refuses it. If a rule allowed it without asking, the trigger is unaccepted until the operator accepts it, and each task it fires meanwhile is not dispatched until the operator accepts that task.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.setOperatorTrigger)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolFireTrigger,
-		Description: "Only for an agent carrying a task-admin or node management tag: ask to fire the operator's manual or scheduled trigger now, any but one fired by a call with its key, with an optional payload for the task to read. It makes the trigger's task, owned by the operator, or sends its reminder. A repeated target returns the active task ID with duplicate=true unless the template allows duplicates. Distinct tasks queue in order. You cannot fire a task carrying a node management tag. Every permitted firing goes to the gate; an unanswered question refuses it.",
+		Description: "Only for an agent carrying a task-admin or node management tag: ask to fire the operator's manual or scheduled trigger now, including a manual run of a call template for node managers, with an optional payload for the task to read. It makes the trigger's task, owned by the operator, or sends its reminder. A repeated target returns the active task ID with duplicate=true unless the template allows duplicates. Distinct tasks queue in order. You cannot fire a task carrying a node management tag. Every permitted firing goes to the gate; an unanswered question refuses it.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.fireTrigger)
 }
@@ -108,7 +110,7 @@ func (s *Server) fireTrigger(ctx context.Context, req *mcp.CallToolRequest, in f
 	if in.Name == "" {
 		return nil, fireTriggerOutput{}, errors.New("a name is required")
 	}
-	t, err := s.triggers.FireForOperator(ctx, subject(req), in.Name, in.Payload)
+	t, err := s.triggers.FireWithInput(ctx, subject(req), in.Name, trigger.FireInput{Title: in.Title, Target: in.Target, Payload: in.Payload})
 	if err != nil {
 		return nil, fireTriggerOutput{}, triggerError(err)
 	}
@@ -127,7 +129,7 @@ func triggerError(err error) error {
 }
 
 type manageInput struct {
-	Operation string `json:"operation" jsonschema:"list, show, resume, remove or rename"`
+	Operation string `json:"operation" jsonschema:"list, show, accept, resume, remove or rename"`
 	Name      string `json:"name,omitempty"`
 	NewName   string `json:"new_name,omitempty"`
 }

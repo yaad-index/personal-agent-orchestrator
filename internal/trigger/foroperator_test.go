@@ -365,6 +365,9 @@ func TestNodeAdminOperatorTriggers(t *testing.T) {
 	for _, ask := range g.asked {
 		require.Equal(t, "pao.node_admin.set_operator_trigger", ask.Tool)
 	}
+	made, err := e.FireWithInput(ctx, clerk, "hook", FireInput{Title: "manual run", Target: "one"})
+	require.NoError(t, err)
+	require.Equal(t, "manual run", made.Title)
 	g.asked = nil
 	tier = config.NodeAdmin
 	tr := report("now", Signal{Kind: SignalManual})
@@ -382,6 +385,9 @@ func TestNodeAdminOperatorTriggers(t *testing.T) {
 	require.ErrorIs(t, err, ErrDenied)
 	require.Len(t, g.asked, 3)
 	require.Equal(t, ActionFireForOperator, g.asked[2].Tool)
+	_, err = e.FireForOperator(ctx, clerk, "hook", "")
+	require.ErrorIs(t, err, ErrDenied)
+	require.Equal(t, "pao.node_admin.fire_trigger", g.asked[3].Tool)
 	ft.admins = nil
 	g.d = answered
 	g.during = func() { tier = config.NodeNone }

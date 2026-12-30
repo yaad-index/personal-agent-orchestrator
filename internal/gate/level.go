@@ -176,7 +176,9 @@ func ShippedGroups() []Group {
 		{Name: "control-plane", Level: Red,
 			Description: "Starts or stops agents, or sets work and triggers that run as the operator.",
 			Tools: []string{"pao.spawn", "pao.kill", "pao.create_operator_task", "pao.promote_operator_task", "pao.set_operator_trigger", "pao.fire_trigger",
-				"pao.node_admin.set_operator_trigger", "pao.node_admin.fire_trigger"}},
+				"pao.node_admin.set_operator_trigger", "pao.node_admin.fire_trigger", "pao.node_admin.accept_node_triggers",
+				"pao.node_admin.operate_create_task", "pao.node_admin.operate_edit_task", "pao.node_admin.operate_accept_task", "pao.node_admin.operate_release_task", "pao.node_admin.operate_cancel_task", "pao.node_admin.operate_reject_task", "pao.node_admin.operate_retry_task", "pao.node_admin.operate_resume_task", "pao.node_admin.operate_promote_task", "pao.node_admin.operate_dismiss_task", "pao.node_admin.operate_comment_task", "pao.node_admin.operate_spawn", "pao.node_admin.operate_kill", "pao.node_admin.operate_start",
+				"pao.node_admin.operate_stop", "pao.node_admin.operate_resume", "pao.node_admin.operate_restart", "pao.node_admin.operate_message", "pao.node_admin.operate_delete_harvest"}},
 		// Managing the node itself (ADR-0137 point 3): the node-root acts,
 		// which reach its keys and the gate's own rules, at the highest
 		// level, and its configuration, restart and update at a level that
