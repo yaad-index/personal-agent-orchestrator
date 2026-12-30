@@ -946,7 +946,9 @@ func TestTheOperatorDismissesACanceledTask(t *testing.T) {
 
 func TestCodexSecretOneOffTranscript(t *testing.T) {
 	for _, survive := range []bool{false, true} {
-		t.Run(fmt.Sprintf("survives=%t", survive), func(t *testing.T) {
+		// TempDir includes the subtest name. Keep "=" out of the source path
+		// because confinement encodes mounts as from=at.
+		t.Run(fmt.Sprintf("survives-%t", survive), func(t *testing.T) {
 			confine := confineCodex(t)
 			home := t.TempDir()
 			t.Setenv("HOME", home)
