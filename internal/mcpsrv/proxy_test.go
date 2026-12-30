@@ -304,7 +304,9 @@ func TestAGrantAddedIsAnnouncedToASessionAlreadyOpen(t *testing.T) {
 		return cs, changed
 	}
 	boss, bossChanged := open("a")
+	second, secondChanged := open("a")
 	_, otherChanged := open("b")
+	require.NotContains(t, listed(t, second), "search__delete")
 	before := listed(t, boss)
 	require.Contains(t, before, "search__query")
 	assert.NotContains(t, before, "search__delete")
@@ -320,23 +322,31 @@ func TestAGrantAddedIsAnnouncedToASessionAlreadyOpen(t *testing.T) {
 	}
 	// Let anything already on its way arrive, so what follows is about the
 	// refresh alone.
-	for heard(bossChanged, 500*time.Millisecond) || heard(otherChanged, 0) {
+	for heard(bossChanged, 500*time.Millisecond) || heard(secondChanged, 0) || heard(otherChanged, 0) {
 	}
 
 	// Nothing changed: nobody is told anything.
 	srv.Refresh(context.Background())
 	assert.False(t, heard(bossChanged, time.Second), "a refresh that changes nothing announces nothing")
 
-	// The grant is added, and the session hears of it with no request of its own.
-	grants.set(bossResearch, bossDelete)
-	srv.Refresh(context.Background())
-	select {
-	case <-bossChanged:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the open session was not told its tools changed")
+	// Both sessions must hear before either makes another request. A request
+	// itself syncs the offer and could otherwise mask a missed notification.
+	checkChange := func() {
+		t.Helper()
+		srv.Refresh(context.Background())
+		require.True(t, heard(bossChanged, 5*time.Second), "first session missed the change")
+		require.True(t, heard(secondChanged, 5*time.Second), "second session missed the change")
+		assert.False(t, heard(otherChanged, 500*time.Millisecond), "a subject whose tools did not change is not told")
 	}
-	assert.False(t, heard(otherChanged, 500*time.Millisecond), "a subject whose tools did not change is not told")
+	grants.set(bossResearch, bossDelete)
+	checkChange()
 	assert.Contains(t, listed(t, boss), "search__delete")
+	assert.Contains(t, listed(t, second), "search__delete")
+
+	grants.set(bossResearch)
+	checkChange()
+	assert.NotContains(t, listed(t, boss), "search__delete")
+	assert.NotContains(t, listed(t, second), "search__delete")
 }
 
 func TestACallToAToolRevokedSinceItWasOfferedIsAnsweredAsUnknown(t *testing.T) {
