@@ -18,6 +18,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
@@ -326,4 +327,52 @@ func TestTriggerConfigReloadAndRuntime(t *testing.T) {
 	_, err = store.Get("alert")
 	assert.ErrorIs(t, err, trigger.ErrNotFound)
 	assert.NoFileExists(t, runtime)
+}
+
+type triggerAdminGate struct{}
+
+func (triggerAdminGate) Decide(context.Context, gate.Request) gate.Decision {
+	return gate.Decision{Allow: true}
+}
+
+func TestManageConfiguredTrigger(t *testing.T) {
+	path, r := reloadNode(t, "")
+	store := &trigger.Store{Dir: filepath.Join(filepath.Dir(path), "state", "triggers"), Live: r.Live}
+	e := &trigger.Engine{Store: store, NodeAdmin: &nodeadmin.Service{Store: config.NewStore(path, r.nb.Loader, r.Live), Gate: triggerAdminGate{}, Carries: func(string) []string { return []string{"ops"} }, TierOf: func([]string) config.NodeTier { return config.NodeAdmin }}, Tasks: &task.Service{}}
+	ctx := context.Background()
+	who := access.Agent("helper")
+	tr, err := e.SetForOperator(ctx, who, trigger.Trigger{Name: "alert", Signal: trigger.Signal{Kind: trigger.SignalCall}, Notify: "hello"})
+	require.NoError(t, err)
+	tr.KeyHash = "private"
+	tr.State = trigger.Paused
+	tr.LastTask = "prior"
+	require.NoError(t, store.Put(tr))
+	for _, op := range []string{"list", "show", "resume", "rename", "remove"} {
+		name, to := "alert", ""
+		switch op {
+		case "list":
+			name = ""
+		case "rename":
+			to = "new"
+		case "remove":
+			name = "new"
+		}
+		ts, err := e.ManageTriggers(ctx, who, op, name, to)
+		require.NoError(t, err, op)
+		if op == "remove" {
+			require.Empty(t, ts)
+			continue
+		}
+		require.Len(t, ts, 1)
+		require.Empty(t, ts[0].KeyHash)
+		if op == "rename" {
+			require.Empty(t, ts[0].LastTask)
+		} else {
+			require.Equal(t, "prior", ts[0].LastTask)
+		}
+		if op == "resume" {
+			require.Equal(t, trigger.Active, ts[0].State)
+		}
+	}
+	require.Empty(t, r.Live.Current().TriggerFiles)
 }

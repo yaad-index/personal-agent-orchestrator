@@ -125,3 +125,6 @@ func TestTheTriggerActsAreAskedAndTheirToolsPassTheHook(t *testing.T) {
 		assert.Contains(t, rules, gate.Rule{Tool: "mcp__pao__" + name, Effect: gate.EffectAllow}, name)
 	}
 }
+func (fakeTriggers) ManageTriggers(context.Context, access.Subject, string, string, string) ([]trigger.Trigger, error) {
+	return nil, nil
+}

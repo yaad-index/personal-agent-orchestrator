@@ -414,6 +414,19 @@ func TestAgentTriggersRejectNodeTagsBeforeApprovalAndAtExecution(t *testing.T) {
 	require.ErrorIs(t, err, ErrForbidden)
 	require.Empty(t, g.asked)
 	tr.Task.Tags = []string{"reports"}
+	_, err = e.SetForOperator(ctx, clerk, tr)
+	require.ErrorIs(t, err, ErrForbidden)
+	e.NodeAdmin.Carries = func(string) []string { return []string{"keys"} }
+	_, err = e.SetForOperator(ctx, clerk, tr)
+	require.NoError(t, err)
+	assert.Equal(t, "pao.node_root.set_operator_trigger", g.asked[0].Tool)
+	privileged := tr
+	privileged.Name = "protected"
+	privileged.Task.Tags = []string{"ops"}
+	_, err = e.SetForOperator(ctx, clerk, privileged)
+	require.NoError(t, err)
+	assert.Equal(t, "pao.node_root.set_operator_trigger", g.asked[1].Tool)
+	e.NodeAdmin.Carries = func(string) []string { return []string{"ops"} }
 	promote := func() { cfg.Tags["reports"] = config.Bundle{Node: "root"} }
 	g.during = promote
 	_, err = e.SetForOperator(ctx, clerk, tr)

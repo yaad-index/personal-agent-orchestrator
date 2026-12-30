@@ -15,6 +15,7 @@ import (
 // fire them (ADR-0073). They decide, under the gate, what who may do: this
 // package never decides for them.
 type Triggers interface {
+	ManageTriggers(context.Context, access.Subject, string, string, string) ([]trigger.Trigger, error)
 	SetForOperator(ctx context.Context, who access.Subject, t trigger.Trigger) (trigger.Trigger, error)
 	FireForOperator(ctx context.Context, who access.Subject, name, payload string) (task.Task, error)
 }
@@ -29,9 +30,11 @@ const (
 )
 
 // TriggerTools are the names of the trigger tools.
-var TriggerTools = []string{ToolSetOperatorTrigger, ToolFireTrigger}
+var TriggerTools = []string{"manage_node_triggers", ToolSetOperatorTrigger, ToolFireTrigger}
 
 type setTriggerInput struct {
+	Checkout        string   `json:"checkout,omitempty"`
+	Priority        string   `json:"priority,omitempty"`
 	Secret          string   `json:"secret,omitempty" jsonschema:"name of a configured secret to attach (node-admin or node-root only)"`
 	Name            string   `json:"name" jsonschema:"the trigger's name: lowercase letters, digits, '-' or '_'; a trigger of this name is replaced"`
 	Signal          string   `json:"signal" jsonschema:"call (node-admin or node-root only), or manual, fired on demand, with an optional schedule (every, daily or weekly) that also fires it on its own; time is accepted too, and needs a schedule"`
@@ -67,10 +70,11 @@ type fireTriggerOutput struct {
 }
 
 func (s *Server) addTriggerTools(srv *mcp.Server) {
+	mcp.AddTool(srv, &mcp.Tool{Name: "manage_node_triggers", Description: "Node management only. List every template with runtime, show one by name, resume, remove or rename (new_name). Rename retires history and call key. Protected template mutations require node-root."}, s.manageTriggers)
 	notDestructive := false
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolSetOperatorTrigger,
-		Description: "Only for an agent carrying a task-admin or node management tag: ask to make, or replace by its name, a trigger the operator owns: a manual, time or call signal, optionally with a schedule, and the task to create or a reminder to the operator. You need not hold the task's tags, but it may carry no task-admin or node management tag. Only node-admin or node-root can attach a named secret or create or replace a call trigger. Editing never reveals or changes a key. You cannot resume, remove or rename a trigger. A replace keeps the trigger's history and does not resume a paused one. Every such set goes to the gate with the whole trigger and what it changes; an unanswered question refuses it. If a rule allowed it without asking, the trigger is unaccepted until the operator accepts it, and each task it fires meanwhile is not dispatched until the operator accepts that task.",
+		Description: "Only for an agent carrying a task-admin or node management tag: ask to make, or replace by its name, a trigger the operator owns: a manual, time or call signal, optionally with a schedule, and the task to create or a reminder to the operator. You need not hold the task's tags, but it may carry no task-admin tag. Only node-root can edit templates with node management tags. Only node-admin or node-root can attach a named secret or create or replace a call trigger. Editing never reveals or changes a key. Use manage_node_triggers to resume, remove or rename. A replace keeps the trigger's history and does not resume a paused one. Every such set goes to the gate with the whole trigger and what it changes; an unanswered question refuses it. If a rule allowed it without asking, the trigger is unaccepted until the operator accepts it, and each task it fires meanwhile is not dispatched until the operator accepts that task.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &notDestructive},
 	}, s.setOperatorTrigger)
 	mcp.AddTool(srv, &mcp.Tool{
@@ -87,8 +91,8 @@ func (s *Server) setOperatorTrigger(ctx context.Context, req *mcp.CallToolReques
 		Notify: in.Notify,
 		Level:  in.Level,
 		Task: trigger.Spec{
-			Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Profile: in.Profile, Tags: in.Tags,
-			Attachments: task.Attachments{Secret: in.Secret, Tools: in.Tools, Scripts: in.Scripts}, StillAsk: in.StillAsk, AllowDuplicates: in.AllowDuplicates,
+			Priority: in.Priority, Title: in.Title, Description: in.Description, Done: in.Done, How: in.How, Profile: in.Profile, Tags: in.Tags,
+			Attachments: task.Attachments{Checkout: in.Checkout, Secret: in.Secret, Tools: in.Tools, Scripts: in.Scripts}, StillAsk: in.StillAsk, AllowDuplicates: in.AllowDuplicates,
 		},
 	}
 	got, err := s.triggers.SetForOperator(ctx, subject(req), t)
@@ -119,4 +123,21 @@ func triggerError(err error) error {
 		return errors.Join(ErrDenied, err)
 	}
 	return taskError(err)
+}
+
+type manageInput struct {
+	Operation string `json:"operation" jsonschema:"list, show, resume, remove or rename"`
+	Name      string `json:"name,omitempty"`
+	NewName   string `json:"new_name,omitempty"`
+}
+type manageOutput struct {
+	Triggers []trigger.Trigger `json:"triggers"`
+}
+
+func (s *Server) manageTriggers(ctx context.Context, req *mcp.CallToolRequest, in manageInput) (*mcp.CallToolResult, manageOutput, error) {
+	ts, err := s.triggers.ManageTriggers(ctx, subject(req), in.Operation, in.Name, in.NewName)
+	if err != nil {
+		return nil, manageOutput{}, triggerError(err)
+	}
+	return nil, manageOutput{Triggers: append([]trigger.Trigger{}, ts...)}, nil
 }
