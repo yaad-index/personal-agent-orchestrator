@@ -77,7 +77,7 @@ func TestChatSendsLinesAndPrintsWhatPaoSends(t *testing.T) {
 
 	pr := newPipe()
 	done := make(chan error, 1)
-	go func() { done <- c.run(ctx, pr, out, errw) }()
+	go func() { done <- c.run(ctx, pr, out, errw, false) }()
 
 	time.Sleep(100 * time.Millisecond) // let the stream attach
 	pr.writeLine("hello agent")
@@ -98,6 +98,8 @@ func TestChatSendsLinesAndPrintsWhatPaoSends(t *testing.T) {
 	require.Eventually(t, func() bool { return strings.Contains(out.String(), "[a]: pong\n") }, 3*time.Second, 10*time.Millisecond)
 	require.NoError(t, srv.Send(context.Background(), core.Message{ID: "m10", Sender: "a", Text: "labelled", Label: "TA:"}))
 	require.Eventually(t, func() bool { return strings.Contains(out.String(), "TA: labelled\n") }, 3*time.Second, 10*time.Millisecond, "a label in place of the name")
+	require.NoError(t, srv.Send(context.Background(), core.Message{ID: "m11", Sender: core.Pao, Text: "pong", Notice: &core.Notice{Level: core.NoticeWarn}}))
+	require.Eventually(t, func() bool { return strings.Contains(out.String(), "(pao)(warn): pong\n") }, 3*time.Second, 10*time.Millisecond, "a notice shows its level")
 
 	pr.close()
 	select {
@@ -120,7 +122,7 @@ func TestChatByTag(t *testing.T) {
 	pr := newPipe()
 	done := make(chan error, 1)
 	go func() {
-		done <- ChatCmd{URL: ts.URL, TokenEnv: "PAO_CHAT_TEST_TOKEN", Tag: "team", Sender: "h"}.run(context.Background(), pr, &lockedBuffer{}, &lockedBuffer{})
+		done <- ChatCmd{URL: ts.URL, TokenEnv: "PAO_CHAT_TEST_TOKEN", Tag: "team", Sender: "h"}.run(context.Background(), pr, &lockedBuffer{}, &lockedBuffer{}, false)
 	}()
 	time.Sleep(100 * time.Millisecond)
 	pr.writeLine("all")
@@ -132,11 +134,11 @@ func TestChatByTag(t *testing.T) {
 
 func TestChatNeedsATargetAndAToken(t *testing.T) {
 	t.Setenv("PAO_CHAT_TEST_TOKEN", "tok")
-	err := ChatCmd{TokenEnv: "PAO_CHAT_TEST_TOKEN"}.run(context.Background(), strings.NewReader(""), &lockedBuffer{}, &lockedBuffer{})
+	err := ChatCmd{TokenEnv: "PAO_CHAT_TEST_TOKEN"}.run(context.Background(), strings.NewReader(""), &lockedBuffer{}, &lockedBuffer{}, false)
 	assert.ErrorContains(t, err, "--to")
 
 	t.Setenv("PAO_CHAT_TEST_EMPTY", "")
-	err = ChatCmd{TokenEnv: "PAO_CHAT_TEST_EMPTY", To: "a"}.run(context.Background(), strings.NewReader(""), &lockedBuffer{}, &lockedBuffer{})
+	err = ChatCmd{TokenEnv: "PAO_CHAT_TEST_EMPTY", To: "a"}.run(context.Background(), strings.NewReader(""), &lockedBuffer{}, &lockedBuffer{}, false)
 	assert.ErrorContains(t, err, "PAO_CHAT_TEST_EMPTY")
 }
 
@@ -180,4 +182,21 @@ func TestParseDecision(t *testing.T) {
 		assert.Equal(t, tc.id, id, tc.line)
 		assert.Equal(t, tc.rs, rs, tc.line)
 	}
+}
+
+func TestChatLineMarksEachNoticeLevel(t *testing.T) {
+	cases := []struct {
+		notice, plain, bold string
+	}{
+		{"info", "(pao)(info): hi", "\x1b[1m(pao)(info)\x1b[0m: hi"},
+		{"warn", "(pao)(warn): hi", "\x1b[1m(pao)(warn)\x1b[0m: hi"},
+		{"error", "(pao)(error): hi", "\x1b[1m(pao)(error)\x1b[0m: hi"},
+		{"", "(pao): hi", "(pao): hi"},
+	}
+	for _, c := range cases {
+		j := local.MessageJSON{Sender: core.Pao, Text: "hi", Notice: c.notice}
+		assert.Equal(t, c.plain, chatLine(j, false), "plain %q", c.notice)
+		assert.Equal(t, c.bold, chatLine(j, true), "bold %q: only a notice's mark is bold", c.notice)
+	}
+	assert.Equal(t, "[a]: hi", chatLine(local.MessageJSON{Sender: "a", Text: "hi"}, true), "another sender's line is never bold")
 }

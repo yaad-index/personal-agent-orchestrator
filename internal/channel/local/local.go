@@ -428,6 +428,32 @@ type MessageJSON struct {
 	Reply  string    `json:"reply,omitempty"`
 	// Label, when set, is shown before the text in place of the sender's name.
 	Label string `json:"label,omitempty"`
+	// Notice, on pao's own notice, is its level by name: info, warn or error.
+	// It is absent on every other message, so an info notice is told apart
+	// from a message that is no notice (#1052).
+	Notice string `json:"notice,omitempty"`
+}
+
+// messageJSON is m as it appears on the stream.
+func messageJSON(m core.Message) MessageJSON {
+	j := MessageJSON{ID: m.ID, Time: m.Time, Sender: m.Sender, Kind: string(m.Kind), Text: m.Text, Reply: m.Reply, Label: m.Label}
+	if m.Notice != nil {
+		j.Notice = m.Notice.Level.String()
+	}
+	return j
+}
+
+// Message is the message j carries, as a client shows it: its sender, text
+// and label, and for a notice its level. A level this build does not know
+// leaves the message no notice.
+func (j MessageJSON) Message() core.Message {
+	m := core.Message{ID: j.ID, Time: j.Time, Sender: j.Sender, Kind: core.MessageKind(j.Kind), Text: j.Text, Reply: j.Reply, Label: j.Label}
+	if j.Notice != "" {
+		if l, err := core.ParseNoticeLevel(j.Notice); err == nil {
+			m.Notice = &core.Notice{Level: l}
+		}
+	}
+	return m
 }
 
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
@@ -474,7 +500,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return // dropped as too slow; the client reconnects
 			}
-			b, err := json.Marshal(MessageJSON{ID: m.ID, Time: m.Time, Sender: m.Sender, Kind: string(m.Kind), Text: m.Text, Reply: m.Reply, Label: m.Label})
+			b, err := json.Marshal(messageJSON(m))
 			if err != nil {
 				continue
 			}

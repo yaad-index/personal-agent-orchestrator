@@ -395,6 +395,41 @@ func TestAStreamedMessageCarriesItsLabel(t *testing.T) {
 	assert.Equal(t, "TA:", m.Label)
 }
 
+func TestAStreamedNoticeCarriesItsLevel(t *testing.T) {
+	s, ts := newServer(t, &fakeLayer{})
+	one, stop := openStream(t, ts)
+	defer stop()
+	waitSubscribers(t, s, 1)
+	cases := []struct {
+		name   string
+		notice *core.Notice
+		want   string
+	}{
+		{"info", &core.Notice{Level: core.NoticeInfo}, "info"},
+		{"warn", &core.Notice{Level: core.NoticeWarn}, "warn"},
+		{"error", &core.Notice{Level: core.NoticeError}, "error"},
+		{"no notice", nil, ""},
+	}
+	for _, c := range cases {
+		require.NoError(t, s.Send(context.Background(), core.Message{ID: "n-" + c.want, Sender: core.Pao, Kind: core.MessageSystemEvent, Text: "hi", Notice: c.notice}))
+		data := next(t, one).data
+		var m MessageJSON
+		require.NoError(t, json.Unmarshal([]byte(data), &m), c.name)
+		assert.Equal(t, c.want, m.Notice, c.name)
+		if c.notice == nil {
+			assert.NotContains(t, data, `"notice"`, "a message that is no notice carries no level, unlike an info notice")
+			assert.Nil(t, m.Message().Notice, c.name)
+			continue
+		}
+		require.NotNil(t, m.Message().Notice, c.name)
+		assert.Equal(t, c.notice.Level, m.Message().Notice.Level, c.name)
+	}
+}
+
+func TestAnUnknownStreamedLevelIsNoNotice(t *testing.T) {
+	assert.Nil(t, MessageJSON{Sender: core.Pao, Text: "hi", Notice: "loud"}.Message().Notice)
+}
+
 func TestStreamIsRemovedWhenTheClientLeaves(t *testing.T) {
 	s, ts := newServer(t, &fakeLayer{})
 	_, stop := openStream(t, ts)

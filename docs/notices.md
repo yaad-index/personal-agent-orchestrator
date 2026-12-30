@@ -52,7 +52,7 @@ Every notice in chat starts with a bold mark, pao's name and the notice's level,
 >
 > **(pao)(error)**: (automated-notification) Task t-20261230-090000-1a2b3c (Weekly report): agent:writer-1 reported it failed.
 
-An info notice, for a person whose chat level is info, starts **(pao)(info)**. Each channel makes the mark bold its own way: on Telegram it is bold text, on Discord it is written `**(pao)(warn)**`, and a channel without formatting shows it plain. The mark uses parentheses rather than square brackets, so no channel needs it escaped: Discord shows no backslashes in it.
+An info notice, for a person whose chat level is info, starts **(pao)(info)**. Each channel makes the mark bold its own way: on Telegram it is bold text, on Discord it is written `**(pao)(warn)**`, and `pao chat`, the local channel's client, prints it bold on a terminal (and plain when its output goes to a file or a pipe). The local channel's stream gives each notice its level in a `notice` field, which a message that is not a notice leaves out. The mark uses parentheses rather than square brackets, so no channel needs it escaped: Discord shows no backslashes in it.
 
 A message from pao that is not a notice (a permission ask, an answer to a command, the message that your folder can't be written) starts `(pao): ` with no level and nothing bold, so the level marks exactly the notices. The label after the mark, `(automated-notification)` by default, is the node's `notify_label` ([Tasks](tasks.md)).
 
