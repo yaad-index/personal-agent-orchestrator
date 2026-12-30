@@ -5,6 +5,20 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.44.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.43.0...pao-v0.44.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **agents:** remove configured agents; every agent starts from a profile ([#1038](https://github.com/yaad-index/personal-agent-orchestrator/issues/1038))
+
+### Features
+
+* **agents:** remove configured agents; every agent starts from a profile ([#1038](https://github.com/yaad-index/personal-agent-orchestrator/issues/1038)) ([af26611](https://github.com/yaad-index/personal-agent-orchestrator/commit/af26611ed0d98d7ef9e860bcfcac63b987c6cde2))
+* **nodeadmin:** read bounded node and supervisor logs ([#1037](https://github.com/yaad-index/personal-agent-orchestrator/issues/1037)) ([a8bc1e7](https://github.com/yaad-index/personal-agent-orchestrator/commit/a8bc1e7cd257a13602f494c425ad76611985d8d0))
+* **notices:** notice levels, with every notice kept in a person's operational folder ([#1041](https://github.com/yaad-index/personal-agent-orchestrator/issues/1041)) ([768b382](https://github.com/yaad-index/personal-agent-orchestrator/commit/768b382de326470806794b2e321d2d048f084f3e))
+* **trigger:** load trigger templates from the config folder ([#1036](https://github.com/yaad-index/personal-agent-orchestrator/issues/1036)) ([ac78526](https://github.com/yaad-index/personal-agent-orchestrator/commit/ac785263566e9d5e1682463d04a51301196e8850))
+
 ## [0.43.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.42.0...pao-v0.43.0) (2026-12-29)
 
 
