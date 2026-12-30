@@ -305,8 +305,14 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 	// A call of pao's own tool at the agent's hook is judged again as pao's
 	// own act, by its level and the agent's mode (ADR-0105 point 3): deciding
 	// it here as well would ask about it twice, or ask about what the mode
-	// runs unasked.
+	// runs unasked. A danger group may name the hook's name itself, though,
+	// which pao's own act does not match: such a red call is still put to the
+	// operator here, for this once alone (ADR-0105 point 2).
 	if g.Rejudged != nil && g.Rejudged(req.Tool) {
+		if level, why := g.level(req, act); level == Red {
+			req.Described = g.described(req, act)
+			return g.askRed(ctx, req, canon, why)
+		}
 		return Decision{Allow: true, Via: ViaPao, Reason: "pao decides it as its own act"}
 	}
 	// Plan mode refuses what does not read ahead of everything that would

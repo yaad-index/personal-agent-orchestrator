@@ -279,3 +279,30 @@ func TestACallOfPaosToolIsDecidedOnceByTheAgentsMode(t *testing.T) {
 		}
 	}
 }
+
+// TestARedGroupOnTheHookNameOfPaosToolIsAskedOnce runs a call of a yellow pao
+// tool that a red danger group names by its hook name through the gate as the
+// node wires it, in skip mode: the hook asks about it, as the group is red, and
+// pao's own act, which the group does not name, runs unasked, so the operator
+// is asked exactly once.
+func TestARedGroupOnTheHookNameOfPaosToolIsAskedOnce(t *testing.T) {
+	hook := action.MCPToolPrefix(mcpsrv.DefaultServerName)
+	atHook := hook + nodeadmin.KindReadLog
+	pol, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"), mcpsrv.GateRules(mcpsrv.DefaultServerName)...)
+	require.NoError(t, err)
+	asker := &allowCount{}
+	g := &gate.Gate{Policy: pol, Asker: asker, AskTimeout: time.Second, AutoAllow: gate.DefaultAutoAllow(),
+		Groups: gate.WithGroups([]gate.Group{{Name: "t-red", Level: gate.Red, Tools: []string{atHook}}}),
+		Mode:   func(string) core.Mode { return core.ModeSkip }, Rejudged: rejudged(mcpsrv.DefaultServerName)}
+	ctx := context.Background()
+
+	d := g.Decide(ctx, gate.Request{Agent: "a", Tool: atHook, Input: json.RawMessage(`{}`)})
+	require.True(t, d.Allow)
+	assert.Equal(t, "operator", d.Via, "the red group binds at the hook")
+	assert.Equal(t, 1, asker.n)
+
+	d = g.Decide(ctx, gate.Request{Agent: "a", Tool: nodeadmin.Action(config.NodeAdmin, nodeadmin.KindReadLog), Input: json.RawMessage(`{}`)})
+	assert.True(t, d.Allow)
+	assert.Equal(t, gate.ViaMode, d.Via, "pao's own act runs by the mode")
+	assert.Equal(t, 1, asker.n, "asked exactly once in all")
+}

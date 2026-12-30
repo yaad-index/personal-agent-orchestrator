@@ -194,6 +194,28 @@ func TestAHookCallOfPaosOwnToolIsLeftToPaosJudgement(t *testing.T) {
 	}
 }
 
+// A red danger group may name pao's tool by its hook name, which pao's own
+// act does not match: that call is put to the operator at the hook, in every
+// mode, instead of being passed unasked.
+func TestAHookCallOfPaosOwnToolARedGroupNamesIsAskedAtTheHook(t *testing.T) {
+	for _, m := range []core.Mode{"", core.ModeAsk, core.ModeAuto, core.ModeSkip, core.ModePlan} {
+		g, judge, asker := moded(t, "", &m)
+		asker.ans = Answer{Allow: true}
+		g.Groups = WithGroups([]Group{{Name: "t-red", Level: Red, Tools: []string{"mcp__pao__read_node_log"}}})
+		g.Rejudged = func(tool string) bool { return strings.HasPrefix(tool, "mcp__pao__") }
+
+		d := g.Decide(context.Background(), req("mcp__pao__read_node_log", `{}`))
+		assert.True(t, d.Allow, m)
+		assert.Equal(t, "operator", d.Via, m)
+		assert.Len(t, asker.asked(), 1, m)
+		assert.Zero(t, judge.calls, m)
+
+		d = g.Decide(context.Background(), req("mcp__pao__send_message", `{}`))
+		assert.Equal(t, ViaPao, d.Via, "%s: a tool the group does not name", m)
+		assert.Len(t, asker.asked(), 1, m)
+	}
+}
+
 func TestAutoRunsWhatItOnceAskedAbout(t *testing.T) {
 	m := core.ModeAuto
 	g, judge, asker := moded(t, `[{"tool":"WebFetch","risk":"read"}]`, &m)
