@@ -744,35 +744,35 @@ func checkChannels(providers []Provider, sources ...channelSource) error {
 	for _, p := range providers {
 		carried[p.Name] = ""
 	}
+	var errs problems
 	for _, src := range sources {
-		if err := checkChannelsOf(src, carried, ids, names, groupNames); err != nil {
-			return err
-		}
+		errs.add(checkChannelsOf(src, carried, ids, names, groupNames))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // checkProviders validates the node's providers (ADR-0058 point 1).
 func checkProviders(path string, ps []Provider) error {
+	var errs problems
 	names := map[string]int{}
 	for i, p := range ps {
 		at := fmt.Sprintf("%s: providers[%d]", path, i)
 		switch {
 		case !channelNamePattern.MatchString(p.Name):
-			return fmt.Errorf("%s: name %q must be lowercase letters, digits, '-' or '_', at most 32", at, p.Name)
+			errs.report("%s: name %q must be lowercase letters, digits, '-' or '_', at most 32", at, p.Name)
 		case p.Kind == "":
-			return fmt.Errorf("%s: kind is required", at)
+			errs.report("%s: kind is required", at)
 		case (p.CredentialEnv == "") == (p.CredentialSecret == ""):
-			return fmt.Errorf("%s: name the credential with credential_env or credential_secret, one of them", at)
+			errs.report("%s: name the credential with credential_env or credential_secret, one of them", at)
 		case p.CredentialEnv != "" && !envNamePattern.MatchString(p.CredentialEnv):
-			return fmt.Errorf("%s: credential_env must name an environment variable", at)
+			errs.report("%s: credential_env must name an environment variable", at)
 		}
 		if prev, dup := names[p.Name]; dup {
-			return fmt.Errorf("%s: name %q is already providers[%d]", at, p.Name, prev)
+			errs.report("%s: name %q is already providers[%d]", at, p.Name, prev)
 		}
 		names[p.Name] = i
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // KindOf is the adapter kind of the provider a channel is carried on, empty if
@@ -797,34 +797,35 @@ func (o Orchestrator) Provider(name string) (Provider, bool) {
 }
 
 func checkChannelsOf(src channelSource, carried map[string]string, ids map[int]string, names, groupNames map[string]string) error {
+	var errs problems
 	for i, c := range src.channels {
 		at := fmt.Sprintf("%s: channels[%d]", src.path, i)
 		switch {
 		case c.ID < 1:
-			return fmt.Errorf("%s: id must be a positive integer", at)
+			errs.report("%s: id must be a positive integer", at)
 		case !channelNamePattern.MatchString(c.Name):
-			return fmt.Errorf("%s: name %q must be lowercase letters, digits, '-' or '_', at most 32", at, c.Name)
+			errs.report("%s: name %q must be lowercase letters, digits, '-' or '_', at most 32", at, c.Name)
 		case reservedChannelNames[c.Name]:
-			return fmt.Errorf("%s: name %q is reserved", at, c.Name)
+			errs.report("%s: name %q is reserved", at, c.Name)
 		}
 		if prev, dup := ids[c.ID]; dup {
-			return fmt.Errorf("%s: id %d is already channel %s", at, c.ID, prev)
+			errs.report("%s: id %d is already channel %s", at, c.ID, prev)
 		}
 		if prev, dup := names[c.Name]; dup {
-			return fmt.Errorf("%s: name %q is already used at %s", at, c.Name, prev)
+			errs.report("%s: name %q is already used at %s", at, c.Name, prev)
 		}
 		ids[c.ID], names[c.Name] = fmt.Sprintf("%q at %s", c.Name, at), at
 		// On one provider, a conversation is one channel's, and an owner has at
 		// most one private channel, so an inbound is placed in one channel
 		// (ADR-0058 point 2).
 		if _, ok := carried[c.Provider]; !ok {
-			return fmt.Errorf("%s: provider %q is not configured", at, c.Provider)
+			errs.report("%s: provider %q is not configured", at, c.Provider)
 		}
 		// A sender was bound under a channel's name before it was bound under
 		// its provider's; a channel with another provider's name would make
 		// the one name mean both.
 		if _, ok := carried[c.Name]; ok && c.Name != c.Provider {
-			return fmt.Errorf("%s: name %q is a provider's, and the channel is carried on %q; a channel may share a name only with its own provider", at, c.Name, c.Provider)
+			errs.report("%s: name %q is a provider's, and the channel is carried on %q; a channel may share a name only with its own provider", at, c.Name, c.Provider)
 		}
 		key := c.Provider + "\x00" + c.Target
 		if c.Target == TargetPrivate {
@@ -835,17 +836,13 @@ func checkChannelsOf(src channelSource, carried map[string]string, ids map[int]s
 			if c.Target == TargetPrivate {
 				what = fmt.Sprintf("%s's private conversation", c.Owner)
 			}
-			return fmt.Errorf("%s: %s on provider %q is already channel %q", at, what, c.Provider, was)
+			errs.report("%s: %s on provider %q is already channel %q", at, what, c.Provider, was)
 		}
 		carried[key] = c.Name
-		if err := checkGroups(at, c.Groups, groupNames); err != nil {
-			return err
-		}
-		if err := checkTarget(at, c); err != nil {
-			return err
-		}
+		errs.add(checkGroups(at, c.Groups, groupNames))
+		errs.add(checkTarget(at, c))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // checkTarget validates a channel's owner and its one conversation. A group or
@@ -881,166 +878,169 @@ func checkTarget(at string, c Channel) error {
 // checkGroups validates one channel's groups. names holds the group names already
 // used on the node, by where they were used; a group's name is added to it.
 func checkGroups(at string, gs []Group, names map[string]string) error {
+	var errs problems
 	seen := map[string]bool{}
 	for i, g := range gs {
 		gat := fmt.Sprintf("%s.groups[%d]", at, i)
 		switch {
 		case strings.TrimSpace(g.ID) == "" || g.ID != strings.TrimSpace(g.ID):
-			return fmt.Errorf("%s: id is required, with no surrounding space", gat)
+			errs.report("%s: id is required, with no surrounding space", gat)
 		case strings.Contains(g.ID, "/"):
-			return fmt.Errorf("%s: id %q must not contain '/', which a channel's target puts between a group and its topic", gat, g.ID)
+			errs.report("%s: id %q must not contain '/', which a channel's target puts between a group and its topic", gat, g.ID)
 		case !channelNamePattern.MatchString(g.Name):
-			return fmt.Errorf("%s: name %q must be lowercase letters, digits, '-' or '_', at most 32", gat, g.Name)
+			errs.report("%s: name %q must be lowercase letters, digits, '-' or '_', at most 32", gat, g.Name)
 		case g.Members != MembersOperators:
-			return fmt.Errorf("%s: members must be %q", gat, MembersOperators)
+			errs.report("%s: members must be %q", gat, MembersOperators)
 		case seen[g.ID]:
-			return fmt.Errorf("%s: id %q is already listed", gat, g.ID)
+			errs.report("%s: id %q is already listed", gat, g.ID)
 		}
 		if prev, dup := names[g.Name]; dup {
-			return fmt.Errorf("%s: name %q is already %s", gat, g.Name, prev)
+			errs.report("%s: name %q is already %s", gat, g.Name, prev)
 		}
 		seen[g.ID], names[g.Name] = true, gat
-		if err := checkTopics(gat, g.Topics, names); err != nil {
-			return err
-		}
+		errs.add(checkTopics(gat, g.Topics, names))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // checkTopics validates one group's named topics. names holds the group and topic
 // names already used on the node; a topic's name is added to it.
 func checkTopics(at string, ts []Topic, names map[string]string) error {
+	var errs problems
 	seen := map[string]bool{}
 	for i, t := range ts {
 		tat := fmt.Sprintf("%s.topics[%d]", at, i)
 		switch {
 		case strings.TrimSpace(t.ID) == "" || t.ID != strings.TrimSpace(t.ID) || strings.Contains(t.ID, "/"):
-			return fmt.Errorf("%s: id is required, with no surrounding space and no '/'", tat)
+			errs.report("%s: id is required, with no surrounding space and no '/'", tat)
 		case !channelNamePattern.MatchString(t.Name):
-			return fmt.Errorf("%s: name %q must be lowercase letters, digits, '-' or '_', at most 32", tat, t.Name)
+			errs.report("%s: name %q must be lowercase letters, digits, '-' or '_', at most 32", tat, t.Name)
 		case seen[t.ID]:
-			return fmt.Errorf("%s: id %q is already listed", tat, t.ID)
+			errs.report("%s: id %q is already listed", tat, t.ID)
 		}
 		if prev, dup := names[t.Name]; dup {
-			return fmt.Errorf("%s: name %q is already %s", tat, t.Name, prev)
+			errs.report("%s: name %q is already %s", tat, t.Name, prev)
 		}
 		seen[t.ID], names[t.Name] = true, tat
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func checkUpstreams(path string, us []MCPUpstream) error {
+	var errs problems
 	names := map[string]bool{}
 	for i, u := range us {
 		at := fmt.Sprintf("%s: mcp_upstreams[%d]", path, i)
 		if !upstreamNamePattern.MatchString(u.Name) {
-			return fmt.Errorf("%s: name %q must be lowercase letters, digits or '-', at most 32", at, u.Name)
+			errs.report("%s: name %q must be lowercase letters, digits or '-', at most 32", at, u.Name)
 		}
 		if names[u.Name] {
-			return fmt.Errorf("%s: name %q is already used", at, u.Name)
+			errs.report("%s: name %q is already used", at, u.Name)
 		}
 		if u.Name == action.ExecTool {
-			return fmt.Errorf("%s: name %q is pao's own exec tool's", at, u.Name)
+			errs.report("%s: name %q is pao's own exec tool's", at, u.Name)
 		}
 		names[u.Name] = true
 		if u.View && slices.ContainsFunc(us[:i], func(o MCPUpstream) bool { return o.View }) {
-			return fmt.Errorf("%s: view is already marked on another server; at most one shows agents' sessions", at)
+			errs.report("%s: view is already marked on another server; at most one shows agents' sessions", at)
 		}
 		if err := checkUpstreamWay(u); err != nil {
-			return fmt.Errorf("%s: %w", at, err)
+			errs.report("%s: %w", at, err)
 		}
 		if len(u.Tools) == 0 {
-			return fmt.Errorf("%s: tools must name at least one of the server's tools", at)
+			errs.report("%s: tools must name at least one of the server's tools", at)
 		}
 		for tool, t := range u.Tools {
 			if !toolNamePattern.MatchString(tool) || len(ToolName(u.Name, tool)) > MaxToolName {
-				return fmt.Errorf("%s: tool %q must be letters, digits, '_' or '-', and %q at most %d long", at, tool, ToolName(u.Name, tool), MaxToolName)
+				errs.report("%s: tool %q must be letters, digits, '_' or '-', and %q at most %d long", at, tool, ToolName(u.Name, tool), MaxToolName)
 			}
 			if t.Risk != "" && !t.Risk.Valid() {
-				return fmt.Errorf("%s: tool %q: unknown risk %q", at, tool, t.Risk)
+				errs.report("%s: tool %q: unknown risk %q", at, tool, t.Risk)
 			}
 			for _, tag := range t.Tags {
 				if tag == "" || strings.ContainsAny(tag, " \t\n") {
-					return fmt.Errorf("%s: tool %q has an empty tag or one with spaces", at, tool)
+					errs.report("%s: tool %q has an empty tag or one with spaces", at, tool)
 				}
 			}
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (ld Loader) checkAccounts(path string, as []Account) error {
+	var errs problems
 	var owner string
 	names := map[string]bool{}
 	for i, a := range as {
 		at := fmt.Sprintf("%s: accounts[%d]", path, i)
 		if !namePattern.MatchString(a.Name) {
-			return fmt.Errorf("%s: name %q must be lowercase letters, digits, '-' or '_'", at, a.Name)
+			errs.report("%s: name %q must be lowercase letters, digits, '-' or '_'", at, a.Name)
 		}
 		if names[a.Name] {
-			return fmt.Errorf("%s: name %q is already used", at, a.Name)
+			errs.report("%s: name %q is already used", at, a.Name)
 		}
 		names[a.Name] = true
 		if a.LoginOwner != "" {
 			if !namePattern.MatchString(a.LoginOwner) || a.WorkspaceID == "" {
-				return fmt.Errorf("%s: login_owner requires a PAO user name and workspace_id", at)
+				errs.report("%s: login_owner requires a PAO user name and workspace_id", at)
 			}
 			if owner != "" && owner != a.LoginOwner {
-				return fmt.Errorf("%s: the service login can have only one login_owner", at)
+				errs.report("%s: the service login can have only one login_owner", at)
 			}
 			owner = a.LoginOwner
 		}
 		switch {
 		case a.Metered == nil:
-			return fmt.Errorf("%s: metered must be set: true for an account with a budget, false to declare it unmetered", at)
+			errs.report("%s: metered must be set: true for an account with a budget, false to declare it unmetered", at)
 		case !*a.Metered && (a.Reader != "" || a.Credentials != ""):
-			return fmt.Errorf("%s: reader and credentials are for a metered account, and this one is unmetered", at)
+			errs.report("%s: reader and credentials are for a metered account, and this one is unmetered", at)
 		case a.WorkspaceID != "" && (!backend.ValidWorkspaceID(a.WorkspaceID) || (*a.Metered && ld.Drivers().Meters()[a.Reader].Transcript == nil) || a.Login != nil || a.Credentials != ""):
-			return fmt.Errorf("%s: workspace_id requires a lowercase UUID, a workspace reader if metered and no credentials or login token", at)
+			errs.report("%s: workspace_id requires a lowercase UUID, a workspace reader if metered and no credentials or login token", at)
 		case ld.Drivers().Meters()[a.Reader].Transcript != nil && a.WorkspaceID == "":
-			return fmt.Errorf("%s: %s requires workspace_id", at, a.Reader)
+			errs.report("%s: %s requires workspace_id", at, a.Reader)
 		case *a.Metered && !slices.Contains(ld.Drivers().MeterNames(), a.Reader):
-			return fmt.Errorf("%s: reader %q is not one of %s", at, a.Reader, strings.Join(ld.Drivers().MeterNames(), ", "))
+			errs.report("%s: reader %q is not one of %s", at, a.Reader, strings.Join(ld.Drivers().MeterNames(), ", "))
 		case *a.Metered && ld.Drivers().Meters()[a.Reader].Credentials && a.Credentials == "":
-			return fmt.Errorf("%s: the %s reader needs credentials, the path of the login's credentials file", at, a.Reader)
+			errs.report("%s: the %s reader needs credentials, the path of the login's credentials file", at, a.Reader)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func checkSecrets(path string, ss []Secret) error {
+	var errs problems
 	names := map[string]bool{}
 	for i, s := range ss {
 		at := fmt.Sprintf("%s: secrets[%d]", path, i)
 		if !namePattern.MatchString(s.Name) {
-			return fmt.Errorf("%s: name %q must be lowercase letters, digits, '-' or '_'", at, s.Name)
+			errs.report("%s: name %q must be lowercase letters, digits, '-' or '_'", at, s.Name)
 		}
 		if names[s.Name] {
-			return fmt.Errorf("%s: name %q is already used", at, s.Name)
+			errs.report("%s: name %q is already used", at, s.Name)
 		}
 		names[s.Name] = true
 		switch {
 		case (s.Env == "") == (s.File == ""):
-			return fmt.Errorf("%s: give exactly one of env and file", at)
+			errs.report("%s: give exactly one of env and file", at)
 		case s.Env != "" && !envNamePattern.MatchString(s.Env):
-			return fmt.Errorf("%s: env must name an environment variable", at)
+			errs.report("%s: env must name an environment variable", at)
 		}
 		if in := s.Inject; in != nil {
 			if len(in.Hosts) == 0 {
-				return fmt.Errorf("%s: inject.hosts names no host", at)
+				errs.report("%s: inject.hosts names no host", at)
 			}
 			for _, h := range in.Hosts {
 				if err := proxy.CheckHost(h); err != nil {
-					return fmt.Errorf("%s: inject.hosts: %w", at, err)
+					errs.report("%s: inject.hosts: %w", at, err)
 				}
 			}
 			if err := proxy.CheckEnv(in.Env); err != nil {
-				return fmt.Errorf("%s: inject.env: %w", at, err)
+				errs.report("%s: inject.env: %w", at, err)
 			}
 		}
 		for _, t := range s.Tags {
 			if !namePattern.MatchString(t) {
-				return fmt.Errorf("%s: tags: tag %q must be lowercase letters, digits, '-' or '_'", at, t)
+				errs.report("%s: tags: tag %q must be lowercase letters, digits, '-' or '_'", at, t)
 			}
 		}
 	}
@@ -1051,9 +1051,9 @@ func checkSecrets(path string, ss []Secret) error {
 		}
 	}
 	if err := proxy.CheckShared(rules); err != nil {
-		return fmt.Errorf("%s: secrets: %w", path, err)
+		errs.report("%s: secrets: %w", path, err)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Temp is the settings of the agents started from profiles.
@@ -1377,36 +1377,40 @@ func (ld Loader) Load(path string) (*Config, error) { return ld.load(path, nil) 
 // load reads the configuration. A non-nil override stands in for the managed
 // file's content, to check a change before it is written.
 func (ld Loader) load(path string, override *Managed) (*Config, error) {
+	return (Schema{Loader: ld}).loadFolder(path, override)
+}
+
+func (schema Schema) loadFolder(path string, override *Managed) (*Config, error) {
+	ld := schema.Loader
+	var errs problems
 	o := Orchestrator{Tasks: Tasks{MaxAttempts: DefaultMaxAttempts}}
-	if err := ld.decode(path, &o); err != nil {
-		return nil, err
-	}
+	errs.add(ld.decode(path, &o))
 	if o.Node == "" {
-		return nil, fmt.Errorf("%s: node is required", path)
+		errs.report("%s: node is required", path)
 	}
 	if o.ProfilesDir == "" {
-		return nil, fmt.Errorf("%s: profiles_dir is required", path)
+		errs.report("%s: profiles_dir is required", path)
 	}
 	switch {
 	case o.Logs.MaxSizeMB < 0 || o.Logs.MaxSizeMB > MaxLogMaxSizeMB:
-		return nil, fmt.Errorf("%s: logs.max_size_mb must be 1 to %d, or 0 or left out for the default, %d", path, MaxLogMaxSizeMB, DefaultLogMaxSizeMB)
+		errs.report("%s: logs.max_size_mb must be 1 to %d, or 0 or left out for the default, %d", path, MaxLogMaxSizeMB, DefaultLogMaxSizeMB)
 	case o.Logs.Keep < 0 || o.Logs.Keep > MaxLogKeep:
-		return nil, fmt.Errorf("%s: logs.keep must be 1 to %d, or 0 or left out for the default, %d", path, MaxLogKeep, DefaultLogKeep)
+		errs.report("%s: logs.keep must be 1 to %d, or 0 or left out for the default, %d", path, MaxLogKeep, DefaultLogKeep)
 	}
 	if o.StateDir == "" {
-		return nil, fmt.Errorf("%s: state_dir is required", path)
+		errs.report("%s: state_dir is required", path)
 	}
 	if o.TokenEnv == "" {
-		return nil, fmt.Errorf("%s: token_env is required", path)
+		errs.report("%s: token_env is required", path)
 	}
 	if o.Owner != "" && !channelNamePattern.MatchString(o.Owner) {
-		return nil, fmt.Errorf("%s: owner %q must name a person: lowercase letters, digits, '-' or '_', at most 32", path, o.Owner)
+		errs.report("%s: owner %q must name a person: lowercase letters, digits, '-' or '_', at most 32", path, o.Owner)
 	}
 	if o.Listen == "" {
 		o.Listen = DefaultListen
 	}
 	if err := checkLoopback(o.Listen); err != nil {
-		return nil, fmt.Errorf("%s: listen: %w", path, err)
+		errs.report("%s: listen: %w", path, err)
 	}
 	if o.TmuxSocket == "" {
 		o.TmuxSocket = DefaultTmuxSocket
@@ -1415,43 +1419,43 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		o.MessageWindow = DefaultMessageWindow
 	}
 	if o.MessageWindow < 1 {
-		return nil, fmt.Errorf("%s: message_window must be at least 1", path)
+		errs.report("%s: message_window must be at least 1", path)
 	}
 	if o.Level == 0 {
 		o.Level = DefaultLevel
 	}
 	if o.Level < 1 {
-		return nil, fmt.Errorf("%s: level must be at least 1", path)
+		errs.report("%s: level must be at least 1", path)
 	}
 	if o.MessagePrefix == "" {
 		o.MessagePrefix = core.PrefixOff
 	}
 	if !slices.Contains(core.Prefixes, o.MessagePrefix) {
-		return nil, fmt.Errorf("%s: message_prefix %q must be one of %s", path, o.MessagePrefix, strings.Join(core.Prefixes, ", "))
+		errs.report("%s: message_prefix %q must be one of %s", path, o.MessagePrefix, strings.Join(core.Prefixes, ", "))
 	}
 	if o.NotifyLabel == "" {
 		o.NotifyLabel = DefaultNotifyLabel
 	}
 	if len(o.NotifyLabel) > MaxNotifyLabel || strings.ContainsAny(o.NotifyLabel, "\r\n") || strings.TrimSpace(o.NotifyLabel) != o.NotifyLabel {
-		return nil, fmt.Errorf("%s: notify_label must be one line of at most %d bytes, with no space around it", path, MaxNotifyLabel)
+		errs.report("%s: notify_label must be one line of at most %d bytes, with no space around it", path, MaxNotifyLabel)
 	}
 	for _, t := range o.UnattendedTags {
 		if !namePattern.MatchString(t) {
-			return nil, fmt.Errorf("%s: unattended_tags: tag %q must be lowercase letters, digits, '-' or '_'", path, t)
+			errs.report("%s: unattended_tags: tag %q must be lowercase letters, digits, '-' or '_'", path, t)
 		}
 	}
 	if err := validateHosts(o.Hosts, ThisNode(), o); err != nil {
-		return nil, fmt.Errorf("%s: hosts: %w", path, err)
+		errs.report("%s: hosts: %w", path, err)
 	}
 	if err := validateSSH(o); err != nil {
-		return nil, fmt.Errorf("%s: ssh: %w", path, err)
+		errs.report("%s: ssh: %w", path, err)
 	}
 	if len(o.Gate.AutoAllow) == 0 {
 		o.Gate.AutoAllow = []string{"read"}
 	}
 	for _, r := range o.Gate.AutoAllow {
 		if !gate.Risk(r).Valid() {
-			return nil, fmt.Errorf("%s: gate.auto_allow: unknown risk %q", path, r)
+			errs.report("%s: gate.auto_allow: unknown risk %q", path, r)
 		}
 	}
 	for _, set := range []struct {
@@ -1459,15 +1463,15 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		set  LevelSet
 	}{{"gate.auto_floor", o.Gate.AutoFloor}, {"gate.levels.yellow", o.Gate.Levels.Yellow}, {"gate.levels.red", o.Gate.Levels.Red}} {
 		if err := set.set.check(); err != nil {
-			return nil, fmt.Errorf("%s: %s.%w", path, set.name, err)
+			errs.report("%s: %s.%w", path, set.name, err)
 		}
 	}
 	for name, d := range o.Gate.Groups {
 		if !namePattern.MatchString(name) {
-			return nil, fmt.Errorf("%s: gate.groups: group %q must be lowercase letters, digits, '-' or '_'", path, name)
+			errs.report("%s: gate.groups: group %q must be lowercase letters, digits, '-' or '_'", path, name)
 		}
 		if err := d.check(); err != nil {
-			return nil, fmt.Errorf("%s: gate.groups.%s: %w", path, name, err)
+			errs.report("%s: gate.groups.%s: %w", path, name, err)
 		}
 	}
 	if o.Temp.UnusedAfter == 0 {
@@ -1480,19 +1484,19 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		o.Tasks.WaitWarnAfter = DefaultWaitWarnAfter
 	}
 	if o.Tasks.WaitWarnAfter < 0 {
-		return nil, fmt.Errorf("%s: tasks.wait_warn_after must be positive", path)
+		errs.report("%s: tasks.wait_warn_after must be positive", path)
 	}
 	if o.Tasks.MaxAttempts < 1 {
-		return nil, fmt.Errorf("%s: tasks.max_attempts must be at least 1", path)
+		errs.report("%s: tasks.max_attempts must be at least 1", path)
 	}
 	if o.Tasks.UnresponsiveAfter == 0 {
 		o.Tasks.UnresponsiveAfter = DefaultUnresponsiveAfter
 	}
 	if o.Tasks.UnresponsiveAfter < time.Minute {
-		return nil, fmt.Errorf("%s: tasks.unresponsive_after must be at least 1m", path)
+		errs.report("%s: tasks.unresponsive_after must be at least 1m", path)
 	}
 	if o.Temp.UnusedAfter < 0 || o.Temp.IdleAfter < 0 {
-		return nil, fmt.Errorf("%s: temp.unused_after and temp.idle_after must be positive", path)
+		errs.report("%s: temp.unused_after and temp.idle_after must be positive", path)
 	}
 	switch {
 	case !o.Gate.Ask.Set:
@@ -1503,13 +1507,13 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		o.Gate.AskTimeout = o.Gate.Ask.D
 	}
 	if err := checkTools(o.ProfileDefaults.Tools); err != nil {
-		return nil, fmt.Errorf("%s: profile_defaults.tools: %w", path, err)
+		errs.report("%s: profile_defaults.tools: %w", path, err)
 	}
 	if o.Gate.AskTimeout < 0 || o.Gate.AskTimeout > UnboundedAsk {
-		return nil, fmt.Errorf("%s: gate.ask_timeout must be 0, or positive and at most %s", path, UnboundedAsk)
+		errs.report("%s: gate.ask_timeout must be 0, or positive and at most %s", path, UnboundedAsk)
 	}
 	if c := o.Gate.Exec; c.Timeout < 0 || c.MaxOutput < 0 || c.Concurrent < 0 {
-		return nil, fmt.Errorf("%s: gate.exec caps must be positive", path)
+		errs.report("%s: gate.exec caps must be positive", path)
 	}
 	if !filepath.IsAbs(o.StateDir) {
 		o.StateDir = filepath.Join(filepath.Dir(path), o.StateDir)
@@ -1517,7 +1521,7 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 
 	skillsRoot, rootErr := filepath.Abs(filepath.Dir(path))
 	if rootErr != nil {
-		return nil, rootErr
+		return nil, errors.Join(append(errs, rootErr)...)
 	}
 	if o.Skills == "" {
 		dir := filepath.Join(skillsRoot, "skills")
@@ -1534,9 +1538,8 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		err      error
 	)
 	if !ld.ignoreFolder {
-		if fold, folderOn, err = src.readFolder(); err != nil {
-			return nil, err
-		}
+		fold, folderOn, err = src.readFolder()
+		errs.add(err)
 	}
 	// On the folder layout the channels are the people's, and managed.yaml is
 	// left as the original a downgrade reads.
@@ -1544,12 +1547,8 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		override = &Managed{}
 	}
 	managed, err := readManaged(path, &o, override)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkProviders(path, o.Providers); err != nil {
-		return nil, err
-	}
+	errs.add(err)
+	errs.add(checkProviders(path, o.Providers))
 	sources := []channelSource{{path, o.Channels}, {o.Managed, managed.Channels}}
 	o.managedChannels = map[string]bool{}
 	for _, c := range managed.Channels {
@@ -1563,168 +1562,142 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 			case c.Owner == "":
 				c.Owner = p.Name
 			case c.Owner != p.Name:
-				return nil, fmt.Errorf("%s: channels[%d]: owner %q is not %s, whose channel file this is", at, j, c.Owner, p.Name)
+				errs.report("%s: channels[%d]: owner %q is not %s, whose channel file this is", at, j, c.Owner, p.Name)
 			}
 			o.managedChannels[p.Channels[j].Name] = true
 		}
 		sources = append(sources, channelSource{at, p.Channels})
 		managed.Channels = append(managed.Channels, p.Channels...)
 	}
-	if err := checkChannels(o.Providers, sources...); err != nil {
-		return nil, err
-	}
+	errs.add(checkChannels(o.Providers, sources...))
 	o.Channels = append(o.Channels, managed.Channels...)
 	for _, u := range o.MCPUpstreams {
 		for t, conf := range u.Tools {
 			if len(conf.Tags) > 0 {
-				return nil, fmt.Errorf("%s: mcp_upstreams %q tool %q: %w", path, u.Name, t, ErrLegacyToolTags)
+				errs.report("%s: mcp_upstreams %q tool %q: %w", path, u.Name, t, ErrLegacyToolTags)
 			}
 		}
 	}
-	if err := checkUpstreams(path, o.MCPUpstreams); err != nil {
-		return nil, err
-	}
+	errs.add(checkUpstreams(path, o.MCPUpstreams))
 	if err := checkBundles(o); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		errs.report("%s: %w", path, err)
 	}
 	giveToolsTheirTags(&o)
-	if err := ld.checkAccounts(path, o.Accounts); err != nil {
-		return nil, err
-	}
+	errs.add(ld.checkAccounts(path, o.Accounts))
 	for i := range o.Accounts {
 		if c := o.Accounts[i].Credentials; c != "" && !filepath.IsAbs(c) {
 			o.Accounts[i].Credentials = filepath.Join(filepath.Dir(path), c)
 		}
 	}
-	if err := checkPriorities(path, &o.Priorities); err != nil {
-		return nil, err
-	}
-	if err := ld.checkLogins(path, o); err != nil {
-		return nil, err
-	}
-	if err := checkSecrets(path, o.Secrets); err != nil {
-		return nil, err
-	}
+	errs.add(checkPriorities(path, &o.Priorities))
+	errs.add(ld.checkLogins(path, o))
+	errs.add(checkSecrets(path, o.Secrets))
 	if err := checkSpeech(o); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		errs.report("%s: %w", path, err)
 	}
 	switch {
 	case o.InboxDays < 0:
-		return nil, fmt.Errorf("%s: inbox_days must be positive", path)
+		errs.report("%s: inbox_days must be positive", path)
 	case o.InboxDays == 0:
 		o.InboxDays = DefaultInboxDays
 	}
 	switch {
 	case o.InboxMaxMB < 0 || o.InboxMaxMB > MaxInboxMaxMB:
-		return nil, fmt.Errorf("%s: inbox_max_mb must be 1 to %d", path, MaxInboxMaxMB)
+		errs.report("%s: inbox_max_mb must be 1 to %d", path, MaxInboxMaxMB)
 	case o.InboxMaxMB == 0:
 		o.InboxMaxMB = DefaultInboxMaxMB
 	}
 	if err := checkOutboundFiles(&o); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		errs.report("%s: %w", path, err)
 	}
-	if err := checkUpstreamSecrets(path, o.MCPUpstreams, o.Secrets); err != nil {
-		return nil, err
-	}
+	errs.add(checkUpstreamSecrets(path, o.MCPUpstreams, o.Secrets))
 	for i := range o.Secrets {
 		o.Secrets[i].resolveFile(path)
 	}
 	if err := o.checkMCPBindable(); err != nil {
-		return nil, fmt.Errorf("%s: mcp_bindable: %w", path, err)
+		errs.report("%s: mcp_bindable: %w", path, err)
 	}
-	if err := checkProviderCredentials(path, o); err != nil {
-		return nil, err
-	}
+	errs.add(checkProviderCredentials(path, o))
 	if o.Budget.Poll == 0 {
 		o.Budget.Poll = DefaultBudgetPoll
 	}
 	if o.Budget.Poll < 0 {
-		return nil, fmt.Errorf("%s: budget.poll must be positive", path)
+		errs.report("%s: budget.poll must be positive", path)
 	}
 	if o.Budget.MaxStale == 0 {
 		o.Budget.MaxStale = max(DefaultBudgetMaxStale, o.Budget.Poll)
 	}
 	if o.Budget.MaxStale < o.Budget.Poll {
-		return nil, fmt.Errorf("%s: budget.max_stale must be at least budget.poll", path)
+		errs.report("%s: budget.max_stale must be at least budget.poll", path)
 	}
 	if o.Budget.Recheck == 0 {
 		o.Budget.Recheck = min(DefaultBudgetRecheck, o.Budget.Poll)
 	}
 	if o.Budget.Recheck < 0 || o.Budget.Recheck > o.Budget.Poll {
-		return nil, fmt.Errorf("%s: budget.recheck must be positive and at most budget.poll", path)
+		errs.report("%s: budget.recheck must be positive and at most budget.poll", path)
 	}
 	if o.Budget.NotifyAfter == 0 {
 		o.Budget.NotifyAfter = DefaultBudgetNotify
 	}
 	if o.Budget.NotifyAfter < 0 {
-		return nil, fmt.Errorf("%s: budget.notify_after must be positive", path)
+		errs.report("%s: budget.notify_after must be positive", path)
 	}
 	if o.SelfUpdate.Every == 0 {
 		o.SelfUpdate.Every = DefaultSelfUpdateEvery
 	}
 	if o.SelfUpdate.Every < MinSelfUpdateEvery {
-		return nil, fmt.Errorf("%s: self_update.every must be at least %s", path, MinSelfUpdateEvery)
+		errs.report("%s: self_update.every must be at least %s", path, MinSelfUpdateEvery)
 	}
 	if p := o.SelfUpdate.Pin; p != "" && !update.ValidTag(p) {
-		return nil, fmt.Errorf("%s: self_update.pin %q is not a pao release tag (pao-vMAJOR.MINOR.PATCH)", path, p)
+		errs.report("%s: self_update.pin %q is not a pao release tag (pao-vMAJOR.MINOR.PATCH)", path, p)
 	}
 
 	dir := o.ProfilesDir
-	if !filepath.IsAbs(dir) {
+	if dir != "" && !filepath.IsAbs(dir) {
 		dir = filepath.Join(filepath.Dir(path), dir)
 	}
-	if err := checkNoAgentFiles(path, o); err != nil {
-		return nil, err
-	}
+	errs.add(checkNoAgentFiles(path, o))
 	if o.AutoRestart.Agents.Kind != 0 {
-		return nil, fmt.Errorf("%s: auto_restart.agents is withdrawn: it switched automatic resume per configured agent, and agents are no longer configured (ADR-0146); remove it and set auto_restart.profiles by the profile agents start from", path)
+		errs.report("%s: auto_restart.agents is withdrawn: it switched automatic resume per configured agent, and agents are no longer configured (ADR-0146); remove it and set auto_restart.profiles by the profile agents start from", path)
 	}
 	o.ProfilesDir = dir
 	if problems := o.skillSourceProblems(); len(problems) > 0 {
 		if ld.startupProblems == nil {
-			return nil, fmt.Errorf("%s: %w", path, problems[0])
+			for _, problem := range problems {
+				errs.report("%s: %w", path, problem)
+			}
+		} else {
+			*ld.startupProblems = problems
 		}
-		*ld.startupProblems = problems
 	}
-	if err := checkMounts(path, &o); err != nil {
-		return nil, err
-	}
-	if err := checkNodeTags(path, o); err != nil {
-		return nil, err
-	}
-	if err := ld.checkLaunchTags(path, o); err != nil {
-		return nil, err
-	}
+	errs.add(checkMounts(path, &o))
+	errs.add(checkNodeTags(path, o))
+	errs.add(ld.checkLaunchTags(path, o))
 	cfg := &Config{Orchestrator: o}
 	cfg.TriggerFiles, err = src.triggerFiles()
-	if err != nil {
-		return nil, err
-	}
+	errs.add(err)
 	cfg.Profiles, err = ld.LoadProfiles(o)
-	if err != nil {
-		return nil, err
+	errs.add(err)
+	if cfg.Profiles == nil {
+		cfg.Profiles = &ProfileSet{}
 	}
-	if err = cfg.Profiles.Err(); err != nil {
-		return nil, err
-	}
-	if err := checkBindings(path, &cfg.Orchestrator); err != nil {
-		return nil, err
-	}
+	errs.add(cfg.Profiles.Err())
+	errs.add(checkBindings(path, &cfg.Orchestrator))
 	if folderOn {
 		provs := map[string]bool{}
 		for _, p := range o.Providers {
 			provs[p.Name] = true
 		}
-		if err := checkFolder(src.root, fold, cfg.Orchestrator, provs); err != nil {
-			return nil, err
-		}
-		if err := checkRoutes(src.root, fold); err != nil {
-			return nil, err
-		}
+		errs.add(checkFolder(src.root, fold, cfg.Orchestrator, provs))
+		errs.add(checkRoutes(src.root, fold))
 		cfg.People = fold.people
 		cfg.Access = fold.grants
 	} else if o.Managed != "" {
 		cfg.ManagedRoutes = &managed.Routes
+	}
+	errs.add(schema.CheckAdapters(path, cfg))
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
 	}
 	return cfg, nil
 }

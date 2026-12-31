@@ -50,6 +50,39 @@ To end every agent as well, stop the agents first (`pao agent stop <name>`, or `
 - An agent's link to pao's tools is not kept. Its MCP session lived only in the old pao process, so the new one answers a call on it with "session not found" (404), though the agent's token still works. A harness that does not open a new session, as Claude Code doesn't mid-conversation, has none of pao's tools (`report_task` among them) until it is restarted. pao says which agents it took back, and marks each one stale on the Agents page, in the node's agent JSON and in `pao agents`, until pao starts it again (`pao agent restart <name>`) or it reaches pao on a new session. The mark is apart from an agent's idle or unused flag. After a 404 the harness must initialize a new MCP session using the same token. pao cannot reopen it on the harness's behalf ([ADR-0141](../adr/0141-mcp-sessions-after-restart.md)). If the harness stays disconnected, use **Restart with resume** when available to reconnect without losing the conversation. Otherwise, save any work you need from the conversation before running `pao agent restart <name>`. For configuration changes, use `pao reload` to keep the connection open.
 - A restart of the tmux server, or of the host, still ends every agent.
 
+## Check the whole configuration
+
+Run `pao config check /path/to/pao.yaml` before restarting. Give it the
+node file once, even if you keep profiles or skills outside that folder.
+It reads the configuration without starting a node or writing state. A
+nonzero exit reports independent failures together. Fix decoding errors
+first. A missing or unreadable definition can also cause an unknown
+reference, and a broken node file can hide paths specified only there.
+Run the check again after repairs. Success prints the node name and any
+advisory notes.
+
+The table describes the executable schema in `internal/config.Schema`.
+It uses the same typed YAML definitions, defaults and adapter checks as
+the node. Relative node paths start at the directory containing the file
+you passed.
+
+| Source | What pao checks |
+| --- | --- |
+| Node file | Node settings, hosts, accounts and logins, secrets, tags and mounts, tools and upstreams, policy, task settings, providers and adapter options, channels, groups and topics |
+| `profiles_dir/*.yaml` | Every [profile](agents.md), including unused ones, its backend, trial launch, account and secret injection |
+| `skills/index.yaml` or the explicit `skills` directory's index | The [skill entries](tags.md), their files and folders and the skills named by tags |
+| `triggers/*.yaml` | Each template's name, signal, task or notification, profile and tags |
+| `people/<name>/index.yaml` | Identity, handles, tags and base channel. An explicit check also reads each personal skills index at its configured absolute path. An unavailable personal source does not block reload or sync. |
+| `people/<name>/channels.yaml` | Channel ownership, targets and names across the node |
+| `people/<name>/routes.yaml` and `trusted.yaml` | Routing restrictions and remembered allows |
+| `access.yaml` | Access grants when the people layout is active |
+| `managed.yaml` or the configured managed path | Legacy managed configuration, only without `people/` and with management enabled |
+
+The check follows the active layout. It skips unrelated YAML, runtime
+state and the old managed file after migration to `people/`. Old agent
+files are an error. A validator can stop within a malformed definition
+while the check continues through the other files.
+
 ## Reloading the configuration
 
 `pao reload`, or `SIGHUP` to pao (`systemctl reload` with `ExecReload=/bin/kill -HUP $MAINPID` in the unit), reads the configuration again and puts it in effect without restarting pao ([ADR-0120](../adr/0120-pao-reloads-its-configuration-in-place.md)). The listening socket, the MCP sessions and the running agents are untouched.

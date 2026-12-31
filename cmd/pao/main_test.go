@@ -386,3 +386,60 @@ tools: [Read, Grep]
 	assert.NoFileExists(t, filepath.Join(dir, "profiles", "claude-code-sonnet.yaml"))
 	require.Error(t, ConfigMigrateWorkflowsCmd{Path: cfg, Name: []string{"nonsense"}}.run(&out))
 }
+
+func TestConfigCheckReportsIndependentFailuresTogether(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	}
+	write("node.yaml", `node: test
+profiles_dir: launches
+state_dir: state
+token_env: TOKEN
+message_window: -1
+accounts: [{name: bad}, {name: another}]
+channels: [{id: -1}, {id: -2}]
+providers:
+  - name: chat
+    kind: bot
+    credential_env: TOKEN
+    options:
+      endpoint: https://api.example/bot{token}/{method}
+      poll_timeout: 25s
+`)
+	write("people/one/index.yaml", "skills: "+filepath.Join(dir, "personal")+"\n")
+	write("personal/index.yaml", "unknown: true")
+	write("people/two/index.yaml", "handles: {unknown: id}")
+	write("people/two/routes.yaml", "defaults: {chat: withdrawn}")
+	files := []string{"access.yaml", "people/one/channels.yaml", "people/one/routes.yaml", "people/one/trusted.yaml", "launches/a.yaml", "launches/b.yaml", "triggers/a.yaml", "triggers/b.yaml"}
+	for _, file := range files {
+		write(file, "unknown: true")
+	}
+	write("skills/index.yaml", "unknown: true")
+	write("managed.yaml", "ignored_on_folder_layout: true")
+	var out strings.Builder
+	err := ConfigCheckCmd{Path: filepath.Join(dir, "node.yaml")}.run(&out)
+	require.Error(t, err)
+	assert.Empty(t, out.String())
+	for _, want := range append(files, "message_window", "accounts[0]", "accounts[1]", "channels[0]", "channels[1]", "poll_timeout", "people/two/index.yaml", "people/two/routes.yaml", "personal: index.yaml", "skills: index.yaml") {
+		assert.ErrorContains(t, err, want)
+	}
+	assert.NotContains(t, err.Error(), "managed.yaml")
+	assert.NoDirExists(t, filepath.Join(dir, "state"))
+}
+
+func TestConfigCheckFindsSiblingsEvenWhenNodeCannotDecode(t *testing.T) {
+	dir := t.TempDir()
+	for _, file := range []string{"pao.yaml", "managed.yaml", "triggers/broken.yaml", "skills/index.yaml"} {
+		path := filepath.Join(dir, file)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte("bad: ["), 0o600))
+	}
+	err := ConfigCheckCmd{Path: filepath.Join(dir, "pao.yaml")}.run(io.Discard)
+	for _, want := range []string{"pao.yaml", "managed.yaml", "triggers/broken.yaml", "skills: index.yaml"} {
+		assert.ErrorContains(t, err, want)
+	}
+}

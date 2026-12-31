@@ -230,54 +230,58 @@ func (s source) readFolder() (f folder, active bool, err error) {
 	if !s.dirExists(filepath.Join(s.root, PeopleDir)) {
 		return folder{}, false, nil
 	}
+	var errs problems
 	names, err := s.peopleNames()
-	if err != nil {
-		return folder{}, true, err
-	}
+	errs.add(err)
 	for _, name := range names {
 		p, err := s.readPerson(name)
-		if err != nil {
-			return folder{}, true, err
-		}
+		errs.add(err)
 		f.people = append(f.people, p)
 	}
 	var ad accessDoc
 	if _, err := s.decodeOptional(filepath.Join(s.root, AccessFile), &ad); err != nil {
-		return folder{}, true, err
+		errs.add(err)
+	} else {
+		for _, e := range ad.Grants {
+			f.grants = append(f.grants, e.entry())
+		}
 	}
-	for _, e := range ad.Grants {
-		f.grants = append(f.grants, e.entry())
-	}
-	return f, true, nil
+	return f, true, errors.Join(errs...)
 }
 
 func (s source) readPerson(name string) (Person, error) {
 	dir := filepath.Join(s.root, PeopleDir, name)
+	var errs problems
 	p := Person{Name: name}
 	if _, err := s.decodeOptional(filepath.Join(dir, indexFile), &p); err != nil {
-		return Person{}, err
+		errs.add(err)
+		p = Person{Name: name}
 	}
 	var cd channelsDoc
 	if _, err := s.decodeOptional(filepath.Join(dir, channelsFile), &cd); err != nil {
-		return Person{}, err
+		errs.add(err)
+	} else {
+		p.Channels = cd.Channels
 	}
-	p.Channels = cd.Channels
 	if _, err := s.decodeOptional(filepath.Join(dir, routesFile), &p.Routes); err != nil {
-		return Person{}, err
+		errs.add(err)
+		p.Routes = Routes{}
 	}
 	var td trustedDoc
 	trustedPath := filepath.Join(dir, trustedFile)
 	if _, err := s.decodeOptional(trustedPath, &td); err != nil {
-		return Person{}, err
-	}
-	for i, m := range td.Rules {
-		r, err := ruleOf(m)
-		if err != nil {
-			return Person{}, fmt.Errorf("%s: rules[%d]: %w", trustedPath, i, err)
+		errs.add(err)
+	} else {
+		for i, m := range td.Rules {
+			r, err := ruleOf(m)
+			if err != nil {
+				errs.report("%s: rules[%d]: %w", trustedPath, i, err)
+				continue
+			}
+			p.Trusted = append(p.Trusted, r)
 		}
-		p.Trusted = append(p.Trusted, r)
 	}
-	return p, nil
+	return p, errors.Join(errs...)
 }
 
 // ruleOf reads a remembered allow from its YAML form, which is the policy's own
@@ -309,70 +313,72 @@ func ruleMap(r gate.Rule) (map[string]any, error) {
 // whole, naming the file, and nothing of it is taken. o has its channels and
 // providers.
 func checkFolder(root string, f folder, o Orchestrator, providers map[string]bool) error {
+	var errs problems
 	handles := map[string]string{} // provider NUL id -> where
 	for _, p := range f.people {
 		dir := filepath.Join(root, PeopleDir, p.Name)
 		at := filepath.Join(dir, indexFile)
 		if !personNamePattern.MatchString(p.Name) {
-			return fmt.Errorf("%s: a person's directory is named for their subject: lowercase letters, digits, '-' or '_', at most 32", dir)
+			errs.report("%s: a person's directory is named for their subject: lowercase letters, digits, '-' or '_', at most 32", dir)
 		}
 		for _, provider := range slices.Sorted(maps.Keys(p.Handles)) {
 			id := p.Handles[provider]
 			switch {
 			case !providers[provider]:
-				return fmt.Errorf("%s: handles: provider %q is not configured", at, provider)
+				errs.report("%s: handles: provider %q is not configured", at, provider)
 			case id == "" || len(id) > MaxHandleLen || strings.ContainsRune(id, 0):
-				return fmt.Errorf("%s: handles.%s: an id is 1 to %d bytes, with no NUL", at, provider, MaxHandleLen)
+				errs.report("%s: handles.%s: an id is 1 to %d bytes, with no NUL", at, provider, MaxHandleLen)
 			}
 			key := provider + "\x00" + id
 			if prev, dup := handles[key]; dup {
-				return fmt.Errorf("%s: handles.%s: %s is already %s's, at %s; a handle is one person's", at, provider, id, filepath.Base(filepath.Dir(prev)), prev)
+				errs.report("%s: handles.%s: %s is already %s's, at %s; a handle is one person's", at, provider, id, filepath.Base(filepath.Dir(prev)), prev)
 			}
 			handles[key] = at
 		}
 		for _, t := range p.Tags {
 			if err := CheckTagName(t); err != nil {
-				return fmt.Errorf("%s: tags: %w", at, err)
+				errs.report("%s: tags: %w", at, err)
 			}
 		}
 		if p.BaseChannel != "" && !slices.ContainsFunc(o.Channels, func(c Channel) bool { return c.Name == p.BaseChannel && c.Owner == p.Name }) {
-			return fmt.Errorf("%s: base_channel: %q is not a channel of %s", at, p.BaseChannel, p.Name)
+			errs.report("%s: base_channel: %q is not a channel of %s", at, p.BaseChannel, p.Name)
 		}
 		trusted := filepath.Join(dir, trustedFile)
 		for i, r := range p.Trusted {
 			if err := r.Check(); err != nil {
-				return fmt.Errorf("%s: rules[%d]: %w", trusted, i, err)
+				errs.report("%s: rules[%d]: %w", trusted, i, err)
 			}
 		}
 	}
 	for i, e := range f.grants {
 		if _, err := e.Grant(); err != nil {
-			return fmt.Errorf("%s: grants[%d]: %w", filepath.Join(root, AccessFile), i, err)
+			errs.report("%s: grants[%d]: %w", filepath.Join(root, AccessFile), i, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // checkRoutes refuses a person's route that names an agent: a binding, a
 // stream or a channel's default. Configuration names no agent (ADR-0146
 // point 3); each is set on the running agent instead.
 func checkRoutes(root string, f folder) error {
+	var errs problems
 	const why = "configuration names no agent (ADR-0146); remove it and set it on the running agent from chat, the CLI or the UI"
 	for _, p := range f.people {
 		at := filepath.Join(root, PeopleDir, p.Name, routesFile)
 		if len(p.Routes.Bindings) > 0 {
-			return fmt.Errorf("%s: bindings[0]: agent %q: %s", at, p.Routes.Bindings[0].Agent, why)
+			errs.report("%s: bindings[0]: agent %q: %s", at, p.Routes.Bindings[0].Agent, why)
 		}
 		if len(p.Routes.Streams) > 0 {
 			agent := slices.Sorted(maps.Keys(p.Routes.Streams))[0]
-			return fmt.Errorf("%s: streams.%s: %s", at, agent, why)
+			errs.report("%s: streams.%s: %s", at, agent, why)
 		}
 		if len(p.Routes.Defaults) > 0 {
 			ch := slices.Sorted(maps.Keys(p.Routes.Defaults))[0]
-			return fmt.Errorf("%s: defaults.%s: agent %q: %s", at, ch, p.Routes.Defaults[ch], why)
+			errs.report("%s: defaults.%s: agent %q: %s", at, ch, p.Routes.Defaults[ch], why)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // header-carrying encodings of the folder's files.

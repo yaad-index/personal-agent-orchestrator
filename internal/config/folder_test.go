@@ -458,3 +458,25 @@ func TestAPersonsRouteNamingAnAgentIsRefused(t *testing.T) {
 	_, err := Load(pao)
 	assert.NoError(t, err, "empty routes name nothing")
 }
+
+func TestSchemaChecksExternalSkillsWithoutMakingReloadDependOnThem(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pao.yaml")
+	person := filepath.Join(dir, "people", "operator")
+	require.NoError(t, os.MkdirAll(person, 0o700))
+	require.NoError(t, os.WriteFile(path, []byte(paoHead), 0o600))
+	source := t.TempDir()
+	index := filepath.Join(person, "index.yaml")
+	require.NoError(t, os.WriteFile(index, []byte("skills: "+source+"\n"), 0o600))
+
+	_, err := Load(path)
+	require.NoError(t, err)
+	schema := Schema{PersonalSkills: true}
+	cfg, err := schema.Check(path)
+	require.ErrorContains(t, err, index)
+	assert.Nil(t, cfg)
+	require.NoError(t, os.WriteFile(filepath.Join(source, "index.yaml"), []byte("skills: []\n"), 0o600))
+	cfg, err = schema.Check(path)
+	require.NoError(t, err)
+	assert.Equal(t, "n1", cfg.Orchestrator.Node)
+}

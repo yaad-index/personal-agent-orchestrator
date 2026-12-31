@@ -55,7 +55,7 @@ type CLI struct {
 
 // ConfigCmd groups the configuration commands.
 type ConfigCmd struct {
-	Check    ConfigCheckCmd    `cmd:"" help:"Validate the orchestrator config, every profile it references and every channel's adapter options. Refuses agent files, which are withdrawn."`
+	Check    ConfigCheckCmd    `cmd:"" help:"Check the whole configuration folder, including people, channels, access, profiles, skills and triggers. Report failures together."`
 	Sync     ConfigSyncCmd     `cmd:"" help:"Update a configuration folder that is a git working tree from its remote, validating the new commit first."`
 	Rollback ConfigRollbackCmd `cmd:"" help:"Move a configuration folder that is a git working tree back to an older ref, validating it first."`
 	Upgrade  ConfigUpgradeCmd  `cmd:"" hidden:"" help:"Apply this build's upgrades to a configuration file an earlier build ran (an update's, not for typing)."`

@@ -317,15 +317,15 @@ func (s *ProfileSet) Names() []string {
 // Path returns the file a profile was loaded from.
 func (s *ProfileSet) Path(name string) string { return s.paths[name] }
 
-// CheckWith holds every profile in the set to check, naming the file of the
-// first that fails.
+// CheckWith names every file whose profile fails the supplied check.
 func (s *ProfileSet) CheckWith(check func(core.Profile) error) error {
+	var errs problems
 	for _, n := range s.Names() {
 		if err := s.byName[n].CheckWith(check); err != nil {
-			return fmt.Errorf("%s: %w", s.paths[n], err)
+			errs.report("%s: %w", s.paths[n], err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // LoadProfiles checks each file against the node, keeping failures beside valid profiles.
