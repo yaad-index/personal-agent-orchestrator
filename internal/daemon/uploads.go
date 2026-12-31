@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -114,6 +115,13 @@ func (s *uploadServer) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(204)
 	case "HEAD":
+		// After a crash between inbox rename and receipt, tus must start over.
+		if !u.Done {
+			if _, err := os.Stat(filepath.Join(dir, "part")); errors.Is(err, os.ErrNotExist) {
+				w.WriteHeader(404)
+				return
+			}
+		}
 		h.Set("Upload-Metadata", u.Metadata)
 		h.Set("Upload-Length", strconv.FormatInt(u.Length, 10))
 		h.Set("Upload-Offset", strconv.FormatInt(u.Offset, 10))
@@ -167,6 +175,9 @@ func (s *uploadServer) create(w http.ResponseWriter, r *http.Request) {
 		Agent:    m["agent"], Name: filepath.Base(m["filename"]), MIME: m["filetype"],
 		Caption: m["caption"], Digest: hex.EncodeToString(digest), Length: n,
 	}
+	if m["filename"] == "" {
+		u.Name = "file"
+	}
 	if strings.ContainsAny(u.Name+u.MIME, "\r\n\x00") {
 		s.refuse(w, u, 400, "Invalid file metadata")
 		return
@@ -217,6 +228,10 @@ func (s *uploadServer) patch(w http.ResponseWriter, r *http.Request, dir string,
 		return false
 	}
 	f, err := os.OpenFile(filepath.Join(dir, "part"), os.O_WRONLY, 0600)
+	if errors.Is(err, os.ErrNotExist) {
+		w.WriteHeader(404)
+		return false
+	}
 	if err != nil {
 		w.WriteHeader(500)
 		return false
@@ -232,12 +247,21 @@ func (s *uploadServer) patch(w http.ResponseWriter, r *http.Request, dir string,
 	n, err := io.Copy(io.MultiWriter(f, h), http.MaxBytesReader(w, r.Body, u.Length-u.Offset))
 	if err != nil || f.Sync() != nil {
 		_ = f.Truncate(u.Offset)
-		s.refuse(w, *u, 400, "Incomplete or oversized chunk, or disk write failed")
+		var oversized *http.MaxBytesError
+		var disk *os.PathError
+		switch {
+		case errors.As(err, &oversized):
+			s.refuse(w, *u, 400, "Chunk exceeds upload length")
+		case err == nil || errors.As(err, &disk) || errors.Is(err, io.ErrShortWrite):
+			s.refuse(w, *u, 507, "Disk write failed")
+		default:
+			http.Error(w, "Incomplete chunk", 400)
+		}
 		return false
 	}
 	if base64.StdEncoding.EncodeToString(h.Sum(nil)) != sum {
 		_ = f.Truncate(u.Offset)
-		s.refuse(w, *u, 460, "Chunk checksum mismatch")
+		http.Error(w, "Chunk checksum mismatch", 460)
 		return false
 	}
 	u.Offset += n
@@ -276,24 +300,23 @@ func (s *uploadServer) finish(w http.ResponseWriter, r *http.Request, dir string
 		Target: core.Target{Kind: core.ByName, Value: u.Agent},
 		Text:   mediaText("file", a, n, u.Caption), Attachments: []core.Attachment{a},
 	})
-	if err == nil {
-		for _, res := range d.Results {
-			if res.Err != nil {
-				err = res.Err
-				break
-			}
-		}
-	}
 	if err != nil {
 		_ = os.Remove(path)
 		_ = os.RemoveAll(dir)
-		s.refuse(w, *u, 409, err.Error())
+		s.refuse(w, *u, 422, err.Error())
 		return false
 	}
 	// Keep only a receipt so HEAD after a lost final response sees completion.
 	u.Done = true
 	if err = u.save(dir); err != nil {
 		_ = os.RemoveAll(dir)
+	}
+	// Receive stores the notice before attempting delivery. Its file must remain available.
+	for _, res := range d.Results {
+		if res.Err != nil {
+			http.Error(w, "File saved but delivery failed: "+res.Err.Error(), http.StatusUnprocessableEntity)
+			return false
+		}
 	}
 	return true
 }

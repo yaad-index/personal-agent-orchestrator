@@ -132,6 +132,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0156 — Operational metrics on the local listener](0156-operational-metrics.md) (#474)
 - [0157 — Limit chat notices and reserve account slots](0157-notice-and-launch-limits.md) (amends 0014, #526)
 - [0158 — Mount paths in tag environment variables and skills](0158-mount-paths-in-tag-env-and-skills.md) (#1106)
+- [0159 — The operator can send files from the Agents page](0159-ui-inbox.md) (amends 0005 and 0047, #1104)
 
 ## Withdrawn
 
@@ -154,4 +155,3 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0042 — The data source a task runs on, and its versioned, non-destructive round-trip](0042-data-source-and-round-trip.md) → [ADR-0130](0130-pao-is-a-personal-orchestrator.md)
 - [0043 — The memory driver, storing and retrieving what an agent or template remembers](0043-memory-driver.md) → [ADR-0130](0130-pao-is-a-personal-orchestrator.md)
 - [0075 — A task is a container of tags, its capabilities come from them, and its definition may be backed by an external task manager](0075-task-is-a-container-of-tags-and-may-be-externally-backed.md) → [ADR-0130](0130-pao-is-a-personal-orchestrator.md) — Retains the task proposal for Phase 8 with built-ins granted by tags.
-- [0159 — The operator can send files from the Agents page](0159-ui-inbox.md) (proposed)

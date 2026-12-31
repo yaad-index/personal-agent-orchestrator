@@ -2,15 +2,19 @@ package daemon
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -155,4 +159,65 @@ func TestUploadBoundedMemory(t *testing.T) {
 	x.patch(0, data, 204)
 	runtime.ReadMemStats(&after)
 	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(8<<20))
+}
+
+func TestUploadEmptyAndSHA1(t *testing.T) {
+	x := newUploadTest(t)
+	x.create(0, sha256.Sum256(nil), 201)
+	require.Len(t, x.session.received, 1)
+	x.request("DELETE", nil, nil, 409)
+	data := []byte("ab")
+	x.create(2, sha256.Sum256(data), 201)
+	sum := sha1.Sum(data)
+	x.request("PATCH", data, map[string]string{"Upload-Offset": "0", "Content-Type": "application/offset+octet-stream", "Upload-Checksum": "sha1 " + base64.StdEncoding.EncodeToString(sum[:])}, 204)
+	require.Len(t, x.session.received, 2)
+}
+
+func TestUploadInterruptedChunk(t *testing.T) {
+	x := newUploadTest(t)
+	x.create(2, sha256.Sum256([]byte("ab")), 201)
+	x.patch(0, []byte("a"), 460)
+	dir := filepath.Join(x.s.root, filepath.Base(x.url))
+	r := httptest.NewRequest("PATCH", x.url, io.MultiReader(bytes.NewBufferString("a"), iotest.ErrReader(io.ErrUnexpectedEOF)))
+	r.Header.Set("Upload-Checksum", "sha256 invalid")
+	w := httptest.NewRecorder()
+	require.False(t, x.s.patch(w, r, dir, &upload{Length: 2}))
+	require.Equal(t, 400, w.Code)
+	entries, err := x.s.rejects.List()
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	part := filepath.Join(dir, "part")
+	data, err := os.ReadFile(part)
+	require.NoError(t, err)
+	require.Empty(t, data)
+	require.NoError(t, os.Remove(part))
+	x.request("HEAD", nil, nil, 404)
+	x.patch(0, []byte("ab"), 404)
+}
+
+func TestUploadReceiveFailure(t *testing.T) {
+	for _, stored := range []bool{false, true} {
+		x := newUploadTest(t)
+		var path string
+		x.s.receive = func(_ context.Context, in comm.Inbound) (comm.Delivery, error) {
+			path = in.Attachments[0].Ref
+			if !stored {
+				return comm.Delivery{}, fmt.Errorf("refused")
+			}
+			return comm.Delivery{Results: []route.Result{{Err: fmt.Errorf("launch failed")}}}, nil
+		}
+		data := []byte("ab")
+		x.create(2, sha256.Sum256(data), 201)
+		x.patch(0, data, 422)
+		require.NotEmpty(t, path)
+		if stored {
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, data, got)
+			x.request("DELETE", nil, nil, 409)
+		} else {
+			require.NoFileExists(t, path)
+			require.NoDirExists(t, filepath.Join(x.s.root, filepath.Base(x.url)))
+		}
+	}
 }

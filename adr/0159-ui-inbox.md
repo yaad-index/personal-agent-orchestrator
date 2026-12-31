@@ -27,3 +27,8 @@ The browser reads each file once to hash it before transfer. Resumption requires
 the same file and caption. Staging uses disk until completion, cancellation or
 the hourly sweep after 24 hours of inactivity. The space check is a snapshot,
 so concurrent writes can still exhaust the volume.
+
+Uploads sharing the first ID byte serialize through the entire request, including
+the final full-file hash and agent launch. This bounds lock memory at the cost
+of occasional waits even for HEAD. If delivery fails after the notice is stored,
+the browser reports the error and the inbox retains the referenced file.

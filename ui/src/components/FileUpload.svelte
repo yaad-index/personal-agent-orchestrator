@@ -53,7 +53,7 @@
           },
           onShouldRetry(error) {
             const code = error.originalResponse?.getStatus() ?? 0;
-            return !code || code === 460 || code === 423 || (code >= 500 && code !== 507);
+            return !code || code === 460 || code === 409 || (code >= 500 && code !== 507);
           },
           onProgress(sent, total) {
             progress = sent / (total || 1);
@@ -75,9 +75,9 @@
         if (run !== generation) return;
         if (previous) client.resumeFromPreviousUpload(previous);
         upload = client;
+        progress = 0;
       }
       status = "Uploading";
-      progress = 0;
       upload.start();
     } catch (error) {
       status = String(error);
