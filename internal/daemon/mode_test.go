@@ -207,7 +207,7 @@ func TestATemporaryAgentInAutoWorksInItsOwnWorkdirUnasked(t *testing.T) {
 		cfg.Orchestrator.ProfilesDir = rdir
 	}, confine)
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
 	wd := filepath.Join(n.stateDir, "temp", "tmp-a")
 	require.NoError(t, os.MkdirAll(filepath.Join(wd, "sub"), 0o700))
