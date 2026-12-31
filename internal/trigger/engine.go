@@ -210,7 +210,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 	if t.Notify != "" {
 		return task.Task{}, e.remind(ctx, t, owner, f, now)
 	}
-	if f.maker != "" || (t.Maker != "" && t.rootApproval != approvalDigest(t)) {
+	if f.maker != "" || (t.Owner == access.Operator.String() && t.Maker != "" && t.rootApproval != approvalDigest(t)) {
 		if err := e.checkAgentTrigger(t); err != nil {
 			return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
 		}

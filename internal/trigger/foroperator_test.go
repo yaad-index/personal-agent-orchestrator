@@ -464,3 +464,14 @@ func TestUnschedulingAnUnacceptedTriggerLeavesItUnaccepted(t *testing.T) {
 	assert.True(t, made.Unaccepted, "the next run still asks before each action")
 	assert.Len(t, ft.made, 1)
 }
+
+func TestMakerDoesNotRestrictOwnTriggerToDelegatedTags(t *testing.T) {
+	e, ft, _, _ := engine(t)
+	ft.held["agent:bee"] = []string{"reports"}
+	e.NodeAdmin = &nodeadmin.Service{TierOf: func([]string) config.NodeTier { return config.NodeAdmin }}
+	tr, _, err := e.Set(access.Agent("bee"), report("own", Signal{Kind: SignalManual}))
+	require.NoError(t, err)
+	made, err := e.Fire(t.Context(), tr.Name, FireInput{})
+	require.NoError(t, err)
+	require.Equal(t, "agent:bee", made.Maker)
+}
