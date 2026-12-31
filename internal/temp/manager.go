@@ -205,9 +205,9 @@ type SpawnRequest struct {
 	Channel string
 	// Tags are the complete requested set. The launcher must hold each tag.
 	Tags []string
-	// User names the person the agent belongs to. Only the operator names
-	// one; empty is found from who launches it: the node's owner for the
-	// operator, its own user for an agent (ADR-0078).
+	// User names the person the agent belongs to. Only the operator may pick
+	// another person. By default a launch belongs to the node owner for
+	// the operator, the requester for a person, or the parent’s user for an agent.
 	User string
 	// TakeOver lets the operator's launch take a channel that has an agent:
 	// the launched agent answers there until it ends, and the channel's agent
@@ -296,14 +296,14 @@ func (m *Manager) lockFor(name string) *sync.Mutex {
 	return l
 }
 
-// authorize decides whether who may do action on res. Both the operator and an
-// agent need the access matrix to allow it; an agent then needs the approval gate
-// to approve it, while the operator's own act is not asked of anyone, only
+// authorize decides whether who may do action on res. The matrix must allow
+// the action. An agent also needs approval, while a person's launch
+// and the operator's own actions are only
 // refused by a deny rule (ADR-0062 point 5). A refusal by the matrix reads as an
 // agent that does not exist; anything else, including a missing gate for an
 // agent, is a refusal.
 func (m *Manager) authorize(ctx context.Context, who access.Subject, action access.Action, res access.Resource, detail map[string]string) error {
-	if who.Kind == access.KindOperator {
+	if who.Kind == access.KindOperator || (who.Kind == access.KindPerson && action == access.Spawn) {
 		if !access.Allowed(m.Auth, who, action, res) {
 			return ErrNotFound
 		}
@@ -618,11 +618,21 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 
 // userFor is the user a spawned agent belongs to: every agent belongs to one,
 // found up the chain of who launched it (ADR-0078). An agent passes on its own
-// user. The operator acts for the node's owner, or for a person on the node a
+// user. A person owns their own launch.
+// The operator acts for the node's owner, or for a person on the node a
 // spawn names. A spawn no user can be found for is refused.
 func (m *Manager) userFor(req SpawnRequest) (string, error) {
 	person := func(name string) bool { return name != "" && m.Person != nil && m.Person(name) }
 	switch req.Requester.Kind {
+	case access.KindPerson:
+		name := req.Requester.Name
+		if !person(name) {
+			return "", fmt.Errorf("%w: requester %q is no person on this node", ErrBadRequest, name)
+		}
+		if req.User != "" && req.User != name {
+			return "", fmt.Errorf("%w: only the operator can launch for another person", ErrBadRequest)
+		}
+		return name, nil
 	case access.KindAgent:
 		if req.User != "" {
 			return "", fmt.Errorf("%w: an agent's spawn belongs to the agent's own user, and names none", ErrBadRequest)

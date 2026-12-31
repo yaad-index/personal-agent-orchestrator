@@ -1026,6 +1026,31 @@ func TestEveryAgentTheOperatorSpawnsBelongsToTheNodesOwnerOrTheUserItNames(t *te
 	assert.Equal(t, "carol", p.User)
 }
 
+func TestPersonOwnsTheirLaunch(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	req := SpawnRequest{Profile: "researcher", Name: "helper", Requester: access.Person("carol")}
+	e.m.Auth = access.OperatorOnly{}
+	_, err := e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	e.m.Auth = allowAgents{}
+	p, err := e.m.Spawn(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, "carol", p.User)
+	v, ok := e.reg.TempOf("helper")
+	require.True(t, ok)
+	assert.Equal(t, "carol", v.Profile.User)
+
+	req.Name = "other"
+	req.User = "alice"
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrBadRequest)
+	req.User = ""
+	req.Requester = access.Person("unknown")
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrBadRequest)
+}
+
 func TestAnAgentPassesItsOwnUserToTheAgentsItSpawns(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.m.Auth = allowAgents{}
