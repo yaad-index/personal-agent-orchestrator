@@ -44,6 +44,11 @@ type Committed struct {
 	PushErr error
 }
 
+// ErrPinned marks a commit refused because the working tree is pinned to a
+// commit by a rollback. A sync leaving the pin refuses the uncommitted change
+// too, so it is committed or reverted by hand.
+var ErrPinned = errors.New("the working tree is pinned to a commit by a rollback")
+
 // Fallback identity, used only when the working tree has none configured, so
 // a commit never fails after its write for want of a name.
 const (
@@ -256,7 +261,7 @@ func (w Writes) commitTree(ctx context.Context, t tree, message string, push boo
 	ref, err := w.run(ctx, t.top, nil, "symbolic-ref", "-q", "HEAD")
 	branch, onBranch := strings.CutPrefix(ref, "refs/heads/")
 	if err != nil || !onBranch {
-		return Committed{}, false, errors.New("the working tree is pinned to a commit by a rollback, so the change was not committed")
+		return Committed{}, false, fmt.Errorf("%w, so the change was not committed", ErrPinned)
 	}
 	if _, err := w.run(ctx, t.top, nil, append([]string{"add", "-A", "--"}, rels...)...); err != nil {
 		return Committed{}, false, err

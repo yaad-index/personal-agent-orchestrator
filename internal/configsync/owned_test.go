@@ -3,6 +3,7 @@ package configsync
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -644,4 +645,145 @@ func TestAWriteThatCouldNotBeRecordedIsMarked(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(clone, "managed.yaml"))
 	require.NoError(t, err, "the write stands")
 	assert.Equal(t, "routes: {}\n", string(b))
+}
+
+// checkoutDuringCheck runs git with args in the clone at the nth call of
+// f's check, as a git client that does not take pao's lock would.
+func checkoutDuringCheck(t *testing.T, clone string, f *Folder, n int, args ...string) {
+	t.Helper()
+	check, calls := f.Check, 0
+	f.Check = func(p string) error {
+		if calls++; calls == n {
+			run(t, clone, args...)
+		}
+		return check(p)
+	}
+}
+
+func TestASwitchMadeWhileTheReplayRunsIsKeptAndNothingPushed(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	remote := commit(t, origin, "good2")
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	local := run(t, clone, "rev-parse", "HEAD")
+	// Another branch at the same tip: the commit is unchanged, the branch
+	// is not.
+	checkoutDuringCheck(t, clone, &f, 1, "switch", "-q", "-c", "side")
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "branch side")
+	assert.Contains(t, err.Error(), "nothing was pushed")
+	assert.Equal(t, remote, run(t, origin, "rev-parse", "main"), "nothing was pushed")
+	assert.Equal(t, local, run(t, clone, "rev-parse", "main"))
+	assert.Equal(t, "side", run(t, clone, "branch", "--show-current"))
+	assert.Empty(t, run(t, clone, "status", "--porcelain"), "nothing is staged on the other branch")
+}
+
+func TestADetachMadeAfterTheReplayIsPushedIsKept(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	commit(t, origin, "good2")
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	local := run(t, clone, "rev-parse", "HEAD")
+	// The second check is of the remote's tip, after the replay was pushed.
+	checkoutDuringCheck(t, clone, &f, 2, "checkout", "-q", "--detach")
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "a pin")
+	assert.Contains(t, err.Error(), "reconcile")
+	assert.Equal(t, "routes: {}", run(t, origin, "show", "main:managed.yaml"), "the replay was pushed")
+	assert.Equal(t, local, run(t, clone, "rev-parse", "main"), "the branch was not moved")
+	assert.Equal(t, local, run(t, clone, "rev-parse", "HEAD"))
+	assert.Empty(t, run(t, clone, "branch", "--show-current"), "the detach stays")
+	assert.Empty(t, run(t, clone, "status", "--porcelain"), "the index and files were not moved")
+}
+
+func TestASwitchMadeBeforeAnAheadBranchIsPushedIsKept(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	remote := run(t, origin, "rev-parse", "main")
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+	checkoutDuringCheck(t, clone, &f, 1, "switch", "-q", "-c", "side")
+
+	res, err := f.Sync(context.Background(), "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nothing was pushed")
+	require.NotEmpty(t, res.Owned)
+	assert.Equal(t, remote, run(t, origin, "rev-parse", "main"), "nothing was pushed")
+	assert.Equal(t, "side", run(t, clone, "branch", "--show-current"))
+	assert.Equal(t, "side", res.Branch, "the result says where the folder is")
+}
+
+// failSubmodulesIn is a git binary that fails "submodule" commands run in
+// dir, and runs every other command with git.
+func failSubmodulesIn(t *testing.T, dir string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(dir)
+	require.NoError(t, err)
+	git, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin := filepath.Join(t.TempDir(), "git")
+	script := "#!/bin/sh\nif [ \"$1\" = -C ] && { [ \"$2\" = '" + dir + "' ] || [ \"$2\" = '" + real + "' ]; } && [ \"$3\" = submodule ]; then echo 'submodule refused' >&2; exit 1; fi\nexec '" + git + "' \"$@\"\n"
+	require.NoError(t, os.WriteFile(bin, []byte(script), 0o700))
+	return bin
+}
+
+func TestARecoveredCommitIsReportedWithTheFolderWhereItIsWhenSubmodulesFail(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	// The remote's next tip has a .gitmodules, so the folder's submodules
+	// are updated once it moves.
+	require.NoError(t, os.WriteFile(filepath.Join(origin, ".gitmodules"), nil, 0o600))
+	commit(t, origin, "good2")
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+	f.Git = failSubmodulesIn(t, clone)
+
+	res, err := f.Sync(context.Background(), "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "submodule")
+	assert.Contains(t, err.Error(), "configuration moved to")
+	assert.NotContains(t, err.Error(), "not changed")
+	require.NotEmpty(t, res.Owned)
+	head := run(t, clone, "rev-parse", "HEAD")
+	assert.Equal(t, head, res.Current, "the result is where the folder is")
+	assert.NotEqual(t, res.Owned, head, "the folder moved past the recovered commit")
+	assert.Equal(t, head, run(t, origin, "rev-parse", "main"))
+	assert.True(t, res.Changed)
+}
+
+func TestARecoveredCommitIsReportedWhenItsRecordThenFails(t *testing.T) {
+	_, clone, f := setup(t)
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	// A second recorded write, then changed by hand, keeps the record
+	// non-empty after the commit, so it is rewritten.
+	other := filepath.Join(clone, "other.yaml")
+	_, commitErr, err := Writes{}.Own(context.Background(), other, []byte("a\n"), "pao: other", func() error {
+		return os.WriteFile(other, []byte("a\n"), 0o600)
+	})
+	require.NoError(t, err)
+	require.Error(t, commitErr)
+	restore()
+	require.NoError(t, os.WriteFile(other, []byte("by hand\n"), 0o600))
+	// The record cannot be rewritten where a directory holds its scratch name.
+	require.NoError(t, os.Mkdir(filepath.Join(clone, ".git", ownedName+".tmp"), 0o700))
+	before := run(t, clone, "rev-parse", "HEAD")
+
+	res, err := f.Sync(context.Background(), "", "")
+	require.Error(t, err)
+	require.NotEmpty(t, res.Owned, "the commit is reported: %v", err)
+	assert.Equal(t, res.Owned, run(t, clone, "rev-parse", "HEAD"))
+	assert.NotEqual(t, before, res.Owned)
+	assert.Contains(t, err.Error(), "were committed as "+short(res.Owned))
 }

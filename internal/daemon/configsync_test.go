@@ -199,3 +199,35 @@ func TestAnUncommittedOwnWritePromisesARetryOnlyWhenRecorded(t *testing.T) {
 	assert.NotContains(t, notices[1], "The next 'pao config sync' commits it")
 	assert.Contains(t, notices[1], "committed or reverted by hand")
 }
+
+func TestAnUncommittedOwnWriteNoSyncCommitsSaysHowToRecover(t *testing.T) {
+	path, mf, _ := gitSourcedChannelNode(t)
+	dir := filepath.Dir(path)
+	var notices []string
+	warn := func(kind, text string) { notices = append(notices, text) }
+	var warned atomic.Pointer[func(kind, text string)]
+	warned.Store(&warn)
+	own := ownWrites(&warned)
+	write := func(body string) error {
+		return own(mf, []byte(body), "pao: test write", func() error { return os.WriteFile(mf, []byte(body), 0o600) })
+	}
+
+	// A version staged by hand: sync refuses until it is unstaged.
+	require.NoError(t, os.WriteFile(mf, []byte("routes: {x: y}\n"), 0o600))
+	gitIn(t, dir, "add", filepath.Base(mf))
+	require.NoError(t, write("routes: {}\n"))
+	require.Len(t, notices, 1)
+	assert.NotContains(t, notices[0], "The next 'pao config sync' commits it")
+	assert.Contains(t, notices[0], "git restore --staged")
+	gitIn(t, dir, "restore", "--staged", filepath.Base(mf))
+	require.NoError(t, os.Remove(mf))
+	require.NoError(t, os.Remove(filepath.Join(dir, ".git", "pao-owned.json")))
+
+	// A pinned folder: sync commits nothing there.
+	gitIn(t, dir, "checkout", "-q", "--detach")
+	require.NoError(t, write("routes: {a: b}\n"))
+	require.Len(t, notices, 2)
+	assert.NotContains(t, notices[1], "The next 'pao config sync' commits it")
+	assert.Contains(t, notices[1], "while the folder is pinned")
+	assert.Contains(t, notices[1], "committed or reverted by hand")
+}

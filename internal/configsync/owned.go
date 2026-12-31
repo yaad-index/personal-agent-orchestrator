@@ -28,6 +28,11 @@ const ownedName = "pao-owned.json"
 // commits only a recorded write, so this one is left for the operator.
 var ErrUnrecorded = errors.New("pao's write was not recorded for a later sync to commit")
 
+// ErrStagedByHand marks a commitErr from Own for a file whose staged version
+// pao did not write. The write is recorded, but a sync refuses the folder,
+// and commits it, only once that version is unstaged or committed by hand.
+var ErrStagedByHand = errors.New("a version is staged that pao did not write, so the change was not committed")
+
 // ownedEntry is one file pao wrote on its own.
 type ownedEntry struct {
 	Sum     string `json:"sum"`     // sha256 of the content pao wrote
@@ -54,7 +59,9 @@ func (e ownedEntry) knows(s string) bool {
 // The error is the write's. A commit that failed, or could not be tried
 // (git unreadable, the folder busy), is commitErr, with the write in place.
 // A commitErr that wraps ErrUnrecorded failed before the write was recorded,
-// so no sync commits it: the operator commits or reverts it by hand.
+// so no sync commits it: the operator commits or reverts it by hand. One that
+// wraps ErrStagedByHand or ErrPinned is recorded, but no sync commits it
+// until the operator unstages that version or the folder is on a branch.
 func (w Writes) Own(ctx context.Context, file string, content []byte, message string, write func() error) (done []Committed, commitErr, err error) {
 	// The write is pao's own state changing, so git never stops it: when
 	// git cannot be read, or the folder stays busy, it is written anyway and
@@ -111,7 +118,7 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 	if own, err := w.indexIsOwn(ctx, t.top, t.rels[0], entry); err != nil {
 		return nil, fmt.Errorf("%s: %w", t.top, err), nil
 	} else if !own {
-		return nil, fmt.Errorf("%s: %s has a version staged that pao did not write, so the change was not committed", t.top, t.rels[0]), nil
+		return nil, fmt.Errorf("%s: %s: %w", t.top, t.rels[0], ErrStagedByHand), nil
 	}
 	c, ok, cerr := w.commitTree(ctx, t, message, true)
 	if cerr != nil {
