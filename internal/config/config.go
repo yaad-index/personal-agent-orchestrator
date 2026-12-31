@@ -227,7 +227,7 @@ func (s Secret) ReadFile() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	b, err := root.ReadFile(rel)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", s.File, err)
