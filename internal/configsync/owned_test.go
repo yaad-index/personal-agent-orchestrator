@@ -414,6 +414,31 @@ func TestADivergedFolderKeepsALocalCommitTheRemoteAddedAndReverted(t *testing.T)
 	assert.Equal(t, "routes: {}\n", string(b))
 }
 
+func TestARebasedPushTheRemoteDropsAtOnceIsRefusedAndTheFolderKept(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	remote := commit(t, origin, "good2")
+	done, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	require.Len(t, done, 1)
+	require.Error(t, done[0].PushErr, "the remote moved ahead, so the push was rejected")
+	local := run(t, clone, "rev-parse", "HEAD")
+	// A concurrent force-push: right after any push, the remote's main goes
+	// back to its tip from before it.
+	hook := filepath.Join(origin, ".git", "hooks", "post-receive")
+	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\ngit update-ref refs/heads/main "+remote+"\n"), 0o755))
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no longer holds them")
+	assert.Equal(t, local, run(t, clone, "rev-parse", "HEAD"), "the folder stays on its own commit")
+	assert.Equal(t, local, run(t, clone, "rev-parse", "main"), "the branch stays on its own commit")
+	assert.Equal(t, remote, run(t, origin, "rev-parse", "main"))
+	b, err := os.ReadFile(filepath.Join(clone, "managed.yaml"))
+	require.NoError(t, err, "pao's write is still in the folder")
+	assert.Equal(t, "routes: {}\n", string(b))
+}
+
 func TestAConflictingDivergedFolderIsRefusedAndLeftAsItWas(t *testing.T) {
 	origin, clone, f := setup(t)
 	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")

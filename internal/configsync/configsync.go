@@ -406,7 +406,9 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 // remote's new tip. Local commits that include a merge, a conflict, a
 // result that does not validate, or a push
 // that fails is refused, naming the files for a conflict, with the folder,
-// its branches and the remote as they were.
+// its branches and the remote as they were. A remote tip that no longer
+// holds the pushed commits after the push is refused too, with the folder
+// as it was.
 func (f Folder) rebase(ctx context.Context, top, rel, remote, up, local, target string) (string, error) {
 	// A rebase drops merge commits and with them any change made in the
 	// merge itself, so a folder whose own commits include a merge is left
@@ -456,7 +458,17 @@ func (f Folder) rebase(ctx context.Context, top, rel, remote, up, local, target 
 	if _, err := f.git(ctx, top, "push", "-q", remote, rebased+":refs/heads/"+up); err != nil {
 		return "", fmt.Errorf("the folder's commits were replayed on %s/%s, but pushing them failed; nothing was changed: %w", remote, up, err)
 	}
-	return f.fetchPushed(ctx, top, remote, up)
+	fetched, err := f.fetchPushed(ctx, top, remote, up)
+	if err != nil {
+		return "", err
+	}
+	// The remote may have moved again since the push, even backwards by a
+	// force-push. The folder moves only to a tip that still holds the replayed
+	// commits; otherwise it would drop them.
+	if _, err := f.git(ctx, top, "merge-base", "--is-ancestor", rebased, fetched); err != nil {
+		return "", fmt.Errorf("the folder's commits were replayed and pushed to %s/%s, but its tip %s no longer holds them (moved since the push?); the folder was not changed, reconcile it by hand: %w", remote, up, short(fetched), err)
+	}
+	return fetched, nil
 }
 
 // fetchUp fetches branch up of remote into refs/remotes/<remote>/<up>, named
