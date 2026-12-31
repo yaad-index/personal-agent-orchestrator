@@ -38,6 +38,12 @@ type Result struct {
 	Changed  bool   // the folder moved
 	Branch   string // branch checked out; empty when pinned to a commit
 	Pushed   bool   // local commits the remote lacked were pushed first
+	// Owned is the commit sync made of changes pao made on its own and had
+	// not committed; empty when there were none.
+	Owned string
+	// Rebased says the folder's own commits were replayed on top of new
+	// commits of the remote before they were pushed.
+	Rebased bool
 }
 
 func (f Folder) git(ctx context.Context, dir string, args ...string) (string, error) {
@@ -215,7 +221,10 @@ func (f Folder) head(ctx context.Context, top string) (commit, branch string, er
 // as for an agent's write) and moves the folder to the tip of branch (the
 // branch checked out when empty), provided that tip validates and the move is a
 // fast-forward. A folder pinned by Rollback names its branch to leave the pin.
-func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error) {
+//
+// A commit sync makes of pao's own pending writes stands even when a later
+// step fails: the error then names it, and the Result reports it.
+func (f Folder) Sync(ctx context.Context, remote, branch string) (res Result, err error) {
 	top, rel, err := f.root(ctx)
 	if err != nil {
 		return Result{}, err
@@ -245,6 +254,64 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	// The branch on the remote that branch tracks, which may have another
 	// name; the same name when it tracks none there.
 	up := (Writes{Git: f.Git}).upstream(ctx, top, branch, remote)
+	// pao's own writes that were left uncommitted (a commit that failed, or a
+	// node stopped before it) are committed now, so they never block a sync;
+	// only a change pao did not make is refused.
+	var owned string
+	if cur != "" {
+		// A commit can be made and the record then fail to update: the
+		// commit is reported either way.
+		var ownErr error
+		owned, ownErr = (Writes{Git: f.Git}).commitOwned(ctx, top)
+		if owned != "" {
+			before := prev
+			// Whatever stops the sync from here, the commit is made: it
+			// is reported, with the folder where it actually is, so no
+			// error reads as if nothing changed.
+			defer func() {
+				if err == nil {
+					return
+				}
+				res = Result{Previous: before, Current: owned, Branch: cur, Owned: owned}
+				if c, b, herr := f.head(context.WithoutCancel(ctx), top); herr == nil {
+					res.Current, res.Branch = c, b
+				}
+				res.Changed = before != res.Current
+				err = fmt.Errorf("pao's own uncommitted writes were committed as %s, then the sync stopped (what follows is about the sync after that commit; the folder is at %s): %w", short(owned), short(res.Current), err)
+			}()
+		}
+		if ownErr != nil {
+			return Result{}, ownErr
+		}
+		if owned != "" {
+			if prev, _, err = f.head(ctx, top); err != nil {
+				return Result{}, err
+			}
+		}
+	}
+	// still refuses a checkout that is no longer the one the sync started
+	// from, the same commit on the same branch (or the same pin): a switch
+	// or detach made in the folder meanwhile (git's own clients do not take
+	// pao's lock) is never pushed from nor moved under.
+	// at is the commit HEAD should be at, prev until the branch is moved.
+	stillAt := func(at, then string) error {
+		c, b, err := f.head(ctx, top)
+		if err != nil {
+			return err
+		}
+		if c == at && b == cur {
+			return nil
+		}
+		was, is := "branch "+cur, "branch "+b
+		if cur == "" {
+			was = "a pin"
+		}
+		if b == "" {
+			is = "a pin"
+		}
+		return fmt.Errorf("the folder's checkout moved from %s at %s to %s at %s while it was synced (a switch or commit made in the folder?); %s", was, short(at), is, short(c), then)
+	}
+	still := func(then string) error { return stillAt(prev, then) }
 	if err := f.clean(ctx, top); err != nil {
 		return Result{}, err
 	}
@@ -267,7 +334,17 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	if cur == branch {
 		base = "HEAD"
 	}
-	pushed := false
+	// old is the local branch's tip this sync works from. Everything is
+	// pushed and replayed from it, and the branch is moved only from it, so
+	// a commit made in the folder meanwhile (git's own clients do not take
+	// pao's lock) is never pushed unvalidated nor dropped.
+	var old string
+	if hasLocal {
+		if old, err = f.git(ctx, top, "rev-parse", "--verify", base+"^{commit}"); err != nil {
+			return Result{}, err
+		}
+	}
+	pushed, rebased := false, false
 	if !found {
 		if !hasLocal {
 			return Result{}, fmt.Errorf("no branch %s on %s", up, remote)
@@ -275,14 +352,13 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 		// A local branch the remote does not have yet, such as one whose
 		// first push, after an agent's write, failed: it is published once
 		// it validates, and the remote's new branch becomes the target.
-		local, err := f.git(ctx, top, "rev-parse", "--verify", base+"^{commit}")
-		if err != nil {
+		if err := f.validate(ctx, top, rel, old); err != nil {
 			return Result{}, err
 		}
-		if err := f.validate(ctx, top, rel, local); err != nil {
+		if err := still("nothing was pushed and the folder was left as it is"); err != nil {
 			return Result{}, err
 		}
-		if _, err := f.git(ctx, top, "push", "-q", remote, "refs/heads/"+branch+":refs/heads/"+up); err != nil {
+		if _, err := f.git(ctx, top, "push", "-q", remote, old+":refs/heads/"+up); err != nil {
 			return Result{}, fmt.Errorf("there is no branch %s on %s, and publishing the folder's branch %s there failed; nothing was changed: %w", up, remote, branch, err)
 		}
 		if target, err = f.fetchPushed(ctx, top, remote, up); err != nil {
@@ -294,23 +370,31 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	// agent's configuration write whose push failed (ADR-0140): they
 	// are pushed now, and the remote's tip becomes the local one.
 	if hasLocal && !pushed {
-		local, err := f.git(ctx, top, "rev-parse", "--verify", base+"^{commit}")
-		if err != nil {
-			return Result{}, err
-		}
+		local := old
 		if local != target {
 			if _, err := f.git(ctx, top, "merge-base", "--is-ancestor", target, local); err == nil {
 				// Nothing that does not validate is pushed.
 				if err := f.validate(ctx, top, rel, local); err != nil {
 					return Result{}, err
 				}
-				if _, err := f.git(ctx, top, "push", "-q", remote, "refs/heads/"+branch+":refs/heads/"+up); err != nil {
+				if err := still("nothing was pushed and the folder was left as it is"); err != nil {
+					return Result{}, err
+				}
+				if _, err := f.git(ctx, top, "push", "-q", remote, local+":refs/heads/"+up); err != nil {
 					return Result{}, fmt.Errorf("the folder holds commits %s/%s does not have, and pushing them failed; nothing was changed: %w", remote, up, err)
 				}
 				if target, err = f.fetchPushed(ctx, top, remote, up); err != nil {
 					return Result{}, err
 				}
 				pushed = true
+			} else if _, err := f.git(ctx, top, "merge-base", "--is-ancestor", local, target); err != nil {
+				// Diverged: the folder's own commits are replayed on top
+				// of the remote's, and the result is pushed once it
+				// validates. Nothing in the folder changes until then.
+				if target, err = f.rebase(ctx, top, rel, remote, up, base, local, target, still); err != nil {
+					return Result{}, err
+				}
+				pushed, rebased = true, true
 			}
 		}
 	}
@@ -320,7 +404,7 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	// The local branch must be able to fast-forward to the validated target
 	// before anything changes: a local commit the remote lacks would otherwise
 	// stay live, or a switch be left behind by a failed merge.
-	if hasLocal {
+	if hasLocal && !rebased {
 		if _, err := f.git(ctx, top, "merge-base", "--is-ancestor", base, target); err != nil {
 			return Result{}, fmt.Errorf("the folder cannot fast-forward to %s/%s (local commits it does not have?); nothing was changed: %w", remote, up, err)
 		}
@@ -328,12 +412,61 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	if err := f.protect(ctx, top, target); err != nil {
 		return Result{}, err
 	}
+	var on string
+	if pushed {
+		on = fmt.Sprintf("; its commits are on %s/%s already, at %s", remote, up, short(target))
+		if rebased {
+			on += ", replayed, so reconcile the folder by hand"
+		}
+	}
+	// moved refuses a local branch that is no longer at old.
+	moved := func(now string) error {
+		return fmt.Errorf("the folder's branch %s moved from %s to %s while it was synced (a commit made in the folder?), so it was left as it is%s", branch, short(old), short(now), on)
+	}
+	if err := still("so it was left as it is" + on); err != nil {
+		return Result{}, err
+	}
+	if hasLocal {
+		if now, err := f.git(ctx, top, "rev-parse", "--verify", base+"^{commit}"); err != nil {
+			return Result{}, err
+		} else if now != old {
+			return Result{}, moved(now)
+		}
+	}
+	// update moves the local branch from old to target only if it is still
+	// at old, then brings the checkout along with checkout's rules (a local
+	// change is never overwritten); on a refusal the branch is put back.
+	update := func(checkout func() error) error {
+		if _, err := f.git(ctx, top, "update-ref", "-m", "pao config sync", "refs/heads/"+branch, target, old); err != nil {
+			now, _ := f.git(ctx, top, "rev-parse", "--verify", "refs/heads/"+branch)
+			return fmt.Errorf("%w: %w", moved(now), err)
+		}
+		// HEAD is not covered by the ref's expected value: a switch or
+		// detach made just before the update is refused here. HEAD on the
+		// branch has moved with it.
+		at := prev
+		if cur == branch {
+			at = target
+		}
+		err := stillAt(at, "so it was left as it is"+on)
+		if err == nil {
+			err = checkout()
+		}
+		if err != nil {
+			_, _ = f.git(context.WithoutCancel(ctx), top, "update-ref", "-m", "pao config sync: undo", "refs/heads/"+branch, old, target)
+			return err
+		}
+		return nil
+	}
 	if cur != branch {
 		// Leaving a pin or another branch: go straight to the validated
 		// target, never through the local branch's older tip, so nothing is
 		// checked out that was not validated and protected.
 		if hasLocal {
-			if _, err := f.git(ctx, top, "switch", "-C", branch, target); err != nil {
+			if err := update(func() error {
+				_, err := f.git(ctx, top, "switch", branch)
+				return err
+			}); err != nil {
 				return Result{}, err
 			}
 		} else {
@@ -350,7 +483,19 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 			}
 		}
 	}
-	if _, err := f.git(ctx, top, "merge", "--ff-only", target); err != nil {
+	if cur == branch && rebased {
+		// The branch's old commits are on the remote now, replayed; the
+		// folder moves to them. As with reset --keep, a local change is
+		// never dropped.
+		if err := update(func() error {
+			// Stale stat data would read as a local change.
+			_, _ = f.git(ctx, top, "update-index", "-q", "--refresh")
+			_, err := f.git(ctx, top, "read-tree", "-m", "-u", old, target)
+			return err
+		}); err != nil {
+			return Result{}, fmt.Errorf("the rebased commits are on %s/%s but moving the folder to them failed: %w", remote, up, err)
+		}
+	} else if _, err := f.git(ctx, top, "merge", "--ff-only", target); err != nil {
 		return Result{}, fmt.Errorf("the folder cannot fast-forward to %s/%s: %w", remote, up, err)
 	}
 	now, _, err := f.head(ctx, top)
@@ -363,7 +508,88 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 	if err := f.submodules(ctx, top); err != nil {
 		return Result{}, fmt.Errorf("configuration moved to %s but updating submodules failed: %w", short(target), err)
 	}
-	return Result{Previous: prev, Current: now, Changed: prev != now, Branch: branch, Pushed: pushed}, nil
+	return Result{Previous: prev, Current: now, Changed: prev != now, Branch: branch, Pushed: pushed, Owned: owned, Rebased: rebased}, nil
+}
+
+// rebase replays the folder's commits from the point local and target
+// diverged onto target, in a scratch worktree, validates the result as
+// `pao config check` would, and pushes it to up on remote. It returns the
+// remote's new tip. Local commits that include a merge, a conflict, a
+// result that does not validate, or a push
+// that fails is refused, naming the files for a conflict, with the folder,
+// its branches and the remote as they were. A remote tip that no longer
+// holds the pushed commits after the push is refused too, with the folder
+// as it was.
+func (f Folder) rebase(ctx context.Context, top, rel, remote, up, base, local, target string, still func(then string) error) (string, error) {
+	// A rebase drops merge commits and with them any change made in the
+	// merge itself, so a folder whose own commits include a merge is left
+	// for a hand reconcile rather than replayed without it.
+	merges, err := f.git(ctx, top, "rev-list", "--merges", target+".."+local)
+	if err != nil {
+		return "", err
+	}
+	if merges != "" {
+		return "", fmt.Errorf("the folder and %s/%s have both moved, and the folder's own commits include a merge, which replaying would drop; reconcile them by hand (nothing was replayed or pushed). Merge commits:\n%s", remote, up, merges)
+	}
+	tmp, err := os.MkdirTemp("", "pao-config-rebase-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp) //nolint:errcheck // best effort cleanup of a scratch directory
+	wt := filepath.Join(tmp, "tree")
+	if _, err := f.git(ctx, top, "worktree", "add", "--detach", wt, local); err != nil {
+		return "", err
+	}
+	defer f.git(context.WithoutCancel(ctx), top, "worktree", "remove", "--force", wt) //nolint:errcheck // best effort; tmp is removed anyway
+	w := Writes{Git: f.Git}
+	// rebase.updateRefs=false keeps the rebase to the scratch tree's detached
+	// HEAD: with it on, git would move any branch pointing into the replayed
+	// commits, such as the folder's own, before the result is validated.
+	// --reapply-cherry-picks replays every local commit even when the same
+	// patch appears upstream: the remote may have added and then reverted it,
+	// and skipping it would drop the change from the folder.
+	if _, err := w.run(ctx, wt, w.identity(ctx, wt), "-c", "rebase.updateRefs=false", "rebase", "-q", "--no-autostash", "--reapply-cherry-picks", target); err != nil {
+		files, _ := f.git(ctx, wt, "diff", "--name-only", "--diff-filter=U")
+		_, _ = f.git(context.WithoutCancel(ctx), wt, "rebase", "--abort")
+		if files == "" {
+			return "", fmt.Errorf("the folder and %s/%s have both moved, and replaying the folder's commits on the remote's failed; nothing was replayed or pushed: %w", remote, up, err)
+		}
+		return "", fmt.Errorf("the folder and %s/%s have both moved and their changes conflict; reconcile them by hand (nothing was replayed or pushed). Conflicting files:\n%s", remote, up, files)
+	}
+	rebased, err := f.git(ctx, wt, "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if err := f.validate(ctx, top, rel, rebased); err != nil {
+		return "", fmt.Errorf("the folder's commits replayed on %s/%s do not validate; nothing was pushed and the folder was not moved: %w", remote, up, err)
+	}
+	if err := f.protect(ctx, top, rebased); err != nil {
+		return "", err
+	}
+	// A commit made in the folder while the replay ran is not in it: nothing
+	// is pushed, and the folder keeps that commit for the next sync.
+	if now, err := f.git(ctx, top, "rev-parse", "--verify", base+"^{commit}"); err != nil {
+		return "", err
+	} else if now != local {
+		return "", fmt.Errorf("the folder's branch moved from %s to %s while its commits were replayed (a commit made in the folder?); nothing was pushed and the folder was left as it is", short(local), short(now))
+	}
+	if err := still("nothing was pushed and the folder was left as it is"); err != nil {
+		return "", err
+	}
+	if _, err := f.git(ctx, top, "push", "-q", remote, rebased+":refs/heads/"+up); err != nil {
+		return "", fmt.Errorf("the folder's commits were replayed on %s/%s, but pushing them failed; the folder was not moved: %w", remote, up, err)
+	}
+	fetched, err := f.fetchPushed(ctx, top, remote, up)
+	if err != nil {
+		return "", err
+	}
+	// The remote may have moved again since the push, even backwards by a
+	// force-push. The folder moves only to a tip that still holds the replayed
+	// commits; otherwise it would drop them.
+	if _, err := f.git(ctx, top, "merge-base", "--is-ancestor", rebased, fetched); err != nil {
+		return "", fmt.Errorf("the folder's commits were replayed and pushed to %s/%s, but its tip %s no longer holds them (moved since the push?); the folder was not changed, reconcile it by hand: %w", remote, up, short(fetched), err)
+	}
+	return fetched, nil
 }
 
 // fetchUp fetches branch up of remote into refs/remotes/<remote>/<up>, named

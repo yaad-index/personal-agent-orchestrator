@@ -44,6 +44,11 @@ type Committed struct {
 	PushErr error
 }
 
+// ErrPinned marks a commit refused because the working tree is pinned to a
+// commit by a rollback. A sync leaving the pin refuses the uncommitted change
+// too, so it is committed or reverted by hand.
+var ErrPinned = errors.New("the working tree is pinned to a commit by a rollback")
+
 // Fallback identity, used only when the working tree has none configured, so
 // a commit never fails after its write for want of a name.
 const (
@@ -52,6 +57,18 @@ const (
 )
 
 func (w Writes) run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	out, err := w.runRaw(ctx, dir, env, args...)
+	return strings.TrimSpace(out), err
+}
+
+// runRaw is run with stdout returned verbatim, so output whose leading
+// spaces mean something, as in "git status --porcelain", keeps them.
+func (w Writes) runRaw(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	return w.runInput(ctx, dir, env, nil, args...)
+}
+
+// runInput is runRaw with stdin fed from input when it is not nil.
+func (w Writes) runInput(ctx context.Context, dir string, env []string, input []byte, args ...string) (string, error) {
 	bin := w.Git
 	if bin == "" {
 		bin = "git"
@@ -71,11 +88,14 @@ func (w Writes) run(ctx context.Context, dir string, env []string, args ...strin
 	cmd.Env = append(cmd.Env, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String() + stdout.String())
 		return msg, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, msg)
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return stdout.String(), nil
 }
 
 // tree is the files of one change that lie in one git working tree, relative
@@ -213,7 +233,7 @@ func (w Writes) Commit(ctx context.Context, files []string, message string) ([]C
 	}
 	var done []Committed
 	for _, t := range trees {
-		c, ok, err := w.commitTree(ctx, t, message)
+		c, ok, err := w.commitTree(ctx, t, message, true)
 		if err != nil {
 			return done, fmt.Errorf("%s: %w", t.top, err)
 		}
@@ -224,7 +244,9 @@ func (w Writes) Commit(ctx context.Context, files []string, message string) ([]C
 	return done, nil
 }
 
-func (w Writes) commitTree(ctx context.Context, t tree, message string) (Committed, bool, error) {
+// commitTree commits t's files with message and, when push is set, pushes the
+// commit to the branch's remote.
+func (w Writes) commitTree(ctx context.Context, t tree, message string, push bool) (Committed, bool, error) {
 	var rels []string
 	for _, r := range t.rels {
 		// check-ignore exits 0 for an ignored path and 1 for one that is
@@ -247,7 +269,7 @@ func (w Writes) commitTree(ctx context.Context, t tree, message string) (Committ
 	ref, err := w.run(ctx, t.top, nil, "symbolic-ref", "-q", "HEAD")
 	branch, onBranch := strings.CutPrefix(ref, "refs/heads/")
 	if err != nil || !onBranch {
-		return Committed{}, false, errors.New("the working tree is pinned to a commit by a rollback, so the change was not committed")
+		return Committed{}, false, fmt.Errorf("%w, so the change was not committed", ErrPinned)
 	}
 	if _, err := w.run(ctx, t.top, nil, append([]string{"add", "-A", "--"}, rels...)...); err != nil {
 		return Committed{}, false, err
@@ -262,14 +284,20 @@ func (w Writes) commitTree(ctx context.Context, t tree, message string) (Committ
 	if err != nil {
 		return Committed{}, false, err
 	}
-	c := Committed{Top: t.top, Commit: head, Branch: branch}
-	c.Remote = w.remote(ctx, t.top, branch)
-	if c.Remote != "" {
-		c.Upstream = w.upstream(ctx, t.top, branch, c.Remote)
-		_, c.PushErr = w.run(ctx, t.top, nil, "push", "-q", c.Remote, "refs/heads/"+branch+":refs/heads/"+c.Upstream)
+	return w.publish(ctx, t.top, branch, head, push), true, nil
+}
+
+// publish is the commit head just made on branch in the working tree at top,
+// pushed to the branch's remote when push is set.
+func (w Writes) publish(ctx context.Context, top, branch, head string, push bool) Committed {
+	c := Committed{Top: top, Commit: head, Branch: branch}
+	c.Remote = w.remote(ctx, top, branch)
+	if c.Remote != "" && push {
+		c.Upstream = w.upstream(ctx, top, branch, c.Remote)
+		_, c.PushErr = w.run(ctx, top, nil, "push", "-q", c.Remote, "refs/heads/"+branch+":refs/heads/"+c.Upstream)
 		c.Pushed = c.PushErr == nil
 	}
-	return c, true, nil
+	return c
 }
 
 // identity is the fallback author and committer, only for a working tree

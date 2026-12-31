@@ -61,9 +61,7 @@ func (s *bindingSet) persist(next []config.Binding) error {
 func (f routeFiles) loadBindingSet(path string, cfg *config.Config, layer *comm.Layer, subject func(string) bool, configured func(string) bool, userOf func(string) string) (*bindingSet, error) {
 	s := &bindingSet{path: path, layer: layer, subject: subject, known: knownFor(cfg, configured), userOf: userOf, owners: ownersOf(cfg)}
 	if f.edit != nil {
-		s.save = func(next []config.Binding) error {
-			return f.edit(func(m *config.Managed) { m.Routes.Bindings = &next })
-		}
+		s.save = saveSection(f.edit, "bindings", f.snapshot.Bindings, func(m *config.Managed) **[]config.Binding { return &m.Routes.Bindings })
 	}
 	var saved []config.Binding
 	if f.snapshot.Bindings != nil {

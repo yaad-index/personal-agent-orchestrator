@@ -291,7 +291,10 @@ func (a *channelConfigAPI) managed() (config.Orchestrator, config.Managed, error
 
 // change reads the managed file's channels, lets edit change them, and writes
 // the file whole, only if the configuration then loads, every channel's adapter
-// accepts it (ADR-0055 point 4), and then each of last passes.
+// accepts it (ADR-0055 point 4), and then each of last passes. edit is made to
+// the channels the file holds when it is written: when a sync changed the file
+// since it was read, the configuration is read again and edit made again to
+// the new channels, so a channel the sync added or changed is kept.
 func (a *channelConfigAPI) change(edit func(config.Orchestrator, *config.Managed) error, last ...func() error) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -299,14 +302,26 @@ func (a *channelConfigAPI) change(edit func(config.Orchestrator, *config.Managed
 	if err != nil {
 		return err
 	}
+	// Refuse what the file as read refuses before touching it.
 	if err := edit(o, &m); err != nil {
 		return err
+	}
+	file := o.ManagedPath()
+	redo := func(current *config.Managed) error {
+		o, _, err := a.managed()
+		if err != nil {
+			return err
+		}
+		if o.ManagedPath() != file {
+			return errors.New("managed configuration changed, restart before editing")
+		}
+		return edit(o, current)
 	}
 	checks := []func(*config.Config) error{func(cfg *config.Config) error { return a.startable(cfg.Orchestrator, false) }}
 	for _, f := range last {
 		checks = append(checks, func(*config.Config) error { return f() })
 	}
-	if err := a.nb.EditManaged(a.path, o.ManagedPath(), func(current *config.Managed) { current.Channels = m.Channels }, checks...); err != nil {
+	if err := a.nb.EditManaged(a.path, file, redo, checks...); err != nil {
 		var t translated
 		if errors.As(err, &t) {
 			return err

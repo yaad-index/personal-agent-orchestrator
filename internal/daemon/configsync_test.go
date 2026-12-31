@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -122,4 +123,111 @@ func TestAFolderOutsideGitHasNoUISync(t *testing.T) {
 	path, r := reloadNode(t, "")
 	s := configSyncer{folder: ConfigFolder(path), reload: r.Reload}
 	assert.False(t, s.State(context.Background()).Git)
+}
+
+// gitSourcedChannelNode is channelNode's configuration, with a managed file,
+// in a git working tree whose origin is a bare repository.
+func gitSourcedChannelNode(t *testing.T) (path, mf, origin string) {
+	t.Helper()
+	path, mf = channelNode(t, true)
+	dir := filepath.Dir(path)
+	origin = filepath.Join(t.TempDir(), "origin.git")
+	gitIn(t, dir, "init", "-q", "--bare", "-b", "main", origin)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("state/\n"), 0o600))
+	gitIn(t, dir, "init", "-q", "-b", "main")
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-q", "-m", "config")
+	gitIn(t, dir, "remote", "add", "origin", origin)
+	gitIn(t, dir, "push", "-q", "-u", "origin", "main")
+	return path, mf, origin
+}
+
+func TestARouteChangePaoMakesOnItsOwnIsCommittedAndSyncStillWorks(t *testing.T) {
+	path, mf, origin := gitSourcedChannelNode(t)
+	dir := filepath.Dir(path)
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	var warned atomic.Pointer[func(kind, text string)]
+	d, err := routingFiles(cfg, path, config.Loader{Own: ownWrites(&warned)}).defaults()
+	require.NoError(t, err)
+
+	_, err = d.Set("mine", "worker")
+	require.NoError(t, err)
+	assert.Empty(t, gitIn(t, dir, "status", "--porcelain", "--untracked-files=no"), "pao's own write leaves the folder clean")
+	assert.Equal(t, gitIn(t, dir, "rev-parse", "HEAD"), gitIn(t, origin, "rev-parse", "main"), "and is pushed")
+	msg := gitIn(t, dir, "log", "-1", "--format=%B")
+	assert.Contains(t, msg, "pao: routes.assignments v1: default for mine set to worker")
+	assert.Equal(t, "managed.yaml", gitIn(t, dir, "show", "--name-only", "--format=", "HEAD"))
+
+	// An agent taken away drops the channel's default: committed too.
+	_, err = d.Clear("mine")
+	require.NoError(t, err)
+	assert.Contains(t, gitIn(t, dir, "log", "-1", "--format=%s"), "default for mine dropped (was worker)")
+	_, err = os.Stat(mf)
+	require.NoError(t, err)
+
+	res, err := ConfigFolder(path).Sync(context.Background(), "", "")
+	require.NoError(t, err, "sync is not blocked by pao's own writes")
+	assert.False(t, res.Changed)
+}
+
+func TestAnUncommittedOwnWritePromisesARetryOnlyWhenRecorded(t *testing.T) {
+	path, mf, _ := gitSourcedChannelNode(t)
+	dir := filepath.Dir(path)
+	var notices []string
+	warn := func(kind, text string) { notices = append(notices, text) }
+	var warned atomic.Pointer[func(kind, text string)]
+	warned.Store(&warn)
+	own := ownWrites(&warned)
+	write := func(body string) error {
+		return own(mf, []byte(body), "pao: test write", func() error { return os.WriteFile(mf, []byte(body), 0o600) })
+	}
+
+	// Recorded, then the commit fails: the next sync commits it.
+	hook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+	require.NoError(t, os.MkdirAll(filepath.Dir(hook), 0o700))
+	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+	require.NoError(t, write("routes: {}\n"))
+	require.Len(t, notices, 1)
+	assert.Contains(t, notices[0], "The next 'pao config sync' commits it")
+
+	// Not recorded: no sync commits it, so the operator is told what to do.
+	require.NoError(t, os.Remove(filepath.Join(dir, ".git", "pao-owned.json")))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git", "pao-owned.json"), 0o700))
+	require.NoError(t, write("routes: {a: b}\n"))
+	require.Len(t, notices, 2)
+	assert.NotContains(t, notices[1], "The next 'pao config sync' commits it")
+	assert.Contains(t, notices[1], "committed or reverted by hand")
+}
+
+func TestAnUncommittedOwnWriteNoSyncCommitsSaysHowToRecover(t *testing.T) {
+	path, mf, _ := gitSourcedChannelNode(t)
+	dir := filepath.Dir(path)
+	var notices []string
+	warn := func(kind, text string) { notices = append(notices, text) }
+	var warned atomic.Pointer[func(kind, text string)]
+	warned.Store(&warn)
+	own := ownWrites(&warned)
+	write := func(body string) error {
+		return own(mf, []byte(body), "pao: test write", func() error { return os.WriteFile(mf, []byte(body), 0o600) })
+	}
+
+	// A version staged by hand: sync refuses until it is unstaged.
+	require.NoError(t, os.WriteFile(mf, []byte("routes: {x: y}\n"), 0o600))
+	gitIn(t, dir, "add", filepath.Base(mf))
+	require.NoError(t, write("routes: {}\n"))
+	require.Len(t, notices, 1)
+	assert.NotContains(t, notices[0], "The next 'pao config sync' commits it")
+	assert.Contains(t, notices[0], "git restore --staged")
+	gitIn(t, dir, "restore", "--staged", filepath.Base(mf))
+	require.NoError(t, os.Remove(mf))
+	require.NoError(t, os.Remove(filepath.Join(dir, ".git", "pao-owned.json")))
+
+	// A pinned folder: sync commits nothing there.
+	gitIn(t, dir, "checkout", "-q", "--detach")
+	require.NoError(t, write("routes: {a: b}\n"))
+	require.Len(t, notices, 2)
+	assert.NotContains(t, notices[1], "The next 'pao config sync' commits it")
+	assert.Contains(t, notices[1], "while the folder is pinned")
+	assert.Contains(t, notices[1], "committed or reverted by hand")
 }
