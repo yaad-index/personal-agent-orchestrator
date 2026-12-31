@@ -238,6 +238,6 @@ func TestUploadsRequireOperatorOnEveryMethod(t *testing.T) {
 		if method != "HEAD" {
 			require.Equal(t, 403, send(t, method, url, "", nil, cookie))
 		}
-		require.Equal(t, 204, send(t, method, url, "", map[string]string{webui.Header: "1"}, cookie))
+		require.Equal(t, 204, send(t, method, url, "", map[string]string{webauth.Header: "1"}, cookie))
 	}
 }
