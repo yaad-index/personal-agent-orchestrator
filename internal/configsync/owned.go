@@ -98,6 +98,14 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 		})
 		return nil, nil, err
 	}
+	// Committing stages the file over the index, so a version staged by
+	// hand would be lost: leave the write and its record for a sync, which
+	// refuses such a version as an uncommitted change.
+	if own, err := w.indexIsOwn(ctx, t.top, t.rels[0], entry); err != nil {
+		return nil, fmt.Errorf("%s: %w", t.top, err), nil
+	} else if !own {
+		return nil, fmt.Errorf("%s: %s has a version staged that pao did not write, so the change was not committed", t.top, t.rels[0]), nil
+	}
 	c, ok, cerr := w.commitTree(ctx, t, message, true)
 	if cerr != nil {
 		return nil, fmt.Errorf("%s: %w", t.top, cerr), nil
@@ -271,6 +279,22 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 		}
 	}
 	return commit, nil
+}
+
+// indexIsOwn reports whether the index holds nothing staged for rel, or one
+// of pao's writes of it.
+func (w Writes) indexIsOwn(ctx context.Context, top, rel string, e ownedEntry) (bool, error) {
+	// Raw: "XY path", and X is a space when nothing is staged.
+	out, err := w.runRaw(ctx, top, nil, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", rel)
+	if err != nil {
+		return false, err
+	}
+	for _, s := range strings.Split(out, "\x00") {
+		if len(s) > 3 && s[0] != ' ' && s[0] != '?' {
+			return w.stagedIsOwn(ctx, top, rel, e), nil
+		}
+	}
+	return true, nil
 }
 
 // stagedIsOwn reports whether the index holds, for rel, a regular file

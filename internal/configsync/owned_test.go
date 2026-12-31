@@ -162,6 +162,62 @@ func TestSyncRefusesAHandEditStagedUnderAFilePaoWrote(t *testing.T) {
 	assert.Equal(t, blob, run(t, clone, "rev-parse", ":managed.yaml"), "the staged version is kept")
 }
 
+func TestPaosNextWriteKeepsAHandEditStagedUnderTheFile(t *testing.T) {
+	_, clone, f := setup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	before := run(t, clone, "rev-parse", "HEAD")
+
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+	path := filepath.Join(clone, "managed.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("routes: {}\n# mine\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	blob := run(t, clone, "rev-parse", ":managed.yaml")
+
+	// pao writes the file again: committing it would replace the version
+	// staged by hand, so the write lands and its commit is refused.
+	done, commitErr := own(t, clone, "routes: {a: b}\n")
+	require.ErrorContains(t, commitErr, "staged")
+	assert.Empty(t, done)
+	assert.Equal(t, before, run(t, clone, "rev-parse", "HEAD"), "nothing was committed for pao")
+	assert.Equal(t, blob, run(t, clone, "rev-parse", ":managed.yaml"), "the staged version is kept")
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "routes: {a: b}\n", string(b), "the write is never blocked")
+
+	_, err = f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "uncommitted changes")
+	assert.Equal(t, before, run(t, clone, "rev-parse", "HEAD"))
+	assert.Equal(t, blob, run(t, clone, "rev-parse", ":managed.yaml"))
+}
+
+func TestPaosNextWriteCommitsItsOwnEarlierWriteLeftStaged(t *testing.T) {
+	origin, clone, _ := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	run(t, clone, "push", "-q", "origin", "main")
+
+	// The hook fails after the write was staged: the index holds pao's.
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+	require.NotEmpty(t, run(t, clone, "diff", "--cached", "--name-only"))
+
+	done, commitErr := own(t, clone, "routes: {a: b}\n")
+	require.NoError(t, commitErr)
+	require.Len(t, done, 1)
+	assert.True(t, done[0].Pushed)
+	assert.Equal(t, "routes: {a: b}\n", run(t, clone, "show", "HEAD:managed.yaml")+"\n")
+	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
+}
+
 func TestSyncCommitsANewFilePaoWroteWhoseCommitFailedBeforeStaging(t *testing.T) {
 	origin, clone, f := setup(t)
 	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
