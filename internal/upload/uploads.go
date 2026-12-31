@@ -1,3 +1,4 @@
+// Package upload handles resumable transfers to agent inboxes.
 package upload
 
 import (
@@ -34,6 +35,7 @@ type Caller uint8
 
 const Operator Caller = 1
 
+// New constructs a server with a per-file size limit in bytes.
 func New(stateDir string, limitBytes int64, reg *registry.Registry, rejects *rejected.Store, receive func(context.Context, comm.Inbound) (comm.Delivery, error)) *Server {
 	return &Server{root: filepath.Join(stateDir, "uploads"), limit: limitBytes, reg: reg, rejects: rejects, receive: receive}
 }
@@ -44,10 +46,14 @@ func (s *Server) Handler(caller Caller) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { s.serve(w, r, caller) }
 }
 
-func (s *Server) authorize(w http.ResponseWriter, caller Caller, u upload) bool {
+func (s *Server) authorize(w http.ResponseWriter, caller Caller, u upload, method string) bool {
 	if caller != Operator {
 		w.WriteHeader(http.StatusForbidden)
 		return false
+	}
+	// Receipts and cancellation remain available after the agent ends.
+	if method == http.MethodHead || method == http.MethodDelete {
+		return true
 	}
 	if _, _, ok := s.reg.Lookup(u.Agent); !ok {
 		s.refuse(w, u, 404, "Unknown or ended agent")
@@ -56,6 +62,7 @@ func (s *Server) authorize(w http.ResponseWriter, caller Caller, u upload) bool 
 	return true
 }
 
+// Server manages staged uploads and delivery receipts.
 type Server struct {
 	root    string
 	limit   int64
@@ -130,7 +137,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, caller Caller) {
 		w.WriteHeader(404)
 		return
 	}
-	if !s.authorize(w, caller, u) {
+	if !s.authorize(w, caller, u, r.Method) {
 		return
 	}
 	switch r.Method {
@@ -215,7 +222,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, caller Caller) {
 		s.refuse(w, u, 400, "Invalid file metadata")
 		return
 	}
-	if !s.authorize(w, caller, u) {
+	if !s.authorize(w, caller, u, r.Method) {
 		return
 	}
 	if n > s.limit {
@@ -359,6 +366,7 @@ func (s *Server) finish(w http.ResponseWriter, r *http.Request, dir string, u *u
 	return true
 }
 
+// Clean periodically removes expired uploads until the context is canceled.
 func (s *Server) Clean(ctx context.Context) {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()

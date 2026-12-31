@@ -157,11 +157,14 @@ func TestUploadLimitCancelExpiryAndRefusals(t *testing.T) {
 	x.patch(0, []byte("ac"), 422)
 	x.create(2, sum, 201)
 	require.NoError(t, x.s.reg.Remove("worker"))
+	x.request("HEAD", nil, nil, 200)
 	x.patch(0, []byte("ab"), 404)
+	x.request("DELETE", nil, nil, 204)
 	x.create(2, sum, 404)
 	entries, err := x.s.rejects.List()
 	require.NoError(t, err)
-	require.NotEmpty(t, entries)
+	require.Len(t, entries, 1)
+	require.Equal(t, 4, entries[0].Count)
 	require.Empty(t, x.session.received)
 }
 
@@ -208,6 +211,7 @@ func TestUploadInterruptedChunk(t *testing.T) {
 	require.NoError(t, os.Remove(part))
 	x.request("HEAD", nil, nil, 404)
 	x.patch(0, []byte("ab"), 404)
+	x.request("DELETE", nil, nil, 204)
 }
 
 func TestUploadReceiveFailure(t *testing.T) {
