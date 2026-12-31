@@ -4,20 +4,20 @@ import (
 	"context"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
-// triggersAPI is the operator's control of triggers (local.TriggersAPI). The
+// triggersAPI is the operator's control of triggers (adminapi.TriggersAPI). The
 // local channel's token is the operator's, so a trigger made here is the
 // operator's, and so are the tasks it fires.
 type triggersAPI struct{ e *trigger.Engine }
 
-var _ local.TriggersAPI = triggersAPI{}
+var _ adminapi.TriggersAPI = triggersAPI{}
 
 // remindOwner sends a reminder to a trigger's owner (ADR-0060 point 6): the
 // operator in each operator's private conversation, and an agent through

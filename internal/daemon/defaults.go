@@ -20,7 +20,7 @@ import (
 const defaultsFile = "channel-defaults.json"
 
 // defaultsAPI is the operator's control of the channels' default agents
-// (local.DefaultsAPI). A default can be set only on a configured channel that
+// (adminapi.DefaultsAPI). A default can be set only on a configured channel that
 // receives chat, or on an admitted group or named topic as group:<name>, and only
 // to an agent the node can route to by name. The default is the channel's agent,
 // so it must belong to the channel's owner (ADR-0058 point 9); the store moves

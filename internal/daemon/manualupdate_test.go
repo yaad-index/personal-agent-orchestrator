@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
@@ -41,7 +41,7 @@ func TestManualUpdateThroughOperatorAPI(t *testing.T) {
 				}
 				return &update.Staged{Tag: tag}, nil
 			}
-			server, err := local.New(nil, "test", local.WithNodeUpdates(u))
+			server, err := adminapi.New(nil, "test", adminapi.WithNodeUpdates(u))
 			require.NoError(t, err)
 			handler := server.Handler()
 			call := func(method, path, body string, auth bool, want int) string {

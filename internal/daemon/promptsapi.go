@@ -10,7 +10,7 @@ import (
 )
 
 // promptsAPI is the operator's view of the menus agents wait on
-// (local.PromptsAPI), answered as the choose command answers them.
+// (adminapi.PromptsAPI), answered as the choose command answers them.
 type promptsAPI struct{ pending *prompt.Pending }
 
 func (a promptsAPI) List() []apitypes.PromptQuestionJSON {

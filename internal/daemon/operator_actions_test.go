@@ -13,8 +13,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
@@ -78,7 +78,7 @@ func TestOperatorActions(t *testing.T) {
 }
 
 type chatLevelRecorder struct {
-	local.IdentityAPI
+	adminapi.IdentityAPI
 	name, level string
 }
 
@@ -89,7 +89,7 @@ func (c *chatLevelRecorder) SetChatLevel(_ context.Context, name, level string) 
 
 func TestOperatorLocalDispatch(t *testing.T) {
 	levels := &chatLevelRecorder{}
-	srv, err := local.New(nil, "private", local.WithIdentity(levels), local.WithNode(func() apitypes.NodeJSON { return apitypes.NodeJSON{Build: "v1"} }))
+	srv, err := adminapi.New(nil, "private", adminapi.WithIdentity(levels), adminapi.WithNode(func() apitypes.NodeJSON { return apitypes.NodeJSON{Build: "v1"} }))
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	g := &operationGate{allow: true}
@@ -172,7 +172,7 @@ func TestOperatorTargetTierAndLiveAnswers(t *testing.T) {
 
 func TestOperatorConfigRefusals(t *testing.T) {
 	origin, clone, syncer, _ := syncNode(t)
-	srv, err := local.New(nil, "private", local.WithConfigSync(syncer))
+	srv, err := adminapi.New(nil, "private", adminapi.WithConfigSync(syncer))
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	var notice string
@@ -235,7 +235,7 @@ func TestARootAgentGrantsRevokesAndRemembersThroughTheGate(t *testing.T) {
 	grants := &grantRecorder{}
 	policy, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"))
 	require.NoError(t, err)
-	srv, err := local.New(nil, "private", local.WithGrants(grants), local.WithRemembered(policy))
+	srv, err := adminapi.New(nil, "private", adminapi.WithGrants(grants), adminapi.WithRemembered(policy))
 	require.NoError(t, err)
 	g := &operationGate{allow: true}
 	tier := config.NodeAdmin

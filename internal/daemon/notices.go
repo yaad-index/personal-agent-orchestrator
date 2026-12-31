@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
@@ -35,7 +35,7 @@ type noticesAPI struct {
 	probe func()
 }
 
-var _ local.NoticesAPI = noticesAPI{}
+var _ adminapi.NoticesAPI = noticesAPI{}
 
 func (a noticesAPI) Notices(context.Context) ([]apitypes.NoticeJSON, error) {
 	if a.probe != nil {

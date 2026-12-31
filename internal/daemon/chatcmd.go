@@ -6,9 +6,9 @@ import (
 	"fmt"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -37,7 +37,7 @@ type chatCommands struct {
 	// mode is an agent's permission mode (ADR-0094); nil shows none.
 	mode func(agent string) core.Mode
 	// modes reads and sets an agent's own mode (ADR-0094 point 6).
-	modes local.AgentModer
+	modes adminapi.AgentModer
 	// views gives links to an agent's browser view (ADR-0101); nil gives none.
 	views viewLinker
 	// owners says whose each channel is, for an agent's log channel.

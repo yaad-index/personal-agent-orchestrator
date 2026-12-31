@@ -14,8 +14,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/daemon"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
@@ -204,7 +204,7 @@ func (c ChatCmd) run(ctx context.Context, in io.Reader, out, errw io.Writer, bol
 	if token == "" {
 		return fmt.Errorf("environment variable %s is empty", c.TokenEnv)
 	}
-	client := &local.Client{URL: c.URL, Token: token}
+	client := &client.Client{URL: c.URL, Token: token}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

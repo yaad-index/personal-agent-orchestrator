@@ -8,8 +8,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
@@ -40,7 +40,7 @@ type TasksPromoteCmd struct {
 func (c TasksPromoteCmd) Run() error { return c.run(os.Stdout) }
 
 func (c TasksPromoteCmd) run(w io.Writer) error {
-	return c.taskAct(w, func(cl *local.Client) (apitypes.TaskJSON, error) {
+	return c.taskAct(w, func(cl *client.Client) (apitypes.TaskJSON, error) {
 		ctx, cancel := opCtx()
 		defer cancel()
 		return cl.PromoteTask(ctx, c.ID)
@@ -58,7 +58,7 @@ type TasksPriorityCmd struct {
 func (c TasksPriorityCmd) Run() error { return c.run(os.Stdout) }
 
 func (c TasksPriorityCmd) run(w io.Writer) error {
-	return c.taskAct(w, func(cl *local.Client) (apitypes.TaskJSON, error) {
+	return c.taskAct(w, func(cl *client.Client) (apitypes.TaskJSON, error) {
 		ctx, cancel := opCtx()
 		defer cancel()
 		return cl.SetTaskPriority(ctx, c.ID, c.Priority)
@@ -76,7 +76,7 @@ type TasksCommentCmd struct {
 func (c TasksCommentCmd) Run() error { return c.run(os.Stdout) }
 
 func (c TasksCommentCmd) run(w io.Writer) error {
-	return c.taskAct(w, func(cl *local.Client) (apitypes.TaskJSON, error) {
+	return c.taskAct(w, func(cl *client.Client) (apitypes.TaskJSON, error) {
 		ctx, cancel := opCtx()
 		defer cancel()
 		return cl.CommentTask(ctx, c.ID, c.Comment)
@@ -100,7 +100,7 @@ type TasksEditCmd struct {
 func (c TasksEditCmd) Run() error { return c.run(os.Stdout) }
 
 func (c TasksEditCmd) run(w io.Writer) error {
-	return c.taskAct(w, func(cl *local.Client) (apitypes.TaskJSON, error) {
+	return c.taskAct(w, func(cl *client.Client) (apitypes.TaskJSON, error) {
 		ctx, cancel := opCtx()
 		defer cancel()
 		e := apitypes.EditTaskJSON{Profile: c.Profile, Title: c.Title, Description: c.Description, Done: c.Done, How: c.How}
@@ -122,7 +122,7 @@ type TasksReleaseCmd struct {
 func (c TasksReleaseCmd) Run() error { return c.run(os.Stdout) }
 
 func (c TasksReleaseCmd) run(w io.Writer) error {
-	return c.taskAct(w, func(cl *local.Client) (apitypes.TaskJSON, error) {
+	return c.taskAct(w, func(cl *client.Client) (apitypes.TaskJSON, error) {
 		ctx, cancel := opCtx()
 		defer cancel()
 		return cl.ReleaseTask(ctx, c.ID, c.Reason)
@@ -139,7 +139,7 @@ type TasksAcceptCmd struct {
 func (c TasksAcceptCmd) Run() error { return c.run(os.Stdout) }
 
 func (c TasksAcceptCmd) run(w io.Writer) error {
-	return c.taskAct(w, func(cl *local.Client) (apitypes.TaskJSON, error) {
+	return c.taskAct(w, func(cl *client.Client) (apitypes.TaskJSON, error) {
 		ctx, cancel := opCtx()
 		defer cancel()
 		return cl.AcceptTask(ctx, c.ID)
@@ -157,7 +157,7 @@ type TasksRejectCmd struct {
 func (c TasksRejectCmd) Run() error { return c.run(os.Stdout) }
 
 func (c TasksRejectCmd) run(w io.Writer) error {
-	return c.taskAct(w, func(cl *local.Client) (apitypes.TaskJSON, error) {
+	return c.taskAct(w, func(cl *client.Client) (apitypes.TaskJSON, error) {
 		ctx, cancel := opCtx()
 		defer cancel()
 		return cl.RejectTask(ctx, c.ID, c.Reason)
@@ -422,7 +422,7 @@ func (c TasksCreateCmd) run(w io.Writer) error {
 }
 
 // taskAct runs an act on one task as the operator and prints its id and status.
-func (f NodeFlags) taskAct(w io.Writer, do func(*local.Client) (apitypes.TaskJSON, error)) error {
+func (f NodeFlags) taskAct(w io.Writer, do func(*client.Client) (apitypes.TaskJSON, error)) error {
 	cl, err := f.client()
 	if err != nil {
 		return err

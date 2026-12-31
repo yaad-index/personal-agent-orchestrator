@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/daemon"
 )
@@ -53,7 +53,7 @@ func TestNativeRestartProcess(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = ln.Close() }()
 	done := make(chan error, 1)
-	client := local.Client{URL: "http://" + ln.Addr().String(), Token: "synthetic"}
+	client := client.Client{URL: "http://" + ln.Addr().String(), Token: "synthetic"}
 	go func() {
 		done <- daemon.RunContract(ctx, cfg, client.Token, daemon.Options{Listener: ln, MirrorPoll: 10 * time.Millisecond}, drivers)
 	}()
@@ -75,7 +75,7 @@ func TestNativeRestartProcess(t *testing.T) {
 	fmt.Println("native restart verified")
 }
 
-func checkNativeWatch(t *testing.T, ctx context.Context, c local.Client, f codex.NativeRestart, name string) {
+func checkNativeWatch(t *testing.T, ctx context.Context, c client.Client, f codex.NativeRestart, name string) {
 	t.Helper()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()

@@ -9,7 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
@@ -28,17 +29,17 @@ transcript:
   format: codex
 `
 
-func launchFailureClient(t *testing.T, dir string, set *launch.Set) *local.Client {
+func launchFailureClient(t *testing.T, dir string, set *launch.Set) *client.Client {
 	t.Helper()
 	mgr := &temp.Manager{LaunchProfiles: func() (*launch.Set, error) { return set, nil }}
-	server, err := local.New(nil, "test",
-		local.WithLaunchProfileFailures(launchProfileFailuresOf(dir, mgr)),
-		local.WithLaunchProfiles(compiledBackends().launchProfilesOf(mgr, func() core.Tools { return core.Tools{} })),
+	server, err := adminapi.New(nil, "test",
+		adminapi.WithLaunchProfileFailures(launchProfileFailuresOf(dir, mgr)),
+		adminapi.WithLaunchProfiles(compiledBackends().launchProfilesOf(mgr, func() core.Tools { return core.Tools{} })),
 	)
 	require.NoError(t, err)
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
-	return &local.Client{URL: ts.URL, Token: "test"}
+	return &client.Client{URL: ts.URL, Token: "test"}
 }
 
 func TestAProfileItsBackendRefusesExplainsWhyItCannotLaunch(t *testing.T) {

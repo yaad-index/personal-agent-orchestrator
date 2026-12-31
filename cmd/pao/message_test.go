@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -56,7 +57,7 @@ func (l *messageLayer) got() []comm.Inbound {
 // messageNode serves the real local channel over layer and records each request.
 func messageNode(t *testing.T, layer *messageLayer) (NodeFlags, func() []string) {
 	t.Helper()
-	srv, err := local.New(layer, "tok")
+	srv, err := adminapi.New(layer, "tok")
 	require.NoError(t, err)
 	var mu sync.Mutex
 	var reqs []string

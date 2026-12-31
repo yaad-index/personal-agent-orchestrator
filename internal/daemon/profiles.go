@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -22,7 +22,7 @@ type templateFiles struct {
 	live orchestrator
 }
 
-var _ local.ProfilesAPI = (*templateFiles)(nil)
+var _ adminapi.ProfilesAPI = (*templateFiles)(nil)
 
 // templateName is what a profile's file is named by, without .yaml.
 var templateName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)

@@ -17,11 +17,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
@@ -92,7 +92,7 @@ type node struct {
 	gateSock   string
 	stateDir   string
 	url        string
-	client     *local.Client
+	client     *client.Client
 	cancel     context.CancelFunc
 	done       chan error
 	events     chan apitypes.MessageJSON
@@ -332,7 +332,7 @@ func (n *node) runAt(t *testing.T, addr string) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	n.url = "http://" + ln.Addr().String()
-	n.client = &local.Client{URL: n.url, Token: n.token}
+	n.client = &client.Client{URL: n.url, Token: n.token}
 	n.cancel = cancel
 	n.done = make(chan error, 1)
 	n.events = make(chan apitypes.MessageJSON, 64)

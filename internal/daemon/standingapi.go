@@ -13,7 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
-// standingAPI is the control of the standing bindings (local.StandingAPI): the
+// standingAPI is the control of the standing bindings (adminapi.StandingAPI): the
 // operator surface's, made by the node's owner, and chat's, made by whoever sends
 // the command. An agent the caller may not reach is answered as one that does not
 // exist (ADR-0012 point 4), and so is a destination they do not own: only a

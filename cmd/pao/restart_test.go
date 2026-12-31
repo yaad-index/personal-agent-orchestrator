@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux/tmuxtest"
 )
@@ -62,7 +62,7 @@ func TestARestartedNodeIsTheSameProcessAndStillHasItsToken(t *testing.T) {
 		}
 	})
 
-	client := &local.Client{URL: "http://" + addr, Token: token}
+	client := &client.Client{URL: "http://" + addr, Token: token}
 	serving := func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()

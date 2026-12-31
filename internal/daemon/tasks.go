@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
@@ -48,7 +48,7 @@ func (a taskAPI) view(t task.Task, folder string) apitypes.TaskJSON {
 	return j
 }
 
-var _ local.TasksAPI = taskAPI{}
+var _ adminapi.TasksAPI = taskAPI{}
 
 func (a taskAPI) Create(ctx context.Context, n apitypes.NewTaskJSON) (apitypes.TaskJSON, error) {
 	t, err := a.svc.Create(ctx, access.Operator, task.New{OutputChannel: n.OutputChannel, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Profile: n.Profile, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk, Priority: n.Priority, Draft: n.Draft})
