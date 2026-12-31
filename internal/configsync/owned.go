@@ -151,7 +151,9 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 	}
 	// Untracked files count: a file pao created whose commit failed
 	// before it was staged is untracked, and still pao's to commit.
-	out, err := w.run(ctx, top, nil, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	// Raw: an unstaged change to a tracked file is " M path", and that
+	// leading space must stay for the path to start at the fourth byte.
+	out, err := w.runRaw(ctx, top, nil, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return "", err
 	}

@@ -52,6 +52,13 @@ const (
 )
 
 func (w Writes) run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	out, err := w.runRaw(ctx, dir, env, args...)
+	return strings.TrimSpace(out), err
+}
+
+// runRaw is run with stdout returned verbatim, so output whose leading
+// spaces mean something, as in "git status --porcelain", keeps them.
+func (w Writes) runRaw(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	bin := w.Git
 	if bin == "" {
 		bin = "git"
@@ -75,7 +82,7 @@ func (w Writes) run(ctx context.Context, dir string, env []string, args ...strin
 		msg := strings.TrimSpace(stderr.String() + stdout.String())
 		return msg, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, msg)
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return stdout.String(), nil
 }
 
 // tree is the files of one change that lie in one git working tree, relative
