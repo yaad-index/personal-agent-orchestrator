@@ -985,6 +985,16 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			TierOf:          func(tags []string) config.NodeTier { return orch().NodeTierOf(tags) },
 			Warn:            func(_ context.Context, kind, text string) { notifyOperator(kind, text) },
 			UpstreamHistory: &nodeadmin.FileHistory{Path: filepath.Join(cfg.Orchestrator.StateDir, "mcp-upstreams-removed.json")},
+			Probe:           egressPl.ProbeSecret,
+			SecretEnv: func(name, env string) (string, bool) {
+				// A variable is read once, at start, for the entry as it was then.
+				sec, ok := cfg.Orchestrator.Secret(name)
+				if !ok || sec.Env != env {
+					return "", false
+				}
+				v, ok := secretValues[name]
+				return v, ok
+			},
 		}
 	}
 	triggers.NodeAdmin = admin

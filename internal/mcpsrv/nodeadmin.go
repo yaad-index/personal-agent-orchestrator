@@ -156,6 +156,30 @@ var mcpUpstreamTools = []mcpUpstreamTool{
 	{nodeadmin.KindRemoveMCPUpstream, config.Remove, "Remove a proxied URL MCP server, and its binding with it. Supply only the name." + mcpUpstreamCommon},
 }
 
+// secretTools are a node-root agent's acts on secret entries (ADR-0137 point
+// 6). An entry never carries a value: the result says where the operator puts
+// it, and check_secret checks it once they have.
+var secretTools = []nodeTool{
+	{nodeadmin.KindCreateSecret, config.Create, config.EditSecret, "Create a secret entry under secrets from a YAML mapping: env (a variable in pao's environment) or file (a path under secrets/ beside pao.yaml), and optionally inject (hosts and env, for the egress proxy to put it into an agent's calls to those hosts) and tags (the tags that give it)." + secretCommon},
+	{nodeadmin.KindEditSecret, config.Replace, config.EditSecret, "Replace a secret entry in full with a YAML mapping as create_secret takes." + secretCommon},
+	{nodeadmin.KindRemoveSecret, config.Remove, config.EditSecret, "Remove a secret entry. Supply only the name. Its value, a file or a variable, is left where it is."},
+}
+
+const secretCommon = " Never put the value in it: the operator sets the value at the machine, and the result's fill says the exact file or variable, which the operator is also told. A secret marked bindable to MCP servers is the operator's alone. Secret entries are taken at start, so the change takes effect at next restart (restart_node)."
+
+type secretOutput struct {
+	nodeOutput
+	// Fill says where the operator puts the entry's value.
+	Fill string `json:"fill,omitempty"`
+}
+
+// ToolCheckSecret checks the value the operator set for a secret entry.
+const ToolCheckSecret = nodeadmin.KindCheckSecret
+
+type checkSecretInput struct {
+	Name string `json:"name" jsonschema:"The secret entry to check"`
+}
+
 // ToolUpdateNode is an agent's asking to update the node's build (ADR-0137
 // point 4).
 const ToolUpdateNode = nodeadmin.KindUpdate
@@ -281,6 +305,37 @@ func (s *Server) syncMCPUpstreamTools(o *offer, enabled bool) {
 			continue
 		}
 		s.addNodeTool(o, tool)
+	}
+	for _, tool := range secretTools {
+		if !enabled {
+			o.srv.RemoveTools(tool.name)
+			continue
+		}
+		mcp.AddTool(o.srv, &mcp.Tool{Name: tool.name, Description: tool.description + " Every change goes to the node administration gate."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in nodeInput) (*mcp.CallToolResult, secretOutput, error) {
+				out, err := s.admin.Write(ctx, subject(req), tool.name, tool.change(tool.edit, in.Name, in.YAML))
+				if err != nil {
+					return nil, secretOutput{}, err
+				}
+				if out.Result.Applied && s.adminApplied != nil {
+					s.adminApplied()
+				}
+				res := secretOutput{nodeOutput: nodeOutput{Unchanged: out.Unchanged, Applied: out.Result.Applied, Note: out.Result.Note}}
+				if !out.Unchanged {
+					res.Fill = s.admin.FillSecret(ctx, subject(req), tool.name, in.Name)
+				}
+				return nil, res, nil
+			})
+	}
+	if !enabled {
+		o.srv.RemoveTools(nodeadmin.KindCheckSecret)
+	} else {
+		mcp.AddTool(o.srv, &mcp.Tool{Name: nodeadmin.KindCheckSecret, Description: "Check the value the operator set for a secret entry, without ever returning it: that its file exists, is a regular file readable by pao's user, is not empty and has no whitespace or newline before or after the value (or that pao read its variable at start, non-empty and clean), and, for an entry with inject hosts, that each host does not refuse (401 or 403) a test request carrying it: a GET of the host's root with the value as a Bearer token, sent through the egress proxy as the running node holds the entry. " +
+			"It goes to the node administration gate, as it sends the value to those hosts. Problems says what is wrong and what to do."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in checkSecretInput) (*mcp.CallToolResult, nodeadmin.SecretCheck, error) {
+				res, err := s.admin.CheckSecret(ctx, subject(req), in.Name)
+				return nil, res, err
+			})
 	}
 	for _, tool := range mcpUpstreamTools {
 		if !enabled {

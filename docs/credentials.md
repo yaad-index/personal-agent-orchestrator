@@ -16,6 +16,8 @@ secrets:
 
 A secret an MCP server or an account names as its credential is that one's alone: no task can name it. Any other secret is given only to the agents that carry one of its `tags`, and a secret that lists none is given to no agent: put into their calls to the hosts it names, or else given as a file. That is in [tasks.md](tasks.md#secrets).
 
+A node-root agent can manage these entries, but never a value: it names the file under `secrets/` or the variable, you set the value, and `check_secret` tells you whether it is readable, clean and accepted by the hosts it goes to, without showing it ([tags.md](tags.md#managing-secret-entries-from-an-agent)).
+
 ## Who holds what
 
 | Credential | Set by | Who holds it |

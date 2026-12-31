@@ -118,6 +118,14 @@ type Service struct {
 	// Git commits a write on a git-sourced folder and pushes it. Nil is
 	// configsync.Writes with git on the path.
 	Git Git
+	// Probe sends a test request carrying a secret's value through the
+	// egress proxy, for a secret check (ADR-0137 point 6). Nil makes no test
+	// request.
+	Probe Probe
+	// SecretEnv is the value of the secret name held in the variable env, as
+	// the node read it at start, and whether it read that variable for that
+	// secret then. Nil has read none.
+	SecretEnv func(name, env string) (string, bool)
 
 	// gitMu keeps one agent's write and its commit together, so two writes
 	// never share or race a commit.
