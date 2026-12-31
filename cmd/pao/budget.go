@@ -70,6 +70,9 @@ func (c BudgetShowCmd) run(w io.Writer) error {
 		if a.Headroom {
 			headroom = "headroom"
 		}
+		if a.Rule != "" {
+			headroom += " (" + a.Rule + ")"
+		}
 		// A window can reset while its last figure is still displayed.
 		if !a.Bootstrap.IsZero() && (a.State == "unknown" || a.Bootstrap.After(a.ReadAt)) {
 			headroom += fmt.Sprintf(" (last dispatch with the figure unknown at %s)", a.Bootstrap.Format(time.RFC3339))

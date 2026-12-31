@@ -49,6 +49,7 @@ type Status struct {
 	WeeklyOnly bool
 	Account    string
 	State      State
+	Old        bool // reported figure older than maxStale
 	// Figure and ReadAt retain the last real reading, if any.
 	Figure Figure
 	ReadAt time.Time
@@ -462,7 +463,12 @@ func (b *Book) All() []Status {
 // A configured account with no usable reading can dispatch unless a known
 // limit still applies. Missing accounts cannot dispatch.
 func (b *Book) Headroom(account string, rule core.BudgetRule) bool {
-	return b.admission(account, rule, false).Allowed
+	return b.Preview(account, rule).Allowed
+}
+
+// Preview describes the next dispatch without reserving it.
+func (b *Book) Preview(account string, rule core.BudgetRule) core.BudgetAdmission {
+	return b.admission(account, rule, false)
 }
 
 // Admit rechecks headroom at dispatch and reserves a bootstrap if needed.
@@ -475,14 +481,25 @@ func (b *Book) admission(account string, rule core.BudgetRule, reserve bool) cor
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.status(account)
-	var result core.BudgetAdmission
+	result := core.BudgetAdmission{Rule: "held"}
 	switch b.judge(s, rule) {
 	case judgedHeadroom:
 		result.Allowed = true
+		result.Rule = ""
+		if s.Old {
+			result.Rule = "old figure with room"
+		} else if s.State == Readable {
+			result.Rule = "fresh figure"
+		}
 	case judgedUnknown:
 		if b.bootstrapFree(account) && (!reserve || b.reserveBootstrap(account)) {
 			result.Allowed = true
 			result.Bootstrap = true
+			result.Rule = "bootstrap"
+			if reserve {
+				at := b.bootstrapAt[account]
+				result.Release = func() { b.releaseBootstrap(account, at) }
+			}
 		}
 	}
 	return result
@@ -515,10 +532,16 @@ func (b *Book) judge(s Status, rule core.BudgetRule) judgement {
 		}
 		// Zero-valued windows before the first read are not measurements.
 		if s.ReadAt.IsZero() {
+			if s.State == Unknown && s.unsupportedAt.IsZero() {
+				return judgedUnknown
+			}
 			return judgedHeadroom
 		}
 		unreadable := s.State == Fault || !s.unsupportedAt.IsZero()
 		needsProbe := s.State == Unknown
+		if s.Old {
+			needsProbe = nearFloor(s, rule)
+		}
 		if s.WeeklyOnly && len(rule.Windows) > 0 && rule.Weighs(core.WindowFiveHour) {
 			return judgedNone
 		}
@@ -529,7 +552,7 @@ func (b *Book) judge(s Status, rule core.BudgetRule) judgement {
 			// A stale balance cannot promise headroom, but a reported
 			// reset in the future still holds a spent window. Without a
 			// reset, stale reports use the bounded probe (ADR-0110).
-			if s.State != Readable && win.Resets.IsZero() && at.Sub(s.ReadAt) > b.maxStale {
+			if (s.Old || s.State != Readable) && win.Resets.IsZero() && at.Sub(s.ReadAt) > b.maxStale {
 				continue
 			}
 			if (b.Reports(s.Account) || unreadable) && !win.Resets.IsZero() && !at.Before(win.Resets) {

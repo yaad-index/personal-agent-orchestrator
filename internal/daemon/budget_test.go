@@ -378,7 +378,7 @@ func TestCodexAllowanceAcrossWorkerReplacement(t *testing.T) {
 	require.True(t, book.Headroom("work", rule))
 	require.Equal(t, 80.0, book.Status("work").Figure.FiveHour.Left)
 	now = now.Add(2 * time.Hour)
-	require.Equal(t, budget.Unknown, book.Status("work").State)
+	require.Equal(t, budget.Readable, book.Status("work").State)
 }
 
 func TestWeeklyWorkspaceBudget(t *testing.T) {
@@ -428,10 +428,11 @@ func TestWeeklyWorkspaceBudget(t *testing.T) {
 	parse(weekly)
 	now = now.Add(2 * time.Hour)
 	row = budgetJSON(book)()[0]
-	require.Equal(t, "unknown", row.State)
+	require.Equal(t, "readable", row.State)
 	require.Nil(t, row.FiveHour)
 	require.Equal(t, 65.0, row.Week.Left)
-	require.True(t, book.Admit("work", core.BudgetRule{}).Bootstrap)
+	require.Equal(t, "old figure with room", row.Rule)
+	require.True(t, book.Admit("work", core.BudgetRule{Floor: 60}).Bootstrap)
 	o.Accounts[0].Reader = "codex-subscription"
 	book = open()
 	parse(weekly)

@@ -88,7 +88,7 @@ func (d *Dispatcher) selectedProfile(t Task) (name, why, detail string) {
 			return "", "the selected profile has no git source with a dir", ""
 		}
 		if !d.headroom(t, p.Account, p.Budget) {
-			return "", "the selected profile has no budget headroom", ""
+			return "", "held: the selected profile has no budget headroom", ""
 		}
 		return p.Name, "", ""
 	}
@@ -181,7 +181,7 @@ func (d *Dispatcher) EgressRun(name string, tags []string) bool {
 // spawnFor starts a one-off agent from profile for the task and assigns the task
 // to it. A spawn takes as long as the agent takes to be ready, and as long as
 // the gate takes to answer, so it runs beside the pass, never in it.
-func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, owner access.Subject, budgetNote string) {
+func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, owner access.Subject, budgetNote string, release func()) {
 	id := job.ID
 	// A refused start (a resource held) must not wake the loop: it would retry
 	// at once, and spin for as long as the resource stays held. The task is
@@ -191,6 +191,11 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, own
 		d.end(d.spawning, id)
 		if !refused {
 			d.Kick()
+		}
+	}()
+	defer func() {
+		if release != nil {
+			release()
 		}
 	}()
 	secret := job.Attachments.Secret
@@ -279,6 +284,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, own
 		d.kill(ctx, owner, name)
 		return
 	}
+	release = nil
 	logBudgetNote(id, name, budgetNote)
 	d.pickedUp(ctx, t)
 }

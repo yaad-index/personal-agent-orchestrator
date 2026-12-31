@@ -30,7 +30,7 @@ budget:
 - `metered` must be set on every account. `false` declares the account unmetered: its agents always have headroom, and it is never read.
 - A metered account names its `reader`. A reader that reads a credentials file also needs `credentials`, the path of that file; a relative path is resolved against the config file's directory. The `claude-subscription` reader reads nothing: its agents report the figure (see [What is read](#what-is-read)), so it needs no `credentials`, and one given is not read.
 - `budget.poll` is how often each account with a reader that reads is read. The default is 5m. No reader in this build reads: `poll`, `recheck` and `notify_after` apply only to such a reader.
-- `budget.max_stale` is how old the last good figure may grow before it no longer counts. For a figure the account's agents report, it is how long the figure is known after the last report, and how often a dispatch may probe a stale figure. For a read figure, it is how long the last one is kept while reads fail for a reason that passes, before the account is at fault. The default is 15m, and it is never less than `budget.poll`.
+- `budget.max_stale` sets the freshness interval for reported figures and the interval between successful bootstraps. For a read figure, it is how long the last one is kept while reads fail for a reason that passes, before the account is at fault. The default is 15m, and it is never less than `budget.poll`.
 - `budget.recheck` is how soon a failed read is tried again, until the operator is told. The default is 1m, or `budget.poll` if that is shorter, and it is never more than `budget.poll`.
 - `budget.notify_after` is how many reads in a row must fail before the operator is told. The default is 5; 1 tells at the first failed read.
 
@@ -84,9 +84,8 @@ reader”. Check which windows the account reports and select the matching
 reader. A compatible figure clears the warning. Missing or malformed
 data and reports for other buckets leave the account unchanged.
 
-The last complete figure remains visible across restart. Before the first
-reading or while the reader reports unsupported windows, dispatch proceeds
-without a reservation. Empty windows do not mean the account is spent.
+The last complete figure remains visible across restart. While the reader
+reports unsupported windows, dispatch proceeds without a reservation.
 An exhausted window still holds work until its reset or a new compatible
 figure. With no reset time, it holds work until that figure grows stale.
 
@@ -102,9 +101,8 @@ compatible reading arrives. An exhausted window with a later reset
 still holds work. The pause survives restart. Check the interrupted
 task before retrying it.
 
-When a compatible reading goes stale, a budget-gated task
-can use at most one dispatch per account per `budget.max_stale` to obtain
-a new figure, subject to the reset times below. History reads cannot renew
+Both reported meters use the rules below when a reading grows old.
+History reads cannot renew
 a figure. Changing the workspace ID discards the saved figure and the
 last reservation tied to that workspace.
 
@@ -114,9 +112,10 @@ pao calls no usage endpoint for it. Each agent is started with pao's status line
 
 - **One figure per account:** the account's figure is the freshest any of its agents sent.
 - **Before any figure:** an agent sends none until its first model call has answered. An account none of whose agents has sent one is **unknown**, not at fault.
-- **Stale:** a figure no agent has refreshed for `budget.max_stale` is unknown from then on. `pao budget` still shows it, as the last one.
+- **Fresh figure:** Through `budget.max_stale`, each weighed window must be above its floor.
+- **Old figure with room:** After that, dispatch continues if every weighed window is more than five percentage points above its floor. With a floor of 10%, 95% left allows normal dispatch and 15% left counts as unknown. Agents refresh the figure on their next calls.
 - **A window at or below its floor** holds work until its reported reset or a newer figure shows headroom. This applies to every window the rule weighs, even if the balance has become stale. A stale report without a reset time allows the normal bounded retry.
-- **Stale or reset readings** allow one budget-gated dispatch per `budget.max_stale` when no weighed window is still holding work. Its agent's calls send a figure, and from then on the figure decides. If the account is really spent, the figure that comes back says so and holds work. The task's own log says it was assigned with the account's figure unknown, and so does the node's.
+- **Bootstrap:** With no figure, an old figure near a floor, or a spent window whose reset has passed, one dispatch per account per `budget.max_stale` can fetch a figure if no window still holds work. Other budget-gated tasks wait for a report or the retry interval.
 - **Across a restart:** the last figure, and when it was sent, are kept in `budget-figures.json` in the state directory. A restart neither forgets a known figure nor makes a stale one fresh.
 
 For example, suppose a Codex agent exhausts its five-hour window at
@@ -127,10 +126,10 @@ retry interval permits and no other weighed window holds the task.
 Pao never assumes a full allowance at reset.
 
 For both reported meters, pao saves the last probe time in the same private
-file. Before the first reading, dispatches need no probe reservation.
-`pao budget` shows that time while waiting for a figure. Restarting the
-node preserves the retry interval. A fresh report can restore headroom
-immediately. A canceled or failed start still uses its reservation.
+file. A restart preserves the retry interval. A fresh report can restore
+headroom immediately. If launch, readiness or delivery fails before the
+agent can report, pao releases the reservation. The next eligible dispatch
+can bootstrap immediately, even if the original task has a retry delay.
 
 Pao checks the selected account again before assigning a running agent
 or starting a one-off. If it cannot save a required reservation, the
@@ -192,3 +191,8 @@ pao budget
 ```
 
 lists each account with its state, the share left of each window and when it was read, and whether it has headroom by the default rule. An agent's own rule may be stricter. An unknown account says why, shows the last figure if there was one, and when a dispatch last went ahead with the figure unknown. The same is served at `GET /v1/budget` on the local channel.
+
+The budget view and task log name the decision. The view previews the
+next dispatch under the default rule. The log uses the selected profile's
+windows and floor. A **bootstrap** permits just one dispatch. **Held**
+means no budget-gated dispatch can go ahead.

@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -110,10 +112,10 @@ func TestADispatchWithTheFigureUnknownSaysSoAndTakesTheBootstrap(t *testing.T) {
 	if ahead.Assignee == "" {
 		ahead, waits = waits, ahead
 	}
-	assert.Equal(t, "assigned to ant, with account sub's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", last(ahead).Text)
+	assert.Equal(t, "assigned to ant, bootstrap to refresh account sub's unknown budget figure", last(ahead).Text)
 	assert.Equal(t, rule, h.rules["sub"], "taken under the agent's own rule")
 	assert.Empty(t, waits.Assignee, "the bootstrap is taken: the next waits, though bee is free")
-	assert.Equal(t, "waiting: no agent that could run it has budget headroom", last(waits).Text)
+	assert.Equal(t, "waiting: held: no agent that could run it has budget headroom", last(waits).Text)
 	assert.Equal(t, "assigned to wasp", last(get(t, s, plain.ID)).Text, "an account with a known figure takes none")
 
 	profileRule := core.BudgetRule{Floor: 3}
@@ -122,7 +124,7 @@ func TestADispatchWithTheFigureUnknownSaysSoAndTakesTheBootstrap(t *testing.T) {
 	d, s = oneOffDispatcher(t, opGrants("q"), &fakeFleet{}, h, o)
 	tk := create(t, s, access.Operator, "q")
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
-	assert.Equal(t, "assigned to writer-a, a one-off from profile writer, with account sub's budget figure unknown: it goes ahead so its agent's calls report one, and no other does until they have", last(get(t, s, tk.ID)).Text)
+	assert.Equal(t, "assigned to writer-a, a one-off from profile writer, bootstrap to refresh account sub's unknown budget figure", last(get(t, s, tk.ID)).Text)
 	assert.Equal(t, profileRule, h.rules["sub"])
 }
 
@@ -330,7 +332,7 @@ func TestATaskWaitsForHeadroomAndSaysSoOncePerReason(t *testing.T) {
 			waits = append(waits, e.Text)
 		}
 	}
-	assert.Equal(t, []string{"waiting: no agent that could run it has budget headroom"}, waits, "said once, not every pass")
+	assert.Equal(t, []string{"waiting: held: no agent that could run it has budget headroom"}, waits, "said once, not every pass")
 
 	h["sub"] = true
 	d.Pass(context.Background())
@@ -646,4 +648,53 @@ func TestReservedAgentCannotTakeWorkDuringRestart(t *testing.T) {
 	require.Equal(t, "agent", get(t, s, tk.ID).Assignee)
 	_, ok = s.ReserveRestart("agent")
 	require.False(t, ok)
+}
+
+func dispatchWithOldFigure(t *testing.T, left float64) (*Dispatcher, *Service, *fakeFleet, *budget.Book) {
+	t.Helper()
+	now := time.Now()
+	yes := true
+	book := budget.New([]config.Account{{Name: "sub", Metered: &yes, Reader: "fake"}}, func(config.Account) (budget.Reader, error) { return nil, budget.ErrReported }, budget.WithClock(func() time.Time { return now }), budget.WithFigures(t.TempDir()+"/figures"))
+	f := budget.Figure{Week: budget.Window{Left: left}, FiveHour: budget.Window{Left: 95}}
+	require.NoError(t, book.Report("sub", budget.Report{Called: true, Figure: &f}))
+	now = now.Add(time.Hour)
+	fleet := &fakeFleet{}
+	for _, name := range []string{"ant", "bee"} {
+		fleet.candidates = append(fleet.candidates, Candidate{Name: name, Profile: "writer", Tags: []string{"r"}, Account: "sub", Budget: core.BudgetRule{Floor: 10}, Running: true})
+	}
+	d, s := dispatcher(t, opGrants("r"), fleet, book)
+	return d, s, fleet, book
+}
+
+func TestOldFigureWith95PercentLeftKeepsDispatching(t *testing.T) {
+	d, s, _, book := dispatchWithOldFigure(t, 95)
+	for range 2 {
+		job := create(t, s, access.Operator, "r")
+		d.Pass(t.Context())
+		require.Contains(t, last(get(t, s, job.ID)).Text, "old figure with room")
+	}
+	require.Zero(t, book.Status("sub").Bootstrap)
+}
+
+func TestOldFigureNearFloorAllowsOneBootstrap(t *testing.T) {
+	d, s, _, _ := dispatchWithOldFigure(t, 15)
+	first := create(t, s, access.Operator, "r")
+	d.Pass(t.Context())
+	require.Contains(t, last(get(t, s, first.ID)).Text, "bootstrap")
+	next := create(t, s, access.Operator, "r")
+	d.Pass(t.Context())
+	require.Contains(t, last(get(t, s, next.ID)).Text, "held")
+}
+
+func TestFailedDeliveryImmediatelyReturnsBootstrap(t *testing.T) {
+	d, s, fleet, book := dispatchWithOldFigure(t, 12)
+	fleet.fail = map[string]error{"ant": errors.New("gone")}
+	job := create(t, s, access.Operator, "r")
+	d.Pass(t.Context())
+	require.Zero(t, book.Status("sub").Bootstrap)
+	require.Empty(t, get(t, s, job.ID).Assignee)
+	fleet.fail = nil
+	d.Pass(t.Context())
+	require.Contains(t, last(get(t, s, job.ID)).Text, "bootstrap")
+	require.NotZero(t, book.Status("sub").Bootstrap)
 }
