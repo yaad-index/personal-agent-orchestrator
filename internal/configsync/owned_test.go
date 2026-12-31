@@ -448,7 +448,7 @@ func TestAConflictingDivergedFolderIsRefusedAndLeftAsItWas(t *testing.T) {
 	_, err := f.Sync(context.Background(), "", "")
 	require.ErrorContains(t, err, "conflict")
 	require.ErrorContains(t, err, "pao.yaml")
-	require.ErrorContains(t, err, "nothing was changed")
+	require.ErrorContains(t, err, "nothing was replayed or pushed")
 	assert.Equal(t, local, run(t, clone, "rev-parse", "HEAD"))
 	assert.Equal(t, local, run(t, clone, "rev-parse", "main"))
 	assert.Equal(t, "main", run(t, clone, "branch", "--show-current"))
@@ -509,7 +509,7 @@ func TestADivergedFolderWhoseCommitsIncludeAMergeIsRefused(t *testing.T) {
 
 	_, err := f.Sync(context.Background(), "", "")
 	require.ErrorContains(t, err, "merge")
-	require.ErrorContains(t, err, "nothing was changed")
+	require.ErrorContains(t, err, "nothing was replayed or pushed")
 	assert.Equal(t, local, run(t, clone, "rev-parse", "HEAD"))
 	assert.Equal(t, local, run(t, clone, "rev-parse", "main"))
 	assert.Equal(t, "main", run(t, clone, "branch", "--show-current"))
@@ -518,4 +518,130 @@ func TestADivergedFolderWhoseCommitsIncludeAMergeIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "routes: {}\n", string(b))
 	assert.Len(t, strings.Split(run(t, clone, "worktree", "list"), "\n"), 1, "no scratch worktree is left")
+}
+
+// commitDuringCheck makes a commit on the clone's main, of a new file, at
+// the nth call of f's check, as a git client that does not take pao's lock
+// would. It returns where the commit is recorded once made.
+func commitDuringCheck(t *testing.T, clone string, f *Folder, n int) *string {
+	t.Helper()
+	var made string
+	check, calls := f.Check, 0
+	f.Check = func(p string) error {
+		if calls++; calls == n {
+			require.NoError(t, os.WriteFile(filepath.Join(clone, "side.yaml"), []byte("side\n"), 0o600))
+			run(t, clone, "add", "side.yaml")
+			run(t, clone, "commit", "-q", "-m", "by hand")
+			made = run(t, clone, "rev-parse", "HEAD")
+		}
+		return check(p)
+	}
+	return &made
+}
+
+func TestACommitMadeWhileTheReplayRunsIsKeptAndNothingPushed(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	remote := commit(t, origin, "good2")
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	made := commitDuringCheck(t, clone, &f, 1)
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nothing was pushed")
+	require.NotEmpty(t, *made)
+	assert.Equal(t, *made, run(t, clone, "rev-parse", "HEAD"), "the commit made by hand stays")
+	assert.Equal(t, *made, run(t, clone, "rev-parse", "main"))
+	assert.Equal(t, remote, run(t, origin, "rev-parse", "main"), "nothing was pushed")
+	assert.FileExists(t, filepath.Join(clone, "side.yaml"))
+	assert.FileExists(t, filepath.Join(clone, "managed.yaml"))
+}
+
+func TestACommitMadeAfterTheReplayIsPushedIsKept(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	commit(t, origin, "good2")
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	// The second check is of the remote's tip, after the replay was pushed.
+	made := commitDuringCheck(t, clone, &f, 2)
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "moved")
+	assert.Contains(t, err.Error(), "reconcile")
+	require.NotEmpty(t, *made)
+	assert.Equal(t, *made, run(t, clone, "rev-parse", "HEAD"), "the commit made by hand stays")
+	assert.Equal(t, *made, run(t, clone, "rev-parse", "main"))
+	assert.Equal(t, "routes: {}", run(t, origin, "show", "main:managed.yaml"), "the replay was pushed")
+	assert.FileExists(t, filepath.Join(clone, "side.yaml"))
+	assert.Equal(t, "main", run(t, clone, "branch", "--show-current"))
+}
+
+func TestLeavingAPinKeepsACommitMadeOnTheBranchMeanwhile(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	good := run(t, clone, "rev-parse", "HEAD")
+	commit(t, origin, "good2")
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	local := run(t, clone, "rev-parse", "main")
+	run(t, clone, "checkout", "-q", "--detach", good)
+	// Once the replay is pushed, main gets a commit the replay lacks.
+	var made string
+	check, calls := f.Check, 0
+	f.Check = func(p string) error {
+		if calls++; calls == 2 {
+			tree := run(t, clone, "rev-parse", local+"^{tree}")
+			made = run(t, clone, "commit-tree", tree, "-p", local, "-m", "by hand")
+			run(t, clone, "update-ref", "refs/heads/main", made)
+		}
+		return check(p)
+	}
+
+	_, err := f.Sync(context.Background(), "", "main")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "moved")
+	require.NotEmpty(t, made)
+	assert.Equal(t, made, run(t, clone, "rev-parse", "main"), "the branch keeps the commit")
+	assert.Equal(t, good, run(t, clone, "rev-parse", "HEAD"), "the pin stays")
+	assert.Empty(t, run(t, clone, "branch", "--show-current"))
+}
+
+func TestARecoveredCommitIsReportedWhenTheSyncThenFails(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	require.NoError(t, os.WriteFile(filepath.Join(origin, "managed.yaml"), []byte("{}\n"), 0o600))
+	run(t, origin, "add", "managed.yaml")
+	run(t, origin, "commit", "-q", "-m", "managed")
+	run(t, clone, "pull", "-q", "--ff-only")
+	// A local commit that conflicts with the remote's.
+	commit(t, origin, "good2")
+	commit(t, clone, "good3")
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+
+	res, err := f.Sync(context.Background(), "", "")
+	require.Error(t, err)
+	require.NotEmpty(t, res.Owned, "the commit of pao's write is reported: %v", err)
+	assert.Equal(t, res.Owned, run(t, clone, "rev-parse", "HEAD"))
+	assert.Equal(t, res.Owned, res.Current)
+	assert.True(t, res.Changed)
+	assert.Contains(t, err.Error(), "were committed as "+short(res.Owned))
+	assert.Contains(t, err.Error(), "conflict")
+	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
+}
+
+func TestAWriteThatCouldNotBeRecordedIsMarked(t *testing.T) {
+	_, clone, _ := setup(t)
+	// The record cannot be saved where a directory holds its name.
+	require.NoError(t, os.Mkdir(filepath.Join(clone, ".git", ownedName), 0o700))
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.ErrorIs(t, commitErr, ErrUnrecorded)
+	b, err := os.ReadFile(filepath.Join(clone, "managed.yaml"))
+	require.NoError(t, err, "the write stands")
+	assert.Equal(t, "routes: {}\n", string(b))
 }

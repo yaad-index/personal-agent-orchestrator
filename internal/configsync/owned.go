@@ -23,6 +23,11 @@ import (
 // hand is never committed for pao.
 const ownedName = "pao-owned.json"
 
+// ErrUnrecorded marks a commitErr from Own that came before the write was
+// recorded (git unreadable, the folder busy, the record not saved). A sync
+// commits only a recorded write, so this one is left for the operator.
+var ErrUnrecorded = errors.New("pao's write was not recorded for a later sync to commit")
+
 // ownedEntry is one file pao wrote on its own.
 type ownedEntry struct {
 	Sum     string `json:"sum"`     // sha256 of the content pao wrote
@@ -48,13 +53,15 @@ func (e ownedEntry) knows(s string) bool {
 //
 // The error is the write's. A commit that failed, or could not be tried
 // (git unreadable, the folder busy), is commitErr, with the write in place.
+// A commitErr that wraps ErrUnrecorded failed before the write was recorded,
+// so no sync commits it: the operator commits or reverts it by hand.
 func (w Writes) Own(ctx context.Context, file string, content []byte, message string, write func() error) (done []Committed, commitErr, err error) {
 	// The write is pao's own state changing, so git never stops it: when
 	// git cannot be read, or the folder stays busy, it is written anyway and
 	// the commit is what failed.
 	trees, err := w.trees(ctx, []string{file})
 	if err != nil {
-		return nil, err, write()
+		return nil, fmt.Errorf("%w: %w", ErrUnrecorded, err), write()
 	}
 	if len(trees) == 0 {
 		return nil, nil, write()
@@ -62,7 +69,7 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 	t := trees[0]
 	unlock, err := w.lockDir(ctx, t.top)
 	if err != nil {
-		return nil, err, write()
+		return nil, fmt.Errorf("%w: %w", ErrUnrecorded, err), write()
 	}
 	defer unlock()
 	path := filepath.Join(t.top, filepath.FromSlash(t.rels[0]))
@@ -80,7 +87,7 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 		}
 		m[path] = entry
 	}); err != nil {
-		return nil, fmt.Errorf("record pao's write of %s: %w", path, err), write()
+		return nil, fmt.Errorf("%w: record pao's write of %s: %w", ErrUnrecorded, path, err), write()
 	}
 	if err := write(); err != nil {
 		// A write can fail before it replaces the file or after. Keep the

@@ -133,7 +133,7 @@ func TestSyncRefusesLocalCommitsAndKeepsPin(t *testing.T) {
 	// tree stay put on refusal.
 	run(t, clone, "checkout", "-q", "--detach", good)
 	_, err = f.Sync(context.Background(), "", "main")
-	require.ErrorContains(t, err, "nothing was changed")
+	require.ErrorContains(t, err, "nothing was replayed or pushed")
 	assert.Equal(t, good, run(t, clone, "rev-parse", "HEAD"))
 	assert.Empty(t, run(t, clone, "branch", "--show-current"))
 }

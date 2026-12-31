@@ -478,7 +478,7 @@ func TestAProfileOutsideTheFolderStillNeedsTheFolderCommittable(t *testing.T) {
 	assert.Equal(t, head, git(t, origin, "rev-parse", "main"))
 }
 
-func TestAPushBehindTheRemoteSaysToReconcileFirst(t *testing.T) {
+func TestAPushBehindTheRemoteSaysSyncReplaysIt(t *testing.T) {
 	f := newFixture(t)
 	origin := gitSourced(t, f)
 	other := filepath.Join(t.TempDir(), "other")
@@ -490,5 +490,5 @@ func TestAPushBehindTheRemoteSaysToReconcileFirst(t *testing.T) {
 	require.Len(t, out.Commits, 1)
 	assert.False(t, out.Commits[0].Pushed)
 	assert.Contains(t, out.Result.Note, "replays it on the remote's commits")
-	assert.NotContains(t, out.Result.Note, "'pao config sync' pushes it", "sync refuses a diverged folder")
+	assert.NotContains(t, out.Result.Note, "'pao config sync' pushes it", "sync replays a diverged folder's commits rather than pushing them as they are")
 }

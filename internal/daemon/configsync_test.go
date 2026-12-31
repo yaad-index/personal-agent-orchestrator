@@ -170,3 +170,32 @@ func TestARouteChangePaoMakesOnItsOwnIsCommittedAndSyncStillWorks(t *testing.T) 
 	require.NoError(t, err, "sync is not blocked by pao's own writes")
 	assert.False(t, res.Changed)
 }
+
+func TestAnUncommittedOwnWritePromisesARetryOnlyWhenRecorded(t *testing.T) {
+	path, mf, _ := gitSourcedChannelNode(t)
+	dir := filepath.Dir(path)
+	var notices []string
+	warn := func(kind, text string) { notices = append(notices, text) }
+	var warned atomic.Pointer[func(kind, text string)]
+	warned.Store(&warn)
+	own := ownWrites(&warned)
+	write := func(body string) error {
+		return own(mf, []byte(body), "pao: test write", func() error { return os.WriteFile(mf, []byte(body), 0o600) })
+	}
+
+	// Recorded, then the commit fails: the next sync commits it.
+	hook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+	require.NoError(t, os.MkdirAll(filepath.Dir(hook), 0o700))
+	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+	require.NoError(t, write("routes: {}\n"))
+	require.Len(t, notices, 1)
+	assert.Contains(t, notices[0], "The next 'pao config sync' commits it")
+
+	// Not recorded: no sync commits it, so the operator is told what to do.
+	require.NoError(t, os.Remove(filepath.Join(dir, ".git", "pao-owned.json")))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git", "pao-owned.json"), 0o700))
+	require.NoError(t, write("routes: {a: b}\n"))
+	require.Len(t, notices, 2)
+	assert.NotContains(t, notices[1], "The next 'pao config sync' commits it")
+	assert.Contains(t, notices[1], "committed or reverted by hand")
+}
