@@ -58,6 +58,9 @@ func (a AutoRestart) Allows(profile string) bool {
 // Orchestrator is the node-level config. Sources, channels, routing and
 // credentials join it as the milestones that need them land.
 type Orchestrator struct {
+	UI struct {
+		OperatorSessionTTL time.Duration `yaml:"operator_session_ttl"`
+	} `yaml:"ui"`
 	NoticeQuietHours string         `yaml:"notice_quiet_hours,omitempty"`
 	NoticePerMinute  uint           `yaml:"notice_per_minute,omitempty"`
 	AutoRestart      AutoRestart    `yaml:"auto_restart"`
@@ -1410,6 +1413,11 @@ func (schema Schema) loadFolder(path string, override *Managed) (*Config, error)
 	}
 	if o.Owner != "" && !channelNamePattern.MatchString(o.Owner) {
 		errs.report("%s: owner %q must name a person: lowercase letters, digits, '-' or '_', at most 32", path, o.Owner)
+	}
+	if o.UI.OperatorSessionTTL == 0 {
+		o.UI.OperatorSessionTTL = 12 * time.Hour
+	} else if o.UI.OperatorSessionTTL < time.Second {
+		errs.report("%s: ui.operator_session_ttl must be at least 1s", path)
 	}
 	if o.Listen == "" {
 		o.Listen = DefaultListen

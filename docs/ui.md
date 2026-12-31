@@ -1,6 +1,11 @@
 # The management UI
 
-pao serves its management UI at `/ui` on the same address as its API, `listen` in `pao.yaml`, which is on localhost by default: `http://127.0.0.1:7744/ui/` unless you changed it. Sign in with the node's operator token, the one in the variable `token_env` names. The sign-in lasts 12 hours, or until you sign out or pao restarts.
+pao serves its management UI at `/ui` on the same address as its API, `listen` in `pao.yaml`, which is on localhost by default: `http://127.0.0.1:7744/ui/` unless you changed it. Sign in with the node's operator token, the one in the variable `token_env` names. Sign-in lasts 12 hours by default and ends early if you sign out or pao restarts. To change the lifetime, restart pao after setting `ui.operator_session_ttl` in `pao.yaml` to a duration of at least one second. Zero restores the default.
+
+```yaml
+ui:
+  operator_session_ttl: 2h
+```
 
 The docs are in the binary too, at `/docs` on the same address (`http://127.0.0.1:7744/docs/`): the pages of the version that is running, readable with no sign-in and no network beyond the node. A link from a page to a file outside the docs, such as an ADR, is shown as its text.
 

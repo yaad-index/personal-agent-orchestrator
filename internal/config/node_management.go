@@ -288,6 +288,7 @@ var rootSettings = map[string]string{
 	"ssh":              "it changes the node's ssh key and host keys",
 	"state_dir":        "it changes where pao keeps its state",
 	"tmux_socket":      "it changes the tmux server agents run in",
+	"ui":               "it changes how long operator credentials remain valid",
 	"token_env":        "it changes the variable the local channel's token is read from",
 	"unattended_tags":  "it changes which tasks run without the gate asking",
 }

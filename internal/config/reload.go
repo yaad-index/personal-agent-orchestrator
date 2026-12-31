@@ -59,6 +59,7 @@ var orchestratorReach = map[string]Reach{
 	"Metrics":          RestartOnly, // the metrics token is read at start
 	"Owner":            RestartOnly, // the owner's identity record is made at start
 	"Listen":           RestartOnly, // the listening socket the MCP sessions are on
+	"UI":               RestartOnly, // session lifetime is set when the store is created
 	"TokenEnv":         RestartOnly, // read from the environment once, then taken out of it
 	"TmuxSocket":       RestartOnly, // the server the running agents' sessions are on
 	"MessageWindow":    RestartOnly, // the message store is opened with it

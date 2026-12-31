@@ -24,7 +24,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/webauth"
 )
 
 const (
@@ -75,7 +75,7 @@ type Server struct {
 	metrics  func() []metrics.Family
 	tasks    TasksAPI
 	mounts   []mount
-	sessions *webui.Sessions
+	sessions *webauth.Sessions
 	profiles ProfilesAPI
 	node     func() apitypes.NodeJSON
 	caveats  func() apitypes.CaveatsJSON
@@ -133,7 +133,7 @@ type mount struct {
 // because they are not only the operator (the MCP endpoint, ADR-0016).
 // WithSessions takes a call that carries a live management UI session as the
 // operator's, as a call with the operator token is (ADR-0047 point 4).
-func WithSessions(s *webui.Sessions) Option {
+func WithSessions(s *webauth.Sessions) Option {
 	return func(srv *Server) { srv.sessions = s }
 }
 
@@ -261,7 +261,7 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 		// which a page on another site that makes the browser send the cookie
 		// cannot fake.
 		if !hasScheme && s.sessions != nil && s.sessions.Authorized(r) {
-			if r.Method != http.MethodGet && r.Method != http.MethodHead && !webui.FromUI(r) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && !webauth.FromUI(r) {
 				writeError(w, http.StatusForbidden, "a change from the UI must come from its own page")
 				return
 			}

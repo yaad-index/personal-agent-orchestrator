@@ -135,6 +135,7 @@ func TestOrchestratorDefaultsAndResolution(t *testing.T) {
 	require.NoError(t, err)
 	o := cfg.Orchestrator
 	assert.Equal(t, DefaultListen, o.Listen)
+	assert.Equal(t, 12*time.Hour, o.UI.OperatorSessionTTL)
 	assert.Equal(t, DefaultTmuxSocket, o.TmuxSocket)
 	assert.Equal(t, DefaultMessageWindow, o.MessageWindow)
 	assert.Equal(t, DefaultLevel, o.Level)
@@ -1059,4 +1060,16 @@ func TestLogsSettings(t *testing.T) {
 		_, err = Load(path)
 		require.ErrorContains(t, err, "logs")
 	}
+}
+
+func TestOperatorSessionTTL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pao.yaml")
+	const prefix = "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\nui:\n  operator_session_ttl: "
+	write(t, path, prefix+"45m\n")
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, 45*time.Minute, cfg.Orchestrator.UI.OperatorSessionTTL)
+	write(t, path, prefix+"-1s\n")
+	_, err = Load(path)
+	require.ErrorContains(t, err, "ui.operator_session_ttl")
 }

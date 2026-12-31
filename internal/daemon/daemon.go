@@ -1151,7 +1151,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		restartCheck = channelConfig.RestartCheck
 	}
 	localOpts = append(localOpts, local.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, nb.noticeProbe(notices, orch, mgr.LaunchProfiles, restartCheck))}))
-	uiSessions := webui.NewSessions()
+	uiSessions := webui.NewSessions(cfg.Orchestrator.UI.OperatorSessionTTL)
 	docsSite, err := docsite.New(docs.Pages)
 	if err != nil {
 		return err
