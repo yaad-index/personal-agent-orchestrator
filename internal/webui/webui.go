@@ -66,7 +66,10 @@ func Handler(sessions *webauth.Sessions, token string) http.Handler {
 		_ = json.NewEncoder(w).Encode(sessions.List())
 	}))
 	mux.HandleFunc("DELETE "+Prefix+"api/sessions/{id}", sessionAction(func(w http.ResponseWriter, r *http.Request) {
-		sessions.Revoke(r.PathValue("id"))
+		if !sessions.Revoke(r.PathValue("id")) {
+			http.NotFound(w, r)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	mux.HandleFunc("DELETE "+Prefix+"api/sessions", sessionAction(func(w http.ResponseWriter, r *http.Request) {

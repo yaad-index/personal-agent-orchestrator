@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -146,10 +147,20 @@ func TestManageOperatorSessions(t *testing.T) {
 	r.AddCookie(b)
 	session, ok := s.Lookup(r)
 	require.True(t, ok)
-	require.Contains(t, w.Body.String(), session.ID)
+	var rows []map[string]string
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rows))
+	require.Len(t, rows, 2)
+	for i, v := range s.List() {
+		require.Equal(t, map[string]string{"id": v.ID, "subject": "operator", "expires": v.Expires.Format(time.RFC3339Nano)}, rows[i])
+	}
 	require.NotContains(t, w.Body.String(), b.Value)
 	require.Equal(t, 204, do(t, h, "DELETE", path+"/"+session.ID, "", ui, a).Code)
 	require.False(t, s.Authorized(r))
+	require.Equal(t, 404, do(t, h, "DELETE", path+"/"+session.ID, "", ui, a).Code)
+	other := httptest.NewRequest("GET", path, nil)
+	other.AddCookie(signIn(t, h))
+	require.True(t, s.Authorized(other))
 	require.Equal(t, 204, do(t, h, "DELETE", path, "", ui, a).Code)
+	require.False(t, s.Authorized(other))
 	require.Empty(t, s.List())
 }

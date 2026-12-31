@@ -16,7 +16,7 @@ import (
 func TestOperatorSessionCookie(t *testing.T) {
 	var cfg config.Orchestrator
 	require.NoError(t, yaml.Unmarshal([]byte("ui:\n  operator_session_ttl: 45m\n  secure_cookie: true\n"), &cfg))
-	h := webui.Handler(operatorSessions(cfg.UI), "secret")
+	h := webui.Handler(operatorSessions(&config.Config{Orchestrator: cfg}), "secret")
 	r := httptest.NewRequest("POST", "/ui/api/login", strings.NewReader(`{"token":"secret"}`))
 	r.Header.Set(webauth.Header, "1")
 	w := httptest.NewRecorder()

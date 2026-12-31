@@ -5,11 +5,14 @@ pao serves its management UI at `/ui` on the same address as its API, `listen` i
 ```yaml
 ui:
   operator_session_ttl: 2h
+  secure_cookie: true
 ```
+
 Behind a TLS-terminating proxy, set `ui.secure_cookie: true` in the same block and restart pao. This forces the Secure flag even when the proxy connects over HTTP. By default only direct TLS requests set the flag.
 
-With an operator session cookie and the `X-Pao-UI: 1` header, use `GET /ui/api/sessions` to list sessions. Send `DELETE /ui/api/sessions/{id}` with a listed ID to revoke one, or `DELETE /ui/api/sessions` to sign out every operator session, including your own.
+With an operator session cookie and the `X-Pao-UI: 1` header, use `GET /ui/api/sessions` to list sessions. The JSON array contains objects with `id`, `subject` and `expires` (an RFC 3339 timestamp), ordered by expiry and then ID. Each sign-in creates a separate session with no per-subject limit.
 
+Send `DELETE /ui/api/sessions/{id}` with a listed ID to revoke one (204 on success, 404 for an unknown or expired ID), or `DELETE /ui/api/sessions` to sign out every operator session, including your own.
 
 The docs are in the binary too, at `/docs` on the same address (`http://127.0.0.1:7744/docs/`): the pages of the version that is running, readable with no sign-in and no network beyond the node. A link from a page to a file outside the docs, such as an ADR, is shown as its text.
 

@@ -1152,7 +1152,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		restartCheck = channelConfig.RestartCheck
 	}
 	localOpts = append(localOpts, local.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, nb.noticeProbe(notices, orch, mgr.LaunchProfiles, restartCheck))}))
-	uiSessions := operatorSessions(cfg.Orchestrator.UI)
+	uiSessions := operatorSessions(cfg)
 	docsSite, err := docsite.New(docs.Pages)
 	if err != nil {
 		return err
@@ -1933,6 +1933,7 @@ func reportDropped(dropped []gate.Rule) {
 	}
 }
 
-func operatorSessions(ui config.UI) *webauth.Sessions {
+func operatorSessions(cfg *config.Config) *webauth.Sessions {
+	ui := cfg.Orchestrator.UI
 	return webui.NewSessions(ui.OperatorSessionTTL, ui.SecureCookie)
 }

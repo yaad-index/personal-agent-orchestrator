@@ -48,3 +48,19 @@ func TestSessionLifecycle(t *testing.T) {
 	now = now.Add(90 * time.Second)
 	assert.False(t, s.Authorized(e))
 }
+
+func TestListOrdersByExpiryThenID(t *testing.T) {
+	s := NewSessions(Config{CookieName: "test", TTL: time.Hour})
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	early := Session{ID: "b", Expires: now.Add(time.Minute)}
+	tied := Session{ID: "c", Expires: early.Expires}
+	late := Session{ID: "a", Expires: now.Add(time.Hour)}
+	for _, v := range []Session{late, tied, early} {
+		s.ids[v.ID] = v
+	}
+	require.Equal(t, []Session{early, tied, late}, s.List())
+	now = early.Expires
+	require.False(t, s.Revoke(early.ID))
+	require.True(t, s.Revoke(late.ID))
+}

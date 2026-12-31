@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"sort"
 	"sync"
 	"time"
 )
@@ -20,8 +21,9 @@ type Config struct {
 
 // Session exposes a revocation ID without revealing the bearer cookie.
 type Session struct {
-	ID, Subject string
-	Expires     time.Time
+	ID      string    `json:"id"`
+	Subject string    `json:"subject"`
+	Expires time.Time `json:"expires"`
 }
 
 // Sessions stores sign-ins in memory. Restarting signs everyone out.
@@ -32,7 +34,7 @@ type Sessions struct {
 	now func() time.Time
 }
 
-// NewSessions requires a nonempty cookie name and a TTL of at least one second.
+// NewSessions creates a store. Callers must provide a nonempty cookie name and a TTL of at least one second.
 func NewSessions(cfg Config) *Sessions {
 	return &Sessions{cfg: cfg, ids: make(map[string]Session), now: time.Now}
 }
@@ -107,14 +109,23 @@ func (s *Sessions) List() []Session {
 	for _, v := range s.ids {
 		out = append(out, v)
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Expires.Equal(out[j].Expires) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].Expires.Before(out[j].Expires)
+	})
 	return out
 }
 
 // Revoke removes a session by Session.ID, the hash of the bearer value.
-func (s *Sessions) Revoke(id string) {
+// It reports whether the session was active.
+func (s *Sessions) Revoke(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	v, ok := s.ids[id]
 	delete(s.ids, id)
+	return ok && v.Expires.After(s.now())
 }
 
 // RevokeSubject removes every session belonging to subject.
