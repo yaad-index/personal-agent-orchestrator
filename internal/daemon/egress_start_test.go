@@ -21,6 +21,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 type startupFleet struct{ noticeFleet }
@@ -72,11 +73,9 @@ func TestOneOffInjectsItsTaskSecretBeforeAssignment(t *testing.T) {
 		assert.Equal(t, "Bearer real-value", r.Header.Get("Authorization"))
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	dir, err := os.MkdirTemp("", "eg")
-	require.NoError(t, err)
-	defer func() { _ = os.RemoveAll(dir) }()
+	dir := testdir.Short(t)
 	var logs strings.Builder
-	drv := &proxy.Driver{Dir: dir, Log: slog.New(slog.NewTextHandler(&logs, nil)), Carries: egressTags(reg, func() *task.Dispatcher { return d }), LookupNetIP: egresstest.LookupPublic, UpstreamRoots: roots,
+	drv := &proxy.Driver{Dir: dir, Log: slog.New(slog.NewTextHandler(&logs, nil)), Carries: egressTags(reg, func() *task.Dispatcher { return d }), LookupNetIP: egresstest.LookupPublic, UpstreamRoots: roots, SystemBundle: os.DevNull,
 		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 		},

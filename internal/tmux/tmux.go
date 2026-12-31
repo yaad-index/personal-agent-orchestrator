@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -38,8 +39,9 @@ type Driver struct {
 	// it, so the terminal has taken the paste before the key arrives.
 	settle time.Duration
 
-	// env, when set, is the whole environment every tmux command runs with,
-	// so a server this driver starts has that and nothing of pao's own.
+	// env, when set, is the environment every tmux command runs with, so a
+	// server this driver starts has that and nothing of pao's own, except
+	// pao's TMUX_TMPDIR when env has none (see clientEnv).
 	env []string
 
 	mu         sync.Mutex
@@ -55,8 +57,10 @@ func WithSocket(name string) Option { return func(d *Driver) { d.socket = name }
 // WithBinary sets the tmux executable.
 func WithBinary(path string) Option { return func(d *Driver) { d.bin = path } }
 
-// WithEnv sets the whole environment (KEY=value entries) tmux is run with. A
-// server it starts holds only that, and every session inherits it.
+// WithEnv sets the environment (KEY=value entries) tmux is run with. A
+// server it starts holds only that, and every session inherits it. The one
+// exception is TMUX_TMPDIR: when env does not set it, pao's own is added,
+// since it says where the server's socket is; a TMUX_TMPDIR in env wins.
 func WithEnv(env []string) Option {
 	return func(d *Driver) { d.env = append([]string{}, env...) }
 }
@@ -367,7 +371,7 @@ func isNoSession(err error) bool {
 func (d *Driver) run(ctx context.Context, stdin *strings.Reader, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, d.bin, append([]string{"-L", d.socket}, args...)...)
 	if d.env != nil {
-		cmd.Env = d.env
+		cmd.Env = clientEnv(d.env)
 	}
 	if stdin != nil {
 		cmd.Stdin = stdin
@@ -378,6 +382,20 @@ func (d *Driver) run(ctx context.Context, stdin *strings.Reader, args ...string)
 		return nil, &runError{args: args, stderr: stderr.String(), err: err}
 	}
 	return stdout.Bytes(), nil
+}
+
+// clientEnv is env, which the driver runs tmux with, and pao's own
+// TMUX_TMPDIR. tmux finds the server's socket directory in its client's
+// TMUX_TMPDIR, so that variable is part of how the driver addresses its
+// server, as the socket name is: without it a driver given an environment
+// would use /tmp whatever pao's environment says, and nothing else of pao
+// would look there. A new pane still holds only what the driver keeps.
+func clientEnv(env []string) []string {
+	dir, ok := os.LookupEnv("TMUX_TMPDIR")
+	if !ok || slices.Contains(names(env), "TMUX_TMPDIR") {
+		return env
+	}
+	return append(slices.Clone(env), "TMUX_TMPDIR="+dir)
 }
 
 // tmuxSets are the variables tmux gives every pane itself.

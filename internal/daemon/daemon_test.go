@@ -29,6 +29,8 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux/tmuxtest"
 )
 
 const token = "test-token"
@@ -192,10 +194,9 @@ func startNode(t *testing.T, agents map[string]string) *node {
 // starts. The node's directory is created first, so the hook can use it.
 func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, script string, cfg *testConfig), optFns ...func(*Options)) *node {
 	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not installed")
-	}
-	dir := t.TempDir()
+	tmuxtest.Need(t)
+	// Its state holds the node's sockets, so its path is kept short.
+	dir := testdir.Short(t)
 	scriptPath := filepath.Join(dir, "agent.sh")
 	require.NoError(t, os.WriteFile(scriptPath, []byte(fakeAgent), 0o700))
 	transcripts := filepath.Join(dir, "transcripts")

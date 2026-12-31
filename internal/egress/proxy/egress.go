@@ -408,6 +408,12 @@ func (d *Driver) systemRoots() ([]byte, error) {
 	if d.SystemBundle != "" {
 		return os.ReadFile(d.SystemBundle)
 	}
+	return SystemRoots()
+}
+
+// SystemRoots reads the system's bundle of trusted roots, which an injecting
+// agent's trust file starts from when its driver names no bundle of its own.
+func SystemRoots() ([]byte, error) {
 	for _, f := range systemBundles {
 		if b, err := os.ReadFile(f); err == nil {
 			return b, nil

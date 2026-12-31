@@ -21,6 +21,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 // actEnv names what the test binary, run as the confined command, checks from
@@ -312,7 +314,7 @@ func kernelForbids() string {
 // proxy stands in for the egress proxy: it answers "pong" to a line.
 func proxy(t *testing.T) string {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "proxy.sock")
+	sock := filepath.Join(testdir.Short(t), "proxy.sock")
 	ln, err := net.Listen("unix", sock)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
@@ -371,7 +373,7 @@ func TestConfined(t *testing.T) {
 		assert.Equal(t, 0, run(t, self, fwd, "forward", "FORWARD_ADDR=127.0.0.1:7777"))
 	})
 	t.Run("a kept path stays visible inside a masked dir", func(t *testing.T) {
-		state := t.TempDir()
+		state := testdir.Short(t)
 		sock := filepath.Join(state, "gate.sock")
 		ln, err := net.Listen("unix", sock)
 		require.NoError(t, err)
@@ -400,7 +402,7 @@ func TestConfined(t *testing.T) {
 		assert.Equal(t, 0, run(t, self, kept, "kept", "HIDDEN_FILE="+other, "KEPT_FILE="+filepath.Join(own, "f"), "FORWARD_ADDR=127.0.0.1:7778"))
 	})
 	t.Run("a read-only path is seen and cannot be changed, however it is named", func(t *testing.T) {
-		home := t.TempDir()
+		home := testdir.Short(t)
 		work := filepath.Join(home, "work")
 		require.NoError(t, os.MkdirAll(filepath.Join(work, ".settings"), 0o700))
 		file := filepath.Join(home, "settings.json")
@@ -489,14 +491,14 @@ func TestConfined(t *testing.T) {
 	})
 	t.Run("a masked path made after the start stays unseen", func(t *testing.T) {
 		late := func(t *testing.T, masked bool) int {
-			parent := t.TempDir()
+			parent := testdir.Short(t)
 			marks := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(parent, "sib"), []byte("sib"), 0o600))
 			require.NoError(t, os.Symlink("sib", filepath.Join(parent, "lnk")))
 			sock := filepath.Join(parent, "late.sock")
 			deep := filepath.Join(parent, "nodir", "late.sock")
 			// A masked link whose target, elsewhere, does not exist yet.
-			elsewhere := filepath.Join(t.TempDir(), "target.sock")
+			elsewhere := filepath.Join(testdir.Short(t), "target.sock")
 			dangling := filepath.Join(parent, "dangling")
 			require.NoError(t, os.Symlink(elsewhere, dangling))
 			s := spec

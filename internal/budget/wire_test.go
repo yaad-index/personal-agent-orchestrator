@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,15 +11,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 // serveReports serves b's report handler on a unix socket, as the node's gate
 // socket does, and returns the socket's path.
 func serveReports(t *testing.T, b *Book, accounts map[string]string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "pao-report")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := testdir.Short(t)
 	sock := filepath.Join(dir, "gate.sock")
 	ln, err := net.Listen("unix", sock)
 	require.NoError(t, err)
@@ -87,6 +86,6 @@ func TestAMalformedReportIsRefused(t *testing.T) {
 
 // A node that is not there is an error, not a hang.
 func TestAReportToNoNodeFails(t *testing.T) {
-	err := PostReport(context.Background(), filepath.Join(t.TempDir(), "none.sock"), "bee", Report{})
+	err := PostReport(context.Background(), filepath.Join(testdir.Short(t), "none.sock"), "bee", Report{})
 	assert.Error(t, err)
 }

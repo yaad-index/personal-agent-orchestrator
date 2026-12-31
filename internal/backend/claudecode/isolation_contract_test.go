@@ -25,6 +25,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/shell"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux/tmuxtest"
 )
 
 // confineEnv carries a spec to this test binary run again to confine a
@@ -52,7 +53,7 @@ func TestMain(m *testing.M) {
 		_, _ = os.Stderr.WriteString("contract confine: " + err.Error() + "\n")
 		os.Exit(125)
 	}
-	os.Exit(m.Run())
+	os.Exit(tmuxtest.Main(m))
 }
 
 // started is what one run of the real Claude Code CLI loaded, as it says in its

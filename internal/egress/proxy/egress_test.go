@@ -16,11 +16,16 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 func TestContract(t *testing.T) {
 	filled, refused := metrics.EgressSubstitutions.Value(), metrics.EgressRefused.Value("placeholder")
 	t.Cleanup(func() {
+		if t.Skipped() {
+			// A contract skipped before it ran counted nothing.
+			return
+		}
 		// The contract fills secrets and refuses foreign placeholders; both
 		// are counted, never named (ADR-0156).
 		assert.Greater(t, metrics.EgressSubstitutions.Value(), filled)
@@ -42,14 +47,12 @@ func TestContract(t *testing.T) {
 }
 
 func TestAnAgentsEgressIsServedAgainInTheDirectoryItWasLeft(t *testing.T) {
-	dir, err := os.MkdirTemp("", "eg")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := testdir.Short(t)
 	d := &proxy.Driver{Dir: dir}
 	ctx := context.Background()
 	pol := core.EgressPolicy{Pass: []string{"api.model.example"}}
 
-	_, err = d.Reopen(ctx, "a", pol)
+	_, err := d.Reopen(ctx, "a", pol)
 	require.Error(t, err, "nothing was left to serve again")
 	assert.NoDirExists(t, filepath.Join(dir, "a"))
 
@@ -87,7 +90,7 @@ func TestAnAgentsEgressIsServedAgainInTheDirectoryItWasLeft(t *testing.T) {
 // ADR-0109 across a restart: a standing agent's variables and trust were set
 // at its launch, so the run served again keeps them.
 func TestAnEgressThatInjectsIsServedAgainWithItsPlaceholdersAndTrust(t *testing.T) {
-	dir := t.TempDir()
+	dir := testdir.Short(t)
 	pol := core.EgressPolicy{Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}}
 	first, err := (&proxy.Driver{Dir: dir, SystemBundle: os.DevNull}).Open(context.Background(), "a", pol)
 	require.NoError(t, err)
@@ -139,7 +142,7 @@ func TestAnEgressThatCannotBeOpenedSaysWhy(t *testing.T) {
 // restart for an agent that is not confined: its HTTPS_PROXY was set at its
 // launch, so the run served again listens where it points.
 func TestAnOpenEgressIsServedAgainAtTheSameAddress(t *testing.T) {
-	dir := t.TempDir()
+	dir := testdir.Short(t)
 	pol := core.EgressPolicy{Open: true, Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}}
 	first := &proxy.Driver{Dir: dir, SystemBundle: os.DevNull}
 	eg, err := first.Open(context.Background(), "a", pol)
@@ -175,7 +178,7 @@ func TestAnOpenEgressIsServedAgainAtTheSameAddress(t *testing.T) {
 // placeholder the process does hold, and a later restart does not count it
 // as held either.
 func TestAnAgentHoldsOnlyThePlaceholdersItStartedWith(t *testing.T) {
-	dir := t.TempDir()
+	dir := testdir.Short(t)
 	first := &proxy.Driver{Dir: dir, SystemBundle: os.DevNull}
 	_, err := first.Open(context.Background(), "a", core.EgressPolicy{Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}})
 	require.NoError(t, err)

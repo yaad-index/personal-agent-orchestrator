@@ -19,6 +19,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux/tmuxtest"
 )
 
 // keyLog is a terminal that records every key and paste sent through it.
@@ -59,9 +60,7 @@ func TestContractTrustQuestion(t *testing.T) {
 	if err != nil {
 		t.Skip("claude CLI not installed")
 	}
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not installed")
-	}
+	tmuxtest.Need(t)
 	socket := fmt.Sprintf("pao-trust-contract-%d", os.Getpid())
 	t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
 

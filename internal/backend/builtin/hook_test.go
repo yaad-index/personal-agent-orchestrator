@@ -14,6 +14,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 type tokenAsker struct{}
@@ -24,7 +25,7 @@ func (tokenAsker) Ask(_ context.Context, req gate.Request, _ string) (gate.Answe
 
 // Exercise the process boundary where the hook reads its identity.
 func TestHookIdentityByToken(t *testing.T) {
-	dir := t.TempDir()
+	dir := testdir.Short(t)
 	bin := filepath.Join(dir, "pao")
 	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", bin, "./cmd/pao")
 	build.Dir = root(t)

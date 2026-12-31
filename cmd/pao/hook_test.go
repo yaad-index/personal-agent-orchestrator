@@ -17,6 +17,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 type answerer struct{ ans gate.Answer }
@@ -35,7 +36,7 @@ func gateSocket(t *testing.T, asker gate.Asker) string {
 	pol, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "p.json"))
 	require.NoError(t, err)
 	g := &gate.Gate{Policy: pol, Asker: asker, AutoAllow: gate.DefaultAutoAllow(), AskTimeout: time.Second}
-	sock := filepath.Join(t.TempDir(), "g.sock")
+	sock := filepath.Join(testdir.Short(t), "g.sock")
 	ln, err := gate.Listen(sock)
 	require.NoError(t, err)
 	srv := &http.Server{Handler: (&gate.Server{Gate: g, Agents: tokenAgents}).Handler(), ReadHeaderTimeout: time.Second}
@@ -97,7 +98,7 @@ func TestHookFailsClosedWhenNoGateIsConfigured(t *testing.T) {
 }
 
 func TestHookFailsClosedWhenTheGateIsDown(t *testing.T) {
-	o := hook(t, readX, "tok-a", filepath.Join(t.TempDir(), "absent.sock"))
+	o := hook(t, readX, "tok-a", filepath.Join(testdir.Short(t), "absent.sock"))
 	assert.Equal(t, "deny", o.Out.Decision, "even a read is denied when the gate cannot be reached")
 	assert.Contains(t, o.Out.Reason, "could not be reached")
 }
@@ -151,7 +152,7 @@ func (scopedAnswerer) Ask(_ context.Context, req gate.Request, _ string) (gate.A
 
 func TestRuntimeConformanceGate(t *testing.T) {
 	sock := gateSocket(t, scopedAnswerer{})
-	down := filepath.Join(t.TempDir(), "absent.sock")
+	down := filepath.Join(testdir.Short(t), "absent.sock")
 	for name := range builtin.Table() {
 		t.Run(name, func(t *testing.T) {
 			hk, ok := builtin.Table().Hooker(name)

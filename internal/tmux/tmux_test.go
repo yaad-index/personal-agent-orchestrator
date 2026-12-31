@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -13,15 +14,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux/tmuxtest"
 )
 
 // newDriver returns a Driver on a private tmux server that is torn down with
 // the test. The tests run real tmux; without it they cannot say anything.
 func newDriver(t *testing.T) *Driver {
 	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not installed")
-	}
+	tmuxtest.Need(t)
 	sock := fmt.Sprintf("pao-test-%d", time.Now().UnixNano())
 	d := New(WithSocket(sock), WithPasteSettle(50*time.Millisecond))
 	t.Cleanup(func() { _, _ = d.run(context.Background(), nil, "kill-server") })
@@ -354,6 +356,25 @@ func TestAServerStartedWithAnEnvironmentHoldsOnlyThat(t *testing.T) {
 	assert.Contains(t, env, "PAO_TEST_KEPT=kept\n")
 	assert.Contains(t, env, "PAO_TEST_OWN=own\n", "the session's own variables still reach it")
 	assert.NotContains(t, env, "PAO_TEST_LEAK", "nothing of the parent's environment")
+}
+
+// TestADriverGivenAnEnvironmentKeepsPaosTmuxDirectory pins that a driver
+// given a whole environment still finds its server where pao's TMUX_TMPDIR
+// says, as a driver given none does, and that the variable reaches no pane
+// it was not given to.
+func TestADriverGivenAnEnvironmentKeepsPaosTmuxDirectory(t *testing.T) {
+	dir := testdir.Short(t)
+	t.Setenv("TMUX_TMPDIR", dir)
+	d := newDriver(t)
+	d.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	require.NoError(t, d.NewSession(context.Background(), "a", "", "sleep 30", nil))
+	assert.FileExists(t, filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), d.socket), "the server is under TMUX_TMPDIR")
+	assert.NotContains(t, paneEnviron(t, d, "a"), "TMUX_TMPDIR=")
+
+	plain := New(WithSocket(d.socket))
+	ok, err := plain.HasSession(context.Background(), "a")
+	require.NoError(t, err)
+	assert.True(t, ok, "a driver given no environment reaches the same server")
 }
 
 // TestKeepOnlyEnvScrubsAServerStartedBefore pins KeepOnlyEnv with WithEnv,

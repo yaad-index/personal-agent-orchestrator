@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 // testAgents resolves the one live token the transport tests hold: agent a's.
@@ -26,7 +28,7 @@ func call(tool, input string) Call {
 func serve(t *testing.T, g *Gate) string {
 	t.Helper()
 	// Unix socket paths are short-limited; keep it directly under the temp dir.
-	sock := filepath.Join(t.TempDir(), "g.sock")
+	sock := filepath.Join(testdir.Short(t), "g.sock")
 	ln, err := Listen(sock)
 	require.NoError(t, err)
 	srv := &http.Server{Handler: (&Server{Gate: g, Agents: testAgents}).Handler(), ReadHeaderTimeout: time.Second}
@@ -71,7 +73,7 @@ func TestAskBlocksWhileTheOperatorDecides(t *testing.T) {
 }
 
 func TestAskFailsClosedWhenTheGateIsDown(t *testing.T) {
-	d, err := Ask(context.Background(), filepath.Join(t.TempDir(), "absent.sock"), call("Read", `{}`))
+	d, err := Ask(context.Background(), filepath.Join(testdir.Short(t), "absent.sock"), call("Read", `{}`))
 	require.Error(t, err)
 	assert.False(t, d.Allow, "an unreachable gate is a denial, even for a read")
 	assert.Equal(t, "closed", d.Via)
@@ -79,7 +81,7 @@ func TestAskFailsClosedWhenTheGateIsDown(t *testing.T) {
 }
 
 func TestAskFailsClosedOnAnUnreadableAnswer(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "g.sock")
+	sock := filepath.Join(testdir.Short(t), "g.sock")
 	ln, err := Listen(sock)
 	require.NoError(t, err)
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -144,7 +146,7 @@ func TestAskHonoursItsContext(t *testing.T) {
 }
 
 func TestListenSocketIsOwnerOnlyAndReplacesAStaleOne(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "sub", "g.sock")
+	sock := filepath.Join(testdir.Short(t), "sub", "g.sock")
 
 	ln, err := Listen(sock)
 	require.NoError(t, err)
@@ -169,7 +171,7 @@ func TestListenSocketIsOwnerOnlyAndReplacesAStaleOne(t *testing.T) {
 }
 
 func TestListenRefusesToReplaceARegularFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "g.sock")
+	path := filepath.Join(testdir.Short(t), "g.sock")
 	require.NoError(t, os.WriteFile(path, []byte("precious"), 0o600))
 
 	_, err := Listen(path)
