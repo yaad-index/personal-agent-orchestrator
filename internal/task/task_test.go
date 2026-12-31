@@ -75,6 +75,7 @@ func TestATaskIsCreatedOpenOwnedByItsCreatorAndKeptAsAFile(t *testing.T) {
 	n.Attachments = Attachments{Tools: []string{"Read"}, Scripts: []string{"scripts/report.sh"}, Secret: "report-api"}
 	got, err := s.Create(context.Background(), access.Agent("bee"), n)
 	require.NoError(t, err)
+	assert.Equal(t, "agent:bee", got.Maker)
 	assert.True(t, ValidID(got.ID), got.ID)
 	assert.True(t, strings.HasPrefix(got.ID, "t-20261121-183000-"))
 	assert.Equal(t, Open, got.Status)
@@ -468,4 +469,17 @@ func TestUnreadableParentDoesNotExposeStorageToAgents(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	assert.ErrorContains(t, err, parent.ID)
 	assert.NotContains(t, err.Error(), s.Store.Root)
+}
+
+func TestTriggerMakerConfersNeitherReadNorTags(t *testing.T) {
+	s, _ := service(t, grants{"operator": {tagGrant("operator", "reports")}})
+	n := newTask("reports")
+	n.Trigger, n.Maker = "weekly", "agent:bee"
+	ctx := context.Background()
+	made, err := s.Create(ctx, access.Operator, n)
+	require.NoError(t, err)
+	_, err = s.Get(ctx, access.Agent("bee"), made.ID)
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, missing := s.Unauthorized(made)
+	assert.False(t, missing)
 }

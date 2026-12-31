@@ -210,7 +210,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 	if t.Notify != "" {
 		return task.Task{}, e.remind(ctx, t, owner, f, now)
 	}
-	if f.maker != "" || (t.Maker != "" && t.rootApproval != approvalDigest(t)) {
+	if f.maker != "" || (t.Owner == access.Operator.String() && t.Maker != "" && t.rootApproval != approvalDigest(t)) {
 		if err := e.checkAgentTrigger(t); err != nil {
 			return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
 		}
@@ -238,7 +238,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 		Title: cmp.Or(f.title, t.Task.Title), Description: withPayload(t.Task.Description, payload), Done: t.Task.Done, How: t.Task.How,
 		Profile: t.Task.Profile, Tags: t.Task.Tags, Attachments: t.Task.Attachments, Trigger: t.Name, StillAsk: t.Task.StillAsk, Priority: t.Task.Priority,
 		// A task is as accepted as the trigger that fired it (ADR-0073 point 5).
-		Maker: f.maker, Unaccepted: t.Unaccepted,
+		Maker: cmp.Or(f.maker, t.Maker), Unaccepted: t.Unaccepted,
 	}
 	n.TriggerTarget = f.targetDigest()
 	n.AllowDuplicates = t.Task.AllowDuplicates
@@ -403,9 +403,7 @@ func (e *Engine) Unschedule(name string) (Trigger, error) {
 // Set makes or replaces a trigger owned by who, who must hold every tag its
 // task carries (ADR-0060 point 3). A replaced trigger keeps its history, and
 // its log keeps its earlier definition; a new one starts active, its schedule
-// counting from now. Only RotateKey issues a key. A trigger set
-// whole this way is its owner's own: made by no agent, and accepted (ADR-0073
-// point 5).
+// counting from now. Only RotateKey issues a key. A direct set is accepted.
 func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -418,7 +416,10 @@ func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 		return Trigger{}, "", err
 	}
 	t.Maker, t.Unaccepted = "", false
-	return e.write(t, old, found, "changed", "made")
+	if who.Kind == access.KindAgent {
+		t.Maker = who.String()
+	}
+	return e.write(t, old, found, "changed", "made", "")
 }
 
 // checkTags refuses a trigger whose task carries a tag its owner does not hold,
@@ -470,7 +471,7 @@ func (e *Engine) current(name string) (Trigger, bool, error) {
 // trigger keeps its history and logs its earlier definition under changed; a
 // new one logs made. It returns a new call trigger's key, the one time it is
 // shown.
-func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made string) (Trigger, string, error) {
+func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made, approvedWriter string) (Trigger, string, error) {
 	now := e.now()
 	// A key's hash is pao's alone to set: never one the request carries.
 	t.KeyHash = ""
@@ -500,7 +501,7 @@ func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made string)
 	if err := t.Validate(); err != nil {
 		return Trigger{}, "", fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if err := e.edit(t.Name, &t, t.Maker); err != nil {
+	if err := e.edit(t.Name, &t, approvedWriter); err != nil {
 		return Trigger{}, "", err
 	}
 	if err := e.Store.Put(t); err != nil {

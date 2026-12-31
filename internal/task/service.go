@@ -118,8 +118,7 @@ type New struct {
 	StillAsk bool
 	// Priority is the task's priority; empty is the node's default.
 	Priority string
-	// Maker is the agent whose act made the operator's task, where one did
-	// (ADR-0073 point 6): a manual firing it asked for.
+	// Maker records the requesting agent supplied by a trigger firing.
 	Maker string
 	// Unaccepted starts the task unaccepted: one fired by a trigger the
 	// operator has not accepted (ADR-0073 point 5).
@@ -135,6 +134,9 @@ type New struct {
 // never reaches an agent its creator could not (ADR-0036 point 2).
 // The creator must be able to see the parent.
 func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, error) {
+	if who.Kind == access.KindAgent {
+		n.Maker = who.String()
+	}
 	if who.Kind != access.KindAgent && who.Kind != access.KindOperator {
 		return Task{}, fmt.Errorf("%w: only an agent or the operator can create a task. Use an agent or operator session", ErrDenied)
 	}

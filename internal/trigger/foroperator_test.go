@@ -3,6 +3,8 @@ package trigger
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -463,4 +465,35 @@ func TestUnschedulingAnUnacceptedTriggerLeavesItUnaccepted(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, made.Unaccepted, "the next run still asks before each action")
 	assert.Len(t, ft.made, 1)
+}
+
+func TestMakerDoesNotRestrictOwnTriggerToDelegatedTags(t *testing.T) {
+	e, ft, _, _ := engine(t)
+	ft.held["agent:bee"] = []string{"reports"}
+	e.NodeAdmin = &nodeadmin.Service{TierOf: func([]string) config.NodeTier { return config.NodeAdmin }}
+	tr, _, err := e.Set(access.Agent("bee"), report("own", Signal{Kind: SignalManual}))
+	require.NoError(t, err)
+	made, err := e.Fire(t.Context(), tr.Name, FireInput{})
+	require.NoError(t, err)
+	require.Equal(t, "agent:bee", made.Maker)
+}
+
+func TestOwnTriggerPersistsMakerInLiveStore(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pao.yaml")
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "profiles"), 0700))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "people", "op"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "people", "op", "index.yaml"), []byte("operator: true\n"), 0600))
+	require.NoError(t, os.WriteFile(path, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\ntags:\n  reports: {}\n"), 0600))
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	e, ft, _, _ := engine(t)
+	ft.held["agent:bee"] = []string{"reports"}
+	e.Store.Live = config.NewLive(cfg)
+	e.NodeAdmin = &nodeadmin.Service{Store: config.NewStore(path, config.Loader{}, e.Store.Live)}
+	_, _, err = e.Set(access.Agent("bee"), report("daily", Signal{Kind: SignalManual}))
+	require.NoError(t, err)
+	got, err := e.Store.Get("daily")
+	require.NoError(t, err)
+	require.Equal(t, "agent:bee", got.Maker)
 }

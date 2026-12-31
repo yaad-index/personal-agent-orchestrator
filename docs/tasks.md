@@ -1,5 +1,7 @@
 # Tasks
 
+The `maker` field records which agent requested a task or set a trigger. A firing copies the trigger maker unless an agent asks to fire an operator trigger, in which case that agent is the task maker. Being named as maker grants no access or tags.
+
 A task is a unit of work pao dispatches to an agent (ADR-0036). This page covers what an operator sets up so tasks can run. The model itself is in the ADR.
 
 ## Creating one

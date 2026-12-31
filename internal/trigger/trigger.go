@@ -130,8 +130,7 @@ type Trigger struct {
 	// KeyHash is the hash of a call trigger's key; the key itself is shown
 	// once, when it is issued, and never kept (ADR-0060 point 2).
 	KeyHash string `yaml:"key_hash,omitempty" json:"key_hash,omitempty"`
-	// Maker is the agent that last set the operator's trigger, as grants name
-	// it, where an agent did (ADR-0073 point 6); empty where its owner did.
+	// Maker records the agent that set the trigger (ADR-0155).
 	Maker string `yaml:"maker,omitempty" json:"maker,omitempty"`
 	// Unaccepted says an agent set it and no operator answered for it: each
 	// task it fires starts unaccepted until the operator accepts it as it

@@ -91,8 +91,7 @@ type Task struct {
 	// Owner is the subject the task belongs to, as grants name it: "operator"
 	// or "agent:<name>".
 	Owner string `yaml:"owner" json:"owner"`
-	// Maker is the agent that made the operator's task, as grants name it,
-	// where an agent made it (ADR-0073 point 6); empty where its owner did.
+	// Maker records the requesting agent and confers no access (ADR-0155).
 	Maker string `yaml:"maker,omitempty" json:"maker,omitempty"`
 	// Parent is the task this one was created from, if any (ADR-0036 point 5).
 	Parent string `yaml:"parent,omitempty" json:"parent,omitempty"`
