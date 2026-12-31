@@ -9,19 +9,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 func TestBudgetShowsEachAccountsStateFigureAndHeadroom(t *testing.T) {
 	at := time.Date(2026, 11, 21, 18, 0, 0, 0, time.UTC)
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, []local.BudgetJSON{
+		writeJSON(w, 200, []apitypes.BudgetJSON{
 			{Account: "local", State: "unmetered", Since: at, Headroom: true},
-			{Account: "weekly", State: "readable", Week: &local.BudgetWindowJSON{Left: 62}, ReadAt: at, Headroom: true},
-			{Account: "stale", State: "unknown", Week: &local.BudgetWindowJSON{Left: 12}, ReadAt: at, Since: at},
-			{Account: "sub", State: "readable", Week: &local.BudgetWindowJSON{Left: 93}, FiveHour: &local.BudgetWindowJSON{Left: 54}, ReadAt: at, Since: at, Headroom: true},
+			{Account: "weekly", State: "readable", Week: &apitypes.BudgetWindowJSON{Left: 62}, ReadAt: at, Headroom: true},
+			{Account: "stale", State: "unknown", Week: &apitypes.BudgetWindowJSON{Left: 12}, ReadAt: at, Since: at},
+			{Account: "sub", State: "readable", Week: &apitypes.BudgetWindowJSON{Left: 93}, FiveHour: &apitypes.BudgetWindowJSON{Left: 54}, ReadAt: at, Since: at, Headroom: true},
 			{Account: "work", State: "fault", Fault: "usage endpoint refused the login's token (HTTP 401)", Since: at},
-			{Account: "busy", State: "readable", Week: &local.BudgetWindowJSON{Left: 80, Resets: at.Add(time.Hour)}, FiveHour: &local.BudgetWindowJSON{Left: 40}, ReadAt: at, Since: at, Headroom: true,
+			{Account: "busy", State: "readable", Week: &apitypes.BudgetWindowJSON{Left: 80, Resets: at.Add(time.Hour)}, FiveHour: &apitypes.BudgetWindowJSON{Left: 40}, ReadAt: at, Since: at, Headroom: true,
 				Retrying: "usage endpoint answered HTTP 429", RetryAt: at.Add(5 * time.Minute)},
 			{Account: "gone", State: "fault", Fault: "usage endpoint answered HTTP 503", Since: at, RetryAt: at.Add(10 * time.Minute)},
 		})
@@ -40,7 +40,7 @@ func TestBudgetShowsEachAccountsStateFigureAndHeadroom(t *testing.T) {
 }
 
 func TestBudgetWithNoAccountsSaysSo(t *testing.T) {
-	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, []local.BudgetJSON{}) })
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, []apitypes.BudgetJSON{}) })
 	var out bytes.Buffer
 	require.NoError(t, BudgetShowCmd{NodeFlags: s.flags(t)}.run(&out))
 	assert.Equal(t, "no accounts configured\n", out.String())
@@ -49,11 +49,11 @@ func TestBudgetWithNoAccountsSaysSo(t *testing.T) {
 func TestBudgetShowsAnUnknownFigure(t *testing.T) {
 	at := time.Date(2026, 12, 19, 14, 0, 0, 0, time.UTC)
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, []local.BudgetJSON{
-			{Account: "reset", State: "readable", Week: &local.BudgetWindowJSON{Left: 70}, FiveHour: &local.BudgetWindowJSON{Left: 0, Resets: at}, ReadAt: at.Add(-time.Minute), Bootstrap: at.Add(time.Second)},
+		writeJSON(w, 200, []apitypes.BudgetJSON{
+			{Account: "reset", State: "readable", Week: &apitypes.BudgetWindowJSON{Left: 70}, FiveHour: &apitypes.BudgetWindowJSON{Left: 0, Resets: at}, ReadAt: at.Add(-time.Minute), Bootstrap: at.Add(time.Second)},
 			{Account: "fresh", State: "unknown", Unknown: "no figure reported yet", Since: at, Headroom: true},
 			{Account: "idle", State: "unknown", Unknown: "the last figure, reported 2026-12-19T13:00:00Z, is older than 15m0s", Since: at,
-				Week: &local.BudgetWindowJSON{Left: 70}, FiveHour: &local.BudgetWindowJSON{Left: 12}, ReadAt: at.Add(-time.Hour), Bootstrap: at.Add(time.Minute)},
+				Week: &apitypes.BudgetWindowJSON{Left: 70}, FiveHour: &apitypes.BudgetWindowJSON{Left: 12}, ReadAt: at.Add(-time.Hour), Bootstrap: at.Add(time.Minute)},
 		})
 	})
 	var out bytes.Buffer

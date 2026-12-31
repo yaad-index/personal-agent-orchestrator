@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -72,14 +72,14 @@ func TestARetagMissingARequiredTagIsRefused(t *testing.T) {
 	var kept [][]string
 	a := agentTagger{reg: reg, required: requiredIn(fixed(o)), retag: func(_ string, tags []string) error { kept = append(kept, tags); return nil }}
 
-	_, err := a.ChangeAgentTags(t.Context(), p.Name, local.TagChangeJSON{Remove: []string{"forge"}})
-	require.ErrorIs(t, err, local.ErrBadRequest)
+	_, err := a.ChangeAgentTags(t.Context(), p.Name, apitypes.TagChangeJSON{Remove: []string{"forge"}})
+	require.ErrorIs(t, err, apitypes.ErrBadRequest)
 	assert.ErrorContains(t, err, `tag "github" requires tag "forge"`)
 	assert.Empty(t, kept, "the record is not rewritten")
 	got, _, _ := reg.Lookup(p.Name)
 	assert.Equal(t, []string{"github", "forge"}, got.Tags, "the live tags are unchanged")
 
-	_, err = a.ChangeAgentTags(t.Context(), p.Name, local.TagChangeJSON{Remove: []string{"github", "forge"}})
+	_, err = a.ChangeAgentTags(t.Context(), p.Name, apitypes.TagChangeJSON{Remove: []string{"github", "forge"}})
 	require.NoError(t, err, "removing both leaves nothing missing")
 	assert.Equal(t, [][]string{{}}, kept)
 }

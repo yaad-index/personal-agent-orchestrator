@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 )
@@ -54,7 +55,7 @@ func (c SpawnCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	name, err := cl.SpawnAs(ctx, local.SpawnRequestJSON{Profile: c.Profile, Name: c.Name, Channel: c.Channel, Tags: c.Tag, User: c.User, TakeOver: c.TakeOver, Seed: c.Seed, Mode: c.Mode, Checkout: c.Checkout})
+	name, err := cl.SpawnAs(ctx, apitypes.SpawnRequestJSON{Profile: c.Profile, Name: c.Name, Channel: c.Channel, Tags: c.Tag, User: c.User, TakeOver: c.TakeOver, Seed: c.Seed, Mode: c.Mode, Checkout: c.Checkout})
 	if name != "" {
 		// Even when it did not become ready the agent exists: say its name, so
 		// it can be inspected or killed.

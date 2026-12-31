@@ -12,14 +12,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 )
 
-func noticeKeys(ns []local.NoticeJSON) []string {
+func noticeKeys(ns []apitypes.NoticeJSON) []string {
 	out := []string{}
 	for _, n := range ns {
 		out = append(out, n.Key)

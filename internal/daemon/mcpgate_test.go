@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 func TestAnAgentsCallIntoPaoIsJudgedOnceAsPaosActionOnPaosSide(t *testing.T) {
@@ -26,7 +26,7 @@ func TestAnAgentsCallIntoPaoIsJudgedOnceAsPaosActionOnPaosSide(t *testing.T) {
 	})
 	ctx := context.Background()
 	spawnTwo(t, n)
-	_, err := n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "agent", Name: "tmp-b"})
+	_, err := n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "agent:tmp-a", Kind: "agent", Name: "tmp-b"})
 	require.NoError(t, err)
 
 	// The agent's own hook lets its call to pao through: the agent is not the actor.

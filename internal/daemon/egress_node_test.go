@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
@@ -53,7 +53,7 @@ func injectNode(t *testing.T, profile string, optFns ...func(*Options)) *node {
 func TestATaskWithASecretToInjectRunsAndIsNeverWrittenOut(t *testing.T) {
 	n := injectNode(t, goodProfileYAML("fake"))
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "acme"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}, Attachments: task.Attachments{Secret: "acme"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
@@ -116,9 +116,9 @@ func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
 	require.NoError(t, os.MkdirAll(other, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(other, "note.txt"), []byte("not yours"), 0o600))
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "acme"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "acme"}})
 	require.NoError(t, err)
-	var got local.TaskJSON
+	var got apitypes.TaskJSON
 	require.Eventually(t, func() bool {
 		got, err = n.client.Task(ctx, created.ID)
 		return err == nil && got.Assignee != ""
@@ -265,10 +265,10 @@ func TestASecretTaskUsesAFreshAgentWhenTheRunningAgentLacksItsPlaceholder(t *tes
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "listen", "b", "", "team")
 	require.NoError(t, err)
-	_, err = n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"vault"}})
+	_, err = n.client.ChangeAgentTags(ctx, "b", apitypes.TagChangeJSON{Add: []string{"vault"}})
 	require.NoError(t, err)
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "listen", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "vault"}, Attachments: task.Attachments{Secret: "acme"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "listen", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "vault"}, Attachments: task.Attachments{Secret: "acme"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)

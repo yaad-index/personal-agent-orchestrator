@@ -6,80 +6,16 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
-
-// SubjectJSON is a human subject as the operator sees it.
-type SubjectJSON struct {
-	Name     string    `json:"name"`
-	Created  time.Time `json:"created"`
-	Operator bool      `json:"operator,omitempty"`
-	// Permission is the base channel. Empty overrides follow it.
-	Permission           string `json:"permission,omitempty"`
-	NotificationChannel  string `json:"notification_channel,omitempty"`
-	PermissionAskChannel string `json:"permission_ask_channel,omitempty"`
-	// ChatLevel is the least level of pao's notices shown in the subject's
-	// chat (ADR-0148): info, warn or error. Every notice is also written to
-	// OperationalDir, whatever its level.
-	ChatLevel      string `json:"chat_level"`
-	OperationalDir string `json:"operational_dir,omitempty"`
-	// Reaches is the effective base channel (ADR-0081):
-	// the permission channel while it is one of theirs, otherwise the first
-	// of theirs, privately; empty for none.
-	Reaches string `json:"reaches,omitempty"`
-	// Tags are the tags the subject carries (ADR-0068 point 2).
-	Tags []string `json:"tags,omitempty"`
-	// Skills is the subject's own skills source (ADR-0070 point 1), empty
-	// for none.
-	Skills string `json:"skills,omitempty"`
-}
-
-// TagChangeJSON adds and removes tags in one change (ADR-0068 point 7).
-type TagChangeJSON struct {
-	Add    []string `json:"add,omitempty"`
-	Remove []string `json:"remove,omitempty"`
-}
-
-// TagsJSON is the tags a subject or an agent carries after a change.
-type TagsJSON struct {
-	Tags []string `json:"tags"`
-}
 
 type operatorRequest struct {
 	Operator bool `json:"operator"`
 }
 
-// ChatLevelJSON is a subject's chat level: info, warn or error; "" clears it
-// to the default, warn.
-type ChatLevelJSON struct {
-	Level string `json:"level"`
-}
-
 type permissionRequest struct {
 	Channel string `json:"channel"`
-}
-
-// SkillsSourceJSON is a subject's own skills source, "" for none.
-type SkillsSourceJSON struct {
-	Skills string `json:"skills"`
-}
-
-// BindingJSON ties one (provider, per-sender id) pair to a subject. A sender
-// id is the platform connection's, so it is bound on the provider whichever of
-// its channels it writes in (ADR-0058 point 1).
-type BindingJSON struct {
-	// Channel is the provider's name; the field keeps its wire name.
-	Channel string `json:"channel"`
-	Sender  string `json:"sender"`
-	Subject string `json:"subject"`
-}
-
-// InvitationJSON is an outstanding invitation. Secret is set only in the answer
-// to issuing it, the one time it is shown.
-type InvitationJSON struct {
-	ID      string    `json:"id"`
-	Subject string    `json:"subject"`
-	Expires time.Time `json:"expires"`
-	Secret  string    `json:"secret,omitempty"`
 }
 
 type inviteRequest struct {
@@ -106,18 +42,18 @@ type IdentityAPI interface {
 	SetChatLevel(ctx context.Context, name, level string) error
 	// ChangeTags changes the tags a subject carries and returns them
 	// (ADR-0068 point 7). Only this surface changes them.
-	ChangeTags(ctx context.Context, name string, change TagChangeJSON) ([]string, error)
+	ChangeTags(ctx context.Context, name string, change apitypes.TagChangeJSON) ([]string, error)
 	// SetSkills sets the subject's own skills source, or with "" removes it
 	// (ADR-0070 point 1). Only this surface sets it.
 	SetSkills(ctx context.Context, name, dir string) error
-	Subjects(ctx context.Context) ([]SubjectJSON, error)
-	Bind(ctx context.Context, b BindingJSON) error
+	Subjects(ctx context.Context) ([]apitypes.SubjectJSON, error)
+	Bind(ctx context.Context, b apitypes.BindingJSON) error
 	Revoke(ctx context.Context, channel, sender string) error
-	Bindings(ctx context.Context, subject string) ([]BindingJSON, error)
+	Bindings(ctx context.Context, subject string) ([]apitypes.BindingJSON, error)
 	// Invite issues a single-use invitation for a subject (ADR-0020 point 1);
 	// ttl 0 means the default.
-	Invite(ctx context.Context, subject string, ttl time.Duration) (InvitationJSON, error)
-	Invitations(ctx context.Context) ([]InvitationJSON, error)
+	Invite(ctx context.Context, subject string, ttl time.Duration) (apitypes.InvitationJSON, error)
+	Invitations(ctx context.Context) ([]apitypes.InvitationJSON, error)
 	RevokeInvitation(ctx context.Context, id string) error
 }
 
@@ -153,13 +89,13 @@ func (s *Server) listSubjects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if out == nil {
-		out = []SubjectJSON{}
+		out = []apitypes.SubjectJSON{}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) addSubject(w http.ResponseWriter, r *http.Request) {
-	var req SubjectJSON
+	var req apitypes.SubjectJSON
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad request body")
 		return
@@ -208,7 +144,7 @@ func (s *Server) setChannel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) setChatLevel(w http.ResponseWriter, r *http.Request) {
-	var req ChatLevelJSON
+	var req apitypes.ChatLevelJSON
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad request body")
 		return
@@ -234,7 +170,7 @@ func (s *Server) setPermission(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) setSkills(w http.ResponseWriter, r *http.Request) {
-	var req SkillsSourceJSON
+	var req apitypes.SkillsSourceJSON
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad request body")
 		return
@@ -247,7 +183,7 @@ func (s *Server) setSkills(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) changeSubjectTags(w http.ResponseWriter, r *http.Request) {
-	var req TagChangeJSON
+	var req apitypes.TagChangeJSON
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad request body")
 		return
@@ -260,7 +196,7 @@ func (s *Server) changeSubjectTags(w http.ResponseWriter, r *http.Request) {
 	if tags == nil {
 		tags = []string{}
 	}
-	writeJSON(w, http.StatusOK, TagsJSON{Tags: tags})
+	writeJSON(w, http.StatusOK, apitypes.TagsJSON{Tags: tags})
 }
 
 func (s *Server) listBindings(w http.ResponseWriter, r *http.Request) {
@@ -270,13 +206,13 @@ func (s *Server) listBindings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if out == nil {
-		out = []BindingJSON{}
+		out = []apitypes.BindingJSON{}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
-	var req BindingJSON
+	var req apitypes.BindingJSON
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad request body")
 		return
@@ -318,7 +254,7 @@ func (s *Server) listInvitations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if out == nil {
-		out = []InvitationJSON{}
+		out = []apitypes.InvitationJSON{}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -332,15 +268,15 @@ func (s *Server) revokeInvitation(w http.ResponseWriter, r *http.Request) {
 }
 
 // Subjects lists the human subjects.
-func (c *Client) Subjects(ctx context.Context) ([]SubjectJSON, error) {
-	var out []SubjectJSON
+func (c *Client) Subjects(ctx context.Context) ([]apitypes.SubjectJSON, error) {
+	var out []apitypes.SubjectJSON
 	err := c.do(ctx, http.MethodGet, "/v1/identity/subjects", nil, http.StatusOK, &out)
 	return out, err
 }
 
 // AddSubject creates a human subject.
 func (c *Client) AddSubject(ctx context.Context, name string) error {
-	return c.do(ctx, http.MethodPost, "/v1/identity/subjects", SubjectJSON{Name: name}, http.StatusNoContent, nil)
+	return c.do(ctx, http.MethodPost, "/v1/identity/subjects", apitypes.SubjectJSON{Name: name}, http.StatusNoContent, nil)
 }
 
 // RemoveSubject deletes a subject and its bindings.
@@ -360,7 +296,7 @@ func (c *Client) SetChannel(ctx context.Context, name, purpose, channel string) 
 
 // SetChatLevel sets the least level of pao's notices a subject's chat shows.
 func (c *Client) SetChatLevel(ctx context.Context, name, level string) error {
-	return c.do(ctx, http.MethodPut, "/v1/identity/subjects/"+url.PathEscape(name)+"/chat-level", ChatLevelJSON{Level: level}, http.StatusNoContent, nil)
+	return c.do(ctx, http.MethodPut, "/v1/identity/subjects/"+url.PathEscape(name)+"/chat-level", apitypes.ChatLevelJSON{Level: level}, http.StatusNoContent, nil)
 }
 
 // SetPermission sets a subject's permission channel, or with "" its private
@@ -371,19 +307,19 @@ func (c *Client) SetPermission(ctx context.Context, name, channel string) error 
 
 // SetSubjectSkills sets a subject's own skills source, or with "" removes it.
 func (c *Client) SetSubjectSkills(ctx context.Context, name, dir string) error {
-	return c.do(ctx, http.MethodPut, "/v1/identity/subjects/"+url.PathEscape(name)+"/skills", SkillsSourceJSON{Skills: dir}, http.StatusNoContent, nil)
+	return c.do(ctx, http.MethodPut, "/v1/identity/subjects/"+url.PathEscape(name)+"/skills", apitypes.SkillsSourceJSON{Skills: dir}, http.StatusNoContent, nil)
 }
 
 // ChangeSubjectTags changes the tags a subject carries and returns them.
-func (c *Client) ChangeSubjectTags(ctx context.Context, name string, change TagChangeJSON) ([]string, error) {
-	var out TagsJSON
+func (c *Client) ChangeSubjectTags(ctx context.Context, name string, change apitypes.TagChangeJSON) ([]string, error) {
+	var out apitypes.TagsJSON
 	err := c.do(ctx, http.MethodPatch, "/v1/identity/subjects/"+url.PathEscape(name)+"/tags", change, http.StatusOK, &out)
 	return out.Tags, err
 }
 
 // Bindings lists the bindings, of one subject when subject is not empty.
-func (c *Client) Bindings(ctx context.Context, subject string) ([]BindingJSON, error) {
-	var out []BindingJSON
+func (c *Client) Bindings(ctx context.Context, subject string) ([]apitypes.BindingJSON, error) {
+	var out []apitypes.BindingJSON
 	p := "/v1/identity/bindings"
 	if subject != "" {
 		p += "?subject=" + url.QueryEscape(subject)
@@ -393,7 +329,7 @@ func (c *Client) Bindings(ctx context.Context, subject string) ([]BindingJSON, e
 }
 
 // Bind ties a (channel, sender) pair to a subject.
-func (c *Client) Bind(ctx context.Context, b BindingJSON) error {
+func (c *Client) Bind(ctx context.Context, b apitypes.BindingJSON) error {
 	return c.do(ctx, http.MethodPost, "/v1/identity/bindings", b, http.StatusNoContent, nil)
 }
 
@@ -405,15 +341,15 @@ func (c *Client) Revoke(ctx context.Context, channel, sender string) error {
 
 // Invite issues an invitation for a subject; the answer carries its secret, shown
 // only here. ttl 0 means the default.
-func (c *Client) Invite(ctx context.Context, subject string, ttl time.Duration) (InvitationJSON, error) {
-	var out InvitationJSON
+func (c *Client) Invite(ctx context.Context, subject string, ttl time.Duration) (apitypes.InvitationJSON, error) {
+	var out apitypes.InvitationJSON
 	err := c.do(ctx, http.MethodPost, "/v1/identity/invitations", inviteRequest{Subject: subject, TTLSeconds: int(ttl / time.Second)}, http.StatusCreated, &out)
 	return out, err
 }
 
 // Invitations lists the outstanding invitations, without their secrets.
-func (c *Client) Invitations(ctx context.Context) ([]InvitationJSON, error) {
-	var out []InvitationJSON
+func (c *Client) Invitations(ctx context.Context) ([]apitypes.InvitationJSON, error) {
+	var out []apitypes.InvitationJSON
 	err := c.do(ctx, http.MethodGet, "/v1/identity/invitations", nil, http.StatusOK, &out)
 	return out, err
 }

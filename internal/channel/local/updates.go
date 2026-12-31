@@ -4,21 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
-// UpdateStatus is local until the operator explicitly checks for a release.
-type UpdateStatus struct {
-	Version     string `json:"version"`
-	Auto        bool   `json:"auto"`
-	Pin         string `json:"pin,omitempty"`
-	Unavailable string `json:"unavailable,omitempty"`
-	Latest      string `json:"latest,omitempty"`
-	Newer       bool   `json:"newer"`
-}
-
 type NodeUpdates interface {
-	Status() UpdateStatus
-	Check(context.Context) (UpdateStatus, error)
+	Status() apitypes.UpdateStatus
+	Check(context.Context) (apitypes.UpdateStatus, error)
 	Install(context.Context, string) error
 }
 

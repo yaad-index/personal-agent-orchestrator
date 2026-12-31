@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 // LifecycleAPI lets the operator start, stop and restart agents.
@@ -72,19 +74,10 @@ func (c *Client) AgentAction(ctx context.Context, name, action string) error {
 	return c.do(ctx, http.MethodPost, "/v1/agents/"+url.PathEscape(name)+"/"+url.PathEscape(action), nil, http.StatusNoContent, nil)
 }
 
-// AgentSessionJSON is where an agent's terminal is on this node: the tmux
-// server's socket name and the agent's session on it.
-type AgentSessionJSON struct {
-	Socket  string `json:"socket"`
-	Session string `json:"session"`
-	// Pane is the window and pane selector. Older nodes omit it.
-	Pane string `json:"pane,omitempty"`
-}
-
 // Sessions says where an agent's terminal is, for the operator to attach to
 // it. A lifecycle that has it serves GET /v1/agents/{name}/session.
 type Sessions interface {
-	Session(ctx context.Context, name string) (AgentSessionJSON, error)
+	Session(ctx context.Context, name string) (apitypes.AgentSessionJSON, error)
 }
 
 func (s *Server) agentSession(w http.ResponseWriter, r *http.Request) {
@@ -102,8 +95,8 @@ func (s *Server) agentSession(w http.ResponseWriter, r *http.Request) {
 }
 
 // AgentSession asks where an agent's terminal is on this node.
-func (c *Client) AgentSession(ctx context.Context, name string) (AgentSessionJSON, error) {
-	var out AgentSessionJSON
+func (c *Client) AgentSession(ctx context.Context, name string) (apitypes.AgentSessionJSON, error) {
+	var out apitypes.AgentSessionJSON
 	err := c.do(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(name)+"/session", nil, http.StatusOK, &out)
 	return out, err
 }

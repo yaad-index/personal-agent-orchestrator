@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
 
@@ -48,7 +49,7 @@ func TestRememberedApprovalsAreListedAndTakenBackWithTheOperatorsTokenAlone(t *t
 	list, err := c.Remembered(context.Background())
 	require.NoError(t, err)
 	require.Len(t, list.Rules, 4, "the deny from the configuration is not an approval")
-	assert.Equal(t, RememberedJSON{Tool: "pao.books__search", Match: `^\{"q":"a\.b"\}$`, Input: `{"q":"a.b"}`}, list.Rules[0])
+	assert.Equal(t, apitypes.RememberedJSON{Tool: "pao.books__search", Match: `^\{"q":"a\.b"\}$`, Input: `{"q":"a.b"}`}, list.Rules[0])
 	require.NotNil(t, list.Rules[1].Command)
 	assert.Equal(t, "uname", list.Rules[1].Command.Binary)
 	assert.Equal(t, "any", list.Rules[2].Scope, "a scoped approval is listed with its scope")
@@ -132,7 +133,7 @@ func TestEveryDenyAndAskIsListed(t *testing.T) {
 	}
 	list, err := (&Client{URL: ts.URL, Token: token}).Fences(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, []FenceJSON{
+	assert.Equal(t, []apitypes.FenceJSON{
 		{Tool: "pao.home__TurnOff", Match: "(?i)fridge", Effect: "deny"},
 	}, list.Rules, "the policy file's deny; the approvals are not fences")
 }
@@ -164,8 +165,8 @@ func TestAnApprovalIsRememberedAsAnAlwaysAnswerWould(t *testing.T) {
 	require.Empty(t, p.Remembered())
 
 	c := &Client{URL: ts.URL, Token: token}
-	require.NoError(t, c.Remember(context.Background(), RememberJSON{Tool: "pao.books__search", Input: json.RawMessage(`{ "z":1, "q":"a.b" }`)}))
-	require.NoError(t, c.Remember(context.Background(), RememberJSON{Tool: action.ShellTool, Command: &action.Command{Binary: "make"}, Scope: "any"}))
+	require.NoError(t, c.Remember(context.Background(), apitypes.RememberJSON{Tool: "pao.books__search", Input: json.RawMessage(`{ "z":1, "q":"a.b" }`)}))
+	require.NoError(t, c.Remember(context.Background(), apitypes.RememberJSON{Tool: action.ShellTool, Command: &action.Command{Binary: "make"}, Scope: "any"}))
 	list, err := c.Remembered(context.Background())
 	require.NoError(t, err)
 	require.Len(t, list.Rules, 2)

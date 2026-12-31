@@ -9,13 +9,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
 var (
-	opTeam = local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "team"}
-	opTemp = local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "temp"}
+	opTeam = apitypes.GrantJSON{Subject: "operator", Kind: "agent", Tag: "team"}
+	opTemp = apitypes.GrantJSON{Subject: "operator", Kind: "agent", Tag: "temp"}
 )
 
 func TestTheOperatorReachesOnlyWhatItIsGrantedAndCanAlwaysGrantItselfIn(t *testing.T) {
@@ -28,7 +28,7 @@ func TestTheOperatorReachesOnlyWhatItIsGrantedAndCanAlwaysGrantItselfIn(t *testi
 	require.NoError(t, err, "granted: routed")
 	_ = n.next(t)
 
-	for _, g := range []local.GrantJSON{opTeam, opTemp} {
+	for _, g := range []apitypes.GrantJSON{opTeam, opTemp} {
 		ch, err := n.client.RemoveGrant(ctx, g)
 		require.NoError(t, err)
 		require.True(t, ch.Changed)
@@ -81,11 +81,11 @@ func TestANodeThatNeverRanStartsWithNoGrantsTheOperatorIncluded(t *testing.T) {
 	ctx := context.Background()
 	gs, err := n.client.Grants(ctx, "")
 	require.NoError(t, err)
-	assert.Equal(t, local.GrantsJSON{Grants: []local.GrantJSON{}}, gs)
+	assert.Equal(t, apitypes.GrantsJSON{Grants: []apitypes.GrantJSON{}}, gs)
 	_, err = n.client.Post(ctx, "human", "hello", "name", "boss")
 	assert.ErrorContains(t, err, "404")
 
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Name: "boss"})
+	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "operator", Kind: "agent", Name: "boss"})
 	require.NoError(t, err)
 	_, err = n.client.Post(ctx, "human", "hello", "name", "boss")
 	require.NoError(t, err, "once granted in")

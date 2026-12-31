@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 )
 
@@ -31,22 +31,22 @@ type grantsAPI struct {
 // lists the upstream servers' tools.
 const refreshTimeout = 30 * time.Second
 
-func (a grantsAPI) Grants(_ context.Context, subject string) (local.GrantsJSON, error) {
+func (a grantsAPI) Grants(_ context.Context, subject string) (apitypes.GrantsJSON, error) {
 	var only access.Subject
 	if subject != "" {
 		s, err := access.ParseSubject(subject)
 		if err != nil {
-			return local.GrantsJSON{}, translated{local.ErrBadRequest, err}
+			return apitypes.GrantsJSON{}, translated{apitypes.ErrBadRequest, err}
 		}
 		only = s
 	}
 	d := a.store.Document()
-	out := local.GrantsJSON{Version: d.Version, Grants: make([]local.GrantJSON, 0, len(d.Grants))}
+	out := apitypes.GrantsJSON{Version: d.Version, Grants: make([]apitypes.GrantJSON, 0, len(d.Grants))}
 	for _, e := range d.Grants {
 		if subject != "" && e.Subject != only.String() {
 			continue
 		}
-		out.Grants = append(out.Grants, local.GrantJSON(e))
+		out.Grants = append(out.Grants, apitypes.GrantJSON(e))
 	}
 	return out, nil
 }
@@ -54,18 +54,18 @@ func (a grantsAPI) Grants(_ context.Context, subject string) (local.GrantsJSON, 
 // AddGrant adds a grant. An agent reaches a tool only by a tag it carries
 // (ADR-0065 point 2), so a tool grant to an agent is refused, with what to do
 // instead; a person's grants to tools stay (point 3).
-func (a grantsAPI) AddGrant(_ context.Context, g local.GrantJSON) (local.GrantChangeJSON, error) {
+func (a grantsAPI) AddGrant(_ context.Context, g apitypes.GrantJSON) (apitypes.GrantChangeJSON, error) {
 	if agent, ok := strings.CutPrefix(g.Subject, "agent:"); ok && g.Kind == string(access.ResourceTool) {
 		what := "tag " + g.Tag
 		if g.Name != "" {
 			what = "a tag whose bundle holds the tool " + g.Name
 		}
-		return local.GrantChangeJSON{}, translated{local.ErrBadRequest, fmt.Errorf("an agent reaches a tool by a tag it carries, not by a grant: put %s on agent %s", what, agent)}
+		return apitypes.GrantChangeJSON{}, translated{apitypes.ErrBadRequest, fmt.Errorf("an agent reaches a tool by a tag it carries, not by a grant: put %s on agent %s", what, agent)}
 	}
 	return a.change(g, a.store.Add)
 }
 
-func (a grantsAPI) RemoveGrant(_ context.Context, g local.GrantJSON) (local.GrantChangeJSON, error) {
+func (a grantsAPI) RemoveGrant(_ context.Context, g apitypes.GrantJSON) (apitypes.GrantChangeJSON, error) {
 	out, err := a.change(g, a.store.Remove)
 	if err == nil && out.Changed && a.removed != nil && g.Kind == string(access.ResourceAgent) && g.Tag != "" {
 		err = a.removed(g.Subject, g.Tag)
@@ -73,10 +73,10 @@ func (a grantsAPI) RemoveGrant(_ context.Context, g local.GrantJSON) (local.Gran
 	return out, err
 }
 
-func (a grantsAPI) change(g local.GrantJSON, f func(access.Grant) (bool, error)) (local.GrantChangeJSON, error) {
+func (a grantsAPI) change(g apitypes.GrantJSON, f func(access.Grant) (bool, error)) (apitypes.GrantChangeJSON, error) {
 	grant, err := grants.Entry(g).Grant()
 	if err != nil {
-		return local.GrantChangeJSON{}, translated{local.ErrBadRequest, err}
+		return apitypes.GrantChangeJSON{}, translated{apitypes.ErrBadRequest, err}
 	}
 	changed, err := f(grant)
 	if err == nil && changed && a.changed != nil {
@@ -86,5 +86,5 @@ func (a grantsAPI) change(g local.GrantJSON, f func(access.Grant) (bool, error))
 			a.changed(ctx)
 		}()
 	}
-	return local.GrantChangeJSON{Changed: changed}, err
+	return apitypes.GrantChangeJSON{Changed: changed}, err
 }

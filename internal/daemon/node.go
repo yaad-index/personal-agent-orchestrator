@@ -16,6 +16,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -31,17 +32,17 @@ import (
 
 // nodeInfo is what the node is and the agents it holds, for the management
 // UI's node page.
-func (nb nodeBackends) nodeInfo(node, version string, reg *registry.Registry, store *task.Store, mode func(string) (local.AgentModeJSON, bool), defaults func() core.Tools, thresholds func() registry.Thresholds, mounts func(agent string) ([]local.HeldMountJSON, []string)) func() local.NodeJSON {
+func (nb nodeBackends) nodeInfo(node, version string, reg *registry.Registry, store *task.Store, mode func(string) (apitypes.AgentModeJSON, bool), defaults func() core.Tools, thresholds func() registry.Thresholds, mounts func(agent string) ([]apitypes.HeldMountJSON, []string)) func() apitypes.NodeJSON {
 	build := nodeBuild(version)
-	return func() local.NodeJSON {
+	return func() apitypes.NodeJSON {
 		now, th := time.Now(), cmp.Or(thresholdsOf(thresholds), registry.DefaultThresholds)
-		out := local.NodeJSON{Node: node, Build: build, Agents: []local.NodeAgentJSON{}}
+		out := apitypes.NodeJSON{Node: node, Build: build, Agents: []apitypes.NodeAgentJSON{}}
 		for _, a := range reg.All() {
 			tags := slices.Clone(a.Profile.Tags)
 			if tags == nil {
 				tags = []string{}
 			}
-			na := local.NodeAgentJSON{
+			na := apitypes.NodeAgentJSON{
 				Name: a.Profile.Name, Tags: tags, Backend: a.Profile.Backend,
 				Flag: string(a.Flag(now, th)), LastActivity: a.LastActivity,
 				State: a.State.String(), User: a.Profile.User, Stale: a.Stale,
@@ -61,14 +62,14 @@ func (nb nodeBackends) nodeInfo(node, version string, reg *registry.Registry, st
 			out.Agents = append(out.Agents, na)
 		}
 		attachCurrentTasks(out.Agents, store)
-		slices.SortFunc(out.Agents, func(x, y local.NodeAgentJSON) int { return strings.Compare(x.Name, y.Name) })
+		slices.SortFunc(out.Agents, func(x, y apitypes.NodeAgentJSON) int { return strings.Compare(x.Name, y.Name) })
 		return out
 	}
 }
 
 // attachCurrentTasks reads the open queue once for the whole overview.
-func attachCurrentTasks(agents []local.NodeAgentJSON, store *task.Store) {
-	running := make(map[string]*local.NodeAgentJSON)
+func attachCurrentTasks(agents []apitypes.NodeAgentJSON, store *task.Store) {
+	running := make(map[string]*apitypes.NodeAgentJSON)
 	for i := range agents {
 		a := &agents[i]
 		if a.State == core.Running.String() {
@@ -90,7 +91,7 @@ func attachCurrentTasks(agents []local.NodeAgentJSON, store *task.Store) {
 		}
 		switch t.Status {
 		case task.Assigned, task.Running, task.Blocked:
-			a.CurrentTask = &local.AgentTaskJSON{ID: t.ID, Title: t.Title, Status: string(t.Status)}
+			a.CurrentTask = &apitypes.AgentTaskJSON{ID: t.ID, Title: t.Title, Status: string(t.Status)}
 		}
 	}
 }
@@ -132,11 +133,11 @@ func buildRevision() string {
 }
 
 // questionsOf is the approval questions waiting on the node, for the UI.
-func questionsOf(p *gate.Pending) func() []local.QuestionJSON {
-	return func() []local.QuestionJSON {
-		out := []local.QuestionJSON{}
+func questionsOf(p *gate.Pending) func() []apitypes.QuestionJSON {
+	return func() []apitypes.QuestionJSON {
+		out := []apitypes.QuestionJSON{}
 		for _, w := range p.List() {
-			out = append(out, local.QuestionJSON{ID: w.ID, Agent: w.Agent, Tool: w.Tool, Text: w.Text, Asked: w.Asked, Binaries: w.Binaries})
+			out = append(out, apitypes.QuestionJSON{ID: w.ID, Agent: w.Agent, Tool: w.Tool, Text: w.Text, Asked: w.Asked, Binaries: w.Binaries})
 		}
 		return out
 	}
@@ -144,9 +145,9 @@ func questionsOf(p *gate.Pending) func() []local.QuestionJSON {
 
 // launchProfileFailuresOf is the profile files the node leaves out, for the UI to name
 // beside the profiles, each by its path under the profiles directory.
-func launchProfileFailuresOf(dir string, m *temp.Manager) func() ([]local.LaunchProfileFailureJSON, error) {
-	return func() ([]local.LaunchProfileFailureJSON, error) {
-		out := []local.LaunchProfileFailureJSON{}
+func launchProfileFailuresOf(dir string, m *temp.Manager) func() ([]apitypes.LaunchProfileFailureJSON, error) {
+	return func() ([]apitypes.LaunchProfileFailureJSON, error) {
+		out := []apitypes.LaunchProfileFailureJSON{}
 		if m == nil || m.LaunchProfiles == nil {
 			return out, nil
 		}
@@ -161,16 +162,16 @@ func launchProfileFailuresOf(dir string, m *temp.Manager) func() ([]local.Launch
 			}
 			// the file is its own column
 			why := strings.TrimPrefix(f.Err.Error(), f.Path+": ")
-			out = append(out, local.LaunchProfileFailureJSON{File: file, Error: why})
+			out = append(out, apitypes.LaunchProfileFailureJSON{File: file, Error: why})
 		}
 		return out, nil
 	}
 }
 
 // launchProfilesOf is the profiles an agent can be spawned from, for the UI.
-func (nb nodeBackends) launchProfilesOf(m *temp.Manager, defaults func() core.Tools) func() ([]local.LaunchProfileJSON, error) {
-	return func() ([]local.LaunchProfileJSON, error) {
-		out := []local.LaunchProfileJSON{}
+func (nb nodeBackends) launchProfilesOf(m *temp.Manager, defaults func() core.Tools) func() ([]apitypes.LaunchProfileJSON, error) {
+	return func() ([]apitypes.LaunchProfileJSON, error) {
+		out := []apitypes.LaunchProfileJSON{}
 		if m == nil || m.LaunchProfiles == nil {
 			return out, nil
 		}
@@ -180,7 +181,7 @@ func (nb nodeBackends) launchProfilesOf(m *temp.Manager, defaults func() core.To
 		}
 		for _, n := range set.Names() {
 			r, _ := set.Get(n)
-			out = append(out, local.LaunchProfileJSON{Name: n, Description: r.Description, Backend: r.Backend, Model: r.Model, Account: r.Account, Instructions: r.Instructions, ShareLogin: r.ShareLogin, BuiltinTools: nb.builtinTools(r.Profile, defaults())})
+			out = append(out, apitypes.LaunchProfileJSON{Name: n, Description: r.Description, Backend: r.Backend, Model: r.Model, Account: r.Account, Instructions: r.Instructions, ShareLogin: r.ShareLogin, BuiltinTools: nb.builtinTools(r.Profile, defaults())})
 		}
 		return out, nil
 	}
@@ -205,8 +206,8 @@ func taggedBy(reg *registry.Registry, m *temp.Manager) func(name string) string 
 // copied by name, so nothing else of a channel's configuration reaches it.
 // tagsOf includes registered tags even before an agent carries them.
 // Keep other known names available for editing existing assignments.
-func (nb nodeBackends) tagsOf(reg *registry.Registry, orch orchestrator, gs *grants.Store) func() ([]local.TagJSON, error) {
-	return func() ([]local.TagJSON, error) {
+func (nb nodeBackends) tagsOf(reg *registry.Registry, orch orchestrator, gs *grants.Store) func() ([]apitypes.TagJSON, error) {
+	return func() ([]apitypes.TagJSON, error) {
 		carried := map[string]bool{}
 		known := map[string]bool{}
 		registered := orch().Tags
@@ -226,22 +227,22 @@ func (nb nodeBackends) tagsOf(reg *registry.Registry, orch orchestrator, gs *gra
 				}
 			}
 		}
-		out := make([]local.TagJSON, 0, len(known))
+		out := make([]apitypes.TagJSON, 0, len(known))
 		for t := range known {
 			// The operator holds every tag (ADR-0068 point 4): it may give any
 			// of them, whatever it reaches.
 			_, declared := registered[t]
-			out = append(out, local.TagJSON{Name: t, Held: true, Registered: declared, Carried: carried[t]})
+			out = append(out, apitypes.TagJSON{Name: t, Held: true, Registered: declared, Carried: carried[t]})
 		}
-		slices.SortFunc(out, func(a, b local.TagJSON) int { return strings.Compare(a.Name, b.Name) })
+		slices.SortFunc(out, func(a, b apitypes.TagJSON) int { return strings.Compare(a.Name, b.Name) })
 		return out, nil
 	}
 }
 
-func channelsOf(providers []config.Provider, chans []config.Channel) []local.ChannelJSON {
-	out := []local.ChannelJSON{{Name: local.Source, Kind: local.Source, Groups: []string{}}}
+func channelsOf(providers []config.Provider, chans []config.Channel) []apitypes.ChannelJSON {
+	out := []apitypes.ChannelJSON{{Name: local.Source, Kind: local.Source, Groups: []string{}}}
 	for _, c := range chans {
-		ch := local.ChannelJSON{Name: c.Name, Kind: config.KindOf(providers, c), Groups: []string{}}
+		ch := apitypes.ChannelJSON{Name: c.Name, Kind: config.KindOf(providers, c), Groups: []string{}}
 		for _, g := range c.Groups {
 			// a group's named topics are destinations of their own
 			ch.Groups = append(ch.Groups, g.Names()...)
@@ -256,16 +257,16 @@ func channelsOf(providers []config.Provider, chans []config.Channel) []local.Cha
 // rules as configured, where each tool comes from, the skills it carries, who
 // holds it, and the local agents, profiles and open tasks carrying it, read
 // afresh.
-func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *temp.Manager, gs *grants.Store, ids subjectLister, tasks func(ctx context.Context) ([]task.Entry, error)) func(context.Context) ([]local.BundleJSON, error) {
-	return func(ctx context.Context) ([]local.BundleJSON, error) {
+func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *temp.Manager, gs *grants.Store, ids subjectLister, tasks func(ctx context.Context) ([]task.Entry, error)) func(context.Context) ([]apitypes.BundleJSON, error) {
+	return func(ctx context.Context) ([]apitypes.BundleJSON, error) {
 		o := orch()
-		by := map[string]*local.BundleJSON{}
-		get := func(name string) *local.BundleJSON {
+		by := map[string]*apitypes.BundleJSON{}
+		get := func(name string) *apitypes.BundleJSON {
 			b, ok := by[name]
 			if !ok {
-				b = &local.BundleJSON{Name: name, Tools: []string{}, Groups: []local.TagGroupJSON{}, Agents: []string{}, Tasks: []local.TaskRefJSON{},
-					ToolInfo: []local.ToolInfoJSON{}, Skills: []local.SkillRefJSON{}, Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{},
-					Secrets: []local.SecretGrantJSON{}, SSH: []string{}, LaunchTools: []string{}, Requires: []string{}, RequiredBy: []string{}, Unattended: slices.Contains(o.UnattendedTags, name)}
+				b = &apitypes.BundleJSON{Name: name, Tools: []string{}, Groups: []apitypes.TagGroupJSON{}, Agents: []string{}, Tasks: []apitypes.TaskRefJSON{},
+					ToolInfo: []apitypes.ToolInfoJSON{}, Skills: []apitypes.SkillRefJSON{}, Granted: []apitypes.TagGrantJSON{}, Users: []string{}, Mounts: []apitypes.MountJSON{},
+					Secrets: []apitypes.SecretGrantJSON{}, SSH: []string{}, LaunchTools: []string{}, Requires: []string{}, RequiredBy: []string{}, Unattended: slices.Contains(o.UnattendedTags, name)}
 				by[name] = b
 			}
 			return b
@@ -274,8 +275,8 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			for _, tag := range secret.Tags {
 				b := get(tag)
 				b.SecretNames = append(b.SecretNames, secret.Name)
-				if !slices.ContainsFunc(b.Secrets, func(g local.SecretGrantJSON) bool { return g.Name == secret.Name }) {
-					g := local.SecretGrantJSON{Name: secret.Name}
+				if !slices.ContainsFunc(b.Secrets, func(g apitypes.SecretGrantJSON) bool { return g.Name == secret.Name }) {
+					g := apitypes.SecretGrantJSON{Name: secret.Name}
 					if secret.Inject != nil {
 						g.InjectHosts = slices.Clone(secret.Inject.Hosts)
 						g.InjectEnv = secret.Inject.Env
@@ -316,7 +317,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 				b.Groups = append(b.Groups, tagGroup(g, def.Groups[g]))
 			}
 			for _, n := range def.Skills {
-				ref := local.SkillRefJSON{Name: n}
+				ref := apitypes.SkillRefJSON{Name: n}
 				switch {
 				case o.Skills == "":
 					ref.Missing = true
@@ -330,7 +331,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 				b.Skills = append(b.Skills, ref)
 			}
 			for _, m := range def.Mounts {
-				b.Mounts = append(b.Mounts, local.MountJSON{Folder: m.Folder, Mode: m.Mode, Concurrent: m.Concurrent, At: m.Target(), Memory: m.MemoryPath()})
+				b.Mounts = append(b.Mounts, apitypes.MountJSON{Folder: m.Folder, Mode: m.Mode, Concurrent: m.Concurrent, At: m.Target(), Memory: m.MemoryPath()})
 			}
 			if len(def.Skills) > 0 {
 				switch {
@@ -345,15 +346,15 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			b := get(g)
 			if !slices.Contains(b.Tools, action.ExecTool) {
 				b.Tools = append(b.Tools, action.ExecTool)
-				b.ToolInfo = append(b.ToolInfo, local.ToolInfoJSON{Name: action.ExecTool, Command: true})
+				b.ToolInfo = append(b.ToolInfo, apitypes.ToolInfoJSON{Name: action.ExecTool, Command: true})
 			}
 			sc := o.Tags[g].Exec
-			b.Exec = &local.ExecJSON{Hosts: slices.Clone(sc.Hosts), Allow: orEmpty(sc.Allow), Deny: orEmpty(sc.Deny)}
+			b.Exec = &apitypes.ExecJSON{Hosts: slices.Clone(sc.Hosts), Allow: orEmpty(sc.Allow), Deny: orEmpty(sc.Deny)}
 		}
 		if gs != nil {
 			for _, e := range gs.Document().Grants {
 				if e.Tag != "" && e.Subject != access.Operator.String() {
-					get(e.Tag).Granted = append(get(e.Tag).Granted, local.TagGrantJSON{Subject: e.Subject, Kind: e.Kind})
+					get(e.Tag).Granted = append(get(e.Tag).Granted, apitypes.TagGrantJSON{Subject: e.Subject, Kind: e.Kind})
 				}
 			}
 		}
@@ -383,35 +384,35 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 					continue
 				}
 				for _, t := range e.Task.Tags {
-					get(t).Tasks = append(get(t).Tasks, local.TaskRefJSON{ID: e.Task.ID, Title: e.Task.Title})
+					get(t).Tasks = append(get(t).Tasks, apitypes.TaskRefJSON{ID: e.Task.ID, Title: e.Task.Title})
 				}
 			}
 		}
-		out := make([]local.BundleJSON, 0, len(by))
+		out := make([]apitypes.BundleJSON, 0, len(by))
 		for _, b := range by {
 			sort.Strings(b.SecretNames)
 			b.SecretNames = slices.Compact(b.SecretNames)
-			slices.SortFunc(b.Secrets, func(x, y local.SecretGrantJSON) int { return strings.Compare(x.Name, y.Name) })
+			slices.SortFunc(b.Secrets, func(x, y apitypes.SecretGrantJSON) int { return strings.Compare(x.Name, y.Name) })
 			sort.Strings(b.Agents)
 			sort.Strings(b.RequiredBy)
 			sort.Strings(b.Users)
-			slices.SortFunc(b.Granted, func(x, y local.TagGrantJSON) int {
+			slices.SortFunc(b.Granted, func(x, y apitypes.TagGrantJSON) int {
 				return cmp.Or(strings.Compare(x.Subject, y.Subject), strings.Compare(x.Kind, y.Kind))
 			})
 			out = append(out, *b)
 		}
-		slices.SortFunc(out, func(a, b local.BundleJSON) int { return strings.Compare(a.Name, b.Name) })
+		slices.SortFunc(out, func(a, b apitypes.BundleJSON) int { return strings.Compare(a.Name, b.Name) })
 		return out, nil
 	}
 }
 
 // tagGroup is one of a tag's danger groups as the operator's surface reads
 // it.
-func tagGroup(name string, d config.DangerGroup) local.TagGroupJSON {
-	out := local.TagGroupJSON{Name: name, Level: d.Level, Description: d.Description,
-		Tools: orEmpty(d.Tools), Matches: []local.ToolMatchJSON{}, Commands: orEmpty(d.Commands)}
+func tagGroup(name string, d config.DangerGroup) apitypes.TagGroupJSON {
+	out := apitypes.TagGroupJSON{Name: name, Level: d.Level, Description: d.Description,
+		Tools: orEmpty(d.Tools), Matches: []apitypes.ToolMatchJSON{}, Commands: orEmpty(d.Commands)}
 	for _, m := range d.Matches {
-		out.Matches = append(out.Matches, local.ToolMatchJSON{Tool: m.Tool, Match: m.Match})
+		out.Matches = append(out.Matches, apitypes.ToolMatchJSON{Tool: m.Tool, Match: m.Match})
 	}
 	for _, f := range d.Flagged {
 		spelled := f.Command
@@ -426,13 +427,13 @@ func tagGroup(name string, d config.DangerGroup) local.TagGroupJSON {
 // toolInfo is where each tool pao offers here comes from, by pao-side name:
 // an MCP server's, with the risk its configuration gives it, or the exec
 // tool.
-func toolInfo(o config.Orchestrator) map[string]local.ToolInfoJSON {
-	out := map[string]local.ToolInfoJSON{}
+func toolInfo(o config.Orchestrator) map[string]apitypes.ToolInfoJSON {
+	out := map[string]apitypes.ToolInfoJSON{}
 	for _, t := range upstream.Offered(o.MCPUpstreams) {
-		out[t.Name] = local.ToolInfoJSON{Name: t.Name, Server: t.Upstream, Risk: string(t.Risk)}
+		out[t.Name] = apitypes.ToolInfoJSON{Name: t.Name, Server: t.Upstream, Risk: string(t.Risk)}
 	}
 	if len(o.ExecTags()) > 0 {
-		out[action.ExecTool] = local.ToolInfoJSON{Name: action.ExecTool, Command: true}
+		out[action.ExecTool] = apitypes.ToolInfoJSON{Name: action.ExecTool, Command: true}
 	}
 	return out
 }
@@ -446,7 +447,7 @@ func orEmpty[T any](s []T) []T {
 
 // builtinTools is what p has of its backend's built-in tools on this node,
 // with the node's default form d; nil for a backend pao has no list of.
-func (nb nodeBackends) builtinTools(p core.Profile, d core.Tools) *local.BuiltinToolsJSON {
+func (nb nodeBackends) builtinTools(p core.Profile, d core.Tools) *apitypes.BuiltinToolsJSON {
 	b, ok := nb.Drivers().Builtins(p, d)
 	if !ok {
 		return nil
@@ -459,5 +460,5 @@ func (nb nodeBackends) builtinTools(p core.Profile, d core.Tools) *local.Builtin
 	default:
 		from = "own"
 	}
-	return &local.BuiltinToolsJSON{On: b.On, Off: b.Off, Limited: b.Limited, Kept: nonNil(b.Kept), Form: b.Form, From: from, Version: b.Version}
+	return &apitypes.BuiltinToolsJSON{On: b.On, Off: b.Off, Limited: b.Limited, Kept: nonNil(b.Kept), Form: b.Form, From: from, Version: b.Version}
 }

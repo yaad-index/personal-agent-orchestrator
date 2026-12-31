@@ -8,7 +8,7 @@ import (
 	"os"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -178,35 +178,35 @@ func translate(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, temp.ErrNotFound), errors.Is(err, temp.ErrNoProfile), errors.Is(err, harvest.ErrNotFound):
-		return translated{local.ErrNotFound, err}
+		return translated{apitypes.ErrNotFound, err}
 	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, workdir.ErrBadSource):
-		return translated{local.ErrBadRequest, err}
+		return translated{apitypes.ErrBadRequest, err}
 	case errors.Is(err, registry.ErrDuplicate), errors.Is(err, workdir.ErrExists), errors.Is(err, temp.ErrSessionLives):
-		return translated{local.ErrConflict, err}
+		return translated{apitypes.ErrConflict, err}
 	case errors.Is(err, temp.ErrDenied):
-		return translated{local.ErrForbidden, err}
+		return translated{apitypes.ErrForbidden, err}
 	case errors.Is(err, errViewer), errors.Is(err, errOneOff):
-		return translated{local.ErrConflict, err}
+		return translated{apitypes.ErrConflict, err}
 	case errors.Is(err, errTooManyWatches):
-		return translated{local.ErrBusy, err}
+		return translated{apitypes.ErrBusy, err}
 	}
 	if _, notReady := control.AsReadinessError(err); notReady {
-		return translated{local.ErrNotReady, err}
+		return translated{apitypes.ErrNotReady, err}
 	}
 	return err
 }
 
-func (a tempAPI) Spawn(ctx context.Context, sr local.SpawnRequestJSON) (string, error) {
+func (a tempAPI) Spawn(ctx context.Context, sr apitypes.SpawnRequestJSON) (string, error) {
 	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Profile: sr.Profile, Name: sr.Name, Channel: sr.Channel, Tags: sr.Tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Mode: core.Mode(sr.Mode), Checkout: sr.Checkout, Requester: access.Operator})
 	return p.Name, translate(err)
 }
 
-func (a tempAPI) Kill(ctx context.Context, name string, noCollect bool) (local.KillJSON, error) {
+func (a tempAPI) Kill(ctx context.Context, name string, noCollect bool) (apitypes.KillJSON, error) {
 	res, err := a.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: access.Operator, NoCollect: noCollect})
 	if err != nil {
-		return local.KillJSON{}, translate(err)
+		return apitypes.KillJSON{}, translate(err)
 	}
-	return local.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected}, nil
+	return apitypes.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected}, nil
 }
 
 // Collect harvests a stopped agent the operator launched on this node,
@@ -219,26 +219,26 @@ func (a tempAPI) Collect(ctx context.Context, name string) (harvest.Manifest, er
 	return m, nil
 }
 
-func (a tempAPI) Left(ctx context.Context) ([]local.LeftJSON, error) {
+func (a tempAPI) Left(ctx context.Context) ([]apitypes.LeftJSON, error) {
 	left, err := a.mgr.Left(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]local.LeftJSON, 0, len(left))
+	out := make([]apitypes.LeftJSON, 0, len(left))
 	for _, l := range left {
-		out = append(out, local.LeftJSON{Name: l.Name, Running: l.Running, Reason: l.Reason})
+		out = append(out, apitypes.LeftJSON{Name: l.Name, Running: l.Running, Reason: l.Reason})
 	}
 	return out, nil
 }
 
-func (a tempAPI) Agents() []local.AgentJSON {
-	var out []local.AgentJSON
+func (a tempAPI) Agents() []apitypes.AgentJSON {
+	var out []apitypes.AgentJSON
 	for _, s := range a.mgr.List() {
 		p, _, _ := a.reg.Lookup(s.Name)
 		if !access.Allowed(a.auth, access.Operator, access.List, access.AgentResource(s.Name, p.Tags)) {
 			continue
 		}
-		out = append(out, local.AgentJSON{
+		out = append(out, apitypes.AgentJSON{
 			Name: s.Name, Profile: s.Profile, Channel: s.Channel, State: s.State.String(),
 			Flag: string(s.Flag), Created: s.Created, LastActivity: s.LastActivity, Stale: a.reg.Stale(s.Name),
 		})

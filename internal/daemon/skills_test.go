@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
@@ -334,7 +334,7 @@ func TestATagChangeDeliversTheAgentsSkillsAtOnce(t *testing.T) {
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "t", Tags: []string{"books"}}, registry.TempInfo{}))
 	var got []string
 	a := agentTagger{reg: reg, skills: func(_ context.Context, name string) { got = append(got, name) }}
-	_, err := a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Add: []string{"garden"}})
+	_, err := a.ChangeAgentTags(context.Background(), "t", apitypes.TagChangeJSON{Add: []string{"garden"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"t"}, got)
 }
@@ -434,7 +434,7 @@ func TestATagAddedToARunningAgentBringsItsSkillsAtOnce(t *testing.T) {
 	wd := filepath.Join(n.stateDir, "temp", "b")
 	require.FileExists(t, filepath.Join(wd, ".pao", "skills", "shelve.md"))
 
-	_, err = n.client.ChangeAgentTags(ctx, "b", local.TagChangeJSON{Add: []string{"garden"}})
+	_, err = n.client.ChangeAgentTags(ctx, "b", apitypes.TagChangeJSON{Add: []string{"garden"}})
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(wd, ".pao", "skills", "water.md"), "delivered as the change is made")
 	require.Eventually(t, func() bool {
@@ -579,7 +579,7 @@ func TestATagTakenAwayStaysListedUntilTheRestart(t *testing.T) {
 	require.Contains(t, readFile(t, filepath.Join(p.Workdir, "CLAUDE.md")), "`docs/ref/`")
 
 	a := agentTagger{reg: reg, skills: r.refresh}
-	_, err := a.ChangeAgentTags(ctx, "a", local.TagChangeJSON{Remove: []string{"ref"}})
+	_, err := a.ChangeAgentTags(ctx, "a", apitypes.TagChangeJSON{Remove: []string{"ref"}})
 	require.NoError(t, err)
 	got := readFile(t, filepath.Join(p.Workdir, "CLAUDE.md"))
 	assert.Contains(t, got, "`docs/ref/`", "still mounted until its next start")

@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 // menuBackend draws a menu with its cursor on red, moves to blue on Down and
@@ -48,9 +48,9 @@ func startMenuNode(t *testing.T) *node {
 	})
 }
 
-func waitPrompt(t *testing.T, n *node) local.PromptQuestionJSON {
+func waitPrompt(t *testing.T, n *node) apitypes.PromptQuestionJSON {
 	t.Helper()
-	var qs []local.PromptQuestionJSON
+	var qs []apitypes.PromptQuestionJSON
 	require.Eventually(t, func() bool {
 		var err error
 		qs, err = n.client.Prompts(context.Background())

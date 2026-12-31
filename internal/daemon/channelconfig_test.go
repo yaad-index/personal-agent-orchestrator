@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
@@ -65,7 +65,7 @@ func channelAPI(t *testing.T, pao string, env map[string]string) *channelConfigA
 
 // putIdentified defines c as its owner's claim would: a token issued for it,
 // posted by its owner in its conversation.
-func putIdentified(ctx context.Context, a *channelConfigAPI, c local.ChannelConfigJSON) error {
+func putIdentified(ctx context.Context, a *channelConfigAPI, c apitypes.ChannelConfigJSON) error {
 	token, _, err := a.claims.issue(c, where{c.Provider, c.Target, c.Owner})
 	if err != nil {
 		return err
@@ -78,8 +78,8 @@ func putIdentified(ctx context.Context, a *channelConfigAPI, c local.ChannelConf
 	return err
 }
 
-func uiChannel(id int, name, provider string) local.ChannelConfigJSON {
-	return local.ChannelConfigJSON{ID: id, Name: name, Provider: provider, Owner: "alice", Target: config.TargetPrivate}
+func uiChannel(id int, name, provider string) apitypes.ChannelConfigJSON {
+	return apitypes.ChannelConfigJSON{ID: id, Name: name, Provider: provider, Owner: "alice", Target: config.TargetPrivate}
 }
 
 func TestTheChannelsAndProvidersAreListedAsTheNextStartWouldHaveThem(t *testing.T) {
@@ -97,12 +97,12 @@ func TestTheChannelsAndProvidersAreListedAsTheNextStartWouldHaveThem(t *testing.
 	assert.True(t, l.Channels[0].Applied)
 	assert.False(t, l.RestartNeeded)
 
-	for _, c := range []local.ChannelConfigJSON{uiChannel(2, "a", "via-file"), uiChannel(3, "b", "via-var")} {
+	for _, c := range []apitypes.ChannelConfigJSON{uiChannel(2, "a", "via-file"), uiChannel(3, "b", "via-var")} {
 		require.NoError(t, putIdentified(ctx, a, c), c.Name)
 	}
 	l, err = a.List(ctx)
 	require.NoError(t, err)
-	byName := map[string]local.ChannelConfigEntryJSON{}
+	byName := map[string]apitypes.ChannelConfigEntryJSON{}
 	for _, c := range l.Channels {
 		byName[c.Name] = c
 	}
@@ -110,12 +110,12 @@ func TestTheChannelsAndProvidersAreListedAsTheNextStartWouldHaveThem(t *testing.
 	assert.True(t, byName["a"].Managed)
 	assert.False(t, byName["a"].Applied)
 
-	prov := map[string]local.ProviderJSON{}
+	prov := map[string]apitypes.ProviderJSON{}
 	for _, p := range l.Providers {
 		prov[p.Name] = p
 	}
 	assert.Len(t, l.Providers, 14)
-	assert.Equal(t, local.ProviderJSON{Name: "mine", Kind: "bot", Credential: local.CredentialStatusJSON{Resolves: true}, Channels: []string{"mine"}}, prov["mine"])
+	assert.Equal(t, apitypes.ProviderJSON{Name: "mine", Kind: "bot", Credential: apitypes.CredentialStatusJSON{Resolves: true}, Channels: []string{"mine"}}, prov["mine"])
 	assert.True(t, prov["via-file"].Credential.Resolves)
 	assert.Equal(t, []string{"a"}, prov["via-file"].Channels)
 	assert.False(t, prov["via-var"].Credential.Resolves, "a variable set after start is not one pao starts with")
@@ -139,10 +139,10 @@ func TestOnlyTheManagedFilesChannelsAreChanged(t *testing.T) {
 	require.NoError(t, err)
 
 	err = putIdentified(ctx, a, uiChannel(1, "mine", "free1"))
-	assert.ErrorIs(t, err, local.ErrConflict)
+	assert.ErrorIs(t, err, apitypes.ErrConflict)
 	assert.Contains(t, err.Error(), "change it there")
-	assert.ErrorIs(t, a.Delete(ctx, "mine"), local.ErrConflict)
-	assert.ErrorIs(t, a.Delete(ctx, "nobody"), local.ErrNotFound)
+	assert.ErrorIs(t, a.Delete(ctx, "mine"), apitypes.ErrConflict)
+	assert.ErrorIs(t, a.Delete(ctx, "nobody"), apitypes.ErrNotFound)
 
 	require.NoError(t, putIdentified(ctx, a, uiChannel(2, "ui", "free1")))
 	require.NoError(t, a.Delete(ctx, "ui"))
@@ -163,7 +163,7 @@ func TestAChangeThatWouldNotStartIsRefusedAndChangesNothing(t *testing.T) {
 	require.NoError(t, putIdentified(ctx, a, uiChannel(2, "ui", "free1")))
 	before, err := os.ReadFile(mf)
 	require.NoError(t, err)
-	for name, c := range map[string]local.ChannelConfigJSON{
+	for name, c := range map[string]apitypes.ChannelConfigJSON{
 		"no provider":      uiChannel(3, "x", ""),
 		"unknown provider": uiChannel(3, "x", "nope"),
 		"a carried one":    uiChannel(3, "x", "mine"),
@@ -171,7 +171,7 @@ func TestAChangeThatWouldNotStartIsRefusedAndChangesNothing(t *testing.T) {
 		"no owner":         {ID: 3, Name: "x", Provider: "free2", Target: config.TargetPrivate},
 	} {
 		err := putIdentified(ctx, a, c)
-		assert.ErrorIs(t, err, local.ErrBadRequest, name)
+		assert.ErrorIs(t, err, apitypes.ErrBadRequest, name)
 		after, rerr := os.ReadFile(mf)
 		require.NoError(t, rerr)
 		assert.Equal(t, before, after, name)
@@ -183,8 +183,8 @@ func TestRedefiningAChannelKeepsItsGroupsTopics(t *testing.T) {
 	require.NoError(t, os.WriteFile(mf, []byte("channels:\n  - id: 2\n    name: ui\n    provider: free1\n    owner: alice\n    target: \"-5/7\"\n"+
 		"    groups:\n      - id: \"-5\"\n        name: crew\n        members: operators\n        topics:\n          - id: \"7\"\n            name: crew-news\n"), 0o600))
 	a := channelAPI(t, pao, nil)
-	c := local.ChannelConfigJSON{ID: 2, Name: "ui", Provider: "free2", Owner: "alice", Target: "-5/7",
-		Groups: []local.GroupConfigJSON{{ID: "-5", Name: "crew"}}}
+	c := apitypes.ChannelConfigJSON{ID: 2, Name: "ui", Provider: "free2", Owner: "alice", Target: "-5/7",
+		Groups: []apitypes.GroupConfigJSON{{ID: "-5", Name: "crew"}}}
 	require.NoError(t, putIdentified(context.Background(), a, c))
 	cfg, err := config.Load(pao)
 	require.NoError(t, err)
@@ -203,7 +203,7 @@ func TestWithoutAManagedFileNothingChanges(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, l.ManagedFile)
 	err = putIdentified(context.Background(), a, uiChannel(2, "ui", "free1"))
-	assert.ErrorIs(t, err, local.ErrConflict)
+	assert.ErrorIs(t, err, apitypes.ErrConflict)
 	assert.ErrorIs(t, err, config.ErrNotManaged)
 	_, err = os.Stat(mf)
 	assert.True(t, os.IsNotExist(err))
@@ -251,7 +251,7 @@ func TestANewChannelIsGivenAnIdNeverUsed(t *testing.T) {
 
 	reuse := uiChannel(7, "squatter", "free3")
 	err = putIdentified(ctx, a, reuse)
-	assert.ErrorIs(t, err, local.ErrBadRequest)
+	assert.ErrorIs(t, err, apitypes.ErrBadRequest)
 	assert.Contains(t, err.Error(), "never reused")
 }
 

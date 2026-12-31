@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 func TestIdentityCommandsCallTheirRoutes(t *testing.T) {
@@ -48,14 +48,14 @@ func TestIdentityCommandsCallTheirRoutes(t *testing.T) {
 func TestIdentityListsPrintOneRowEach(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/identity/subjects" {
-			writeJSON(w, 200, []local.SubjectJSON{
+			writeJSON(w, 200, []apitypes.SubjectJSON{
 				{Name: "alice", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Operator: true, Reaches: "tg"},
 				{Name: "carol", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC)},
 				{Name: "bob", Created: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Permission: "bob-team", Tags: []string{"opus", "ha"}, Skills: "/srv/skills/bob"},
 			})
 			return
 		}
-		writeJSON(w, 200, []local.BindingJSON{{Channel: "chat", Sender: "7", Subject: "alice"}})
+		writeJSON(w, 200, []apitypes.BindingJSON{{Channel: "chat", Sender: "7", Subject: "alice"}})
 	})
 	var out bytes.Buffer
 	require.NoError(t, SubjectsCmd{NodeFlags: s.flags(t)}.run(&out))
@@ -79,10 +79,10 @@ func TestARefusedIdentityCommandIsReportedWithItsStatus(t *testing.T) {
 func TestInviteShowsTheSecretOnceAndListsNeverDo(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			writeJSON(w, 201, local.InvitationJSON{ID: "ab12", Subject: "alice", Secret: "AAAA-BBBB", Expires: time.Date(2026, 11, 16, 9, 15, 0, 0, time.UTC)})
+			writeJSON(w, 201, apitypes.InvitationJSON{ID: "ab12", Subject: "alice", Secret: "AAAA-BBBB", Expires: time.Date(2026, 11, 16, 9, 15, 0, 0, time.UTC)})
 			return
 		}
-		writeJSON(w, 200, []local.InvitationJSON{{ID: "ab12", Subject: "alice", Expires: time.Date(2026, 11, 16, 9, 15, 0, 0, time.UTC)}})
+		writeJSON(w, 200, []apitypes.InvitationJSON{{ID: "ab12", Subject: "alice", Expires: time.Date(2026, 11, 16, 9, 15, 0, 0, time.UTC)}})
 	})
 	var out bytes.Buffer
 	require.NoError(t, InviteCmd{NodeFlags: s.flags(t), Subject: "alice", TTL: 2 * time.Minute}.run(&out))
@@ -117,7 +117,7 @@ func TestOperatorFlagsAndClears(t *testing.T) {
 
 func TestIdentityTagsChangesASubjectsTagsInOneCall(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.TagsJSON{Tags: []string{"opus", "ha"}})
+		writeJSON(w, 200, apitypes.TagsJSON{Tags: []string{"opus", "ha"}})
 	})
 	var out bytes.Buffer
 	require.NoError(t, SubjectTagsCmd{NodeFlags: s.flags(t), Name: "bob", Add: []string{"opus", "ha"}, Remove: []string{"old"}}.run(&out))

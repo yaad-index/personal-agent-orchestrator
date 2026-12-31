@@ -6,7 +6,7 @@ import (
 	"os"
 	"text/tabwriter"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 // StandingCmd groups the standing-binding commands (ADR-0029 points 3 and 8).
@@ -79,7 +79,7 @@ func (c StandingAddCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	b, err := cl.BindStanding(ctx, local.StandingJSON{Agent: c.Agent, Stream: c.Stream, To: c.To, Level: c.Level, Prefix: c.Prefix})
+	b, err := cl.BindStanding(ctx, apitypes.StandingJSON{Agent: c.Agent, Stream: c.Stream, To: c.To, Level: c.Level, Prefix: c.Prefix})
 	if err != nil {
 		return err
 	}
@@ -112,7 +112,7 @@ func (c StandingRemoveCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	b, err := cl.UnbindStanding(ctx, local.StandingJSON{Agent: c.Agent, Stream: c.Stream, To: c.To})
+	b, err := cl.UnbindStanding(ctx, apitypes.StandingJSON{Agent: c.Agent, Stream: c.Stream, To: c.To})
 	if err != nil {
 		return err
 	}

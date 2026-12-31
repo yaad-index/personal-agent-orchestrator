@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
@@ -92,7 +93,7 @@ type node struct {
 	client     *local.Client
 	cancel     context.CancelFunc
 	done       chan error
-	events     chan local.MessageJSON
+	events     chan apitypes.MessageJSON
 
 	// askErrs are the errors of gate questions that could not be asked, kept so
 	// a test waiting for a question that never came can say why.
@@ -333,7 +334,7 @@ func (n *node) runAt(t *testing.T, addr string) {
 	n.client = &local.Client{URL: n.url, Token: n.token}
 	n.cancel = cancel
 	n.done = make(chan error, 1)
-	n.events = make(chan local.MessageJSON, 64)
+	n.events = make(chan apitypes.MessageJSON, 64)
 	done, events, client := n.done, n.events, n.client
 	go func() {
 		// A test node has no pao binary to sandbox with, so it runs its agents
@@ -356,7 +357,7 @@ func (n *node) runAt(t *testing.T, addr string) {
 	streamErr := make(chan error, 1)
 	go func() {
 		defer n.streamWG.Done()
-		streamErr <- client.StreamOpened(ctx, func() { close(opened) }, func(m local.MessageJSON) { events <- m })
+		streamErr <- client.StreamOpened(ctx, func() { close(opened) }, func(m apitypes.MessageJSON) { events <- m })
 	}()
 	select {
 	case <-opened:
@@ -414,7 +415,7 @@ func (n *node) restartInPlace(t *testing.T) {
 
 const operatorTestGrants = `{"version":1,"grants":[{"subject":"operator","kind":"agent","tag":"team"},{"subject":"operator","kind":"agent","tag":"temp"}]}`
 
-func (n *node) next(t *testing.T) local.MessageJSON {
+func (n *node) next(t *testing.T) apitypes.MessageJSON {
 	t.Helper()
 	select {
 	case m := <-n.events:
@@ -423,7 +424,7 @@ func (n *node) next(t *testing.T) local.MessageJSON {
 		n.askMu.Lock()
 		defer n.askMu.Unlock()
 		t.Fatalf("no message on the stream (gate asks that failed: %v)", n.askErrs)
-		return local.MessageJSON{}
+		return apitypes.MessageJSON{}
 	}
 }
 

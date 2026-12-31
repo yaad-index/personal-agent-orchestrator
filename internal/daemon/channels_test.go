@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -144,7 +144,7 @@ func TestInboundThroughAChannelIsRecordedRoutedAndAttributedBySubject(t *testing
 	rej, err := n.client.Rejected(ctx)
 	require.NoError(t, err)
 	require.Len(t, rej, 1)
-	assert.Equal(t, local.RejectedJSON{Channel: "chat", Sender: "900", Kind: "message", Reason: "no subject", First: rej[0].First, Last: rej[0].Last, Count: 1, Payload: "RAW-1"}, rej[0])
+	assert.Equal(t, apitypes.RejectedJSON{Channel: "chat", Sender: "900", Kind: "message", Reason: "no subject", First: rej[0].First, Last: rej[0].Last, Count: 1, Payload: "RAW-1"}, rej[0])
 
 	require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
 	inv, err := n.client.Invite(ctx, "alice", time.Hour)
@@ -158,13 +158,13 @@ func TestInboundThroughAChannelIsRecordedRoutedAndAttributedBySubject(t *testing
 	assert.Nil(t, res.Delivery)
 
 	// granted bee as a person, alice reaches it without being the operator
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "person:alice", Kind: "agent", Name: "bee"})
+	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "person:alice", Kind: "agent", Name: "bee"})
 	require.NoError(t, err)
 	res, err = bot.h.ReceiveFromChannel(ctx, comm.ChannelInbound{Channel: "chat", Sender: "900", Text: "hello", Target: core.Target{Kind: core.ByName, Value: "bee"}, Native: "54"})
 	require.NoError(t, err)
 	require.NotNil(t, res.Delivery, "the owner steers her channel, within her own reach")
 	assert.Equal(t, "alice", res.Delivery.Message.Sender)
-	_, err = n.client.RemoveGrant(ctx, local.GrantJSON{Subject: "person:alice", Kind: "agent", Name: "bee"})
+	_, err = n.client.RemoveGrant(ctx, apitypes.GrantJSON{Subject: "person:alice", Kind: "agent", Name: "bee"})
 	require.NoError(t, err)
 
 	require.NoError(t, n.client.SetOperator(ctx, "alice", true))

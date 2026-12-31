@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -79,17 +79,17 @@ const budgetFiguresFile = "budget-figures.json"
 // budgetJSON is every account's budget in the local channel's shape. Headroom
 // is judged by the zero rule, every window above 0: an agent's own rule may be
 // stricter.
-func budgetJSON(b *budget.Book) func() []local.BudgetJSON {
-	return func() []local.BudgetJSON {
-		var out []local.BudgetJSON
+func budgetJSON(b *budget.Book) func() []apitypes.BudgetJSON {
+	return func() []apitypes.BudgetJSON {
+		var out []apitypes.BudgetJSON
 		for _, s := range b.All() {
 			decision := b.Preview(s.Account, core.BudgetRule{})
-			j := local.BudgetJSON{Rule: decision.Rule, Account: s.Account, State: string(s.State), Fault: s.Fault, Unknown: s.Unknown, Bootstrap: s.Bootstrap,
+			j := apitypes.BudgetJSON{Rule: decision.Rule, Account: s.Account, State: string(s.State), Fault: s.Fault, Unknown: s.Unknown, Bootstrap: s.Bootstrap,
 				Retrying: s.Retrying, RetryAt: s.RetryAt, Since: s.Since, Headroom: decision.Allowed}
 			if s.State == budget.Readable || (s.State == budget.Unknown && !s.ReadAt.IsZero()) {
-				j.Week = &local.BudgetWindowJSON{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets}
+				j.Week = &apitypes.BudgetWindowJSON{Left: s.Figure.Week.Left, Resets: s.Figure.Week.Resets}
 				if !s.WeeklyOnly {
-					j.FiveHour = &local.BudgetWindowJSON{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}
+					j.FiveHour = &apitypes.BudgetWindowJSON{Left: s.Figure.FiveHour.Left, Resets: s.Figure.FiveHour.Resets}
 				}
 				j.ReadAt = s.ReadAt
 			}

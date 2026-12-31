@@ -10,20 +10,20 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 func mountsReply(cleaned *bool) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			*cleaned = true
-			writeJSON(w, http.StatusOK, local.MountCleanJSON{Removed: []local.LeftoverJSON{{Kind: "mount point", Agent: "old", Path: "/work/old/data"}}})
+			writeJSON(w, http.StatusOK, apitypes.MountCleanJSON{Removed: []apitypes.LeftoverJSON{{Kind: "mount point", Agent: "old", Path: "/work/old/data"}}})
 			return
 		}
-		writeJSON(w, http.StatusOK, local.MountsJSON{
-			Mounts:    []local.HeldMountJSON{{Agent: "a", Tags: []string{"docs"}, Folder: "/srv/docs", At: "docs", Mode: "ro"}},
-			Pending:   []local.PendingMountJSON{{Agent: "a", Message: "Tag docs was removed. a keeps /srv/docs at docs until its next restart."}},
-			Leftovers: []local.LeftoverJSON{{Kind: "mount point", Agent: "old", Path: "/work/old/data"}},
+		writeJSON(w, http.StatusOK, apitypes.MountsJSON{
+			Mounts:    []apitypes.HeldMountJSON{{Agent: "a", Tags: []string{"docs"}, Folder: "/srv/docs", At: "docs", Mode: "ro"}},
+			Pending:   []apitypes.PendingMountJSON{{Agent: "a", Message: "Tag docs was removed. a keeps /srv/docs at docs until its next restart."}},
+			Leftovers: []apitypes.LeftoverJSON{{Kind: "mount point", Agent: "old", Path: "/work/old/data"}},
 		})
 	}
 }
@@ -51,9 +51,9 @@ func TestMountsCleanAsksFirstUnlessYes(t *testing.T) {
 	require.NoError(t, MountsCleanCmd{NodeFlags: s.flags(t)}.run(strings.NewReader("y\n"), &out))
 	assert.True(t, cleaned)
 	assert.Contains(t, out.String(), "removed 1\n")
-	var req local.MountCleanRequestJSON
+	var req apitypes.MountCleanRequestJSON
 	require.NoError(t, json.Unmarshal([]byte(s.body), &req))
-	assert.Equal(t, []local.LeftoverJSON{{Kind: "mount point", Agent: "old", Path: "/work/old/data"}}, req.Leftovers, "the clean carries the leftovers shown")
+	assert.Equal(t, []apitypes.LeftoverJSON{{Kind: "mount point", Agent: "old", Path: "/work/old/data"}}, req.Leftovers, "the clean carries the leftovers shown")
 
 	cleaned = false
 	out.Reset()
@@ -64,7 +64,7 @@ func TestMountsCleanAsksFirstUnlessYes(t *testing.T) {
 
 func TestMountsCleanWithNothingLeftSaysSo(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, local.MountsJSON{})
+		writeJSON(w, http.StatusOK, apitypes.MountsJSON{})
 	})
 	var out bytes.Buffer
 	require.NoError(t, MountsCleanCmd{NodeFlags: s.flags(t)}.run(strings.NewReader(""), &out))

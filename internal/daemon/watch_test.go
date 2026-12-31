@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
@@ -49,7 +49,7 @@ func launchTestAgent(t *testing.T, n *node, agent string) {
 
 // watching is a watch the operator has open through a node's local channel.
 type watching struct {
-	lines chan local.WatchLineJSON
+	lines chan apitypes.WatchLineJSON
 	end   chan error
 	stop  context.CancelFunc
 }
@@ -57,15 +57,15 @@ type watching struct {
 func watch(t *testing.T, n *node, agent string, level, entries int) *watching {
 	t.Helper()
 	ctx, stop := context.WithCancel(context.Background())
-	w := &watching{lines: make(chan local.WatchLineJSON, 64), end: make(chan error, 1), stop: stop}
+	w := &watching{lines: make(chan apitypes.WatchLineJSON, 64), end: make(chan error, 1), stop: stop}
 	t.Cleanup(stop)
 	go func() {
-		w.end <- n.client.Watch(ctx, agent, level, entries, func(l local.WatchLineJSON) { w.lines <- l })
+		w.end <- n.client.Watch(ctx, agent, level, entries, func(l apitypes.WatchLineJSON) { w.lines <- l })
 	}()
 	return w
 }
 
-func (w *watching) next(t *testing.T) local.WatchLineJSON {
+func (w *watching) next(t *testing.T) apitypes.WatchLineJSON {
 	t.Helper()
 	select {
 	case l := <-w.lines:
@@ -75,7 +75,7 @@ func (w *watching) next(t *testing.T) local.WatchLineJSON {
 	case <-time.After(10 * time.Second):
 		t.Fatal("no line in the watch")
 	}
-	return local.WatchLineJSON{}
+	return apitypes.WatchLineJSON{}
 }
 
 func (w *watching) none(t *testing.T, d time.Duration, why string) {
@@ -92,7 +92,7 @@ func refused(t *testing.T, n *node, agent string, level, entries int) error {
 	t.Helper()
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
-	err := n.client.Watch(ctx, agent, level, entries, func(local.WatchLineJSON) {})
+	err := n.client.Watch(ctx, agent, level, entries, func(apitypes.WatchLineJSON) {})
 	require.Error(t, err, "the watch was admitted")
 	return err
 }
@@ -229,7 +229,7 @@ func TestANodeServesAtMostItsBoundOfWatchesAndFreesASlotWhenOneEnds(t *testing.T
 		defer stop()
 		got := make(chan struct{}, 1)
 		go func() {
-			_ = n.client.Watch(ctx, "bee", 1, 1, func(local.WatchLineJSON) {
+			_ = n.client.Watch(ctx, "bee", 1, 1, func(apitypes.WatchLineJSON) {
 				select {
 				case got <- struct{}{}:
 				default:

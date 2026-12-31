@@ -8,13 +8,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 func TestAccessGrantPostsTheGrantAndSaysWhatItGave(t *testing.T) {
 	changed := true
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.GrantChangeJSON{Changed: changed})
+		writeJSON(w, 200, apitypes.GrantChangeJSON{Changed: changed})
 	})
 	var out bytes.Buffer
 	require.NoError(t, AccessGrantCmd{NodeFlags: s.flags(t), Subject: "agent:a", grantTarget: grantTarget{Tag: "team"}}.run(&out))
@@ -30,7 +30,7 @@ func TestAccessGrantPostsTheGrantAndSaysWhatItGave(t *testing.T) {
 
 func TestAccessRevokeDeletesByQuery(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.GrantChangeJSON{Changed: false})
+		writeJSON(w, 200, apitypes.GrantChangeJSON{Changed: false})
 	})
 	var out bytes.Buffer
 	require.NoError(t, AccessRevokeCmd{NodeFlags: s.flags(t), Subject: "agent:a", grantTarget: grantTarget{Agent: "b"}}.run(&out))
@@ -40,7 +40,7 @@ func TestAccessRevokeDeletesByQuery(t *testing.T) {
 
 func TestAccessGrantsListsOneRowEach(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.GrantsJSON{Version: 3, Grants: []local.GrantJSON{
+		writeJSON(w, 200, apitypes.GrantsJSON{Version: 3, Grants: []apitypes.GrantJSON{
 			{Subject: "agent:a", Kind: "agent", Tag: "team"}, {Subject: "agent:a", Kind: "agent", Name: "b"}}})
 	})
 	var out bytes.Buffer
@@ -51,7 +51,7 @@ func TestAccessGrantsListsOneRowEach(t *testing.T) {
 
 func TestAGrantNeedsExactlyOneTarget(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.GrantChangeJSON{Changed: true})
+		writeJSON(w, 200, apitypes.GrantChangeJSON{Changed: true})
 	})
 	f := s.flags(t)
 	defer func() { assert.Empty(t, s.path, "nothing was sent") }()
@@ -62,7 +62,7 @@ func TestAGrantNeedsExactlyOneTarget(t *testing.T) {
 
 func TestAToolGrantIsOfKindTool(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.GrantChangeJSON{Changed: true})
+		writeJSON(w, 200, apitypes.GrantChangeJSON{Changed: true})
 	})
 	var out bytes.Buffer
 	require.NoError(t, AccessGrantCmd{NodeFlags: s.flags(t), Subject: "agent:a", grantTarget: grantTarget{ToolTag: "research"}}.run(&out))

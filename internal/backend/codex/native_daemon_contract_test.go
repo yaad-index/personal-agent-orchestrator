@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
@@ -86,7 +87,7 @@ func checkNativeWatch(t *testing.T, ctx context.Context, c local.Client, f codex
 		require.Len(t, blocked.Results, 1)
 		require.Contains(t, blocked.Results[0].Error, "readiness")
 		require.False(t, blocked.Results[0].Launched)
-		err = c.Watch(ctx, name, 1, 20, func(local.WatchLineJSON) {
+		err = c.Watch(ctx, name, 1, 20, func(apitypes.WatchLineJSON) {
 			t.Error("watch leaked a message without a session claim")
 		})
 		require.ErrorContains(t, err, "recorded session")
@@ -95,10 +96,10 @@ func checkNativeWatch(t *testing.T, ctx context.Context, c local.Client, f codex
 	before, err := c.Budget(ctx)
 	require.NoError(t, err)
 	require.Len(t, before, 1)
-	lines := make(chan local.WatchLineJSON, 32)
+	lines := make(chan apitypes.WatchLineJSON, 32)
 	end := make(chan error, 1)
 	go func() {
-		end <- c.Watch(ctx, name, 1, 20, func(line local.WatchLineJSON) {
+		end <- c.Watch(ctx, name, 1, 20, func(line apitypes.WatchLineJSON) {
 			select {
 			case lines <- line:
 			case <-ctx.Done():
@@ -136,7 +137,7 @@ func checkNativeWatch(t *testing.T, ctx context.Context, c local.Client, f codex
 	content := make(chan string, 1)
 	stream := make(chan error, 1)
 	go func() {
-		stream <- c.StreamOpened(ctx, func() { close(opened) }, func(m local.MessageJSON) {
+		stream <- c.StreamOpened(ctx, func() { close(opened) }, func(m apitypes.MessageJSON) {
 			if m.Sender == name && m.Kind == "content" {
 				select {
 				case content <- m.Text:

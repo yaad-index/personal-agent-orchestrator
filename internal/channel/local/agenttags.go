@@ -5,21 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 // AgentTagger changes the tags an agent carries while it runs (ADR-0068 point
 // 7). It is the operator's act alone: the bearer token identifies only the
 // operator, and no agent reaches this surface, so no agent changes its own.
 type AgentTagger interface {
-	ChangeAgentTags(ctx context.Context, name string, change TagChangeJSON) (AgentTagsJSON, error)
-}
-
-// AgentTagsJSON is what an agent carries after a change of its tags, and a
-// line for each change to its mounts that waits for its next restart
-// (ADR-0144).
-type AgentTagsJSON struct {
-	Tags   []string `json:"tags"`
-	Mounts []string `json:"mounts,omitempty"`
+	ChangeAgentTags(ctx context.Context, name string, change apitypes.TagChangeJSON) (apitypes.AgentTagsJSON, error)
 }
 
 // WithAgentTags serves the route that changes an agent's tags.
@@ -30,7 +24,7 @@ func (s *Server) registerAgentTags(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("PATCH /v1/agents/{name}/tags", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		var req TagChangeJSON
+		var req apitypes.TagChangeJSON
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "bad request body")
 			return
@@ -49,8 +43,8 @@ func (s *Server) registerAgentTags(mux *http.ServeMux) {
 
 // ChangeAgentTags changes the tags an agent carries and returns them, with
 // the changes to its mounts that wait for its next restart.
-func (c *Client) ChangeAgentTags(ctx context.Context, name string, change TagChangeJSON) (AgentTagsJSON, error) {
-	var out AgentTagsJSON
+func (c *Client) ChangeAgentTags(ctx context.Context, name string, change apitypes.TagChangeJSON) (apitypes.AgentTagsJSON, error) {
+	var out apitypes.AgentTagsJSON
 	err := c.do(ctx, http.MethodPatch, "/v1/agents/"+url.PathEscape(name)+"/tags", change, http.StatusOK, &out)
 	return out, err
 }

@@ -8,21 +8,23 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 type fakeReload struct {
-	out   ReloadJSON
+	out   apitypes.ReloadJSON
 	err   error
 	calls int
 }
 
-func (f *fakeReload) Reload(context.Context) (ReloadJSON, error) {
+func (f *fakeReload) Reload(context.Context) (apitypes.ReloadJSON, error) {
 	f.calls++
 	return f.out, f.err
 }
 
 func TestAReloadIsTheOperatorsAndReportsWhatItDid(t *testing.T) {
-	r := &fakeReload{out: ReloadJSON{Applied: []string{"Tags"}}}
+	r := &fakeReload{out: apitypes.ReloadJSON{Applied: []string{"Tags"}}}
 	_, ts := newServer(t, &fakeLayer{}, WithReload(r))
 	assert.Equal(t, http.StatusUnauthorized, do(t, ts, http.MethodPost, "/v1/reload", "", "").StatusCode)
 	assert.Equal(t, 0, r.calls, "an unauthenticated reload reads nothing")
@@ -30,7 +32,7 @@ func TestAReloadIsTheOperatorsAndReportsWhatItDid(t *testing.T) {
 	c := &Client{URL: ts.URL, Token: token}
 	got, err := c.Reload(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, ReloadJSON{Applied: []string{"Tags"}, Notes: []string{}}, got)
+	assert.Equal(t, apitypes.ReloadJSON{Applied: []string{"Tags"}, Notes: []string{}}, got)
 
 	r.err = errors.New("the configuration was not reloaded: it changes Listen, which only a restart takes of pao")
 	_, err = c.Reload(context.Background())

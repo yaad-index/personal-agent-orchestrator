@@ -30,7 +30,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
@@ -106,7 +105,7 @@ type Server struct {
 	adminApplied func()
 	// mounts lists and cleans up the folders tags mount into agents; nil
 	// offers neither tool.
-	mounts     local.Mounts
+	mounts     Mounts
 	tasks      Tasks
 	reportTurn func(string, map[string]any) string
 	// triggers are the operator's triggers as a task-admin agent may ask to

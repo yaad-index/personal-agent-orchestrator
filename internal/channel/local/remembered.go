@@ -9,34 +9,9 @@ import (
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
-
-// RememberedJSON is an approval the operator asked the gate to remember: the
-// tool, and either the input it allows, as a regular expression, or the one
-// command it allows.
-type RememberedJSON struct {
-	Tool  string `json:"tool"`
-	Match string `json:"match,omitempty"`
-	// Input is the exact input Match allows, when Match allows exactly one;
-	// an approval remembers the input it was given, so it nearly always does.
-	Input   string          `json:"input,omitempty"`
-	Command *action.Command `json:"command,omitempty"`
-	// Scope is how much of Command it allows: empty for exactly it, "any"
-	// for it with any arguments (ADR-0091).
-	Scope string `json:"scope,omitempty"`
-}
-
-// RememberedListJSON is the remembered approvals, in the order the gate checks
-// them.
-type RememberedListJSON struct {
-	Rules []RememberedJSON `json:"rules"`
-}
-
-// ForgetJSON says whether taking an approval back changed anything.
-type ForgetJSON struct {
-	Changed bool `json:"changed"`
-}
 
 // RememberedRules is the gate's store of remembered approvals, as the
 // operator's surface reads and takes them back. Only an approval is taken back:
@@ -50,16 +25,6 @@ type RememberedRules interface {
 	RememberCommands(tool string, cmds []action.Command, scope gate.Scope) error
 }
 
-// RememberJSON is an approval to remember, as an "always" answer would: a tool
-// with either the exact input it allows or the one command it allows, with
-// that command's scope.
-type RememberJSON struct {
-	Tool    string          `json:"tool"`
-	Input   json.RawMessage `json:"input,omitempty"`
-	Command *action.Command `json:"command,omitempty"`
-	Scope   string          `json:"scope,omitempty"`
-}
-
 // WithRemembered serves the routes that list and take back remembered
 // approvals.
 func WithRemembered(r RememberedRules) Option { return func(s *Server) { s.remembered = r } }
@@ -68,22 +33,6 @@ func WithRemembered(r RememberedRules) Option { return func(s *Server) { s.remem
 // them.
 type FenceRules interface {
 	Fences() []gate.Rule
-}
-
-// FenceJSON is one of the node's deny or ask rules: on which tool, over which
-// input. Tool is the action name the gate judges a call under, as an approval
-// names it. A tag carries danger groups, not rules (ADR-0114).
-type FenceJSON struct {
-	Tool   string `json:"tool"`
-	Match  string `json:"match,omitempty"`
-	Input  string `json:"input,omitempty"`
-	Effect string `json:"effect"`
-}
-
-// FenceListJSON is every deny and ask rule the gate applies, from the policy
-// file, in the order it checks them.
-type FenceListJSON struct {
-	Rules []FenceJSON `json:"rules"`
 }
 
 // WithFences serves the route that lists every deny and ask rule (ADR-0076
@@ -97,9 +46,9 @@ func (s *Server) registerFences(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("GET /v1/policy/rules", s.auth(func(w http.ResponseWriter, _ *http.Request) {
-		out := FenceListJSON{Rules: []FenceJSON{}}
+		out := apitypes.FenceListJSON{Rules: []apitypes.FenceJSON{}}
 		for _, r := range s.fences.Fences() {
-			out.Rules = append(out.Rules, FenceJSON{Tool: r.Tool, Match: r.Match, Input: literalInput(r.Match), Effect: string(r.Effect)})
+			out.Rules = append(out.Rules, apitypes.FenceJSON{Tool: r.Tool, Match: r.Match, Input: literalInput(r.Match), Effect: string(r.Effect)})
 		}
 		writeJSON(w, http.StatusOK, out)
 	}))
@@ -110,16 +59,16 @@ func (s *Server) registerRemembered(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("GET /v1/policy/remembered", s.auth(func(w http.ResponseWriter, _ *http.Request) {
-		out := RememberedListJSON{Rules: []RememberedJSON{}}
+		out := apitypes.RememberedListJSON{Rules: []apitypes.RememberedJSON{}}
 		for _, r := range s.remembered.Remembered() {
-			out.Rules = append(out.Rules, RememberedJSON{Tool: r.Tool, Match: r.Match, Input: literalInput(r.Match), Command: r.Command, Scope: string(r.Scope)})
+			out.Rules = append(out.Rules, apitypes.RememberedJSON{Tool: r.Tool, Match: r.Match, Input: literalInput(r.Match), Command: r.Command, Scope: string(r.Scope)})
 		}
 		writeJSON(w, http.StatusOK, out)
 	}))
 	// An approval is added as an "always" answer adds it: exactly one input,
 	// or one command with its scope, never a pattern.
 	mux.HandleFunc("POST /v1/policy/remembered", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		var in RememberJSON
+		var in apitypes.RememberJSON
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&in); err != nil {
@@ -203,7 +152,7 @@ func (s *Server) registerRemembered(mux *http.ServeMux) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, ForgetJSON{Changed: changed})
+		writeJSON(w, http.StatusOK, apitypes.ForgetJSON{Changed: changed})
 	}))
 }
 
@@ -228,27 +177,27 @@ func literalInput(match string) string {
 }
 
 // Fences lists every deny and ask rule.
-func (c *Client) Fences(ctx context.Context) (FenceListJSON, error) {
-	var out FenceListJSON
+func (c *Client) Fences(ctx context.Context) (apitypes.FenceListJSON, error) {
+	var out apitypes.FenceListJSON
 	err := c.do(ctx, http.MethodGet, "/v1/policy/rules", nil, http.StatusOK, &out)
 	return out, err
 }
 
 // Remembered lists the remembered approvals.
-func (c *Client) Remembered(ctx context.Context) (RememberedListJSON, error) {
-	var out RememberedListJSON
+func (c *Client) Remembered(ctx context.Context) (apitypes.RememberedListJSON, error) {
+	var out apitypes.RememberedListJSON
 	err := c.do(ctx, http.MethodGet, "/v1/policy/remembered", nil, http.StatusOK, &out)
 	return out, err
 }
 
 // Remember adds a remembered approval, as an "always" answer would.
-func (c *Client) Remember(ctx context.Context, in RememberJSON) error {
+func (c *Client) Remember(ctx context.Context, in apitypes.RememberJSON) error {
 	return c.do(ctx, http.MethodPost, "/v1/policy/remembered", in, http.StatusOK, nil)
 }
 
 // Forget takes a remembered approval back: of tool, the one with match, or with
 // cmd the one for that command with scope.
-func (c *Client) Forget(ctx context.Context, tool, match string, cmd *action.Command, scope string) (ForgetJSON, error) {
+func (c *Client) Forget(ctx context.Context, tool, match string, cmd *action.Command, scope string) (apitypes.ForgetJSON, error) {
 	q := url.Values{"tool": {tool}}
 	if cmd != nil {
 		q.Set("command", cmd.Canonical())
@@ -258,7 +207,7 @@ func (c *Client) Forget(ctx context.Context, tool, match string, cmd *action.Com
 	} else {
 		q.Set("match", match)
 	}
-	var out ForgetJSON
+	var out apitypes.ForgetJSON
 	err := c.do(ctx, http.MethodDelete, "/v1/policy/remembered?"+q.Encode(), nil, http.StatusOK, &out)
 	return out, err
 }

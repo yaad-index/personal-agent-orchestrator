@@ -5,7 +5,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 // AccessCmd groups the access-matrix commands (ADR-0005, ADR-0012).
@@ -24,7 +24,7 @@ type grantTarget struct {
 	ToolTag string `name:"tool-tag" help:"Every such tool carrying this tag." xor:"target"`
 }
 
-func (t grantTarget) grant(subject string) (local.GrantJSON, error) {
+func (t grantTarget) grant(subject string) (apitypes.GrantJSON, error) {
 	set := 0
 	for _, v := range []string{t.Agent, t.Tag, t.Tool, t.ToolTag} {
 		if v != "" {
@@ -32,17 +32,17 @@ func (t grantTarget) grant(subject string) (local.GrantJSON, error) {
 		}
 	}
 	if set != 1 {
-		return local.GrantJSON{}, fmt.Errorf("give exactly one of --agent, --tag, --tool and --tool-tag")
+		return apitypes.GrantJSON{}, fmt.Errorf("give exactly one of --agent, --tag, --tool and --tool-tag")
 	}
 	switch {
 	case t.Tool != "" || t.ToolTag != "":
-		return local.GrantJSON{Subject: subject, Kind: "tool", Name: t.Tool, Tag: t.ToolTag}, nil
+		return apitypes.GrantJSON{Subject: subject, Kind: "tool", Name: t.Tool, Tag: t.ToolTag}, nil
 	default:
-		return local.GrantJSON{Subject: subject, Kind: "agent", Name: t.Agent, Tag: t.Tag}, nil
+		return apitypes.GrantJSON{Subject: subject, Kind: "agent", Name: t.Agent, Tag: t.Tag}, nil
 	}
 }
 
-func describeGrant(g local.GrantJSON) string {
+func describeGrant(g apitypes.GrantJSON) string {
 	if g.Tag != "" {
 		return fmt.Sprintf("%ss tagged %s", g.Kind, g.Tag)
 	}

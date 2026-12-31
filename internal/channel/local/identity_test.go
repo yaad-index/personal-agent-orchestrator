@@ -9,24 +9,26 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 type fakeIdentity struct {
-	invitations []InvitationJSON
+	invitations []apitypes.InvitationJSON
 	gotTTL      time.Duration
 	gotID       string
 	gotOp       bool
-	gotTags     TagChangeJSON
+	gotTags     apitypes.TagChangeJSON
 
-	subjects []SubjectJSON
-	bindings []BindingJSON
+	subjects []apitypes.SubjectJSON
+	bindings []apitypes.BindingJSON
 	err      error
 
 	gotName, gotChannel, gotSender, gotSubject string
 	gotPurpose, gotPermission                  string
 	gotLevel                                   string
 	gotSkills                                  string
-	gotBind                                    BindingJSON
+	gotBind                                    apitypes.BindingJSON
 }
 
 func (f *fakeIdentity) SetSkills(_ context.Context, n, dir string) error {
@@ -39,13 +41,18 @@ func (f *fakeIdentity) RemoveSubject(_ context.Context, n string) error {
 	f.gotName = n
 	return f.err
 }
-func (f *fakeIdentity) Subjects(context.Context) ([]SubjectJSON, error) { return f.subjects, f.err }
-func (f *fakeIdentity) Bind(_ context.Context, b BindingJSON) error     { f.gotBind = b; return f.err }
+func (f *fakeIdentity) Subjects(context.Context) ([]apitypes.SubjectJSON, error) {
+	return f.subjects, f.err
+}
+func (f *fakeIdentity) Bind(_ context.Context, b apitypes.BindingJSON) error {
+	f.gotBind = b
+	return f.err
+}
 func (f *fakeIdentity) Revoke(_ context.Context, c, s string) error {
 	f.gotChannel, f.gotSender = c, s
 	return f.err
 }
-func (f *fakeIdentity) Bindings(_ context.Context, s string) ([]BindingJSON, error) {
+func (f *fakeIdentity) Bindings(_ context.Context, s string) ([]apitypes.BindingJSON, error) {
 	f.gotSubject = s
 	return f.bindings, f.err
 }
@@ -54,7 +61,7 @@ func (f *fakeIdentity) SetOperator(_ context.Context, n string, on bool) error {
 	f.gotName, f.gotOp = n, on
 	return f.err
 }
-func (f *fakeIdentity) ChangeTags(_ context.Context, n string, c TagChangeJSON) ([]string, error) {
+func (f *fakeIdentity) ChangeTags(_ context.Context, n string, c apitypes.TagChangeJSON) ([]string, error) {
 	f.gotName, f.gotTags = n, c
 	return append([]string{"kept"}, c.Add...), f.err
 }
@@ -70,11 +77,11 @@ func (f *fakeIdentity) SetPermission(_ context.Context, n, ch string) error {
 	f.gotName, f.gotPermission = n, ch
 	return f.err
 }
-func (f *fakeIdentity) Invite(_ context.Context, subject string, ttl time.Duration) (InvitationJSON, error) {
+func (f *fakeIdentity) Invite(_ context.Context, subject string, ttl time.Duration) (apitypes.InvitationJSON, error) {
 	f.gotSubject, f.gotTTL = subject, ttl
-	return InvitationJSON{ID: "ab12", Subject: subject, Secret: "S-E-C"}, f.err
+	return apitypes.InvitationJSON{ID: "ab12", Subject: subject, Secret: "S-E-C"}, f.err
 }
-func (f *fakeIdentity) Invitations(context.Context) ([]InvitationJSON, error) {
+func (f *fakeIdentity) Invitations(context.Context) ([]apitypes.InvitationJSON, error) {
 	return f.invitations, f.err
 }
 func (f *fakeIdentity) RevokeInvitation(_ context.Context, id string) error {
@@ -114,8 +121,8 @@ func TestIdentityRoutesNeedTheBearerToken(t *testing.T) {
 
 func TestTheClientReachesEachIdentityOperation(t *testing.T) {
 	f := &fakeIdentity{
-		subjects: []SubjectJSON{{Name: "alice", Created: time.Unix(5, 0).UTC()}},
-		bindings: []BindingJSON{{Channel: "chat", Sender: "1", Subject: "alice"}},
+		subjects: []apitypes.SubjectJSON{{Name: "alice", Created: time.Unix(5, 0).UTC()}},
+		bindings: []apitypes.BindingJSON{{Channel: "chat", Sender: "1", Subject: "alice"}},
 	}
 	c := identityClient(t, f)
 	ctx := context.Background()
@@ -140,11 +147,11 @@ func TestTheClientReachesEachIdentityOperation(t *testing.T) {
 	assert.Equal(t, [2]string{"bob", "/srv/skills/bob"}, [2]string{f.gotName, f.gotSkills})
 	require.NoError(t, c.SetSubjectSkills(ctx, "bob", ""))
 	assert.Empty(t, f.gotSkills, "empty: no source of their own")
-	tags, err := c.ChangeSubjectTags(ctx, "bob", TagChangeJSON{Add: []string{"opus"}, Remove: []string{"ha"}})
+	tags, err := c.ChangeSubjectTags(ctx, "bob", apitypes.TagChangeJSON{Add: []string{"opus"}, Remove: []string{"ha"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"kept", "opus"}, tags)
 	assert.Equal(t, "bob", f.gotName)
-	assert.Equal(t, TagChangeJSON{Add: []string{"opus"}, Remove: []string{"ha"}}, f.gotTags)
+	assert.Equal(t, apitypes.TagChangeJSON{Add: []string{"opus"}, Remove: []string{"ha"}}, f.gotTags)
 
 	bs, err := c.Bindings(ctx, "alice")
 	require.NoError(t, err)
@@ -154,8 +161,8 @@ func TestTheClientReachesEachIdentityOperation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, f.gotSubject)
 
-	require.NoError(t, c.Bind(ctx, BindingJSON{Channel: "chat", Sender: "2", Subject: "bob"}))
-	assert.Equal(t, BindingJSON{Channel: "chat", Sender: "2", Subject: "bob"}, f.gotBind)
+	require.NoError(t, c.Bind(ctx, apitypes.BindingJSON{Channel: "chat", Sender: "2", Subject: "bob"}))
+	assert.Equal(t, apitypes.BindingJSON{Channel: "chat", Sender: "2", Subject: "bob"}, f.gotBind)
 	require.NoError(t, c.Revoke(ctx, "chat", "id/with slash&amp"))
 	assert.Equal(t, [2]string{"chat", "id/with slash&amp"}, [2]string{f.gotChannel, f.gotSender}, "the sender id travels intact")
 }
@@ -177,12 +184,12 @@ func TestIdentityErrorsKeepTheirStatus(t *testing.T) {
 	for _, c := range []struct {
 		err  error
 		want string
-	}{{ErrNotFound, "404"}, {ErrConflict, "409"}, {ErrBadRequest, "400"}} {
+	}{{apitypes.ErrNotFound, "404"}, {apitypes.ErrConflict, "409"}, {apitypes.ErrBadRequest, "400"}} {
 		cl := identityClient(t, &fakeIdentity{err: c.err})
 		for name, err := range map[string]error{
 			"add":     cl.AddSubject(ctx, "x"),
 			"remove":  cl.RemoveSubject(ctx, "x"),
-			"bind":    cl.Bind(ctx, BindingJSON{}),
+			"bind":    cl.Bind(ctx, apitypes.BindingJSON{}),
 			"revoke":  cl.Revoke(ctx, "c", "s"),
 			"binding": func() error { _, e := cl.Bindings(ctx, ""); return e }(),
 			"subject": func() error { _, e := cl.Subjects(ctx); return e }(),
@@ -206,7 +213,7 @@ func TestABadIdentityBodyIsRefused(t *testing.T) {
 }
 
 func TestTheClientIssuesListsAndRevokesInvitations(t *testing.T) {
-	f := &fakeIdentity{invitations: []InvitationJSON{{ID: "ab12", Subject: "alice", Expires: time.Unix(9, 0).UTC()}}}
+	f := &fakeIdentity{invitations: []apitypes.InvitationJSON{{ID: "ab12", Subject: "alice", Expires: time.Unix(9, 0).UTC()}}}
 	c := identityClient(t, f)
 	ctx := context.Background()
 
@@ -243,7 +250,7 @@ func TestInvitationRoutesNeedTheTokenAndARefusedOneKeepsItsStatus(t *testing.T) 
 	resp = do(t, ts, "POST", "/v1/identity/invitations", `{nope`, bearer())
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 
-	cl := identityClient(t, &fakeIdentity{err: ErrNotFound})
+	cl := identityClient(t, &fakeIdentity{err: apitypes.ErrNotFound})
 	_, err := cl.Invite(context.Background(), "ghost", 0)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "404")
@@ -262,7 +269,7 @@ func TestTheClientFlagsAndClearsAnOperator(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, do(t, ts, "PUT", "/v1/identity/subjects/a/operator", `{"operator":true}`, "").StatusCode)
 	assert.Equal(t, http.StatusBadRequest, do(t, ts, "PUT", "/v1/identity/subjects/a/operator", `{nope`, bearer()).StatusCode)
 
-	cl := identityClient(t, &fakeIdentity{err: ErrNotFound})
+	cl := identityClient(t, &fakeIdentity{err: apitypes.ErrNotFound})
 	err := cl.SetOperator(context.Background(), "ghost", true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "404")

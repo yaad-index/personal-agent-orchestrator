@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
@@ -18,11 +19,11 @@ import (
 // listTasks is a TasksAPI that only lists.
 type listTasks struct {
 	TasksAPI
-	tasks []TaskJSON
+	tasks []apitypes.TaskJSON
 	err   error
 }
 
-func (l listTasks) List(context.Context) ([]TaskJSON, error) { return l.tasks, l.err }
+func (l listTasks) List(context.Context) ([]apitypes.TaskJSON, error) { return l.tasks, l.err }
 
 func TestMetricsAreServedOnlyWhenWiredAndOnlyWithTheToken(t *testing.T) {
 	_, ts := newServer(t, &fakeLayer{})
@@ -38,16 +39,16 @@ func TestMetricsAreServedOnlyWhenWiredAndOnlyWithTheToken(t *testing.T) {
 }
 
 func TestMetricsAreReadFromTheStatePaoKeeps(t *testing.T) {
-	node := NodeJSON{Build: "v1.2.3", Agents: []NodeAgentJSON{
+	node := apitypes.NodeJSON{Build: "v1.2.3", Agents: []apitypes.NodeAgentJSON{
 		{Name: "a1", Profile: "dev", Backend: "claude", Flag: "active"},
 		{Name: "a2", Profile: "dev", Backend: "claude", Flag: "active"},
 		{Name: "a3", Profile: "ops", Backend: "codex", Flag: "stopped"},
 	}}
-	budget := []BudgetJSON{
-		{Account: "sub", State: "readable", Headroom: true, Week: &BudgetWindowJSON{Left: 40}, FiveHour: &BudgetWindowJSON{Left: 75}},
+	budget := []apitypes.BudgetJSON{
+		{Account: "sub", State: "readable", Headroom: true, Week: &apitypes.BudgetWindowJSON{Left: 40}, FiveHour: &apitypes.BudgetWindowJSON{Left: 75}},
 		{Account: "api", State: "fault", Fault: "secret must not show"},
 	}
-	tasks := []TaskJSON{
+	tasks := []apitypes.TaskJSON{
 		{Task: task.Task{ID: "t-a", Title: "never shown", Status: task.Open}, Folder: task.FolderOpen},
 		{Task: task.Task{ID: "t-b", Status: task.Running}, Folder: task.FolderOpen, Stalled: true},
 		{Task: task.Task{ID: "t-c", Status: task.Done}, Folder: task.FolderArchive},
@@ -56,8 +57,8 @@ func TestMetricsAreReadFromTheStatePaoKeeps(t *testing.T) {
 	events := metrics.NewCounter("pao_test_events_total", "test", "kind")
 	events.Inc("x")
 	_, ts := newServer(t, &fakeLayer{},
-		WithNode(func() NodeJSON { return node }),
-		WithBudget(func() []BudgetJSON { return budget }),
+		WithNode(func() apitypes.NodeJSON { return node }),
+		WithBudget(func() []apitypes.BudgetJSON { return budget }),
 		WithTasks(listTasks{tasks: tasks, err: errors.New("one broken file")}),
 		WithMetrics(func() []metrics.Family { return []metrics.Family{events.Family()} }))
 
@@ -98,7 +99,7 @@ func TestTheMetricsTokenReadsMetricsAndNothingElse(t *testing.T) {
 	_, ts := newServer(t, &fakeLayer{},
 		WithMetrics(func() []metrics.Family { return nil }),
 		WithMetricsToken(metricsToken),
-		WithNode(func() NodeJSON { return NodeJSON{Build: "b"} }),
+		WithNode(func() apitypes.NodeJSON { return apitypes.NodeJSON{Build: "b"} }),
 		WithRestart(func() { restarts++ }),
 		WithSessions(sessions), WithMount(webui.Prefix, webui.Handler(sessions, token)))
 	scraper := "Bearer " + metricsToken

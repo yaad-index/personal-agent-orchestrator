@@ -7,7 +7,7 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 type WatchCmd struct {
@@ -31,7 +31,7 @@ func (c WatchCmd) run(ctx context.Context, w io.Writer) error {
 	}
 	live := false
 	var werr error
-	err = cl.Watch(ctx, c.Agent, c.Level, c.Entries, func(l local.WatchLineJSON) {
+	err = cl.Watch(ctx, c.Agent, c.Level, c.Entries, func(l apitypes.WatchLineJSON) {
 		if werr != nil {
 			return
 		}

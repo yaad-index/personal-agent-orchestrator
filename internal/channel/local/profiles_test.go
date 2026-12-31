@@ -8,20 +8,22 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 // fakeProfiles is a node with one template, researcher.
 type fakeProfiles struct{}
 
-func (fakeProfiles) Templates() ([]TemplateJSON, error) {
-	return []TemplateJSON{{Name: "researcher", Backend: "claude-code"}}, nil
+func (fakeProfiles) Templates() ([]apitypes.TemplateJSON, error) {
+	return []apitypes.TemplateJSON{{Name: "researcher", Backend: "claude-code"}}, nil
 }
 
-func (fakeProfiles) Template(name string) (TemplateFileJSON, error) {
+func (fakeProfiles) Template(name string) (apitypes.TemplateFileJSON, error) {
 	if name != "researcher" {
-		return TemplateFileJSON{}, fmt.Errorf("%w: template %q", ErrNotFound, name)
+		return apitypes.TemplateFileJSON{}, fmt.Errorf("%w: template %q", apitypes.ErrNotFound, name)
 	}
-	return TemplateFileJSON{TemplateJSON: TemplateJSON{Name: name, Backend: "claude-code"}, Text: "backend: claude-code\n"}, nil
+	return apitypes.TemplateFileJSON{TemplateJSON: apitypes.TemplateJSON{Name: name, Backend: "claude-code"}, Text: "backend: claude-code\n"}, nil
 }
 
 // Templates are read, never written, and there are no agent files to read or
@@ -32,7 +34,7 @@ func TestTemplatesAreReadAndAgentFilesAreNoRoute(t *testing.T) {
 
 	list, err := c.Templates(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, []TemplateJSON{{Name: "researcher", Backend: "claude-code"}}, list)
+	assert.Equal(t, []apitypes.TemplateJSON{{Name: "researcher", Backend: "claude-code"}}, list)
 	one, err := c.Template(context.Background(), "researcher")
 	require.NoError(t, err)
 	assert.Equal(t, "backend: claude-code\n", one.Text)

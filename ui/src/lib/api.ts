@@ -98,7 +98,7 @@ export interface NodeInfo {
   agents: Agent[];
 }
 
-// The shapes below are the node's own JSON (internal/channel/local): a field
+// The shapes below are the node's own JSON (internal/apitypes): a field
 // named here must be one the node sends.
 
 export interface BudgetWindow {

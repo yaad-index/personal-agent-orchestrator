@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -38,7 +38,7 @@ func (r *switchReader) Read(context.Context) (budget.Figure, error) {
 	return budget.Figure{Week: budget.Window{Left: 93}, FiveHour: budget.Window{Left: 54}}, nil
 }
 
-func budgetOf(t *testing.T, n *node, account string) local.BudgetJSON {
+func budgetOf(t *testing.T, n *node, account string) apitypes.BudgetJSON {
 	t.Helper()
 	all, err := n.client.Budget(context.Background())
 	require.NoError(t, err)
@@ -48,7 +48,7 @@ func budgetOf(t *testing.T, n *node, account string) local.BudgetJSON {
 		}
 	}
 	t.Fatalf("no account %q in %v", account, all)
-	return local.BudgetJSON{}
+	return apitypes.BudgetJSON{}
 }
 
 func TestTheNodeReadsItsAccountsAndTellsTheOperatorOfAFault(t *testing.T) {
@@ -67,7 +67,7 @@ func TestTheNodeReadsItsAccountsAndTellsTheOperatorOfAFault(t *testing.T) {
 		}
 	})
 
-	assert.Equal(t, local.BudgetJSON{Account: "local", State: "unmetered", Since: budgetOf(t, n, "local").Since, Headroom: true}, budgetOf(t, n, "local"))
+	assert.Equal(t, apitypes.BudgetJSON{Account: "local", State: "unmetered", Since: budgetOf(t, n, "local").Since, Headroom: true}, budgetOf(t, n, "local"))
 	require.Eventually(t, func() bool { return budgetOf(t, n, "sub").State == "readable" }, 5*time.Second, 10*time.Millisecond)
 	sub := budgetOf(t, n, "sub")
 	require.NotNil(t, sub.Week)

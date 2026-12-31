@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
@@ -15,7 +15,7 @@ import (
 func locateFor(auth access.Authorizer, who access.Subject, act access.Action, reg *registry.Registry, name string) error {
 	p, _, ok := reg.Lookup(name)
 	if !ok || !access.Allowed(auth, who, act, access.AgentResource(name, p.Tags)) {
-		return translated{local.ErrNotFound, fmt.Errorf("no agent %q", name)}
+		return translated{apitypes.ErrNotFound, fmt.Errorf("no agent %q", name)}
 	}
 	return nil
 }
@@ -55,7 +55,7 @@ func (a streamAPI) setStreamBy(ctx context.Context, by command.By, agent, channe
 // with an empty channel let it go from the one it follows: they own that channel,
 // and the agent belongs to them.
 func checkStream(by command.By, o owners, sc *streamControl, agent, channel string) error {
-	unknown := func(ch string) error { return translated{local.ErrBadRequest, fmt.Errorf("no channel %q", ch)} }
+	unknown := func(ch string) error { return translated{apitypes.ErrBadRequest, fmt.Errorf("no channel %q", ch)} }
 	if channel == "" {
 		cur, ok := sc.layer.Bound(agent)
 		if !ok {
@@ -74,7 +74,7 @@ func checkStream(by command.By, o owners, sc *streamControl, agent, channel stri
 	}
 	if v, ok := sc.reg.TempOf(agent); ok && v.Info.OneOff {
 		if err := sc.taskOutput(p.User, channel); err != nil {
-			return translated{local.ErrBadRequest, err}
+			return translated{apitypes.ErrBadRequest, err}
 		}
 	}
 	return ownAgent(agent, p.User, "channel "+channel, owner)
@@ -95,7 +95,7 @@ func (a streamAPI) viewBy(ctx context.Context, by command.By, agent, action stri
 	}
 	cur, ok := a.streams.layer.Bound(agent)
 	owner, known := a.owners.channel(cur)
-	if err := steers(by, owner, ok && known, translated{local.ErrNotFound, fmt.Errorf("agent %q's output follows no channel of yours", agent)}); err != nil {
+	if err := steers(by, owner, ok && known, translated{apitypes.ErrNotFound, fmt.Errorf("agent %q's output follows no channel of yours", agent)}); err != nil {
 		return err
 	}
 	return a.localView(ctx, agent, action, 0, 0)
@@ -120,17 +120,17 @@ func (a streamAPI) localView(ctx context.Context, agent, action string, level, e
 	case "backtrack":
 		return translate(a.streams.Backtrack(ctx, agent, operatorViewer, level, entries))
 	}
-	return translated{local.ErrBadRequest, fmt.Errorf("a view action is pause, resume or backtrack, not %q", action)}
+	return translated{apitypes.ErrBadRequest, fmt.Errorf("a view action is pause, resume or backtrack, not %q", action)}
 }
 
 // Watch follows the local transcript independently of the bound stream.
-func (a streamAPI) Watch(ctx context.Context, agent string, level, entries int, opened func(), emit func(local.WatchLineJSON) error) error {
+func (a streamAPI) Watch(ctx context.Context, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error {
 	err := locateFor(a.auth, access.Operator, access.Watch, a.streams.reg, agent)
 	if err != nil {
 		return err
 	}
 	return translate(a.watcher.watch(ctx, access.Operator, agent, level, entries, opened, func(l watchLine) error {
-		out := local.WatchLineJSON{Text: l.text, History: l.history}
+		out := apitypes.WatchLineJSON{Text: l.text, History: l.history}
 		if !l.time.IsZero() {
 			out.Time = l.time.Format(time.RFC3339Nano)
 		}

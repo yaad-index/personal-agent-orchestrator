@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/operational"
@@ -79,7 +79,7 @@ func TestAtTheDefaultChatLevelATasksLifeIsInTheFolderAloneAndAFailureInBoth(t *t
 	var cs *mcp.ClientSession
 	run := func(title, status string) string {
 		t.Helper()
-		created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: title, Description: "Write it.", Done: "Posted.", Tags: []string{"team"}})
+		created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "writer", Title: title, Description: "Write it.", Done: "Posted.", Tags: []string{"team"}})
 		require.NoError(t, err)
 		require.Eventually(t, func() bool {
 			got, err := n.client.Task(ctx, created.ID)

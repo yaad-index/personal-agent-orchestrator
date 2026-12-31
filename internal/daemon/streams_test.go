@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -292,7 +292,7 @@ func TestTheOperatorsStreamIsTheOperatorsViewAndAViewerMismatchIsAConflict(t *te
 
 	err := translate(r.sc.Pause("bee", "someone-else"))
 	require.Error(t, err)
-	assert.ErrorIs(t, err, local.ErrConflict)
+	assert.ErrorIs(t, err, apitypes.ErrConflict)
 }
 
 func TestAResumeThatFailsKeepsWhatItDidNotSendAndStaysPaused(t *testing.T) {

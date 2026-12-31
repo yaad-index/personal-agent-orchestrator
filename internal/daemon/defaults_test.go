@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -60,7 +60,7 @@ func TestOnlyAChannelsOwnerSetsItsDefaultToAnAgentTheyReach(t *testing.T) {
 	ctx := context.Background()
 	_, missing := a.SetDefault(ctx, "zz", "bo")
 	_, err := a.SetDefault(ctx, "b1", "bo")
-	assert.ErrorIs(t, err, local.ErrNotFound)
+	assert.ErrorIs(t, err, apitypes.ErrNotFound)
 	assert.Equal(t, strings.ReplaceAll(missing.Error(), "zz", "b1"), err.Error(), "the operator on bob's channel: refused as one that does not exist")
 	_, ok := store.Get("b1")
 	assert.False(t, ok, "and nothing is set")
@@ -68,7 +68,7 @@ func TestOnlyAChannelsOwnerSetsItsDefaultToAnAgentTheyReach(t *testing.T) {
 	_, err = asBob(a).SetDefault(ctx, "b1", "bo")
 	require.NoError(t, err)
 	_, err = a.ClearDefault(ctx, "b1")
-	assert.ErrorIs(t, err, local.ErrNotFound, "nor does the operator clear it")
+	assert.ErrorIs(t, err, apitypes.ErrNotFound, "nor does the operator clear it")
 	got, _ := store.Get("b1")
 	assert.Equal(t, "bo", got)
 
@@ -80,7 +80,7 @@ func TestOnlyAChannelsOwnerSetsItsDefaultToAnAgentTheyReach(t *testing.T) {
 	outOfReach := a
 	outOfReach.auth = access.Matrix{} // granted nothing
 	_, err = outOfReach.SetDefault(ctx, "a1", "ana")
-	assert.ErrorIs(t, err, local.ErrNotFound)
+	assert.ErrorIs(t, err, apitypes.ErrNotFound)
 	assert.Equal(t, `no agent "ana"`, err.Error(), "an agent of alice's she does not reach is unknown to her")
 }
 
@@ -88,13 +88,13 @@ func TestAChannelsAgentBelongsToItsOwner(t *testing.T) {
 	a, _ := ownedSetup(t)
 	ctx := context.Background()
 	_, err := a.SetDefault(ctx, "a1", "bo")
-	assert.ErrorIs(t, err, local.ErrBadRequest)
+	assert.ErrorIs(t, err, apitypes.ErrBadRequest)
 	assert.ErrorContains(t, err, `channel "a1" is alice's and agent "bo" is bob's`)
 	_, err = a.SetDefault(ctx, "a1", "nobody")
-	assert.ErrorIs(t, err, local.ErrBadRequest)
+	assert.ErrorIs(t, err, apitypes.ErrBadRequest)
 	assert.ErrorContains(t, err, `agent "nobody" belongs to no user`)
 	_, err = a.SetDefault(ctx, "group:crew", "bo")
-	assert.ErrorIs(t, err, local.ErrBadRequest, "a group's default is its channel's agent too")
+	assert.ErrorIs(t, err, apitypes.ErrBadRequest, "a group's default is its channel's agent too")
 
 	_, err = a.SetDefault(ctx, "a1", "ana")
 	require.NoError(t, err)

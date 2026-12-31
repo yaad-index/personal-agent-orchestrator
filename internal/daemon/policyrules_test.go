@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
@@ -33,7 +33,7 @@ func TestTheNodeListsThePolicyFilesDenyAndAskRulesAndNoTagsGroups(t *testing.T) 
 	})
 	list, err := n.client.Fences(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, []local.FenceJSON{
+	assert.Equal(t, []apitypes.FenceJSON{
 		{Tool: "pao.search__query", Match: "(?i)fridge", Effect: "deny"},
 	}, list.Rules, "a tag's group is a level, not a rule: the tag lists it")
 }

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
@@ -176,9 +176,9 @@ func reloadReport(r Reloaded) string {
 // reloadAPI serves a reload to the management surface.
 type reloadAPI func() (Reloaded, error)
 
-func (f reloadAPI) Reload(context.Context) (local.ReloadJSON, error) {
+func (f reloadAPI) Reload(context.Context) (apitypes.ReloadJSON, error) {
 	r, err := f()
-	return local.ReloadJSON{Applied: r.Applied, Notes: r.Notes, Mounts: r.Mounts}, err
+	return apitypes.ReloadJSON{Applied: r.Applied, Notes: r.Notes, Mounts: r.Mounts}, err
 }
 
 // CheckInjected reports an agent a profile starts whose tags give it two

@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
@@ -63,8 +63,8 @@ func TestAGroupIsMadeAChannelByItsOwnersClaimPostedThere(t *testing.T) {
 		lineWith(t, svc, float64(who.id), "registered.")
 	}
 
-	team := local.ChannelConfigJSON{Name: "team", Provider: "chat", Owner: "alice", Target: strconv.Itoa(group),
-		Groups: []local.GroupConfigJSON{{ID: strconv.Itoa(group), Name: "team", Members: config.MembersOperators}}}
+	team := apitypes.ChannelConfigJSON{Name: "team", Provider: "chat", Owner: "alice", Target: strconv.Itoa(group),
+		Groups: []apitypes.GroupConfigJSON{{ID: strconv.Itoa(group), Name: "team", Members: config.MembersOperators}}}
 	tok, err := n.client.ClaimChannel(ctx, team)
 	require.NoError(t, err)
 	require.NotEmpty(t, tok.Token)

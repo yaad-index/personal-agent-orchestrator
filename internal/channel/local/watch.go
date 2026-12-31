@@ -13,24 +13,16 @@ import (
 	"strings"
 	"sync"
 	"time"
-)
 
-// WatchLineJSON is one line of a watch: an entry of an agent's output, rendered.
-type WatchLineJSON struct {
-	// Time is RFC 3339, empty when the entry has none.
-	Time string `json:"time,omitempty"`
-	Text string `json:"text"`
-	// History is true for the recent past sent first, false for output that arrived
-	// after the watch began.
-	History bool `json:"history,omitempty"`
-}
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+)
 
 // WatchAPI lets the operator follow an agent's local transcript (ADR-0131).
 type WatchAPI interface {
 	// Watch calls opened once the watch is admitted, then emit for each line, until
 	// ctx is done (a nil return) or the watch cannot go on. An error before opened
 	// is why it was never admitted.
-	Watch(ctx context.Context, agent string, level, entries int, opened func(), emit func(WatchLineJSON) error) error
+	Watch(ctx context.Context, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error
 }
 
 // WithWatch serves the watch route.
@@ -101,7 +93,7 @@ func (s *Server) watchAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	started := false
-	err := s.watch.Watch(r.Context(), r.PathValue("agent"), level, entries, func() { started = true; opened() }, func(l WatchLineJSON) error {
+	err := s.watch.Watch(r.Context(), r.PathValue("agent"), level, entries, func() { started = true; opened() }, func(l apitypes.WatchLineJSON) error {
 		b, err := json.Marshal(l)
 		if err != nil {
 			return err
@@ -122,7 +114,7 @@ func (s *Server) watchAgent(w http.ResponseWriter, r *http.Request) {
 // Watch calls fn for each line of the agent's output, the recent past first, until
 // ctx is done (a nil return) or the server ends the watch, which it reports as an
 // error with the server's words.
-func (c *Client) Watch(ctx context.Context, agent string, level, entries int, fn func(WatchLineJSON)) error {
+func (c *Client) Watch(ctx context.Context, agent string, level, entries int, fn func(apitypes.WatchLineJSON)) error {
 	q := url.Values{}
 	if level > 0 {
 		q.Set("level", strconv.Itoa(level))
@@ -166,7 +158,7 @@ func (c *Client) Watch(ctx context.Context, agent string, level, entries int, fn
 		}
 		switch event {
 		case "line":
-			var l WatchLineJSON
+			var l apitypes.WatchLineJSON
 			if json.Unmarshal([]byte(data), &l) == nil {
 				fn(l)
 			}

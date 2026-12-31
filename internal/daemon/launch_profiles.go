@@ -6,39 +6,39 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
 // launchProfileOf reads current runtime settings and lists active instances.
-func launchProfileOf(orch orchestrator, reg *registry.Registry, m *temp.Manager) func(name string) (local.LaunchProfileDetailJSON, error) {
-	return func(name string) (local.LaunchProfileDetailJSON, error) {
+func launchProfileOf(orch orchestrator, reg *registry.Registry, m *temp.Manager) func(name string) (apitypes.LaunchProfileDetailJSON, error) {
+	return func(name string) (apitypes.LaunchProfileDetailJSON, error) {
 		if m == nil || m.LaunchProfiles == nil {
-			return local.LaunchProfileDetailJSON{}, fmt.Errorf("profile %q: %w", name, local.ErrNotFound)
+			return apitypes.LaunchProfileDetailJSON{}, fmt.Errorf("profile %q: %w", name, apitypes.ErrNotFound)
 		}
 		set, err := m.LaunchProfiles()
 		if err != nil {
-			return local.LaunchProfileDetailJSON{}, err
+			return apitypes.LaunchProfileDetailJSON{}, err
 		}
 		r, ok := set.Get(name)
 		if !ok {
-			return local.LaunchProfileDetailJSON{}, fmt.Errorf("profile %q: %w", name, local.ErrNotFound)
+			return apitypes.LaunchProfileDetailJSON{}, fmt.Errorf("profile %q: %w", name, apitypes.ErrNotFound)
 		}
 		o := orch()
 		file := set.Path(name)
 		if rel, err := filepath.Rel(o.ProfilesDir, file); err == nil {
 			file = rel
 		}
-		v := local.LaunchProfileDetailJSON{
+		v := apitypes.LaunchProfileDetailJSON{
 			Name: r.Name, Description: r.Description, File: file,
 			Backend: r.Backend, Account: r.Account, Model: r.Model, Instructions: r.Instructions, ShareLogin: r.ShareLogin, Command: r.Startup.Command,
 			Format: r.Transcript.Format, Transcript: r.Transcript.Path,
 			Tools: nonNil(r.LaunchTools), Agents: []string{},
-			Workdir: local.LaunchProfileWorkdirJSON{Files: []string{}},
+			Workdir: apitypes.LaunchProfileWorkdirJSON{Files: []string{}},
 		}
 		if g := r.Fresh.Git; g != nil {
-			v.Workdir.Git = &local.LaunchProfileGitJSON{URL: hideUserInfo(g.URL), Ref: g.Ref, Dir: g.Dir}
+			v.Workdir.Git = &apitypes.LaunchProfileGitJSON{URL: hideUserInfo(g.URL), Ref: g.Ref, Dir: g.Dir}
 		}
 		for f := range r.Fresh.Files {
 			v.Workdir.Files = append(v.Workdir.Files, f)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -88,7 +89,7 @@ func (c *chatLevelRecorder) SetChatLevel(_ context.Context, name, level string) 
 
 func TestOperatorLocalDispatch(t *testing.T) {
 	levels := &chatLevelRecorder{}
-	srv, err := local.New(nil, "private", local.WithIdentity(levels), local.WithNode(func() local.NodeJSON { return local.NodeJSON{Build: "v1"} }))
+	srv, err := local.New(nil, "private", local.WithIdentity(levels), local.WithNode(func() apitypes.NodeJSON { return apitypes.NodeJSON{Build: "v1"} }))
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	g := &operationGate{allow: true}
@@ -213,21 +214,21 @@ func TestOperatorConfigRefusals(t *testing.T) {
 }
 
 type grantRecorder struct {
-	added, removed []local.GrantJSON
+	added, removed []apitypes.GrantJSON
 }
 
-func (g *grantRecorder) Grants(context.Context, string) (local.GrantsJSON, error) {
-	return local.GrantsJSON{}, nil
+func (g *grantRecorder) Grants(context.Context, string) (apitypes.GrantsJSON, error) {
+	return apitypes.GrantsJSON{}, nil
 }
 
-func (g *grantRecorder) AddGrant(_ context.Context, x local.GrantJSON) (local.GrantChangeJSON, error) {
+func (g *grantRecorder) AddGrant(_ context.Context, x apitypes.GrantJSON) (apitypes.GrantChangeJSON, error) {
 	g.added = append(g.added, x)
-	return local.GrantChangeJSON{Changed: true}, nil
+	return apitypes.GrantChangeJSON{Changed: true}, nil
 }
 
-func (g *grantRecorder) RemoveGrant(_ context.Context, x local.GrantJSON) (local.GrantChangeJSON, error) {
+func (g *grantRecorder) RemoveGrant(_ context.Context, x apitypes.GrantJSON) (apitypes.GrantChangeJSON, error) {
 	g.removed = append(g.removed, x)
-	return local.GrantChangeJSON{Changed: true}, nil
+	return apitypes.GrantChangeJSON{Changed: true}, nil
 }
 
 func TestARootAgentGrantsRevokesAndRemembersThroughTheGate(t *testing.T) {
@@ -258,7 +259,7 @@ func TestARootAgentGrantsRevokesAndRemembersThroughTheGate(t *testing.T) {
 	require.NoError(t, run(grant))
 	require.Equal(t, "pao.node_root.operate_grant", g.req.Tool)
 	require.Contains(t, string(g.req.Input), "agent:worker", "the gate is shown the grant")
-	require.Equal(t, []local.GrantJSON{{Subject: "agent:worker", Kind: "tool", Tag: "home"}}, grants.added)
+	require.Equal(t, []apitypes.GrantJSON{{Subject: "agent:worker", Kind: "tool", Tag: "home"}}, grants.added)
 	require.NoError(t, run(revoke))
 	require.Equal(t, "pao.node_root.operate_revoke_grant", g.req.Tool)
 	require.Equal(t, grants.added, grants.removed)

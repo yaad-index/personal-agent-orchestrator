@@ -9,18 +9,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
-var sampleTask = local.TaskJSON{Folder: "open", Task: task.Task{
+var sampleTask = apitypes.TaskJSON{Folder: "open", Task: task.Task{
 	ID: "t-20261121-183000-abcdef", Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"reports", "team"},
 	Owner: "operator", Status: task.Open, Attachments: task.Attachments{Secret: "report-api"},
 	Created: time.Date(2026, 11, 21, 18, 30, 0, 0, time.UTC), Updated: time.Date(2026, 11, 21, 18, 30, 0, 0, time.UTC),
 }}
 
 func TestTasksListShowsEachTask(t *testing.T) {
-	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, []local.TaskJSON{sampleTask}) })
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, []apitypes.TaskJSON{sampleTask}) })
 	var out bytes.Buffer
 	require.NoError(t, TasksListCmd{NodeFlags: s.flags(t)}.run(&out))
 	assert.Equal(t, "GET /v1/tasks", s.path)
@@ -28,7 +28,7 @@ func TestTasksListShowsEachTask(t *testing.T) {
 }
 
 func TestTasksListWithNoneSaysSo(t *testing.T) {
-	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, []local.TaskJSON{}) })
+	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, []apitypes.TaskJSON{}) })
 	var out bytes.Buffer
 	require.NoError(t, TasksListCmd{NodeFlags: s.flags(t)}.run(&out))
 	assert.Equal(t, "no tasks\n", out.String())
@@ -198,7 +198,7 @@ func TestTasksShowInterruptedTurn(t *testing.T) {
 	job.ReportTurn = "private-key"
 	s := newStubNode(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/tasks" {
-			writeJSON(w, 200, []local.TaskJSON{job})
+			writeJSON(w, 200, []apitypes.TaskJSON{job})
 			return
 		}
 		writeJSON(w, 200, job)

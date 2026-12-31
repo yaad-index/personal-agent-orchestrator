@@ -5,21 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"time"
-)
 
-// PromptQuestionJSON is a menu an agent waits on, put to the operator
-// (ADR-0067). Its text shows the pane and each option with its keys.
-type PromptQuestionJSON struct {
-	ID    string    `json:"id"`
-	Agent string    `json:"agent"`
-	Text  string    `json:"text"`
-	Asked time.Time `json:"asked"`
-}
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+)
 
 // PromptsAPI lists the menu questions waiting and answers one.
 type PromptsAPI interface {
-	List() []PromptQuestionJSON
+	List() []apitypes.PromptQuestionJSON
 	// Choose answers a question: choice is an option's number, "leave" or
 	// "stop". Its error is what came of the answer.
 	Choose(ctx context.Context, id, choice string) error
@@ -52,8 +44,8 @@ func (s *Server) registerPrompts(mux *http.ServeMux) {
 }
 
 // Prompts lists the menu questions waiting on this node.
-func (c *Client) Prompts(ctx context.Context) ([]PromptQuestionJSON, error) {
-	var out []PromptQuestionJSON
+func (c *Client) Prompts(ctx context.Context) ([]apitypes.PromptQuestionJSON, error) {
+	var out []apitypes.PromptQuestionJSON
 	err := c.do(ctx, http.MethodGet, "/v1/prompts", nil, http.StatusOK, &out)
 	return out, err
 }

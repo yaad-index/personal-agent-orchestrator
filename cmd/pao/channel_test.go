@@ -8,12 +8,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 func TestChannelDefaultSetsAndSaysWhatItReplacedAndMoved(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.DefaultChangeJSON{Channel: "chat", Agent: "bee", Previous: "wasp", Left: "other"})
+		writeJSON(w, 200, apitypes.DefaultChangeJSON{Channel: "chat", Agent: "bee", Previous: "wasp", Left: "other"})
 	})
 	var out bytes.Buffer
 	require.NoError(t, ChannelDefaultCmd{NodeFlags: s.flags(t), Channel: "chat", Agent: "bee"}.run(&out))
@@ -24,7 +24,7 @@ func TestChannelDefaultSetsAndSaysWhatItReplacedAndMoved(t *testing.T) {
 
 func TestChannelDefaultClears(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.DefaultChangeJSON{Channel: "chat", Previous: "bee"})
+		writeJSON(w, 200, apitypes.DefaultChangeJSON{Channel: "chat", Previous: "bee"})
 	})
 	var out bytes.Buffer
 	require.NoError(t, ChannelDefaultCmd{NodeFlags: s.flags(t), Channel: "chat", Clear: true}.run(&out))
@@ -40,7 +40,7 @@ func TestChannelDefaultNeedsAnAgentOrClearButNotBoth(t *testing.T) {
 
 func TestChannelDefaultsListsOneRowEach(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.DefaultsJSON{Version: 2, Defaults: []local.DefaultJSON{{Channel: "chat", Agent: "bee"}, {Channel: "other", Agent: "wasp"}}})
+		writeJSON(w, 200, apitypes.DefaultsJSON{Version: 2, Defaults: []apitypes.DefaultJSON{{Channel: "chat", Agent: "bee"}, {Channel: "other", Agent: "wasp"}}})
 	})
 	var out bytes.Buffer
 	require.NoError(t, ChannelDefaultsCmd{NodeFlags: s.flags(t)}.run(&out))

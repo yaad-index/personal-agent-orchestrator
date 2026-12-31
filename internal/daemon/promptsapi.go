@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
 )
 
@@ -13,10 +13,10 @@ import (
 // (local.PromptsAPI), answered as the choose command answers them.
 type promptsAPI struct{ pending *prompt.Pending }
 
-func (a promptsAPI) List() []local.PromptQuestionJSON {
-	var out []local.PromptQuestionJSON
+func (a promptsAPI) List() []apitypes.PromptQuestionJSON {
+	var out []apitypes.PromptQuestionJSON
 	for _, w := range a.pending.List() {
-		out = append(out, local.PromptQuestionJSON{ID: w.ID, Agent: w.Agent, Text: w.Text, Asked: w.Asked})
+		out = append(out, apitypes.PromptQuestionJSON{ID: w.ID, Agent: w.Agent, Text: w.Text, Asked: w.Asked})
 	}
 	return out
 }
@@ -24,16 +24,16 @@ func (a promptsAPI) List() []local.PromptQuestionJSON {
 func (a promptsAPI) Choose(ctx context.Context, id, choice string) error {
 	c, ok := prompt.ParseChoice(choice)
 	if !ok {
-		return translated{local.ErrBadRequest, fmt.Errorf(`choose an option by its number, "leave" or "stop", not %q`, choice)}
+		return translated{apitypes.ErrBadRequest, fmt.Errorf(`choose an option by its number, "leave" or "stop", not %q`, choice)}
 	}
 	err := a.pending.Answer(ctx, id, c)
 	switch {
 	case errors.Is(err, prompt.ErrNoSuchQuestion):
-		return translated{local.ErrNotFound, err}
+		return translated{apitypes.ErrNotFound, err}
 	case errors.Is(err, prompt.ErrChanged):
-		return translated{local.ErrConflict, err}
+		return translated{apitypes.ErrConflict, err}
 	case errors.Is(err, prompt.ErrNoOption):
-		return translated{local.ErrBadRequest, err}
+		return translated{apitypes.ErrBadRequest, err}
 	}
 	return err
 }

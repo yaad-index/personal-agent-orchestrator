@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/configsync"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -41,27 +42,27 @@ type configSyncer struct {
 var _ local.ConfigSyncAPI = configSyncer{}
 
 // State says whether the folder is a git working tree, and where it stands.
-func (c configSyncer) State(ctx context.Context) local.ConfigSyncStateJSON {
+func (c configSyncer) State(ctx context.Context) apitypes.ConfigSyncStateJSON {
 	st, err := c.folder.State(ctx)
 	if err != nil {
-		return local.ConfigSyncStateJSON{}
+		return apitypes.ConfigSyncStateJSON{}
 	}
-	return local.ConfigSyncStateJSON{Git: true, Commit: st.Commit, Branch: st.Branch}
+	return apitypes.ConfigSyncStateJSON{Git: true, Commit: st.Commit, Branch: st.Branch}
 }
 
 // Sync follows the branch checked out on its remote, as `pao config sync` does
 // with neither --remote nor --branch, and keeps each of its refusals. When the
 // folder moved the node reloads; a reload a restart-only setting refuses names
 // the settings, and the node keeps its last configuration until it restarts.
-func (c configSyncer) Sync(ctx context.Context) (local.ConfigSyncJSON, error) {
+func (c configSyncer) Sync(ctx context.Context) (apitypes.ConfigSyncJSON, error) {
 	// A page closed mid-sync does not stop git between its steps.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), configSyncTimeout)
 	defer cancel()
 	res, err := c.folder.Sync(ctx, "", "")
 	if err != nil {
-		return local.ConfigSyncJSON{}, err
+		return apitypes.ConfigSyncJSON{}, err
 	}
-	out := local.ConfigSyncJSON{Previous: res.Previous, Current: res.Current, Changed: res.Changed, Branch: res.Branch, Pushed: res.Pushed}
+	out := apitypes.ConfigSyncJSON{Previous: res.Previous, Current: res.Current, Changed: res.Changed, Branch: res.Branch, Pushed: res.Pushed}
 	if !res.Changed {
 		return out, nil
 	}

@@ -13,7 +13,7 @@ import (
 
 	"time"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -109,7 +109,7 @@ func TestTheOperatorStopsRestartsAndCollectsAnAgentItLaunched(t *testing.T) {
 
 	agents, err := n.client.Agents(ctx)
 	require.NoError(t, err)
-	assert.True(t, slices.ContainsFunc(agents, func(a local.AgentJSON) bool { return a.Name == "tmp-a" }), "collecting ended nothing")
+	assert.True(t, slices.ContainsFunc(agents, func(a apitypes.AgentJSON) bool { return a.Name == "tmp-a" }), "collecting ended nothing")
 
 	require.NoError(t, n.client.AgentAction(ctx, "tmp-a", "start"))
 	assert.True(t, tmuxHasSession(t, n, "tmp-a"), "a stopped agent starts again, in the home it kept")
@@ -245,14 +245,14 @@ func TestRunningStateClearsOnlyObservedStartFailure(t *testing.T) {
 	failed := &startResult{done: true, problem: "timeout"}
 	s := &startTracker{entries: map[string]*startResult{"bee": failed}}
 	a := lifecycleAPI{starts: s}
-	running := func() local.NodeJSON {
-		return local.NodeJSON{Agents: []local.NodeAgentJSON{{Name: "bee", State: "running"}}}
+	running := func() apitypes.NodeJSON {
+		return apitypes.NodeJSON{Agents: []apitypes.NodeAgentJSON{{Name: "bee", State: "running"}}}
 	}
 	a.withStarts(running)()
 	require.Empty(t, s.entries)
 	s.entries["bee"] = failed
 	next := &startResult{done: true, problem: "retry failed"}
-	a.withStarts(func() local.NodeJSON {
+	a.withStarts(func() apitypes.NodeJSON {
 		s.entries["bee"] = next
 		return running()
 	})()
@@ -266,8 +266,8 @@ func TestResumeChecksBeforeStoppingAndKeepsFollower(t *testing.T) {
 	require.NoError(t, reg.SetState(p.Name, core.Running))
 	probe := &restartProbe{}
 	l := lifecycle{reg: reg, plane: probe, follow: probe, router: route.New(reg, probe, nil)}
-	l.session = func(core.Profile) (string, error) { return "", local.ErrConflict }
-	require.ErrorIs(t, l.Resume(t.Context(), p.Name), local.ErrConflict)
+	l.session = func(core.Profile) (string, error) { return "", apitypes.ErrConflict }
+	require.ErrorIs(t, l.Resume(t.Context(), p.Name), apitypes.ErrConflict)
 	require.Empty(t, probe.events)
 	l.session = func(core.Profile) (string, error) { return "conversation", nil }
 	require.NoError(t, l.Resume(t.Context(), p.Name))
@@ -292,8 +292,8 @@ func TestALaunchedAgentOffersResumeAndKeepsItsLaunch(t *testing.T) {
 		session: func(core.Profile) (string, error) { return id, nil },
 	}
 	api := lifecycleAPI{starts: &startTracker{}, life: life}
-	view := api.withStarts(func() local.NodeJSON {
-		return local.NodeJSON{Agents: []local.NodeAgentJSON{{Name: p.Name, State: "running"}}}
+	view := api.withStarts(func() apitypes.NodeJSON {
+		return apitypes.NodeJSON{Agents: []apitypes.NodeAgentJSON{{Name: p.Name, State: "running"}}}
 	})
 	require.False(t, view().Agents[0].CanResume)
 	require.Error(t, api.Resume(t.Context(), p.Name))
@@ -338,7 +338,7 @@ func TestRestartChatAfterReadiness(t *testing.T) {
 	require.NoError(t, l.Restart(t.Context(), "agent"))
 	require.Equal(t, []string{"Agent restarted with a fresh session. Earlier conversation is not carried over. Mounts updated: added new, removed old."}, lines)
 	lines = nil
-	probe.launchErr = local.ErrConflict
+	probe.launchErr = apitypes.ErrConflict
 	require.Error(t, l.Resume(t.Context(), "agent"))
 	require.Error(t, l.Restart(t.Context(), "agent"))
 	assert.Empty(t, lines)

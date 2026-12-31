@@ -10,13 +10,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
-func skillsPage(t *testing.T, o config.Orchestrator, ids subjectLister, ps ...core.Profile) (local.SkillsJSON, *skillRefresher, *registry.Registry) {
+func skillsPage(t *testing.T, o config.Orchestrator, ids subjectLister, ps ...core.Profile) (apitypes.SkillsJSON, *skillRefresher, *registry.Registry) {
 	t.Helper()
 	reg := registry.New()
 	for _, p := range ps {
@@ -39,19 +39,19 @@ func TestTheSkillsPageListsEachSourceWithTheTagsCarryingEachSkill(t *testing.T) 
 	broken := t.TempDir()
 	v, _, _ := skillsPage(t, o, sourced{"alice": skillDir(t, "lights"), "bob": "", "carol": broken})
 
-	assert.Equal(t, local.SkillSourceJSON{Dir: node, Skills: []local.SkillJSON{
+	assert.Equal(t, apitypes.SkillSourceJSON{Dir: node, Skills: []apitypes.SkillJSON{
 		{Name: "lights", File: "lights.md", Description: "about lights", Tags: []string{"home"}},
 		{Name: "shelve", File: "shelve.md", Description: "about shelve", Tags: []string{"a1", "books", "c3", "e5", "home"}},
 	}}, v.Node, "in order of name, each with the tags carrying it")
 	require.Len(t, v.Users, 2, "only people who keep a source")
 	assert.Equal(t, "alice", v.Users[0].Owner)
-	assert.Equal(t, []local.SkillJSON{{Name: "lights", File: "lights.md", Description: "about lights", Tags: []string{"home"}}}, v.Users[0].Skills)
+	assert.Equal(t, []apitypes.SkillJSON{{Name: "lights", File: "lights.md", Description: "about lights", Tags: []string{"home"}}}, v.Users[0].Skills)
 	assert.Equal(t, "carol", v.Users[1].Owner)
 	assert.Contains(t, v.Users[1].Error, broken, "a source that does not read says why")
-	assert.Equal(t, []local.SkillJSON{}, v.Users[1].Skills)
+	assert.Equal(t, []apitypes.SkillJSON{}, v.Users[1].Skills)
 
 	v, _, _ = skillsPage(t, config.Orchestrator{}, nil)
-	assert.Equal(t, local.SkillSourceJSON{Skills: []local.SkillJSON{}}, v.Node, "a node with no source")
+	assert.Equal(t, apitypes.SkillSourceJSON{Skills: []apitypes.SkillJSON{}}, v.Node, "a node with no source")
 }
 
 func TestTheSkillsPageShowsWhatEachAgentResolvesToAndFromWhere(t *testing.T) {
@@ -64,7 +64,7 @@ func TestTheSkillsPageShowsWhatEachAgentResolvesToAndFromWhere(t *testing.T) {
 	assert.Equal(t, "a", a.Agent)
 	assert.Equal(t, "alice", a.User)
 	assert.Equal(t, "CLAUDE.md", a.Instructions)
-	assert.Equal(t, []local.ResolvedSkillJSON{
+	assert.Equal(t, []apitypes.ResolvedSkillJSON{
 		{Name: "lights", Description: "about lights", From: "user"},
 		{Name: "shelve", Description: "about shelve", From: "node"},
 	}, a.Skills, "alice's own over the node's")
@@ -74,13 +74,13 @@ func TestTheSkillsPageShowsWhatEachAgentResolvesToAndFromWhere(t *testing.T) {
 	assert.Equal(t, []string{}, a.Problems)
 
 	assert.Equal(t, "node", v.Agents[1].Skills[0].From, "no user: the node's alone")
-	assert.Equal(t, []local.ResolvedSkillJSON{}, v.Agents[2].Skills)
+	assert.Equal(t, []apitypes.ResolvedSkillJSON{}, v.Agents[2].Skills)
 	assert.Equal(t, []string{}, v.Agents[2].Missing)
 
 	ids["alice"] = t.TempDir()
 	v, _, _ = skillsPage(t, o, ids, skilled("a", "alice", "alice", "books"))
 	assert.Contains(t, v.Agents[0].Error, "does not read", "a source it looks in that does not read")
-	assert.Equal(t, []local.ResolvedSkillJSON{}, v.Agents[0].Skills)
+	assert.Equal(t, []apitypes.ResolvedSkillJSON{}, v.Agents[0].Skills)
 	assert.Equal(t, []string{}, v.Agents[0].Missing)
 }
 

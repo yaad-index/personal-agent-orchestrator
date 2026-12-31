@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 )
 
@@ -22,8 +23,8 @@ import (
 func uiServer(t *testing.T, l Layer, opts ...Option) (string, *http.Cookie) {
 	t.Helper()
 	sessions := webui.NewSessions()
-	node := NodeJSON{Node: "n1", Build: "abc", Agents: []NodeAgentJSON{{Name: "a", Tags: []string{"home"}, Backend: "claude-code", State: "running"}}}
-	_, ts := newServer(t, l, append([]Option{WithSessions(sessions), WithMount(webui.Prefix, webui.Handler(sessions, token)), WithNode(func() NodeJSON { return node })}, opts...)...)
+	node := apitypes.NodeJSON{Node: "n1", Build: "abc", Agents: []apitypes.NodeAgentJSON{{Name: "a", Tags: []string{"home"}, Backend: "claude-code", State: "running"}}}
+	_, ts := newServer(t, l, append([]Option{WithSessions(sessions), WithMount(webui.Prefix, webui.Handler(sessions, token)), WithNode(func() apitypes.NodeJSON { return node })}, opts...)...)
 	req, err := http.NewRequest("POST", ts.URL+"/ui/api/login", strings.NewReader(`{"token":"`+token+`"}`))
 	require.NoError(t, err)
 	req.Header.Set(webui.Header, "1")
@@ -72,7 +73,7 @@ func TestAUISessionIsTheOperatorsAndAChangeMustComeFromItsPage(t *testing.T) {
 
 func TestWithoutSessionsACookieIsNothing(t *testing.T) {
 	sessions := webui.NewSessions()
-	_, ts := newServer(t, &fakeLayer{}, WithMount(webui.Prefix, webui.Handler(sessions, token)), WithNode(func() NodeJSON { return NodeJSON{} }))
+	_, ts := newServer(t, &fakeLayer{}, WithMount(webui.Prefix, webui.Handler(sessions, token)), WithNode(func() apitypes.NodeJSON { return apitypes.NodeJSON{} }))
 	req, err := http.NewRequest("POST", ts.URL+"/ui/api/login", strings.NewReader(`{"token":"`+token+`"}`))
 	require.NoError(t, err)
 	req.Header.Set(webui.Header, "1")
@@ -83,8 +84,8 @@ func TestWithoutSessionsACookieIsNothing(t *testing.T) {
 }
 
 func TestTheNodeIsReadWithItsAgents(t *testing.T) {
-	node := NodeJSON{Node: "n1", Build: "abc", Agents: []NodeAgentJSON{{Name: "a", Tags: []string{"home"}, Backend: "claude-code", State: "running", Profile: "home", Workdir: "/w/a"}}}
-	_, ts := newServer(t, &fakeLayer{}, WithNode(func() NodeJSON { return node }))
+	node := apitypes.NodeJSON{Node: "n1", Build: "abc", Agents: []apitypes.NodeAgentJSON{{Name: "a", Tags: []string{"home"}, Backend: "claude-code", State: "running", Profile: "home", Workdir: "/w/a"}}}
+	_, ts := newServer(t, &fakeLayer{}, WithNode(func() apitypes.NodeJSON { return node }))
 	got, err := (&Client{URL: ts.URL, Token: token}).Node(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, node, got)
@@ -133,9 +134,9 @@ func TestARestartIsAskedOnlyByTheOperator(t *testing.T) {
 
 func TestWaitingQuestionsAndLaunchProfilesAreReadByTheOperator(t *testing.T) {
 	asked := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
-	qs := []QuestionJSON{{ID: "q1", Agent: "a", Tool: "Bash", Text: "agent \"a\" wants to run Bash", Asked: asked}}
-	rs := []LaunchProfileJSON{{Name: "fake", Description: "a fake agent", Model: "small"}}
-	_, ts := newServer(t, &fakeLayer{}, WithQuestions(func() []QuestionJSON { return qs }), WithLaunchProfiles(func() ([]LaunchProfileJSON, error) { return rs, nil }))
+	qs := []apitypes.QuestionJSON{{ID: "q1", Agent: "a", Tool: "Bash", Text: "agent \"a\" wants to run Bash", Asked: asked}}
+	rs := []apitypes.LaunchProfileJSON{{Name: "fake", Description: "a fake agent", Model: "small"}}
+	_, ts := newServer(t, &fakeLayer{}, WithQuestions(func() []apitypes.QuestionJSON { return qs }), WithLaunchProfiles(func() ([]apitypes.LaunchProfileJSON, error) { return rs, nil }))
 	c := &Client{URL: ts.URL, Token: token}
 	gotQ, err := c.Questions(context.Background())
 	require.NoError(t, err)
@@ -151,7 +152,7 @@ func TestWaitingQuestionsAndLaunchProfilesAreReadByTheOperator(t *testing.T) {
 }
 
 func TestTheChannelsAreReadByTheOperator(t *testing.T) {
-	cs := []ChannelJSON{{Name: "local", Kind: "local", Groups: []string{}}, {Name: "tg", Kind: "telegram", Groups: []string{"family"}}}
+	cs := []apitypes.ChannelJSON{{Name: "local", Kind: "local", Groups: []string{}}, {Name: "tg", Kind: "telegram", Groups: []string{"family"}}}
 	_, ts := newServer(t, &fakeLayer{}, WithChannels(cs))
 	got, err := (&Client{URL: ts.URL, Token: token}).Channels(context.Background())
 	require.NoError(t, err)
@@ -160,22 +161,22 @@ func TestTheChannelsAreReadByTheOperator(t *testing.T) {
 }
 
 type fakeChannelConfig struct {
-	put     []ChannelConfigJSON
-	claimed []ChannelConfigJSON
+	put     []apitypes.ChannelConfigJSON
+	claimed []apitypes.ChannelConfigJSON
 	deleted []string
 	err     error
 }
 
-func (f *fakeChannelConfig) List(context.Context) (ChannelConfigListJSON, error) {
-	return ChannelConfigListJSON{ManagedFile: "/n/managed.yaml", Channels: []ChannelConfigEntryJSON{}, Providers: []ProviderJSON{{Name: "tg", Kind: "bot"}}}, nil
+func (f *fakeChannelConfig) List(context.Context) (apitypes.ChannelConfigListJSON, error) {
+	return apitypes.ChannelConfigListJSON{ManagedFile: "/n/managed.yaml", Channels: []apitypes.ChannelConfigEntryJSON{}, Providers: []apitypes.ProviderJSON{{Name: "tg", Kind: "bot"}}}, nil
 }
-func (f *fakeChannelConfig) Put(_ context.Context, c ChannelConfigJSON) error {
+func (f *fakeChannelConfig) Put(_ context.Context, c apitypes.ChannelConfigJSON) error {
 	f.put = append(f.put, c)
 	return f.err
 }
-func (f *fakeChannelConfig) IssueClaim(_ context.Context, c ChannelConfigJSON) (ClaimTokenJSON, error) {
+func (f *fakeChannelConfig) IssueClaim(_ context.Context, c apitypes.ChannelConfigJSON) (apitypes.ClaimTokenJSON, error) {
 	f.claimed = append(f.claimed, c)
-	return ClaimTokenJSON{Token: "ABCD-EFGH-JKLM", Expires: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)}, f.err
+	return apitypes.ClaimTokenJSON{Token: "ABCD-EFGH-JKLM", Expires: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)}, f.err
 }
 func (f *fakeChannelConfig) Delete(_ context.Context, name string) error {
 	f.deleted = append(f.deleted, name)
@@ -190,14 +191,14 @@ func TestTheChannelConfigurationIsTheOperatorsToChange(t *testing.T) {
 	l, err := c.ChannelConfig(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "/n/managed.yaml", l.ManagedFile)
-	assert.Equal(t, []ProviderJSON{{Name: "tg", Kind: "bot"}}, l.Providers)
-	tok, err := c.ClaimChannel(ctx, ChannelConfigJSON{Name: "ui", Provider: "tg", Owner: "alice", Target: "private"})
+	assert.Equal(t, []apitypes.ProviderJSON{{Name: "tg", Kind: "bot"}}, l.Providers)
+	tok, err := c.ClaimChannel(ctx, apitypes.ChannelConfigJSON{Name: "ui", Provider: "tg", Owner: "alice", Target: "private"})
 	require.NoError(t, err)
-	assert.Equal(t, ClaimTokenJSON{Token: "ABCD-EFGH-JKLM", Expires: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)}, tok)
+	assert.Equal(t, apitypes.ClaimTokenJSON{Token: "ABCD-EFGH-JKLM", Expires: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)}, tok)
 	assert.Equal(t, "alice", f.claimed[0].Owner)
 	assert.Equal(t, http.StatusBadRequest, do(t, ts, "POST", "/v1/config/channels/other/claim", `{"name":"ui","provider":"tg"}`, bearer()).StatusCode, "the name is the path's")
 	assert.Equal(t, http.StatusUnauthorized, send(t, "POST", ts.URL+"/v1/config/channels/ui/claim", `{"name":"ui"}`, nil, nil))
-	require.NoError(t, c.PutChannelConfig(ctx, ChannelConfigJSON{ID: 2, Name: "ui", Provider: "tg"}))
+	require.NoError(t, c.PutChannelConfig(ctx, apitypes.ChannelConfigJSON{ID: 2, Name: "ui", Provider: "tg"}))
 	require.NoError(t, c.DeleteChannelConfig(ctx, "ui"))
 	assert.Equal(t, "tg", f.put[0].Provider)
 	assert.Equal(t, []string{"ui"}, f.deleted)
@@ -206,10 +207,10 @@ func TestTheChannelConfigurationIsTheOperatorsToChange(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, send(t, "PUT", ts.URL+"/v1/config/channels/ui", `{"name":"ui"}`, nil, nil))
 	assert.Len(t, f.put, 1)
 
-	f.err = ErrConflict
+	f.err = apitypes.ErrConflict
 	assert.Equal(t, http.StatusConflict, do(t, ts, "PUT", "/v1/config/channels/ui", `{"id":2,"name":"ui","provider":"tg"}`, bearer()).StatusCode)
 	assert.Equal(t, http.StatusConflict, do(t, ts, "POST", "/v1/config/channels/ui/claim", `{"name":"ui","provider":"tg"}`, bearer()).StatusCode)
-	f.err = ErrBadRequest
+	f.err = apitypes.ErrBadRequest
 	assert.Equal(t, http.StatusBadRequest, do(t, ts, "DELETE", "/v1/config/channels/ui", "", bearer()).StatusCode)
 }
 

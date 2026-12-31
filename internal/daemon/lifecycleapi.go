@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
@@ -21,19 +21,19 @@ type lifecycleAPI struct {
 }
 
 // Session locates the terminal the operator can attach to.
-func (a lifecycleAPI) Session(ctx context.Context, name string) (local.AgentSessionJSON, error) {
+func (a lifecycleAPI) Session(ctx context.Context, name string) (apitypes.AgentSessionJSON, error) {
 	err := locateFor(a.auth, access.Operator, access.Lifecycle, a.life.reg, name)
 	if err != nil {
-		return local.AgentSessionJSON{}, translate(err)
+		return apitypes.AgentSessionJSON{}, translate(err)
 	}
 	if !a.life.plane.Alive(ctx, name) {
-		return local.AgentSessionJSON{}, fmt.Errorf("%w: agent %q has no session running: start it first", local.ErrConflict, name)
+		return apitypes.AgentSessionJSON{}, fmt.Errorf("%w: agent %q has no session running: start it first", apitypes.ErrConflict, name)
 	}
 	pane, err := tmux.New(tmux.WithSocket(a.socket)).SessionPane(ctx, name)
 	if err != nil {
-		return local.AgentSessionJSON{}, fmt.Errorf("%w: cannot identify the original terminal for agent %q", local.ErrConflict, name)
+		return apitypes.AgentSessionJSON{}, fmt.Errorf("%w: cannot identify the original terminal for agent %q", apitypes.ErrConflict, name)
 	}
-	return local.AgentSessionJSON{Socket: a.socket, Session: tmux.SessionName(name), Pane: pane}, nil
+	return apitypes.AgentSessionJSON{Socket: a.socket, Session: tmux.SessionName(name), Pane: pane}, nil
 }
 
 // run does the action and logs it if it fails, so a failed start, stop or
@@ -118,8 +118,8 @@ func (a lifecycleAPI) StartAsync(name string) error {
 	return nil
 }
 
-func (a lifecycleAPI) withStarts(view func() local.NodeJSON) func() local.NodeJSON {
-	return func() local.NodeJSON {
+func (a lifecycleAPI) withStarts(view func() apitypes.NodeJSON) func() apitypes.NodeJSON {
+	return func() apitypes.NodeJSON {
 		s := a.starts
 		s.mu.Lock()
 		type snapshot struct {

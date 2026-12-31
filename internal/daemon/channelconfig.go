@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
@@ -55,17 +55,17 @@ type channelConfigAPI struct {
 // who will own it.
 const openClaimant = "unclaimed"
 
-func (a *channelConfigAPI) List(context.Context) (local.ChannelConfigListJSON, error) {
+func (a *channelConfigAPI) List(context.Context) (apitypes.ChannelConfigListJSON, error) {
 	cfg, err := a.nb.Load(a.path)
 	if err != nil {
-		return local.ChannelConfigListJSON{}, err
+		return apitypes.ChannelConfigListJSON{}, err
 	}
 	o := cfg.Orchestrator
-	out := local.ChannelConfigListJSON{
+	out := apitypes.ChannelConfigListJSON{
 		Owner:       o.Owner,
 		ManagedFile: o.ManagedPath(),
-		Channels:    []local.ChannelConfigEntryJSON{},
-		Providers:   []local.ProviderJSON{},
+		Channels:    []apitypes.ChannelConfigEntryJSON{},
+		Providers:   []apitypes.ProviderJSON{},
 	}
 	carries := map[string][]string{}
 	for _, c := range o.Channels {
@@ -73,7 +73,7 @@ func (a *channelConfigAPI) List(context.Context) (local.ChannelConfigListJSON, e
 		i := slices.IndexFunc(a.running, func(r config.Channel) bool { return r.Name == c.Name })
 		applied := i >= 0 && reflect.DeepEqual(a.running[i], c)
 		out.RestartNeeded = out.RestartNeeded || !applied
-		out.Channels = append(out.Channels, local.ChannelConfigEntryJSON{
+		out.Channels = append(out.Channels, apitypes.ChannelConfigEntryJSON{
 			ChannelConfigJSON: channelToJSON(c),
 			Managed:           o.ManagedChannel(c.Name),
 			Applied:           applied,
@@ -85,7 +85,7 @@ func (a *channelConfigAPI) List(context.Context) (local.ChannelConfigListJSON, e
 		}
 	}
 	for _, p := range o.Providers {
-		out.Providers = append(out.Providers, local.ProviderJSON{Name: p.Name, Kind: p.Kind, Credential: a.credentialStatus(o, p), Channels: carries[p.Name]})
+		out.Providers = append(out.Providers, apitypes.ProviderJSON{Name: p.Name, Kind: p.Kind, Credential: a.credentialStatus(o, p), Channels: carries[p.Name]})
 	}
 	return out, nil
 }
@@ -95,12 +95,12 @@ func (a *channelConfigAPI) List(context.Context) (local.ChannelConfigListJSON, e
 // 4). A variable is looked for in the environment pao was started with: a
 // restart from the UI starts with that one again, so a variable set anywhere
 // else is not seen until the service itself is started again.
-func (a *channelConfigAPI) credentialStatus(o config.Orchestrator, p config.Provider) local.CredentialStatusJSON {
-	inEnv := func(name string) local.CredentialStatusJSON {
+func (a *channelConfigAPI) credentialStatus(o config.Orchestrator, p config.Provider) apitypes.CredentialStatusJSON {
+	inEnv := func(name string) apitypes.CredentialStatusJSON {
 		if v, ok := a.startEnv(name); ok && v != "" {
-			return local.CredentialStatusJSON{Resolves: true}
+			return apitypes.CredentialStatusJSON{Resolves: true}
 		}
-		return local.CredentialStatusJSON{Problem: fmt.Sprintf("variable %s is not set in the environment pao was started with; set it where pao's service is configured, then start the service again", name)}
+		return apitypes.CredentialStatusJSON{Problem: fmt.Sprintf("variable %s is not set in the environment pao was started with; set it where pao's service is configured, then start the service again", name)}
 	}
 	if p.CredentialEnv != "" {
 		return inEnv(p.CredentialEnv)
@@ -108,28 +108,28 @@ func (a *channelConfigAPI) credentialStatus(o config.Orchestrator, p config.Prov
 	s, ok := o.Secret(p.CredentialSecret)
 	switch {
 	case !ok:
-		return local.CredentialStatusJSON{Problem: fmt.Sprintf("no secret named %q is configured", p.CredentialSecret)}
+		return apitypes.CredentialStatusJSON{Problem: fmt.Sprintf("no secret named %q is configured", p.CredentialSecret)}
 	case s.Env != "":
 		return inEnv(s.Env)
 	}
 	b, err := s.ReadFile()
 	switch {
 	case err != nil:
-		return local.CredentialStatusJSON{Problem: fmt.Sprintf("secret %q: file %s cannot be read", p.CredentialSecret, s.File)}
+		return apitypes.CredentialStatusJSON{Problem: fmt.Sprintf("secret %q: file %s cannot be read", p.CredentialSecret, s.File)}
 	case strings.TrimSpace(string(b)) == "":
-		return local.CredentialStatusJSON{Problem: fmt.Sprintf("secret %q: file %s is empty", p.CredentialSecret, s.File)}
+		return apitypes.CredentialStatusJSON{Problem: fmt.Sprintf("secret %q: file %s is empty", p.CredentialSecret, s.File)}
 	}
-	return local.CredentialStatusJSON{Resolves: true}
+	return apitypes.CredentialStatusJSON{Resolves: true}
 }
 
 // Put redefines a channel in the managed file. A new channel, or one put on
 // another target, owner or provider, is refused: only its owner's claim, posted
 // in its conversation, defines it there (ADR-0083).
-func (a *channelConfigAPI) Put(_ context.Context, in local.ChannelConfigJSON) error {
+func (a *channelConfigAPI) Put(_ context.Context, in apitypes.ChannelConfigJSON) error {
 	return a.change(func(o config.Orchestrator, m *config.Managed) error {
 		c, moved, err := a.put(o, m, in)
 		if err == nil && moved {
-			err = translated{local.ErrConflict, fmt.Errorf("channel %q is new, or on another conversation, owner or provider: get a claim token for it, and have %s post /claim with it in that conversation", c.Name, c.Owner)}
+			err = translated{apitypes.ErrConflict, fmt.Errorf("channel %q is new, or on another conversation, owner or provider: get a claim token for it, and have %s post /claim with it in that conversation", c.Name, c.Owner)}
 		}
 		return err
 	})
@@ -143,54 +143,54 @@ func (a *channelConfigAPI) Put(_ context.Context, in local.ChannelConfigJSON) er
 // point 4): any known person posting the token there becomes its owner. It is
 // given only for a group or a topic that is no channel, under a name no
 // channel has.
-func (a *channelConfigAPI) IssueClaim(_ context.Context, in local.ChannelConfigJSON) (local.ClaimTokenJSON, error) {
+func (a *channelConfigAPI) IssueClaim(_ context.Context, in apitypes.ChannelConfigJSON) (apitypes.ClaimTokenJSON, error) {
 	open := in.Owner == ""
 	if open {
 		if in.Target == config.TargetPrivate {
-			return local.ClaimTokenJSON{}, translated{local.ErrBadRequest, fmt.Errorf("a private conversation is one person's: name its owner")}
+			return apitypes.ClaimTokenJSON{}, translated{apitypes.ErrBadRequest, fmt.Errorf("a private conversation is one person's: name its owner")}
 		}
 		o, _, err := a.managed()
 		if err != nil {
-			return local.ClaimTokenJSON{}, err
+			return apitypes.ClaimTokenJSON{}, err
 		}
 		if slices.ContainsFunc(o.Channels, func(x config.Channel) bool { return x.Name == in.Name }) {
-			return local.ClaimTokenJSON{}, translated{local.ErrConflict, fmt.Errorf("channel %q exists: a claim left open is only for a new channel; name its new owner to change it", in.Name)}
+			return apitypes.ClaimTokenJSON{}, translated{apitypes.ErrConflict, fmt.Errorf("channel %q exists: a claim left open is only for a new channel; name its new owner to change it", in.Name)}
 		}
 		in.Owner = openClaimant
 	}
 	c, err := a.check(in)
 	if err != nil {
-		return local.ClaimTokenJSON{}, err
+		return apitypes.ClaimTokenJSON{}, err
 	}
 	if _, ok := a.providers[c.Provider]; !ok {
-		return local.ClaimTokenJSON{}, translated{local.ErrConflict, fmt.Errorf("provider %q is not running, as pao was started without its credential or before it was defined; start pao again with it", c.Provider)}
+		return apitypes.ClaimTokenJSON{}, translated{apitypes.ErrConflict, fmt.Errorf("provider %q is not running, as pao was started without its credential or before it was defined; start pao again with it", c.Provider)}
 	}
 	if open {
 		c.Owner = ""
 		token, exp, err := a.claims.issue(channelToJSON(c), whereOf(c))
 		if err != nil {
-			return local.ClaimTokenJSON{}, err
+			return apitypes.ClaimTokenJSON{}, err
 		}
-		return local.ClaimTokenJSON{Token: token, Expires: exp}, nil
+		return apitypes.ClaimTokenJSON{Token: token, Expires: exp}, nil
 	}
 	to, err := a.senders(c.Provider, c.Owner)
 	if err != nil {
-		return local.ClaimTokenJSON{}, err
+		return apitypes.ClaimTokenJSON{}, err
 	}
 	if len(to) == 0 {
-		return local.ClaimTokenJSON{}, translated{local.ErrConflict, fmt.Errorf("%s is not registered on provider %q, so pao cannot tell their claim: invite them, and have them send /register with the invitation to the bot privately", c.Owner, c.Provider)}
+		return apitypes.ClaimTokenJSON{}, translated{apitypes.ErrConflict, fmt.Errorf("%s is not registered on provider %q, so pao cannot tell their claim: invite them, and have them send /register with the invitation to the bot privately", c.Owner, c.Provider)}
 	}
 	def := channelToJSON(c)
 	token, exp, err := a.claims.issue(def, whereOf(c))
 	if err != nil {
-		return local.ClaimTokenJSON{}, err
+		return apitypes.ClaimTokenJSON{}, err
 	}
-	return local.ClaimTokenJSON{Token: token, Expires: exp}, nil
+	return apitypes.ClaimTokenJSON{Token: token, Expires: exp}, nil
 }
 
 // check reads the configuration and reports the channel in would define,
 // refusing what Put would refuse, without writing anything.
-func (a *channelConfigAPI) check(in local.ChannelConfigJSON) (config.Channel, error) {
+func (a *channelConfigAPI) check(in apitypes.ChannelConfigJSON) (config.Channel, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	o, m, err := a.managed()
@@ -206,7 +206,7 @@ func (a *channelConfigAPI) check(in local.ChannelConfigJSON) (config.Channel, er
 		if errors.As(err, &t) {
 			return config.Channel{}, err
 		}
-		return config.Channel{}, translated{local.ErrBadRequest, err}
+		return config.Channel{}, translated{apitypes.ErrBadRequest, err}
 	}
 	return c, nil
 }
@@ -214,10 +214,10 @@ func (a *channelConfigAPI) check(in local.ChannelConfigJSON) (config.Channel, er
 // put changes m to hold the channel in defines and returns it, and whether it
 // needs its owner's claim: it is new, or on another target, owner or provider
 // than before.
-func (a *channelConfigAPI) put(o config.Orchestrator, m *config.Managed, in local.ChannelConfigJSON) (config.Channel, bool, error) {
+func (a *channelConfigAPI) put(o config.Orchestrator, m *config.Managed, in apitypes.ChannelConfigJSON) (config.Channel, bool, error) {
 	c := channelFromJSON(in)
 	if i := slices.IndexFunc(o.Channels, func(x config.Channel) bool { return x.Name == c.Name }); i >= 0 && !o.ManagedChannel(c.Name) {
-		return config.Channel{}, false, translated{local.ErrConflict, fmt.Errorf("channel %q is defined in %s; change it there", c.Name, a.path)}
+		return config.Channel{}, false, translated{apitypes.ErrConflict, fmt.Errorf("channel %q is defined in %s; change it there", c.Name, a.path)}
 	}
 	if c.ID == 0 {
 		// A new channel is given its id: the one a channel of this name was
@@ -261,9 +261,9 @@ func (a *channelConfigAPI) Delete(_ context.Context, name string) error {
 		i := slices.IndexFunc(m.Channels, func(x config.Channel) bool { return x.Name == name })
 		if i < 0 {
 			if slices.ContainsFunc(o.Channels, func(x config.Channel) bool { return x.Name == name }) {
-				return translated{local.ErrConflict, fmt.Errorf("channel %q is defined in %s; change it there", name, a.path)}
+				return translated{apitypes.ErrConflict, fmt.Errorf("channel %q is defined in %s; change it there", name, a.path)}
 			}
-			return translated{local.ErrNotFound, fmt.Errorf("no channel %q", name)}
+			return translated{apitypes.ErrNotFound, fmt.Errorf("no channel %q", name)}
 		}
 		m.Channels = slices.Delete(m.Channels, i, i+1)
 		return nil
@@ -278,7 +278,7 @@ func (a *channelConfigAPI) managed() (config.Orchestrator, config.Managed, error
 	}
 	o := cfg.Orchestrator
 	if o.ManagedPath() == "" {
-		return config.Orchestrator{}, config.Managed{}, translated{local.ErrConflict, config.ErrNotManaged}
+		return config.Orchestrator{}, config.Managed{}, translated{apitypes.ErrConflict, config.ErrNotManaged}
 	}
 	var m config.Managed
 	for _, c := range o.Channels {
@@ -327,24 +327,24 @@ func (a *channelConfigAPI) change(edit func(config.Orchestrator, *config.Managed
 			return err
 		}
 		// what would not load is the request's to fix
-		return translated{local.ErrBadRequest, err}
+		return translated{apitypes.ErrBadRequest, err}
 	}
 	return nil
 }
 
-func channelToJSON(c config.Channel) local.ChannelConfigJSON {
-	out := local.ChannelConfigJSON{ID: c.ID, Name: c.Name, Provider: c.Provider, Owner: c.Owner, Target: c.Target}
+func channelToJSON(c config.Channel) apitypes.ChannelConfigJSON {
+	out := apitypes.ChannelConfigJSON{ID: c.ID, Name: c.Name, Provider: c.Provider, Owner: c.Owner, Target: c.Target}
 	for _, g := range c.Groups {
-		gj := local.GroupConfigJSON{ID: g.ID, Name: g.Name, Members: g.Members}
+		gj := apitypes.GroupConfigJSON{ID: g.ID, Name: g.Name, Members: g.Members}
 		for _, t := range g.Topics {
-			gj.Topics = append(gj.Topics, local.TopicConfigJSON{ID: t.ID, Name: t.Name})
+			gj.Topics = append(gj.Topics, apitypes.TopicConfigJSON{ID: t.ID, Name: t.Name})
 		}
 		out.Groups = append(out.Groups, gj)
 	}
 	return out
 }
 
-func channelFromJSON(in local.ChannelConfigJSON) config.Channel {
+func channelFromJSON(in apitypes.ChannelConfigJSON) config.Channel {
 	c := config.Channel{ID: in.ID, Name: in.Name, Provider: in.Provider, Owner: in.Owner, Target: in.Target}
 	for _, g := range in.Groups {
 		cg := config.Group{ID: g.ID, Name: g.Name, Members: g.Members}

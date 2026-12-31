@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
@@ -67,7 +67,7 @@ func TestAChannelThatIsATopicServesThatTopicAlone(t *testing.T) {
 	require.NoError(t, err)
 	ch, err := n.client.SetDefault(ctx, "group:games", "wasp")
 	require.NoError(t, err)
-	assert.Equal(t, local.DefaultChangeJSON{Channel: "group:games", Agent: "wasp"}, ch, "a named topic takes a default by its destination name")
+	assert.Equal(t, apitypes.DefaultChangeJSON{Channel: "group:games", Agent: "wasp"}, ch, "a named topic takes a default by its destination name")
 	_, err = n.client.SetDefault(ctx, "group:nowhere", "wasp")
 	assert.ErrorContains(t, err, "404: no chat channel or group")
 

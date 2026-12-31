@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 // Client talks to a local channel server.
@@ -96,13 +98,13 @@ type Result = resultJSON
 
 // Stream calls fn for every message the server sends until ctx is done or the
 // stream ends. It returns nil when ctx ended it.
-func (c *Client) Stream(ctx context.Context, fn func(MessageJSON)) error {
+func (c *Client) Stream(ctx context.Context, fn func(apitypes.MessageJSON)) error {
 	return c.StreamOpened(ctx, nil, fn)
 }
 
 // StreamOpened is Stream that calls opened, when it is not nil, once the server
 // has accepted the stream: every message sent after that reaches fn.
-func (c *Client) StreamOpened(ctx context.Context, opened func(), fn func(MessageJSON)) error {
+func (c *Client) StreamOpened(ctx context.Context, opened func(), fn func(apitypes.MessageJSON)) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+"/v1/stream", nil)
 	if err != nil {
 		return err
@@ -130,7 +132,7 @@ func (c *Client) StreamOpened(ctx context.Context, opened func(), fn func(Messag
 		if !ok {
 			continue
 		}
-		var m MessageJSON
+		var m apitypes.MessageJSON
 		if err := json.Unmarshal([]byte(data), &m); err != nil {
 			continue
 		}

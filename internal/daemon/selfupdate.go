@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
@@ -49,13 +49,13 @@ const legacySupervisorText = "pao will not update itself yet: it runs under a su
 // Both entry points use the same release source, staging reservation and
 // shutdown callback. The schedule starts only after reporting the last boot.
 type nodeUpdates struct {
-	status  local.UpdateStatus
+	status  apitypes.UpdateStatus
 	auto    update.Auto
 	started chan struct{}
 }
 
 func newNodeUpdates(cfg config.SelfUpdate, stateDir string, opts Options, notify func(context.Context, string), ready func(*update.Staged)) *nodeUpdates {
-	status := local.UpdateStatus{Version: opts.Version, Auto: cfg.Auto, Pin: cfg.Pin}
+	status := apitypes.UpdateStatus{Version: opts.Version, Auto: cfg.Auto, Pin: cfg.Pin}
 	if !update.ValidTag(opts.Version) {
 		status.Version = "Development build"
 		status.Unavailable = "Only a release build can install updates."
@@ -87,9 +87,9 @@ func (u *nodeUpdates) scheduled(ctx context.Context) *update.Auto {
 	return &u.auto
 }
 
-func (u *nodeUpdates) Status() local.UpdateStatus { return u.status }
+func (u *nodeUpdates) Status() apitypes.UpdateStatus { return u.status }
 
-func (u *nodeUpdates) Check(ctx context.Context) (local.UpdateStatus, error) {
+func (u *nodeUpdates) Check(ctx context.Context) (apitypes.UpdateStatus, error) {
 	status := u.Status()
 	tag, err := u.auto.Latest(ctx)
 	if err != nil {

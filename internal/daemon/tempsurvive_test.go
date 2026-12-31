@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
@@ -71,7 +71,7 @@ func TestATemporaryAgentTakenBackKeepsItsChangedTags(t *testing.T) {
 	ctx := context.Background()
 	_, err := n.client.Spawn(ctx, "fake", "test", "", "extra")
 	require.NoError(t, err)
-	_, err = n.client.ChangeAgentTags(ctx, "test", local.TagChangeJSON{Remove: []string{"extra"}, Add: []string{"later"}})
+	_, err = n.client.ChangeAgentTags(ctx, "test", apitypes.TagChangeJSON{Remove: []string{"extra"}, Add: []string{"later"}})
 	require.NoError(t, err)
 
 	n.restart(t)
@@ -106,7 +106,7 @@ func TestATemporaryAgentFromBeforeRecordsIsStillLeftByARestart(t *testing.T) {
 	assert.True(t, left[0].Running)
 }
 
-func tempLeft(t *testing.T, n *node) []local.LeftJSON {
+func tempLeft(t *testing.T, n *node) []apitypes.LeftJSON {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, n.url+"/v1/temp/left", nil)
 	require.NoError(t, err)
@@ -115,7 +115,7 @@ func tempLeft(t *testing.T, n *node) []local.LeftJSON {
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var out []local.LeftJSON
+	var out []apitypes.LeftJSON
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
 	return out
 }

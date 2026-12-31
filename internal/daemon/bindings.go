@@ -10,7 +10,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
@@ -134,12 +134,12 @@ func (s *bindingSet) check(b *config.Binding) error {
 // On an error nothing is changed, on disk or in the layer.
 func (s *bindingSet) add(b config.Binding) (config.Binding, error) {
 	if err := s.check(&b); err != nil {
-		return config.Binding{}, translated{local.ErrBadRequest, err}
+		return config.Binding{}, translated{apitypes.ErrBadRequest, err}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if slices.ContainsFunc(s.runtime, func(r config.Binding) bool { return r.Key() == b.Key() }) {
-		return config.Binding{}, translated{local.ErrConflict, fmt.Errorf("agent %q is already bound to %s", b.Agent, b.To)}
+		return config.Binding{}, translated{apitypes.ErrConflict, fmt.Errorf("agent %q is already bound to %s", b.Agent, b.To)}
 	}
 	next := append(slices.Clone(s.runtime), b)
 	if err := s.persist(next); err != nil {
@@ -157,14 +157,14 @@ func (s *bindingSet) remove(agent, stream, to string) (config.Binding, error) {
 	}
 	d, err := config.ParseDestination(to)
 	if err != nil {
-		return config.Binding{}, translated{local.ErrBadRequest, err}
+		return config.Binding{}, translated{apitypes.ErrBadRequest, err}
 	}
 	key := config.Binding{Agent: agent, Stream: stream, To: d.String()}.Key()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.runtime, func(r config.Binding) bool { return r.Key() == key })
 	if i < 0 {
-		return config.Binding{}, translated{local.ErrNotFound, fmt.Errorf("agent %q has no %s binding to %s", agent, stream, d)}
+		return config.Binding{}, translated{apitypes.ErrNotFound, fmt.Errorf("agent %q has no %s binding to %s", agent, stream, d)}
 	}
 	gone := s.runtime[i]
 	next := slices.Delete(slices.Clone(s.runtime), i, i+1)

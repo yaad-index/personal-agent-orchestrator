@@ -5,22 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
-
-// StreamJSON binds an agent's output to a channel. An empty channel clears it.
-type StreamJSON struct {
-	Channel string `json:"channel"`
-	// Level is the verbosity the output is rendered at; 0 keeps the node's own.
-	Level int `json:"level,omitempty"`
-}
-
-// ViewJSON is a view control: pause, resume or backtrack.
-type ViewJSON struct {
-	Action string `json:"action"`
-	// Level and Entries are for a backtrack: the level to show and how many entries.
-	Level   int `json:"level,omitempty"`
-	Entries int `json:"entries,omitempty"`
-}
 
 // StreamAPI lets the operator control how agent output is shown.
 type StreamAPI interface {
@@ -41,7 +28,7 @@ func (s *Server) registerStream(mux *http.ServeMux) {
 }
 
 func (s *Server) setStream(w http.ResponseWriter, r *http.Request) {
-	var req StreamJSON
+	var req apitypes.StreamJSON
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "a stream request names a channel, or none to clear it")
 		return
@@ -54,7 +41,7 @@ func (s *Server) setStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) view(w http.ResponseWriter, r *http.Request) {
-	var req ViewJSON
+	var req apitypes.ViewJSON
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "a view request names an action")
 		return
@@ -74,10 +61,10 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 
 // SetStream binds an agent's output to a channel (empty clears it) at a level.
 func (c *Client) SetStream(ctx context.Context, agent, channel string, level int) error {
-	return c.do(ctx, http.MethodPut, "/v1/stream/"+url.PathEscape(agent), StreamJSON{Channel: channel, Level: level}, http.StatusNoContent, nil)
+	return c.do(ctx, http.MethodPut, "/v1/stream/"+url.PathEscape(agent), apitypes.StreamJSON{Channel: channel, Level: level}, http.StatusNoContent, nil)
 }
 
 // View pauses, resumes or backtracks the operator's view of an agent's output.
 func (c *Client) View(ctx context.Context, agent, action string, level, entries int) error {
-	return c.do(ctx, http.MethodPost, "/v1/view/"+url.PathEscape(agent), ViewJSON{Action: action, Level: level, Entries: entries}, http.StatusNoContent, nil)
+	return c.do(ctx, http.MethodPost, "/v1/view/"+url.PathEscape(agent), apitypes.ViewJSON{Action: action, Level: level, Entries: entries}, http.StatusNoContent, nil)
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -78,7 +79,7 @@ func TestTheOperatorsTriggerNeedsNoGrantOnItsTags(t *testing.T) {
 	ctx := context.Background()
 	_, err := n.client.SetTrigger(ctx, manualTrigger("queue", "temp", "admin"))
 	require.NoError(t, err, "admin is granted to no one")
-	_, err = n.client.RemoveGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "temp"})
+	_, err = n.client.RemoveGrant(ctx, apitypes.GrantJSON{Subject: "operator", Kind: "agent", Tag: "temp"})
 	require.NoError(t, err)
 
 	made, err := n.client.FireTrigger(ctx, "queue", trigger.FireInput{})
@@ -135,7 +136,7 @@ func TestACallTriggerIsFiredByItsKeyAloneNeverTheOperatorsToken(t *testing.T) {
 
 	code, body := signal(t, n, "alert?title=Check+disk+%2341", key, "disk full on db1")
 	require.Equal(t, http.StatusAccepted, code, body)
-	var called local.CalledJSON
+	var called apitypes.CalledJSON
 	require.NoError(t, json.Unmarshal([]byte(body), &called))
 	got, err := n.client.Task(ctx, called.Task)
 	require.NoError(t, err)
@@ -145,7 +146,7 @@ func TestACallTriggerIsFiredByItsKeyAloneNeverTheOperatorsToken(t *testing.T) {
 
 	code, body = signal(t, n, "alert", key, "again")
 	require.Equal(t, http.StatusAccepted, code, "a call while its last task is not over makes its task all the same")
-	var again local.CalledJSON
+	var again apitypes.CalledJSON
 	require.NoError(t, json.Unmarshal([]byte(body), &again))
 	second, err := n.client.Task(ctx, again.Task)
 	require.NoError(t, err)
@@ -195,7 +196,7 @@ func TestCreationErrorsThroughLocalAPI(t *testing.T) {
 	defer server.Close()
 	client := &local.Client{URL: server.URL, Token: "token"}
 	const parent = "t-20991231-000000-000000"
-	_, err = client.CreateTask(context.Background(), local.NewTaskJSON{Description: "draft", Draft: true, Parent: parent})
+	_, err = client.CreateTask(context.Background(), apitypes.NewTaskJSON{Description: "draft", Draft: true, Parent: parent})
 	assert.ErrorContains(t, err, "404: parent")
 	assert.ErrorContains(t, err, parent)
 	assert.ErrorContains(t, err, "omit parent")
@@ -251,7 +252,7 @@ func TestRepeatedCallReturnsTheActiveTaskForItsTarget(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { _ = res.Body.Close() }()
 		require.Equal(t, http.StatusAccepted, res.StatusCode)
-		var got local.CalledJSON
+		var got apitypes.CalledJSON
 		require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
 		require.NotEmpty(t, got.Task)
 		return got.Task

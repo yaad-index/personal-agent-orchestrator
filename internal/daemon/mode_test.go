@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -137,7 +137,7 @@ func TestModeViewNamesTheTagsTheModeInEffectIsTakenFrom(t *testing.T) {
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "asks", Tags: []string{"slow"}}, registry.TempInfo{}))
 	view := modeView(reg, fixed(config.Orchestrator{Tags: map[string]config.Bundle{"fast": {Mode: core.ModeAuto}, "slow": {Mode: core.ModeAsk}, "look": {Mode: core.ModePlan}, "look2": {Mode: core.ModePlan}, "x": {}}}), func(string) bool { return true })
 
-	for agent, want := range map[string]local.AgentModeJSON{
+	for agent, want := range map[string]apitypes.AgentModeJSON{
 		"own":      {Set: "auto", Mode: "auto"},
 		"narrowed": {Set: "auto", Mode: "plan", From: []string{"look", "look2"}},
 		"bytag":    {Mode: "auto", From: []string{"fast"}},
@@ -207,7 +207,7 @@ func TestATemporaryAgentInAutoWorksInItsOwnWorkdirUnasked(t *testing.T) {
 		cfg.Orchestrator.ProfilesDir = rdir
 	}, confine)
 	ctx := context.Background()
-	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "")
+	_, err := n.client.Spawn(ctx, "fake", "tmp-a", "", "temp")
 	require.NoError(t, err)
 	wd := filepath.Join(n.stateDir, "temp", "tmp-a")
 	require.NoError(t, os.MkdirAll(filepath.Join(wd, "sub"), 0o700))

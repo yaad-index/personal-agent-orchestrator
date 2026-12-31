@@ -20,8 +20,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -233,7 +233,7 @@ func TestTheChannelsDefaultAgentIsReloadedSwitchedAtRuntimeAndSpeaksUnprefixed(t
 
 	d, err := n.client.Defaults(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, local.DefaultsJSON{Version: 3, Defaults: []local.DefaultJSON{{Channel: "chat", Agent: "bee"}}}, d, "reloaded at start")
+	assert.Equal(t, apitypes.DefaultsJSON{Version: 3, Defaults: []apitypes.DefaultJSON{{Channel: "chat", Agent: "bee"}}}, d, "reloaded at start")
 
 	require.NoError(t, n.client.SetOperator(ctx, "alice", false), "the node made its owner an operator; this starts her as a person who is not one")
 	inv, err := n.client.Invite(ctx, "alice", time.Hour)
@@ -248,7 +248,7 @@ func TestTheChannelsDefaultAgentIsReloadedSwitchedAtRuntimeAndSpeaksUnprefixed(t
 
 	ch, err := n.client.SetDefault(ctx, "chat", "wasp")
 	require.NoError(t, err)
-	assert.Equal(t, local.DefaultChangeJSON{Channel: "chat", Agent: "wasp", Previous: "bee"}, ch)
+	assert.Equal(t, apitypes.DefaultChangeJSON{Channel: "chat", Agent: "wasp", Previous: "bee"}, ch)
 	svc.push(chatUpdate(3, 12, person, "second unaddressed"))
 	out = lineWith(t, svc, person, "second unaddressed")
 	assert.True(t, strings.HasPrefix(out, "echo:"), "the new default answers, unprefixed: %q", out)
@@ -290,7 +290,7 @@ func TestTheChannelsDefaultAgentIsReloadedSwitchedAtRuntimeAndSpeaksUnprefixed(t
 
 	ch, err = n.client.ClearDefault(ctx, "chat")
 	require.NoError(t, err)
-	assert.Equal(t, local.DefaultChangeJSON{Channel: "chat", Previous: "wasp"}, ch)
+	assert.Equal(t, apitypes.DefaultChangeJSON{Channel: "chat", Previous: "wasp"}, ch)
 	d, err = n.client.Defaults(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(5), d.Version)
@@ -642,13 +642,13 @@ func TestABindingSetWhileTheNodeRunsFollowsTheAgent(t *testing.T) {
 	_, _, _ = n, svc, ctx
 	channelIs(t, n, "chat", "bee")
 
-	b, err := n.client.BindStanding(ctx, local.StandingJSON{Agent: "bee", To: "group:team", Prefix: "B:"})
+	b, err := n.client.BindStanding(ctx, apitypes.StandingJSON{Agent: "bee", To: "group:team", Prefix: "B:"})
 	require.NoError(t, err)
-	assert.Equal(t, local.StandingJSON{Agent: "bee", Stream: "stdout", To: "group:team", Level: "1", Prefix: "B:", From: "runtime"}, b, "defaults filled in")
+	assert.Equal(t, apitypes.StandingJSON{Agent: "bee", Stream: "stdout", To: "group:team", Level: "1", Prefix: "B:", From: "runtime"}, b, "defaults filled in")
 
 	list, err := n.client.StandingBindings(ctx, "")
 	require.NoError(t, err)
-	assert.Equal(t, []local.StandingJSON{
+	assert.Equal(t, []apitypes.StandingJSON{
 		{Agent: "bee", Stream: "stderr", To: "private:alice", From: "runtime"},
 		{Agent: "bee", Stream: "stdout", To: "group:team", Level: "1", Prefix: "B:", From: "runtime", Channels: []string{"team"}},
 	}, list.Bindings, "the group's channel is the one bee now answers on")
@@ -657,20 +657,20 @@ func TestABindingSetWhileTheNodeRunsFollowsTheAgent(t *testing.T) {
 	assert.Equal(t, "echo: [alice]: hello", lineWith(t, svc, person, "hello"), "the origin")
 	assert.Equal(t, "B: echo: [alice]: hello", lineWith(t, gsvc, group, "hello"), "the binding set at runtime")
 
-	_, err = n.client.UnbindStanding(ctx, local.StandingJSON{Agent: "bee", To: "group:team"})
+	_, err = n.client.UnbindStanding(ctx, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
 	require.NoError(t, err)
 	svc.push(chatUpdate(3, 12, person, "/pao agent bee again"))
 	lineWith(t, svc, person, "again")
 	assert.Nil(t, gsvc.sentWith(group, "again"), "removed, it shows nothing more")
 
-	_, err = n.client.UnbindStanding(ctx, local.StandingJSON{Agent: "bee", Stream: "stderr", To: "private:alice"})
+	_, err = n.client.UnbindStanding(ctx, apitypes.StandingJSON{Agent: "bee", Stream: "stderr", To: "private:alice"})
 	require.NoError(t, err, "every binding is set at runtime, so every one can be removed")
-	_, err = n.client.BindStanding(ctx, local.StandingJSON{Agent: "bee", To: "private:nobody"})
+	_, err = n.client.BindStanding(ctx, apitypes.StandingJSON{Agent: "bee", To: "private:nobody"})
 	requireStatus(t, err, "404", "a private conversation not the node owner's, or no one's: refused as one that does not exist")
-	_, err = n.client.BindStanding(ctx, local.StandingJSON{Agent: "bee", To: "group:team", Level: "loud"})
+	_, err = n.client.BindStanding(ctx, apitypes.StandingJSON{Agent: "bee", To: "group:team", Level: "loud"})
 	requireStatus(t, err, "400", "a level is a number or log")
 
-	_, err = n.client.BindStanding(ctx, local.StandingJSON{Agent: "hidden", To: "group:team"})
+	_, err = n.client.BindStanding(ctx, apitypes.StandingJSON{Agent: "hidden", To: "group:team"})
 	requireStatus(t, err, "404", "an agent out of the operator's reach is not there")
 	_, err = n.client.StandingBindings(ctx, "hidden")
 	requireStatus(t, err, "404", "nor are its bindings")
@@ -851,7 +851,7 @@ func TestALaunchOntoAChannelWithAnAgentTakesItOnlyWhenToldAndGivesItBack(t *test
 
 	// A channel taken free has nothing to put back, and is left with no agent:
 	// the default does not go on naming the ended agent (#374).
-	_, err := n.client.SpawnAs(context.Background(), local.SpawnRequestJSON{Profile: "fake", Name: "moth", Channel: "team"})
+	_, err := n.client.SpawnAs(context.Background(), apitypes.SpawnRequestJSON{Profile: "fake", Name: "moth", Channel: "team"})
 	require.NoError(t, err)
 	defaultIs(t, n, "team", "moth")
 	stopAndEndSession("moth")
@@ -1016,7 +1016,7 @@ func TestOneBotCarriesAPrivateChannelAndAGroupChannel(t *testing.T) {
 
 	bs, err := n.client.Bindings(ctx, "alice")
 	require.NoError(t, err)
-	assert.Equal(t, []local.BindingJSON{{Channel: "tg", Sender: strconv.Itoa(person), Subject: "alice"}}, bs, "her binding is the provider's now")
+	assert.Equal(t, []apitypes.BindingJSON{{Channel: "tg", Sender: strconv.Itoa(person), Subject: "alice"}}, bs, "her binding is the provider's now")
 	copies, err := filepath.Glob(filepath.Join(state, "identity.db.pre-provider-*"))
 	require.NoError(t, err)
 	assert.Len(t, copies, 1, "the store from before is kept")
@@ -1108,7 +1108,7 @@ func TestAPhotoReachesATemporaryAgentAsItDoesAConfiguredOne(t *testing.T) {
 	require.Eventually(t, func() bool { return len(svc.texts(person)) == 1 }, 5*time.Second, 20*time.Millisecond)
 	require.NoError(t, n.client.SetOperator(ctx, "alice", true))
 
-	name, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "fake", Name: "scout", Channel: "chat"})
+	name, err := n.client.SpawnAs(ctx, apitypes.SpawnRequestJSON{Profile: "fake", Name: "scout", Channel: "chat"})
 	require.NoError(t, err)
 	require.Equal(t, "scout", name)
 	defaultIs(t, n, "chat", "scout")

@@ -8,12 +8,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 func TestBindingsAddPostsTheBindingAndSaysWhatWasSet(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.StandingJSON{Agent: "a", Stream: "stdout", To: "group:team", Level: "log", From: "runtime"})
+		writeJSON(w, 200, apitypes.StandingJSON{Agent: "a", Stream: "stdout", To: "group:team", Level: "log", From: "runtime"})
 	})
 	var out bytes.Buffer
 	require.NoError(t, StandingAddCmd{NodeFlags: s.flags(t), Agent: "a", To: "group:team", Stream: "stdout", Level: "log", Prefix: "A:"}.run(&out))
@@ -24,7 +24,7 @@ func TestBindingsAddPostsTheBindingAndSaysWhatWasSet(t *testing.T) {
 
 func TestBindingsRemoveDeletesByQuery(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.StandingJSON{Agent: "a", Stream: "stderr", To: "private:alice", From: "runtime"})
+		writeJSON(w, 200, apitypes.StandingJSON{Agent: "a", Stream: "stderr", To: "private:alice", From: "runtime"})
 	})
 	var out bytes.Buffer
 	require.NoError(t, StandingRemoveCmd{NodeFlags: s.flags(t), Agent: "a", To: "private:alice", Stream: "stderr"}.run(&out))
@@ -34,7 +34,7 @@ func TestBindingsRemoveDeletesByQuery(t *testing.T) {
 
 func TestBindingsListShowsWhereEachWasSet(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.StandingListJSON{Bindings: []local.StandingJSON{
+		writeJSON(w, 200, apitypes.StandingListJSON{Bindings: []apitypes.StandingJSON{
 			{Agent: "a", Stream: "stdout", To: "group:team", Level: "2", From: "config"},
 			{Agent: "a", Stream: "stderr", To: "private:alice", From: "runtime"},
 		}})
@@ -47,7 +47,7 @@ func TestBindingsListShowsWhereEachWasSet(t *testing.T) {
 		"a      stderr  private:alice  -      -       runtime\n", out.String())
 
 	s = newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.StandingListJSON{})
+		writeJSON(w, 200, apitypes.StandingListJSON{})
 	})
 	out.Reset()
 	require.NoError(t, StandingListCmd{NodeFlags: s.flags(t)}.run(&out))

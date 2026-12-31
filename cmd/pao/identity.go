@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -259,8 +259,8 @@ func (c RevokeCmd) run(w io.Writer) error {
 	return err
 }
 
-func bindingOf(channel, sender, subject string) local.BindingJSON {
-	return local.BindingJSON{Channel: channel, Sender: sender, Subject: subject}
+func bindingOf(channel, sender, subject string) apitypes.BindingJSON {
+	return apitypes.BindingJSON{Channel: channel, Sender: sender, Subject: subject}
 }
 
 // InviteCmd issues an invitation.
@@ -364,7 +364,7 @@ func (c SubjectTagsCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	tags, err := cl.ChangeSubjectTags(ctx, c.Name, local.TagChangeJSON{Add: c.Add, Remove: c.Remove})
+	tags, err := cl.ChangeSubjectTags(ctx, c.Name, apitypes.TagChangeJSON{Add: c.Add, Remove: c.Remove})
 	if err != nil {
 		return err
 	}

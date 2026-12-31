@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -37,7 +37,7 @@ func TestTheOperatorCreatesListsAndReadsTasksOnTheNode(t *testing.T) {
 	})
 	ctx := context.Background()
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer",
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "writer",
 		Title: "Weekly report", Description: "Write the weekly report.", Done: "It is posted.", Tags: []string{"team"},
 		Attachments: task.Attachments{Secret: "report-api"}, StillAsk: true,
 	})
@@ -48,7 +48,7 @@ func TestTheOperatorCreatesListsAndReadsTasksOnTheNode(t *testing.T) {
 	assert.Equal(t, task.FolderOpen, created.Folder)
 	assert.FileExists(t, filepath.Join(n.stateDir, "tasks", "open", created.ID+".yaml"), "a task is a file in the node's state")
 
-	_, err = n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z"})
+	_, err = n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z"})
 	assert.ErrorContains(t, err, "400")
 	assert.ErrorContains(t, err, "at least one tag")
 
@@ -87,7 +87,7 @@ func TestTheOperatorCreatesListsAndReadsTasksOnTheNode(t *testing.T) {
 func TestTheOperatorCancelsATaskWhichGoesToTheArchive(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
 	require.NoError(t, err)
 
 	got, err := n.client.CancelTask(ctx, created.ID, "not needed")
@@ -117,9 +117,9 @@ func TestAnOpenTaskIsDispatchedToAnAgentWithHeadroomAndTheAgentIsTold(t *testing
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "writer", Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"team"}})
 	require.NoError(t, err)
-	var got local.TaskJSON
+	var got apitypes.TaskJSON
 	require.Eventually(t, func() bool {
 		got, err = n.client.Task(ctx, created.ID)
 		return err == nil && got.Assignee != ""
@@ -146,7 +146,7 @@ func TestTheOperatorCommentsOnEditsAndReleasesADispatchedTask(t *testing.T) {
 		cfg.Profiles[0].Account = "local"
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "writer", Title: "Weekly report", Description: "Write it.", Done: "Posted.", Tags: []string{"team"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
@@ -168,11 +168,11 @@ func TestTheOperatorCommentsOnEditsAndReleasesADispatchedTask(t *testing.T) {
 	heard(config.DefaultNotifyLabel + " Task " + created.ID + " (Weekly report): operator commented on it.")
 
 	desc := "Write it twice."
-	got, err = n.client.EditTask(ctx, created.ID, local.EditTaskJSON{Description: &desc})
+	got, err = n.client.EditTask(ctx, created.ID, apitypes.EditTaskJSON{Description: &desc})
 	require.NoError(t, err)
 	assert.Equal(t, "Write it twice.", got.Description)
 	heard(config.DefaultNotifyLabel + " Task " + created.ID + " (Weekly report): operator edited it.")
-	_, err = n.client.EditTask(ctx, created.ID, local.EditTaskJSON{})
+	_, err = n.client.EditTask(ctx, created.ID, apitypes.EditTaskJSON{})
 	assert.ErrorContains(t, err, "400", "an edit that changes nothing")
 
 	_, err = n.client.AcceptTask(ctx, created.ID)
@@ -245,9 +245,9 @@ func TestATaskNoAgentCanRunGetsAOneOffWhichIsKilledWhenTheTaskIsOver(t *testing.
 	ctx := context.Background()
 
 	// Only the profile's agents carry "temp"; the configured agent does not.
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "Scratch work", Description: "Do it.", Done: "Done.", Tags: []string{"temp"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "fake", Title: "Scratch work", Description: "Do it.", Done: "Done.", Tags: []string{"temp"}})
 	require.NoError(t, err)
-	var got local.TaskJSON
+	var got apitypes.TaskJSON
 	require.Eventually(t, func() bool {
 		got, err = n.client.Task(ctx, created.ID)
 		return err == nil && got.Assignee != ""
@@ -367,10 +367,10 @@ func TestAHostlessSecretIsAFileForEachAgentCarryingItsTag(t *testing.T) {
 	assert.Contains(t, env, "PAO_SECRET_REPORT_API="+path+"\n", "the agent is given the path")
 	assert.NotContains(t, env, value, "never the value")
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "Post the report", Description: "Post it.", Done: "Posted.", Tags: []string{"team", "reports"},
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "fake", Title: "Post the report", Description: "Post it.", Done: "Posted.", Tags: []string{"team", "reports"},
 		Attachments: task.Attachments{Secret: "report-api"}})
 	require.NoError(t, err)
-	var got local.TaskJSON
+	var got apitypes.TaskJSON
 	require.Eventually(t, func() bool {
 		got, err = n.client.Task(ctx, created.ID)
 		return err == nil && got.Assignee != ""
@@ -441,7 +441,7 @@ func TestASecretIsWipedWhenItsOneOffFailsToStart(t *testing.T) {
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"team"}}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "broken", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "broken", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
@@ -486,7 +486,7 @@ func TestAOneOffThatNeverBecomesReadyIsKilledWithNoReport(t *testing.T) {
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "stuck", Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "stuck", Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(ctx, created.ID)
@@ -557,9 +557,9 @@ func TestATranscriptThatIsNotThereIsToldToTheOperator(t *testing.T) {
 		cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"temp"}}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}, Attachments: task.Attachments{Secret: "report-api"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}, Attachments: task.Attachments{Secret: "report-api"}})
 	require.NoError(t, err)
-	var got local.TaskJSON
+	var got apitypes.TaskJSON
 	require.Eventually(t, func() bool { got, err = n.client.Task(ctx, created.ID); return err == nil && got.Assignee != "" }, 15*time.Second, 50*time.Millisecond)
 	_, err = n.client.CancelTask(ctx, created.ID, "")
 	require.NoError(t, err)
@@ -646,7 +646,7 @@ func TestATranscriptAlwaysThereStillEndsInAFailureOnTime(t *testing.T) {
 func TestTheOperatorResumesOnlyAPausedTask(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
 	require.NoError(t, err)
 	_, err = n.client.ResumeTask(ctx, created.ID)
 	assert.ErrorContains(t, err, "400")
@@ -658,7 +658,7 @@ func TestTheOperatorResumesOnlyAPausedTask(t *testing.T) {
 func TestTheOperatorRetriesACanceledTask(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
 	require.NoError(t, err)
 	_, err = n.client.RetryTask(ctx, created.ID)
 	assert.ErrorContains(t, err, "400")
@@ -745,17 +745,17 @@ func TestACheckoutReachesTheWorkdirOfALaunchAndOfATasksOneOff(t *testing.T) {
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
 
-	_, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "rev", Name: "r1", Checkout: "pull/7/head"})
+	_, err := n.client.SpawnAs(ctx, apitypes.SpawnRequestJSON{Profile: "rev", Name: "r1", Checkout: "pull/7/head"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "git checkout pull/7/head of https://127.0.0.1:1/x.git", "the launch fetched the checkout")
-	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "files", Name: "f1", Checkout: "pull/7/head"})
+	_, err = n.client.SpawnAs(ctx, apitypes.SpawnRequestJSON{Profile: "files", Name: "f1", Checkout: "pull/7/head"})
 	assert.ErrorContains(t, err, "400")
 	assert.ErrorContains(t, err, "no git source")
 
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "rev", Title: "Review", Description: "Review it.", Done: "A review is posted.", Tags: []string{"review"},
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "rev", Title: "Review", Description: "Review it.", Done: "A review is posted.", Tags: []string{"review"},
 		Attachments: task.Attachments{Checkout: "pull/7/head"}})
 	require.NoError(t, err)
-	var got local.TaskJSON
+	var got apitypes.TaskJSON
 	require.Eventually(t, func() bool {
 		got, err = n.client.Task(ctx, created.ID)
 		return err == nil && len(got.Log) > 0 && strings.Contains(got.Log[len(got.Log)-1].Text, "could not be started")
@@ -780,18 +780,18 @@ func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 		// Only the profile has headroom, so boss cannot take its own task.
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
-	grant := local.GrantJSON{Subject: "agent:boss", Kind: "agent", Tag: "temp"}
+	grant := apitypes.GrantJSON{Subject: "agent:boss", Kind: "agent", Tag: "temp"}
 	_, err := n.client.AddGrant(ctx, grant)
 	require.NoError(t, err)
 	// The one-off also carries the tag of its profile's name.
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:boss", Kind: "agent", Tag: "fake"})
+	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "agent:boss", Kind: "agent", Tag: "fake"})
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Second)
 	id, err := task.NewID(now)
 	require.NoError(t, err)
 	st := &task.Store{Root: filepath.Join(n.stateDir, "tasks")}
 	require.NoError(t, st.Put(task.FolderOpen, task.Task{ID: id, Profile: "fake", Title: "Build", Description: "Build it.", Done: "Built.", Tags: []string{"temp"}, Owner: "operator", Maker: "agent:boss", Grantor: "agent:boss", GrantorProfile: "fake", GrantorUser: "alice", Status: task.Open, Created: now, Updated: now}))
-	var got local.TaskJSON
+	var got apitypes.TaskJSON
 	require.Eventually(t, func() bool {
 		got, err = n.client.Task(ctx, id)
 		return err == nil && got.Assignee != ""
@@ -845,9 +845,9 @@ func TestAOneOffIsStartedNamingTheFileSecretsItsTagsGiveIt(t *testing.T) {
 		}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "fake", Title: "x", Description: "y", Done: "z", Tags: []string{"team", "solo"}, Attachments: task.Attachments{Secret: "report-api"}})
 	require.NoError(t, err)
-	var got local.TaskJSON
+	var got apitypes.TaskJSON
 	require.Eventually(t, func() bool {
 		got, err = n.client.Task(ctx, created.ID)
 		return err == nil && got.Assignee != ""
@@ -915,7 +915,7 @@ func TestTaskSessionExitStopsFollowingAndAllowsFreshLaunch(t *testing.T) {
 func TestTheOperatorDismissesACanceledTask(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "writer", Title: "x", Description: "y", Done: "z", Tags: []string{"team"}})
 	require.NoError(t, err)
 	_, err = n.client.DismissTask(ctx, created.ID)
 	assert.ErrorContains(t, err, "400")
@@ -954,9 +954,9 @@ func TestCodexSecretOneOffTranscript(t *testing.T) {
 				cfg.Orchestrator.Secrets = []config.Secret{{Name: "report-api", Env: "PAO_TEST_REPORT_SECRET", Tags: []string{"temp"}}}
 			}, func(o *Options) { confine(o); o.DispatchEvery = 50 * time.Millisecond })
 			ctx := t.Context()
-			created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "worker", Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}, Attachments: task.Attachments{Secret: "report-api"}})
+			created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "worker", Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}, Attachments: task.Attachments{Secret: "report-api"}})
 			require.NoError(t, err)
-			var got local.TaskJSON
+			var got apitypes.TaskJSON
 			require.Eventually(t, func() bool { got, err = n.client.Task(ctx, created.ID); return err == nil && got.Assignee != "" }, 15*time.Second, 50*time.Millisecond)
 			files, err := filepath.Glob(filepath.Join(home, ".pao.codex", "launch-*", "live", "sessions", "rollout-*.jsonl"))
 			require.NoError(t, err)

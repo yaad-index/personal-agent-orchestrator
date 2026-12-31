@@ -5,34 +5,17 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
-
-// TemplateJSON is a template in the profiles directory, named by its file
-// (ADR-0065 point 5). Templates are read here, not written.
-type TemplateJSON struct {
-	Name        string `json:"name"`
-	Model       string `json:"model,omitempty"`
-	Description string `json:"description,omitempty"`
-	Backend     string `json:"backend,omitempty"`
-	// Account is the account the template's agents draw on.
-	Account string `json:"account,omitempty"`
-	// Error is why the file is no template the node would load.
-	Error string `json:"error,omitempty"`
-}
-
-// TemplateFileJSON is a template with its file's text.
-type TemplateFileJSON struct {
-	TemplateJSON
-	Text string `json:"text"`
-}
 
 // ProfilesAPI reads the node's profiles, the templates every agent is started
 // from (ADR-0146). They are read here, not written.
 type ProfilesAPI interface {
 	// Templates lists the templates.
-	Templates() ([]TemplateJSON, error)
+	Templates() ([]apitypes.TemplateJSON, error)
 	// Template reads one template with its text.
-	Template(name string) (TemplateFileJSON, error)
+	Template(name string) (apitypes.TemplateFileJSON, error)
 }
 
 // WithProfiles serves the node's templates at /v1/templates.
@@ -65,22 +48,22 @@ func (s *Server) registerProfiles(mux *http.ServeMux) {
 }
 
 func profileStatus(err error) int {
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, apitypes.ErrNotFound) {
 		return http.StatusNotFound
 	}
 	return http.StatusInternalServerError
 }
 
 // Templates lists the node's templates.
-func (c *Client) Templates(ctx context.Context) ([]TemplateJSON, error) {
-	var out []TemplateJSON
+func (c *Client) Templates(ctx context.Context) ([]apitypes.TemplateJSON, error) {
+	var out []apitypes.TemplateJSON
 	err := c.do(ctx, http.MethodGet, "/v1/templates", nil, http.StatusOK, &out)
 	return out, err
 }
 
 // Template reads one template with its text.
-func (c *Client) Template(ctx context.Context, name string) (TemplateFileJSON, error) {
-	var out TemplateFileJSON
+func (c *Client) Template(ctx context.Context, name string) (apitypes.TemplateFileJSON, error) {
+	var out apitypes.TemplateFileJSON
 	err := c.do(ctx, http.MethodGet, "/v1/templates/"+url.PathEscape(name), nil, http.StatusOK, &out)
 	return out, err
 }

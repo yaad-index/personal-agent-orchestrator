@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 // MountsCmd shows and cleans up the folders tags mount into agents
@@ -40,7 +40,7 @@ func (c MountsListCmd) run(w io.Writer) error {
 	return printMounts(w, m)
 }
 
-func printMounts(w io.Writer, m local.MountsJSON) error {
+func printMounts(w io.Writer, m apitypes.MountsJSON) error {
 	var b strings.Builder
 	if len(m.Mounts) == 0 {
 		b.WriteString("no folder is mounted in a running agent\n")
@@ -64,7 +64,7 @@ func printMounts(w io.Writer, m local.MountsJSON) error {
 	return err
 }
 
-func writeLeftovers(b *strings.Builder, ls []local.LeftoverJSON) {
+func writeLeftovers(b *strings.Builder, ls []apitypes.LeftoverJSON) {
 	for _, l := range ls {
 		where := l.Path
 		if where == "" {

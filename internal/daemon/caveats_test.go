@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
@@ -27,7 +27,7 @@ func caveatNode(reg *registry.Registry, tags map[string]config.Bundle, auto map[
 		confined: isConfined, mode: egress.EffectiveMode(isConfined, modeOf(reg, fixed(config.Orchestrator{Tags: tags})))}
 }
 
-func caveatKeys(cs []local.CaveatJSON) []string {
+func caveatKeys(cs []apitypes.CaveatJSON) []string {
 	out := []string{}
 	for _, c := range cs {
 		out = append(out, c.Key)
@@ -35,7 +35,7 @@ func caveatKeys(cs []local.CaveatJSON) []string {
 	return out
 }
 
-func agentCaveatKeys(out local.CaveatsJSON) map[string][]string {
+func agentCaveatKeys(out apitypes.CaveatsJSON) map[string][]string {
 	m := map[string][]string{}
 	for _, a := range out.Agents {
 		m[a.Agent] = caveatKeys(a.Caveats)
@@ -111,7 +111,7 @@ func TestAnAgentsCaveatsHoldExactlyWhenTheirConditionDoes(t *testing.T) {
 	}
 	assert.Equal(t, []string{"auto", "auto-open", "careful", "heir", "heir-open", "open", "skip"}, names, "listed by name")
 
-	byAgent := map[string]local.CaveatJSON{}
+	byAgent := map[string]apitypes.CaveatJSON{}
 	for _, a := range out.Agents {
 		byAgent[a.Agent] = a.Caveats[0]
 	}

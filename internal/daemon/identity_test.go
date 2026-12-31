@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 )
@@ -25,21 +25,21 @@ func TestTheOperatorManagesSubjectsAndBindingsOverTheLocalChannel(t *testing.T) 
 	assert.ErrorContains(t, c.AddSubject(ctx, "alice"), "409", "the node's owner is a person from its first start")
 	assert.ErrorContains(t, c.AddSubject(ctx, "Not Valid"), "400")
 
-	require.NoError(t, c.Bind(ctx, local.BindingJSON{Channel: "chat", Sender: "1001", Subject: "alice"}))
-	assert.ErrorContains(t, c.Bind(ctx, local.BindingJSON{Channel: "chat", Sender: "1001", Subject: "alice"}), "409")
-	assert.ErrorContains(t, c.Bind(ctx, local.BindingJSON{Channel: "chat", Sender: "1", Subject: "ghost"}), "404")
-	err := c.Bind(ctx, local.BindingJSON{Channel: "other", Sender: "1002", Subject: "alice"})
+	require.NoError(t, c.Bind(ctx, apitypes.BindingJSON{Channel: "chat", Sender: "1001", Subject: "alice"}))
+	assert.ErrorContains(t, c.Bind(ctx, apitypes.BindingJSON{Channel: "chat", Sender: "1001", Subject: "alice"}), "409")
+	assert.ErrorContains(t, c.Bind(ctx, apitypes.BindingJSON{Channel: "chat", Sender: "1", Subject: "ghost"}), "404")
+	err := c.Bind(ctx, apitypes.BindingJSON{Channel: "other", Sender: "1002", Subject: "alice"})
 	assert.ErrorContains(t, err, "400", "a binding under a name that is no provider would never be read")
 	assert.ErrorContains(t, err, `no provider "other"`)
 
 	bs, err := c.Bindings(ctx, "alice")
 	require.NoError(t, err)
-	assert.Equal(t, []local.BindingJSON{{Channel: "chat", Sender: "1001", Subject: "alice"}}, bs)
+	assert.Equal(t, []apitypes.BindingJSON{{Channel: "chat", Sender: "1001", Subject: "alice"}}, bs)
 
 	require.NoError(t, c.Revoke(ctx, "chat", "1001"))
 	assert.ErrorContains(t, c.Revoke(ctx, "chat", "1001"), "404")
 
-	require.NoError(t, c.Bind(ctx, local.BindingJSON{Channel: "chat", Sender: "1001", Subject: "alice"}))
+	require.NoError(t, c.Bind(ctx, apitypes.BindingJSON{Channel: "chat", Sender: "1001", Subject: "alice"}))
 	require.NoError(t, c.RemoveSubject(ctx, "alice"))
 	bs, err = c.Bindings(ctx, "")
 	require.NoError(t, err)
@@ -86,8 +86,8 @@ func TestAPermissionChannelIsOneOfTheSubjectsOwnChannels(t *testing.T) {
 	require.NoError(t, a.SetChannel(ctx, "alice", "notification", "team"))
 	require.NoError(t, a.SetChannel(ctx, "alice", "permission-ask", "dm"))
 	for _, purpose := range []string{"notification", "permission-ask"} {
-		assert.ErrorIs(t, a.SetChannel(ctx, "alice", purpose, "bobs"), local.ErrBadRequest)
-		assert.ErrorIs(t, a.SetChannel(ctx, "alice", purpose, "nope"), local.ErrBadRequest)
+		assert.ErrorIs(t, a.SetChannel(ctx, "alice", purpose, "bobs"), apitypes.ErrBadRequest)
+		assert.ErrorIs(t, a.SetChannel(ctx, "alice", purpose, "nope"), apitypes.ErrBadRequest)
 	}
 	subs, err = a.Subjects(ctx)
 	require.NoError(t, err)
@@ -98,10 +98,10 @@ func TestAPermissionChannelIsOneOfTheSubjectsOwnChannels(t *testing.T) {
 	assert.Equal(t, []string{"team", "", "dm"}, []string{base, notice, ask})
 
 	err = a.SetPermission(ctx, "alice", "bobs")
-	require.ErrorIs(t, err, local.ErrBadRequest)
+	require.ErrorIs(t, err, apitypes.ErrBadRequest)
 	assert.Contains(t, err.Error(), `channel "bobs" is bob's, not alice's`)
-	assert.ErrorIs(t, a.SetPermission(ctx, "alice", "nope"), local.ErrBadRequest)
-	assert.ErrorIs(t, a.SetPermission(ctx, "ghost", ""), local.ErrNotFound)
+	assert.ErrorIs(t, a.SetPermission(ctx, "alice", "nope"), apitypes.ErrBadRequest)
+	assert.ErrorIs(t, a.SetPermission(ctx, "ghost", ""), apitypes.ErrNotFound)
 	assert.Equal(t, "team", ids.Permission("alice"), "nothing refused was kept")
 
 	require.NoError(t, a.SetPermission(ctx, "alice", ""))
@@ -171,9 +171,9 @@ func TestASubjectsSkillsSourceIsSetOnlyOnceItReadsAsValid(t *testing.T) {
 	broken := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(broken, "index.yaml"), []byte("skills:\n  - {name: a, file: gone.md, description: d}\n"), 0o600))
 	for _, dir := range []string{broken, t.TempDir(), filepath.Join(src, "absent"), "relative"} {
-		assert.ErrorIs(t, a.SetSkills(ctx, "alice", dir), local.ErrBadRequest, dir)
+		assert.ErrorIs(t, a.SetSkills(ctx, "alice", dir), apitypes.ErrBadRequest, dir)
 	}
-	assert.ErrorIs(t, a.SetSkills(ctx, "ghost", src), local.ErrNotFound)
+	assert.ErrorIs(t, a.SetSkills(ctx, "ghost", src), apitypes.ErrNotFound)
 	subs, err = a.Subjects(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, src, subs[0].Skills, "nothing refused was kept")

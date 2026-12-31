@@ -10,22 +10,24 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 type fakeNotices struct {
-	out       []NoticeJSON
+	out       []apitypes.NoticeJSON
 	err       error
 	dismissed []string
 }
 
-func (f *fakeNotices) Notices(context.Context) ([]NoticeJSON, error) { return f.out, f.err }
+func (f *fakeNotices) Notices(context.Context) ([]apitypes.NoticeJSON, error) { return f.out, f.err }
 
 func (f *fakeNotices) DismissNotice(_ context.Context, key string, rev uint64) error {
 	if key != "profile:a.yaml" {
-		return fmt.Errorf("notice %q: %w", key, ErrNotFound)
+		return fmt.Errorf("notice %q: %w", key, apitypes.ErrNotFound)
 	}
 	if rev != 3 {
-		return fmt.Errorf("notice %q: %w", key, ErrNoticeChanged)
+		return fmt.Errorf("notice %q: %w", key, apitypes.ErrNoticeChanged)
 	}
 	f.dismissed = append(f.dismissed, key)
 	return nil
@@ -38,7 +40,7 @@ func TestTheNoticesRoutesAreAbsentWithoutAnAPI(t *testing.T) {
 }
 
 func TestTheOperatorListsAndDismissesNotices(t *testing.T) {
-	want := []NoticeJSON{{Key: "profile:a.yaml", Text: "profile file a.yaml is left out: bad", Since: time.Unix(5, 0).UTC(), Rev: 3}}
+	want := []apitypes.NoticeJSON{{Key: "profile:a.yaml", Text: "profile file a.yaml is left out: bad", Since: time.Unix(5, 0).UTC(), Rev: 3}}
 	f := &fakeNotices{out: want}
 	_, ts := newServer(t, &fakeLayer{}, WithNotices(f))
 	c := &Client{URL: ts.URL, Token: token}
@@ -61,7 +63,7 @@ func TestTheOperatorListsAndDismissesNotices(t *testing.T) {
 }
 
 func TestTheNoticesRoutesNeedTheBearerToken(t *testing.T) {
-	f := &fakeNotices{out: []NoticeJSON{{Key: "a", Text: "t"}}}
+	f := &fakeNotices{out: []apitypes.NoticeJSON{{Key: "a", Text: "t"}}}
 	_, ts := newServer(t, &fakeLayer{}, WithNotices(f))
 	for _, auth := range []string{"", "Bearer wrong"} {
 		assert.Equal(t, http.StatusUnauthorized, do(t, ts, "GET", "/v1/notices", "", auth).StatusCode, auth)

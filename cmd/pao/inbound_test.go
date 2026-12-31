@@ -9,12 +9,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 func TestRejectedListsOneQuotedRowPerEntry(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, []local.RejectedJSON{{
+		writeJSON(w, 200, []apitypes.RejectedJSON{{
 			Channel: "chat", Sender: "1\n2", Name: "Eve\t\x1b[2J", Kind: "message", Reason: "no subject", Count: 4,
 			Last: time.Date(2026, 11, 16, 1, 2, 3, 0, time.UTC), Payload: "line one\nforged\trow\x1b[2J",
 		}})
