@@ -33,6 +33,12 @@ var ErrUnrecorded = errors.New("pao's write was not recorded for a later sync to
 // and commits it, only once that version is unstaged or committed by hand.
 var ErrStagedByHand = errors.New("a version is staged that pao did not write, so the change was not committed")
 
+// ErrChangedByHand marks a commitErr from Own for a tracked file that held a
+// change made by hand and not committed when pao wrote it. pao's write is made
+// from what the file held, so it carries that change: it is written but
+// neither recorded nor committed, and the operator commits or reverts it.
+var ErrChangedByHand = errors.New("the file held a change made by hand that is not committed, which pao's write keeps, so the write was not committed")
+
 // ownedEntry is one file pao wrote on its own.
 type ownedEntry struct {
 	Sum     string `json:"sum"`     // sha256 of the content pao wrote
@@ -67,7 +73,8 @@ func (e ownedEntry) knows(s string) bool {
 // The error is the write's. A commit that failed, or could not be tried
 // (git unreadable, the folder busy), is commitErr, with the write in place.
 // A commitErr that wraps ErrUnrecorded failed before the write was recorded,
-// so no sync commits it: the operator commits or reverts it by hand. One that
+// so no sync commits it: the operator commits or reverts it by hand, as for
+// one that wraps ErrChangedByHand, written over a change made by hand. One that
 // wraps ErrStagedByHand or ErrPinned is recorded, but no sync commits it
 // until the operator unstages that version or the folder is on a branch.
 func (w Writes) Own(ctx context.Context, file string, content []byte, message string, write func() error) (done []Committed, commitErr, err error) {
@@ -101,6 +108,16 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 		// Whatever was recorded for it is no longer pao's to commit.
 		_ = w.record(ctx, t.top, func(m map[string]ownedEntry) { delete(m, path) })
 		return nil, nil, write()
+	}
+	// A tracked file holding an uncommitted change made by hand: pao's write
+	// is made from what the file holds, so committing it would publish that
+	// change under pao's name (ADR-0140 point 8). Write it, and neither
+	// record nor commit it.
+	if hand, err := w.changedByHand(ctx, t.top, t.rels[0], path); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnrecorded, err), write()
+	} else if hand {
+		_ = w.record(ctx, t.top, func(m map[string]ownedEntry) { delete(m, path) })
+		return nil, fmt.Errorf("%s: %s: %w", t.top, t.rels[0], ErrChangedByHand), write()
 	}
 	entry := ownedEntry{Sum: sum(content), Message: message, Created: created, Base: base}
 	var prev ownedEntry
@@ -189,6 +206,29 @@ func (w Writes) creation(ctx context.Context, top, rel, path string) (created bo
 		// after staging it stays pao's new file).
 		return recorded && prev.Created, prev.Base, false, nil
 	}
+}
+
+// changedByHand reports whether rel, a file in git's index in the working tree
+// at top (at path), holds in the working tree a change from its staged version
+// that is not one of pao's own writes of it, recorded and not committed yet:
+// a change made by hand. An untracked file is creation's to judge.
+func (w Writes) changedByHand(ctx context.Context, top, rel, path string) (bool, error) {
+	out, err := w.run(ctx, top, nil, "ls-files", "-z", "--", rel)
+	if err != nil || out == "" {
+		return false, err
+	}
+	// Content, mode or a removal: whatever git would show as unstaged.
+	out, err = w.run(ctx, top, nil, "diff", "--no-ext-diff", "--name-only", "-z", "--", rel)
+	if err != nil || out == "" {
+		return false, err
+	}
+	m, err := w.owned(ctx, top)
+	if err != nil {
+		return false, err
+	}
+	e, recorded := m[path]
+	s, ok := regularSum(path)
+	return !(recorded && ok && e.knows(s)), nil
 }
 
 // stillCreated reports whether the untracked file at path is one pao created:

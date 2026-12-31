@@ -235,9 +235,10 @@ func TestAnEditIsMadeAgainToAManagedFileASyncChangedUnderIt(t *testing.T) {
 		return write()
 	}}
 	edits := 0
-	require.NoError(t, ld.EditManaged(pao, mf, func(m *Managed) {
+	require.NoError(t, ld.EditManaged(pao, mf, func(m *Managed) error {
 		edits++
 		m.Channels = append(m.Channels, Channel{ID: 4, Name: "ui-c", Provider: "p4", Owner: "alice", Target: TargetPrivate})
+		return nil
 	}))
 	assert.Equal(t, 2, edits, "made again to the synced file")
 	cfg, err := Load(pao)
@@ -262,7 +263,7 @@ func TestAManagedFileThatKeepsChangingIsRefusedAndLeftAsTheOtherWriterLeftIt(t *
 		writeRaw(t, file, last)
 		return write()
 	}}
-	err := ld.EditManaged(pao, mf, func(m *Managed) { m.Channels = nil })
+	err := ld.EditManaged(pao, mf, func(m *Managed) error { m.Channels = nil; return nil })
 	require.ErrorIs(t, err, errManagedChanged)
 	assert.Equal(t, managedTries, n)
 	b, err := os.ReadFile(mf)

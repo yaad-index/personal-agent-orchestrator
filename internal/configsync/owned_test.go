@@ -901,3 +901,56 @@ func TestANewFileStagedByHandThenUnstagedStaysTheOperators(t *testing.T) {
 	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"))
 	assert.Empty(t, run(t, origin, "ls-tree", "main", "managed.yaml"))
 }
+
+// A tracked file holding an uncommitted change made by hand when pao writes
+// it: pao's write is made from what the file holds, so it carries that
+// change. Neither the write nor a sync commits it for pao.
+func TestAWriteOverAnUncommittedHandEditIsNeverCommittedForPao(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	path := filepath.Join(clone, "managed.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	run(t, clone, "push", "-q", "origin", "main")
+
+	// pao's own earlier write, left uncommitted, is not a hand edit: the
+	// next write commits both.
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+	done, commitErr := own(t, clone, "routes: {streams: {}}\n")
+	require.NoError(t, commitErr)
+	require.Len(t, done, 1)
+	pushed := run(t, origin, "rev-parse", "main")
+	require.Equal(t, done[0].Commit, pushed)
+
+	// A change made by hand, not staged, then pao's write keeping it.
+	require.NoError(t, os.WriteFile(path, []byte("routes: {streams: {}}\n# mine\n"), 0o600))
+	head := run(t, clone, "rev-parse", "HEAD")
+	done, commitErr = own(t, clone, "routes: {}\n# mine\n")
+	require.ErrorIs(t, commitErr, ErrChangedByHand)
+	assert.Empty(t, done)
+	b, err := os.ReadFile(path)
+	require.NoError(t, err, "the write stands")
+	assert.Equal(t, "routes: {}\n# mine\n", string(b))
+	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"), "nothing committed for pao")
+	assert.Equal(t, pushed, run(t, origin, "rev-parse", "main"), "nothing pushed")
+	_, err = os.Stat(filepath.Join(clone, ".git", ownedName))
+	assert.ErrorIs(t, err, os.ErrNotExist, "the write is not recorded for a sync")
+
+	_, err = f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "uncommitted changes")
+	require.ErrorContains(t, err, "managed.yaml")
+	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"), "sync committed nothing for pao")
+	assert.Equal(t, pushed, run(t, origin, "rev-parse", "main"), "sync pushed nothing")
+
+	// Removed by hand and not committed: pao's write puts the file back,
+	// and that is not pao's to commit either.
+	run(t, clone, "checkout", "--", "managed.yaml")
+	require.NoError(t, os.Remove(path))
+	_, commitErr = own(t, clone, "routes: {}\n")
+	require.ErrorIs(t, commitErr, ErrChangedByHand)
+	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"))
+}

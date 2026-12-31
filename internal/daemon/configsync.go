@@ -86,7 +86,8 @@ const ownWriteTimeout = 2 * time.Minute
 // file, as an agent's write is (ADR-0140 point 8). warn, once set, tells the
 // operator of a commit that failed: the write stays, and the next sync commits
 // it while the file holds what pao wrote, provided the write was recorded,
-// the folder is on a branch and no version pao did not write is staged;
+// the file held no uncommitted change made by hand, the folder is on a branch
+// and no version pao did not write is staged;
 // otherwise the operator is told how to recover by hand.
 func ownWrites(warn *atomic.Pointer[func(kind, text string)]) func(file string, content []byte, message string, write func() error) error {
 	return func(file string, content []byte, message string, write func() error) error {
@@ -111,6 +112,10 @@ func ownWrites(warn *atomic.Pointer[func(kind, text string)]) func(file string, 
 					// No record, so a sync refuses the file as a change pao
 					// did not make rather than committing it.
 					next = "No sync will commit it: until it is committed or reverted by hand in the folder, 'pao config sync' refuses the folder for an uncommitted change."
+				case errors.Is(commitErr, configsync.ErrChangedByHand):
+					// Not recorded: pao's write keeps the hand change, which
+					// is the operator's to commit or drop.
+					next = "No sync will commit it, as it keeps that change: until the file is committed by hand (with the change made by hand, if it is meant to stay) or reverted, 'pao config sync' refuses the folder for an uncommitted change."
 				case errors.Is(commitErr, configsync.ErrStagedByHand):
 					// Recorded, but sync never stages over a version staged
 					// by hand.

@@ -129,8 +129,11 @@ func (ld Loader) WriteManaged(path string, m Managed, checks ...func(*Config) er
 // EditManaged serializes read-modify-write across channel and routing controls.
 // The edit is made to what the file holds when it is written: one that finds
 // the file changed since it was read, by a sync or anything else outside this
-// process, is made again to the new content.
-func (ld Loader) EditManaged(path, managedPath string, edit func(*Managed), checks ...func(*Config) error) error {
+// process, is made again to the new content. So edit must work from the
+// Managed it is given, never from a copy read before: an edit that cannot be
+// made to the content it is given (one whose section changed under it) returns
+// an error, and nothing is written.
+func (ld Loader) EditManaged(path, managedPath string, edit func(*Managed) error, checks ...func(*Config) error) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	return ld.writeManaged(path, managedPath, func(before []byte) (Managed, error) {
@@ -138,7 +141,9 @@ func (ld Loader) EditManaged(path, managedPath string, edit func(*Managed), chec
 		if err := decodeStrict(managedPath, before, &m); err != nil {
 			return Managed{}, err
 		}
-		edit(&m)
+		if err := edit(&m); err != nil {
+			return Managed{}, err
+		}
 		return m, nil
 	}, append(checks, func(cfg *Config) error {
 		if cfg.Orchestrator.ManagedPath() != managedPath || cfg.ManagedRoutes == nil {
