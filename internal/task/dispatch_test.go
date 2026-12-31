@@ -725,3 +725,26 @@ func TestPersonDispatchWithoutNodeOwner(t *testing.T) {
 	assert.Empty(t, got)
 	assert.Contains(t, why, "no matching agent belongs")
 }
+
+func TestDispatchRequiresResolvedOwner(t *testing.T) {
+	d := Dispatcher{Svc: &Service{}, Budget: headroomOf{"": true}, UserOf: func(name string) string {
+		if name == "bee" {
+			return "pat"
+		}
+		return ""
+	}}
+	for owner, message := range map[string]string{
+		"operator":   "requires orchestrator.owner",
+		"agent:boss": "requires a user configured for agent:boss",
+	} {
+		got, why := d.pick(Task{Owner: owner, Tags: []string{"r"}}, []Candidate{{Name: "bee", Tags: []string{"r"}}}, nil)
+		assert.Empty(t, got)
+		assert.Contains(t, why, message)
+	}
+}
+
+func TestPersonCanUseOwnWorkerWithoutRouteGrant(t *testing.T) {
+	d := Dispatcher{Svc: &Service{Auth: access.Matrix{Grants: grants{}}}, Budget: headroomOf{"": true}, UserOf: func(string) string { return "pat" }}
+	got, _ := d.pick(Task{Owner: "person:pat", Tags: []string{"r"}}, []Candidate{{Name: "bee", Tags: []string{"r"}}}, nil)
+	assert.Equal(t, "bee", got)
+}
