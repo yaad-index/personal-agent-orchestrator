@@ -84,6 +84,8 @@ type Orchestrator struct {
 	// Logs is how pao rotates the logs it keeps: the node log, and each
 	// person's notices.jsonl in their operational folder (ADR-0148).
 	Logs Logs `yaml:"logs"`
+	// Metrics configures GET /metrics on the local channel (ADR-0156).
+	Metrics Metrics `yaml:"metrics"`
 	// Owner is the person who owns the node. The operator acts for them: an
 	// agent the operator spawns belongs to them unless the spawn names another
 	// user (ADR-0078).
@@ -1518,6 +1520,9 @@ func (schema Schema) loadFolder(path string, override *Managed) (*Config, error)
 	if !filepath.IsAbs(o.StateDir) {
 		o.StateDir = filepath.Join(filepath.Dir(path), o.StateDir)
 	}
+	if o.Metrics.TokenFile != "" && !filepath.IsAbs(o.Metrics.TokenFile) {
+		o.Metrics.TokenFile = filepath.Join(filepath.Dir(path), o.Metrics.TokenFile)
+	}
 
 	skillsRoot, rootErr := filepath.Abs(filepath.Dir(path))
 	if rootErr != nil {
@@ -2314,6 +2319,17 @@ func (ld Loader) Drivers() backend.Table {
 }
 
 func (ld Loader) WeeklyOnly(a Account) bool { return ld.Drivers().Meters()[a.Reader].WeeklyOnly }
+
+// Metrics configures GET /metrics (ADR-0156).
+type Metrics struct {
+	// TokenFile is a file holding the metrics token: a bearer token that
+	// opens GET /metrics and no other route, so a scraper need not hold the
+	// operator's token. pao reads it at start; the token itself never lives in
+	// a config file. A relative path is resolved against the directory of the
+	// orchestrator config. Unset, only the operator's token and the UI session
+	// reach the metrics.
+	TokenFile string `yaml:"token_file"`
+}
 
 // Logs is how pao rotates its logs, as logrotate would (package rotate): past
 // MaxSizeMB a log becomes <name>.1, the older ones shift up, and the oldest

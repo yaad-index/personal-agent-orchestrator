@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 )
 
 func TestBlockedDestinations(t *testing.T) {
@@ -108,6 +109,7 @@ func TestProxyChecksEachDestinationBeforeDial(t *testing.T) {
 		require.Equal(t, status, resp.StatusCode)
 		return string(body)
 	}
+	requests, refused := metrics.EgressRequests.Value(), metrics.EgressRefused.Value(refusedHost)
 	assert.Equal(t, "moving.test", get("http://moving.test/package?secret=hidden", 200))
 	get("http://moving.test/package", 403)
 	get("http://lan.test/redirect", 403)
@@ -124,6 +126,8 @@ func TestProxyChecksEachDestinationBeforeDial(t *testing.T) {
 	}
 	require.NoError(t, d.Close("worker"))
 	assert.EqualValues(t, 2, calls.Load())
+	assert.Equal(t, 8.0, metrics.EgressRequests.Value()-requests, "five plain requests, the redirect followed included, and three CONNECTs")
+	assert.Equal(t, 6.0, metrics.EgressRefused.Value(refusedHost)-refused, "every blocked destination, plain or CONNECT")
 	assert.Contains(t, log.String(), "agent=worker run=")
 	assert.Contains(t, log.String(), "host=moving.test port=80")
 	assert.NotContains(t, log.String(), "hidden")

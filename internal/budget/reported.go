@@ -11,6 +11,19 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
+)
+
+// The budget events the metrics count (ADR-0156).
+const (
+	// EventReadFailed is a read of an account's figure that failed.
+	EventReadFailed = "read_failed"
+	// EventReadRetrying is a read that failed for a reason that passes, such
+	// as a rate limit on the read itself; it is read again after a while.
+	EventReadRetrying = "read_retrying"
+	// EventLimitReached is an agent of the account ending a turn at a usage
+	// or rate limit, as its transcript reported it.
+	EventLimitReached = "limit_reached"
 )
 
 // ErrReported is what a reader constructor returns for an account whose
@@ -99,6 +112,7 @@ func (b *Book) ReportWorkspaceLimit(account, workspace string, at time.Time) {
 		return
 	}
 	b.statuses[account] = limitedStatus(s, at)
+	metrics.BudgetEvents.Inc(account, EventLimitReached)
 	if err := b.saveFigures(); err != nil {
 		slog.Warn("budget: could not keep usage limit status", "account", account, "error", err)
 	}

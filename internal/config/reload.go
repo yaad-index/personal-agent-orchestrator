@@ -56,6 +56,7 @@ var orchestratorReach = map[string]Reach{
 	"ProfilesDir":     RestartOnly, // the profile files the UI edits are opened at start
 	"StateDir":        RestartOnly, // every store pao keeps is opened in it at start
 	"Logs":            RestartOnly, // supervisor and daemon install their writers at startup
+	"Metrics":         RestartOnly, // the metrics token is read at start
 	"Owner":           RestartOnly, // the owner's identity record is made at start
 	"Listen":          RestartOnly, // the listening socket the MCP sessions are on
 	"TokenEnv":        RestartOnly, // read from the environment once, then taken out of it

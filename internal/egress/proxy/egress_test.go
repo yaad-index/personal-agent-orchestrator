@@ -15,9 +15,17 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 )
 
 func TestContract(t *testing.T) {
+	filled, refused := metrics.EgressSubstitutions.Value(), metrics.EgressRefused.Value("placeholder")
+	t.Cleanup(func() {
+		// The contract fills secrets and refuses foreign placeholders; both
+		// are counted, never named (ADR-0156).
+		assert.Greater(t, metrics.EgressSubstitutions.Value(), filled)
+		assert.Greater(t, metrics.EgressRefused.Value("placeholder"), refused)
+	})
 	egresstest.Run(t, func(_ *testing.T, f egresstest.Fixture) core.Connectivity {
 		return &proxy.Driver{
 			Dir:           f.Dir,

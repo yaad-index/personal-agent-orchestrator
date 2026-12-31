@@ -78,7 +78,7 @@ func (d *Dispatcher) heldByParked(t Task, parked []string) bool {
 			continue
 		}
 		why := fmt.Sprintf("the one-off %s of a parked task of trigger %s holds folder %s read-write, which this task's one-off would need", agent, t.Trigger, folder)
-		d.wait(t.ID, why)
+		d.wait(t.ID, WaitParked, why)
 		if d.begin(d.toldHeld, t.ID) && d.Warn != nil {
 			d.Warn(fmt.Sprintf("%s waits: %s, until that task's question is answered or it ends.", head(t), why))
 		}

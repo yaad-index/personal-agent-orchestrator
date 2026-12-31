@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/runsecret"
 )
 
@@ -261,7 +262,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		// accepts it, whatever a rule or mode allowed: acceptance gates its
 		// first run (ADR-0073 point 5). It holds no trigger's turn meanwhile.
 		if t.AwaitsAcceptance {
-			d.wait(t.ID, "not accepted: the operator has not read it; it runs once the operator accepts it, and a reject cancels it")
+			d.wait(t.ID, WaitAcceptance, "not accepted: the operator has not read it; it runs once the operator accepts it, and a reject cancels it")
 			continue
 		}
 		// The first of a trigger's tasks in this order takes its turn; the
@@ -272,7 +273,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 					// Skip this pass's warning without changing the stored episode.
 					open[i].DispatchWait = nil
 				}
-				d.wait(t.ID, fmt.Sprintf("task %s of trigger %s is not over, and a trigger's tasks run one at a time", first, t.Trigger))
+				d.wait(t.ID, WaitTriggerTurn, fmt.Sprintf("task %s of trigger %s is not over, and a trigger's tasks run one at a time", first, t.Trigger))
 				continue
 			}
 			running[t.Trigger] = t.ID
@@ -294,11 +295,11 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		// longer be held by any agent, so the task waits, naming it
 		// (ADR-0136).
 		if tag, ok := d.Svc.UndefinedTag(t.Tags); ok {
-			d.wait(t.ID, fmt.Sprintf("undefined tag %q in node configuration", tag))
+			d.wait(t.ID, WaitUndefinedTag, fmt.Sprintf("undefined tag %q in node configuration", tag))
 			continue
 		}
 		if err := d.Svc.ValidateLaunch(t.Profile, t.Attachments.Checkout, t.Owner); err != nil {
-			d.wait(t.ID, err.Error())
+			d.wait(t.ID, WaitLaunch, err.Error())
 			continue
 		}
 		agent, why := d.pick(t, candidates, busy)
@@ -363,7 +364,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			d.noOneOff(t, rwhy+detail)
 		}
 		if agent == "" {
-			d.noteWait(t.ID, why, "", why == agentsBusy)
+			d.noteWait(t.ID, pickWait(why), why, "", why == agentsBusy)
 			continue
 		}
 		account, rule := candidateBudget(candidates, agent)
@@ -743,12 +744,12 @@ func carries(have, want []string) bool {
 }
 
 // wait notes in the task's log why it waits, once for each new reason.
-func (d *Dispatcher) wait(id, why string) {
-	d.noteWait(id, why, "", false)
+func (d *Dispatcher) wait(id string, kind WaitKind, why string) {
+	d.noteWait(id, kind, why, "", false)
 }
 
 // noteWait records a new wait episode when the reason changes.
-func (d *Dispatcher) noteWait(id, why, holder string, busy bool) {
+func (d *Dispatcher) noteWait(id string, kind WaitKind, why, holder string, busy bool) {
 	text := "waiting: " + why
 	d.Svc.mu.Lock()
 	defer d.Svc.mu.Unlock()
@@ -759,7 +760,8 @@ func (d *Dispatcher) noteWait(id, why, holder string, busy bool) {
 	if w := t.DispatchWait; w != nil && w.Reason == why {
 		return
 	}
-	t.DispatchWait = &dispatchWait{Reason: why, Since: d.Svc.now(), Holder: holder, Busy: busy}
+	t.DispatchWait = &dispatchWait{Reason: why, Kind: kind, Since: d.Svc.now(), Holder: holder, Busy: busy}
+	metrics.DispatchWaits.Inc(string(kind))
 	if strings.Contains(why, "held: ") {
 		slog.Info("dispatch: budget held", "task", id, "why", why)
 	}
@@ -797,6 +799,7 @@ func (d *Dispatcher) assign(ctx context.Context, id, agent, budgetNote string) b
 		return false
 	}
 	logBudgetNote(id, agent, budgetNote)
+	metrics.DispatchOutcomes.Inc(DispatchAssigned)
 	d.pickedUp(ctx, t)
 	return true
 }
@@ -813,7 +816,7 @@ func (d *Dispatcher) admit(t Task, account string, rule core.BudgetRule) (string
 		if ps.IsExempt(ps.Of(t)) {
 			return fmt.Sprintf(", under priority %s, which the budget does not hold back: account %s has no budget headroom", ps.Of(t), account), nil, true
 		}
-		d.wait(t.ID, fmt.Sprintf("held: account %s could not admit the task under its budget", account))
+		d.wait(t.ID, WaitBudget, fmt.Sprintf("held: account %s could not admit the task under its budget", account))
 		return "", nil, false
 	}
 	if decision.Bootstrap {

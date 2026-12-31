@@ -41,6 +41,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 )
 
 // BridgeAddr is where, inside the agent's own network, the agent reaches the
@@ -543,6 +544,7 @@ const established = "HTTP/1.1 200 Connection Established\r\n\r\n"
 func (d *Driver) tunnelTo(r *run, c net.Conn, addr string) {
 	up, err := d.dial(context.Background(), r, addr, d.tagged(r, addr))
 	if errors.Is(err, errBlocked) {
+		metrics.EgressRefused.Inc(refusedHost)
 		refuse(c, "destination blocked")
 		return
 	}
