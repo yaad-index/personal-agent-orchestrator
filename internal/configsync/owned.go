@@ -159,7 +159,9 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 	} else if !own {
 		return nil, fmt.Errorf("%s: %s: %w", t.top, t.rels[0], ErrStagedByHand), nil
 	}
-	c, ok, cerr := w.commitTree(ctx, t, message, true)
+	// The bytes recorded, not the file as it is by the time git reads it: an
+	// edit made after the write stays uncommitted.
+	c, ok, cerr := w.commitBlobs(ctx, t.top, []blob{{rel: t.rels[0], content: content}}, message, true)
 	if cerr != nil {
 		return nil, fmt.Errorf("%s: %w", t.top, cerr), nil
 	}
@@ -228,7 +230,7 @@ func (w Writes) changedByHand(ctx context.Context, top, rel, path string) (bool,
 	}
 	e, recorded := m[path]
 	s, ok := regularSum(path)
-	return !(recorded && ok && e.knows(s)), nil
+	return !recorded || !ok || !e.knows(s), nil
 }
 
 // stillCreated reports whether the untracked file at path is one pao created:
@@ -404,7 +406,7 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 			}
 		}
 	}
-	t := tree{top: top}
+	var files []blob
 	var msgs []string
 	stale := map[string]bool{}
 	for _, path := range slices.Sorted(maps.Keys(m)) {
@@ -415,13 +417,15 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 			stale[path] = true // committed since, or discarded
 			continue
 		}
-		// Changed or replaced by hand since (a symlink in its place
-		// included): not pao's to commit.
-		if s, ok := regularSum(path); !ok || s != m[path].Sum {
-			continue
-		}
 		rel, err := filepath.Rel(top, path)
 		if err != nil {
+			continue
+		}
+		// Read once and committed as read: changed or replaced by hand
+		// since (a symlink in its place included), it is not pao's to
+		// commit, and an edit made after this read stays uncommitted.
+		b, ok := ownBlob(path, rel, m[path].Sum)
+		if !ok {
 			continue
 		}
 		// An untracked file is pao's only if pao created it and no commit
@@ -442,15 +446,15 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 		if staged[path] && !w.stagedIsOwn(ctx, top, filepath.ToSlash(rel), m[path]) {
 			continue
 		}
-		t.rels = append(t.rels, filepath.ToSlash(rel))
+		files = append(files, b)
 		if !slices.Contains(msgs, m[path].Message) {
 			msgs = append(msgs, m[path].Message)
 		}
 		stale[path] = true
 	}
 	var commit string
-	if len(t.rels) > 0 {
-		c, ok, err := w.commitTree(ctx, t, ownMessage(msgs), false)
+	if len(files) > 0 {
+		c, ok, err := w.commitBlobs(ctx, top, files, ownMessage(msgs), false)
 		if err != nil {
 			return "", fmt.Errorf("committing pao's own changes failed: %w", err)
 		}

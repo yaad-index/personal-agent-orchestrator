@@ -954,3 +954,71 @@ func TestAWriteOverAnUncommittedHandEditIsNeverCommittedForPao(t *testing.T) {
 	require.ErrorIs(t, commitErr, ErrChangedByHand)
 	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"))
 }
+
+// editBeforeCommit is a git that, right before each "git commit" runs,
+// replaces the clone's managed.yaml with body, as an editor saving between
+// pao's check of the file and its commit would.
+func editBeforeCommit(t *testing.T, clone, body string) string {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	edit := filepath.Join(t.TempDir(), "edit")
+	require.NoError(t, os.WriteFile(edit, []byte(body), 0o600))
+	wrapper := filepath.Join(t.TempDir(), "git")
+	script := "#!/bin/sh\nfor a in \"$@\"; do if [ \"$a\" = commit ]; then cp '" + edit + "' '" + filepath.Join(clone, "managed.yaml") + "'; break; fi; done\nexec '" + real + "' \"$@\"\n"
+	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o700))
+	return wrapper
+}
+
+func TestAnEditMadeWhilePaoCommitsItsWriteIsNeverCommitted(t *testing.T) {
+	origin, clone, _ := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	path := filepath.Join(clone, "managed.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	run(t, clone, "push", "-q", "origin", "main")
+	// Something else staged by hand stays staged and out of pao's commit.
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "other.yaml"), []byte("x: 1\n"), 0o600))
+	run(t, clone, "add", "other.yaml")
+
+	w := Writes{Git: editBeforeCommit(t, clone, "channels: [] # manual\n")}
+	done, commitErr, err := w.Own(context.Background(), path, []byte("routes: {}\n"), "pao: own", func() error {
+		return os.WriteFile(path, []byte("routes: {}\n"), 0o600)
+	})
+	require.NoError(t, err)
+	require.NoError(t, commitErr)
+	require.Len(t, done, 1)
+	assert.True(t, done[0].Pushed)
+	assert.Equal(t, "routes: {}", run(t, origin, "show", "main:managed.yaml"), "pao's bytes are committed, not the edit")
+	assert.Equal(t, "managed.yaml", run(t, origin, "diff-tree", "--no-commit-id", "--name-only", "-r", "main"), "nothing staged by hand is in pao's commit")
+	assert.Equal(t, "A  other.yaml", run(t, clone, "status", "--porcelain", "--", "other.yaml"), "what was staged by hand stays staged")
+	assert.Equal(t, "M managed.yaml", run(t, clone, "status", "--porcelain", "--", "managed.yaml"), "the late edit stays an uncommitted change")
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "channels: [] # manual\n", string(b))
+}
+
+func TestAnEditMadeWhileSyncCommitsPaosWriteIsNeverCommitted(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	path := filepath.Join(clone, "managed.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	run(t, clone, "push", "-q", "origin", "main")
+	pushed := run(t, origin, "rev-parse", "main")
+
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr, "the commit fails; the write is left for sync")
+	restore()
+
+	f.Git = editBeforeCommit(t, clone, "channels: [] # manual\n")
+	_, err := f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "managed.yaml", "the late edit is an uncommitted change sync refuses")
+	assert.Equal(t, "routes: {}", run(t, clone, "show", "HEAD:managed.yaml"), "pao's bytes are committed, not the edit")
+	assert.Equal(t, pushed, run(t, origin, "rev-parse", "main"), "nothing reaches the remote past the refusal")
+	assert.NotContains(t, run(t, origin, "log", "-p", "--all"), "# manual")
+	assert.Equal(t, "M managed.yaml", run(t, clone, "status", "--porcelain", "--", "managed.yaml"), "the late edit stays an uncommitted change")
+}

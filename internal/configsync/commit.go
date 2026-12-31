@@ -64,6 +64,11 @@ func (w Writes) run(ctx context.Context, dir string, env []string, args ...strin
 // runRaw is run with stdout returned verbatim, so output whose leading
 // spaces mean something, as in "git status --porcelain", keeps them.
 func (w Writes) runRaw(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	return w.runInput(ctx, dir, env, nil, args...)
+}
+
+// runInput is runRaw with stdin fed from input when it is not nil.
+func (w Writes) runInput(ctx context.Context, dir string, env []string, input []byte, args ...string) (string, error) {
 	bin := w.Git
 	if bin == "" {
 		bin = "git"
@@ -83,6 +88,9 @@ func (w Writes) runRaw(ctx context.Context, dir string, env []string, args ...st
 	cmd.Env = append(cmd.Env, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String() + stdout.String())
 		return msg, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, msg)
@@ -276,14 +284,20 @@ func (w Writes) commitTree(ctx context.Context, t tree, message string, push boo
 	if err != nil {
 		return Committed{}, false, err
 	}
-	c := Committed{Top: t.top, Commit: head, Branch: branch}
-	c.Remote = w.remote(ctx, t.top, branch)
+	return w.publish(ctx, t.top, branch, head, push), true, nil
+}
+
+// publish is the commit head just made on branch in the working tree at top,
+// pushed to the branch's remote when push is set.
+func (w Writes) publish(ctx context.Context, top, branch, head string, push bool) Committed {
+	c := Committed{Top: top, Commit: head, Branch: branch}
+	c.Remote = w.remote(ctx, top, branch)
 	if c.Remote != "" && push {
-		c.Upstream = w.upstream(ctx, t.top, branch, c.Remote)
-		_, c.PushErr = w.run(ctx, t.top, nil, "push", "-q", c.Remote, "refs/heads/"+branch+":refs/heads/"+c.Upstream)
+		c.Upstream = w.upstream(ctx, top, branch, c.Remote)
+		_, c.PushErr = w.run(ctx, top, nil, "push", "-q", c.Remote, "refs/heads/"+branch+":refs/heads/"+c.Upstream)
 		c.Pushed = c.PushErr == nil
 	}
-	return c, true, nil
+	return c
 }
 
 // identity is the fallback author and committer, only for a working tree
