@@ -206,6 +206,33 @@ type Secret struct {
 	// (ADR-0044 point 2). Empty gives it to no agent, though any task may
 	// name it.
 	Tags []string `yaml:"tags"`
+	// Confine is the node's secrets directory when File lies in it, and the
+	// file is then read within it: a link there never leads the read out
+	// (ADR-0137 point 6). It is set as the configuration is read.
+	Confine string `yaml:"-" json:"-"`
+}
+
+// ReadFile reads the value of a file secret. A file in the node's secrets
+// directory is read within that directory, so a link in it that leads out is
+// refused rather than followed.
+func (s Secret) ReadFile() ([]byte, error) {
+	if s.Confine == "" {
+		return os.ReadFile(s.File)
+	}
+	rel, err := filepath.Rel(s.Confine, s.File)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("%s is outside the secrets directory %s", s.File, s.Confine)
+	}
+	root, err := os.OpenRoot(s.Confine)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	b, err := root.ReadFile(rel)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", s.File, err)
+	}
+	return b, nil
 }
 
 // SecretInject is where an injected secret may go and how the agent names it.
@@ -1600,9 +1627,7 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 		return nil, err
 	}
 	for i := range o.Secrets {
-		if f := o.Secrets[i].File; f != "" && !filepath.IsAbs(f) {
-			o.Secrets[i].File = filepath.Join(filepath.Dir(path), f)
-		}
+		o.Secrets[i].resolveFile(path)
 	}
 	if err := o.checkMCPBindable(); err != nil {
 		return nil, fmt.Errorf("%s: mcp_bindable: %w", path, err)

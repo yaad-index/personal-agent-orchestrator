@@ -123,10 +123,23 @@ func (s *Store) SavedSecret(name string) (Secret, error) {
 	if !ok {
 		return Secret{}, fmt.Errorf("no secret named %q is configured", name)
 	}
-	if sec.File != "" && !filepath.IsAbs(sec.File) {
-		sec.File = filepath.Join(filepath.Dir(s.path), sec.File)
-	}
+	sec.resolveFile(s.path)
 	return sec, nil
+}
+
+// resolveFile resolves the secret's file against the folder of the
+// configuration at path, and confines its read to the secrets directory when
+// it lies there.
+func (s *Secret) resolveFile(path string) {
+	if s.File == "" {
+		return
+	}
+	if InSecretsDir(filepath.Dir(path), s.File) {
+		s.Confine = SecretsDirOf(path)
+	}
+	if !filepath.IsAbs(s.File) {
+		s.File = filepath.Join(filepath.Dir(path), s.File)
+	}
 }
 
 // SecretsDir is the secrets directory of the store's configuration folder.

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -65,4 +66,39 @@ func TestASecretEntryIsCreatedEditedAndRemovedWhole(t *testing.T) {
 	apply(EditSecret(Remove, "gh", ""))
 	_, ok = mustLoad(t, pao).Orchestrator.Secret("gh")
 	assert.False(t, ok)
+}
+
+func TestAFileInTheSecretsDirectoryIsReadWithinIt(t *testing.T) {
+	pao, dir := folderNode(t, nil)
+	write(t, pao, paoHead+providerPool)
+	s := NewStore(pao, Loader{}, nil)
+	p, err := s.Propose(EditSecret(Create, "gh", "file: secrets/gh\n"))
+	require.NoError(t, err)
+	_, err = s.Apply(p)
+	require.NoError(t, err)
+
+	sec, ok := mustLoad(t, pao).Orchestrator.Secret("gh")
+	require.True(t, ok)
+	assert.Equal(t, filepath.Join(dir, "secrets"), sec.Confine)
+	saved, err := s.SavedSecret("gh")
+	require.NoError(t, err)
+	assert.Equal(t, sec, saved, "the saved entry is resolved as the loaded one")
+
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "secrets"), 0o700))
+	outside := filepath.Join(dir, "elsewhere")
+	require.NoError(t, os.WriteFile(outside, []byte("v"), 0o600))
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "secrets", "gh")))
+	_, err = sec.ReadFile()
+	require.Error(t, err, "a link out of the secrets directory is not followed")
+
+	require.NoError(t, os.Remove(filepath.Join(dir, "secrets", "gh")))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "secrets", "gh"), []byte("v"), 0o600))
+	b, err := sec.ReadFile()
+	require.NoError(t, err)
+	assert.Equal(t, "v", string(b))
+
+	plain := Secret{Name: "op", File: outside}
+	b, err = plain.ReadFile()
+	require.NoError(t, err, "an operator's file elsewhere is read as before")
+	assert.Equal(t, "v", string(b))
 }

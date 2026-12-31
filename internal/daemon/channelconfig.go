@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -112,7 +111,7 @@ func (a *channelConfigAPI) credentialStatus(o config.Orchestrator, p config.Prov
 	case s.Env != "":
 		return inEnv(s.Env)
 	}
-	b, err := os.ReadFile(s.File)
+	b, err := s.ReadFile()
 	switch {
 	case err != nil:
 		return local.CredentialStatusJSON{Problem: fmt.Sprintf("secret %q: file %s cannot be read", p.CredentialSecret, s.File)}

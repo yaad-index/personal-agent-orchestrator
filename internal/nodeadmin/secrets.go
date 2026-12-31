@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
@@ -114,6 +115,12 @@ func (s *Service) CheckSecret(ctx context.Context, who access.Subject, name stri
 	}
 	res := SecretCheck{Name: name, Source: source(sec)}
 	readable := s.checkValue(sec, &res)
+	stale := len(hosts) > 0 && s.Probe != nil && !s.taken(sec)
+	if stale {
+		// The proxy fills in the entry as the node took it at start: a test
+		// request now could send the old value to a new host.
+		res.Problems = append(res.Problems, fmt.Sprintf("the running node holds secret %s as it was at start, not as saved; restart_node, then check again", name))
+	}
 	for _, h := range hosts {
 		hc := HostCheck{Host: h}
 		switch {
@@ -121,6 +128,8 @@ func (s *Service) CheckSecret(ctx context.Context, who access.Subject, name stri
 			hc.Note = "not tried: the value cannot be read"
 		case s.Probe == nil:
 			hc.Note = "not tried: this node has no egress proxy to send it through"
+		case stale:
+			hc.Note = "not tried: the node takes the saved entry at next restart"
 		default:
 			status, formRefused, err := s.Probe(ctx, name, h)
 			switch {
@@ -147,6 +156,19 @@ func (s *Service) CheckSecret(ctx context.Context, who access.Subject, name stri
 	}
 	s.Finish(ctx, who, out, failure)
 	return res, nil
+}
+
+// taken reports whether the running node holds the secret entry sec as saved:
+// the same source and the same inject hosts.
+func (s *Service) taken(sec config.Secret) bool {
+	if s.Running == nil {
+		return false
+	}
+	run, ok := s.Running(sec.Name)
+	if !ok || run.Env != sec.Env || run.File != sec.File || run.Confine != sec.Confine || (run.Inject == nil) != (sec.Inject == nil) {
+		return false
+	}
+	return sec.Inject == nil || slices.Equal(run.Inject.Hosts, sec.Inject.Hosts)
 }
 
 func source(sec config.Secret) string {
@@ -193,7 +215,7 @@ func (s *Service) checkValue(sec config.Secret, res *SecretCheck) bool {
 			res.Problems = append(res.Problems, fmt.Sprintf("%s is not a regular file", sec.File))
 			return false
 		}
-		if v, err = os.ReadFile(sec.File); err != nil {
+		if v, err = sec.ReadFile(); err != nil {
 			res.Problems = append(res.Problems, fmt.Sprintf("%s is not readable by pao's user: %v", sec.File, errors.Unwrap(err)))
 			return false
 		}

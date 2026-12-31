@@ -986,6 +986,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			Warn:            func(_ context.Context, kind, text string) { notifyOperator(kind, text) },
 			UpstreamHistory: &nodeadmin.FileHistory{Path: filepath.Join(cfg.Orchestrator.StateDir, "mcp-upstreams-removed.json")},
 			Probe:           egressPl.ProbeSecret,
+			Running:         egressPl.RunningSecret,
 			SecretEnv: func(name, env string) (string, bool) {
 				// A variable is read once, at start, for the entry as it was then.
 				sec, ok := cfg.Orchestrator.Secret(name)

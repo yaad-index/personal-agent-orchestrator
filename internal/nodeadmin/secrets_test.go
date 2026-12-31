@@ -56,6 +56,10 @@ func TestASecretCheckSaysWhatIsWrongAndNeverTheValue(t *testing.T) {
 		require.NoError(t, err)
 	}
 	write("file: secrets/gh\ninject: {hosts: [a.test, b.test], env: GH_TOKEN}\n")
+	f.svc.Running = func(name string) (config.Secret, bool) {
+		sec, err := f.svc.Store.SavedSecret(name)
+		return sec, err == nil
+	}
 	statuses := map[string]int{"a.test": 200, "b.test": 200}
 	var probed []string
 	f.svc.Probe = func(_ context.Context, secret, host string) (int, bool, error) {
@@ -155,4 +159,44 @@ func TestASecretCheckOfAVariableUsesWhatTheNodeReadAtStart(t *testing.T) {
 	res, err = f.svc.CheckSecret(ctx, access.Agent("root"), "gh")
 	require.NoError(t, err)
 	assert.True(t, res.OK, res.Problems)
+}
+
+func TestASecretCheckSendsNothingUntilTheNodeTakesTheSavedEntry(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	_, err := f.svc.Write(ctx, access.Agent("root"), KindCreateSecret, config.EditSecret(config.Create, "gh", "file: secrets/a\ninject: {hosts: [a.test], env: GH_TOKEN}\n"))
+	require.NoError(t, err)
+	running, err := f.svc.Store.SavedSecret("gh")
+	require.NoError(t, err)
+	f.svc.Running = func(name string) (config.Secret, bool) { return running, name == running.Name }
+	var probed []string
+	f.svc.Probe = func(_ context.Context, secret, host string) (int, bool, error) {
+		probed = append(probed, secret+"@"+host)
+		return 200, false, nil
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(f.dir, "secrets"), 0o700))
+	for _, name := range []string{"a", "b"} {
+		require.NoError(t, os.WriteFile(filepath.Join(f.dir, "secrets", name), []byte(secretValue), 0o600))
+	}
+	res, err := f.svc.CheckSecret(ctx, access.Agent("root"), "gh")
+	require.NoError(t, err)
+	assert.True(t, res.OK, res.Problems)
+	assert.Equal(t, []string{"gh@a.test"}, probed)
+
+	for _, entry := range []string{
+		"file: secrets/b\ninject: {hosts: [new.test], env: GH_TOKEN}\n",
+		"file: secrets/b\ninject: {hosts: [a.test], env: GH_TOKEN}\n",
+		"file: secrets/a\ninject: {hosts: [new.test], env: GH_TOKEN}\n",
+	} {
+		_, err = f.svc.Write(ctx, access.Agent("root"), KindEditSecret, config.EditSecret(config.Replace, "gh", entry))
+		require.NoError(t, err, entry)
+		probed = nil
+		res, err = f.svc.CheckSecret(ctx, access.Agent("root"), "gh")
+		require.NoError(t, err)
+		assert.Empty(t, probed, "no test request before restart: %s", entry)
+		assert.False(t, res.OK)
+		assert.Contains(t, strings.Join(res.Problems, "\n"), "restart_node")
+		require.Len(t, res.Hosts, 1)
+		assert.Contains(t, res.Hosts[0].Note, "next restart")
+	}
 }

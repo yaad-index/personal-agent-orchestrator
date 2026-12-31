@@ -126,6 +126,11 @@ type Service struct {
 	// the node read it at start, and whether it read that variable for that
 	// secret then. Nil has read none.
 	SecretEnv func(name, env string) (string, bool)
+	// Running is the secret entry name as the running node took it at start,
+	// the one the egress proxy fills in, and whether it took one by that
+	// name. A check sends no test request while the saved entry differs from
+	// it. Nil has taken none.
+	Running func(name string) (config.Secret, bool)
 
 	// gitMu keeps one agent's write and its commit together, so two writes
 	// never share or race a commit.
