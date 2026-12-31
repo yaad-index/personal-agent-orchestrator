@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+import { createServer } from "vite";
+
+const bare = { name: "t", declared: true, tools: [], groups: [], agents: [], tasks: [], tool_info: [], skills: [], unattended: false, granted: [], users: [], mounts: [], secrets: [], ssh: [], launch_tools: [] };
+
+// big carries many tools, so a page that opened every tag would push the
+// next one far down.
+const tools = Array.from({ length: 40 }, (_, i) => `books__tool_${i}`);
+const big = {
+  ...bare,
+  name: "Books",
+  tools,
+  tool_info: tools.map((name) => ({ name, server: "books", risk: "read" })),
+  mounts: [{ folder: "/vault/books", mode: "rw", at: "books" }],
+  skills: [{ name: "shelve", description: "How to shelve" }],
+  groups: [{ name: "writes", level: "red", tools: ["books__tool_1"], matches: [], commands: [] }, { name: "reads", level: "yellow", tools: [], matches: [], commands: [] }],
+};
+const empty = { ...bare, name: "plain", declared: false };
+const broken = { ...bare, name: "ops", skills: [{ name: "deploy", missing: true }, { name: "roll", missing: true }] };
+
+async function withServer(fn) {
+  const server = await createServer({ configFile: false, plugins: [svelte()], server: { middlewareMode: true, hmr: false, ws: false } });
+  try {
+    await fn(server);
+  } finally {
+    await server.close();
+  }
+}
+
+test("a tag's compact row counts what it gives, and warns of what its details would", async () => {
+  await withServer(async (server) => {
+    const { matchesName, summaryText, tagWarnings } = await server.ssrLoadModule("/src/lib/capabilities.ts");
+    assert.equal(summaryText(big), "40 tools · 1 skill · 1 folder · 2 danger groups");
+    assert.equal(summaryText({ ...bare, tools: ["a__b"], skills: [{ name: "s" }] }), "1 tool · 1 skill", "singular, and no zero counts");
+    assert.equal(summaryText(empty), "gives nothing");
+    assert.deepEqual(tagWarnings(broken), ["2 skills not found"]);
+    assert.deepEqual(tagWarnings({ ...broken, skills: [{ name: "deploy", missing: true }] }), ["1 skill not found"]);
+    assert.deepEqual(tagWarnings({ ...broken, skills_error: "no index.yaml" }), ["skills unreadable"], "an unreadable source, not every skill missing");
+    assert.deepEqual(tagWarnings(big), []);
+    assert.equal(matchesName(big, ""), true);
+    assert.equal(matchesName(big, "  ok "), true, "ignoring case and the spaces around it");
+    assert.equal(matchesName(big, "OOKS"), true);
+    assert.equal(matchesName(big, "ops"), false);
+  });
+});
+
+test("the Tags list shows each tag collapsed, and an opened one in full", async () => {
+  await withServer(async (server) => {
+    const { render } = await server.ssrLoadModule("svelte/server");
+    const { default: TagList } = await server.ssrLoadModule("/src/components/TagList.svelte");
+    const html = (props) => render(TagList, { props }).body;
+    const list = [big, empty, broken];
+
+    const closed = html({ list });
+    assert.equal(closed.match(/aria-expanded="false"/g)?.length, 3, "every tag starts closed");
+    assert.doesNotMatch(closed, /aria-expanded="true"|aria-controls|books__tool_0|\/vault\/books|How to shelve/, "no long list before a tag is opened");
+    assert.match(closed, /<span class="name[^"]*">Books<\/span> <span class="summary[^"]*">40 tools · 1 skill · 1 folder · 2 danger groups<\/span>/);
+    assert.match(closed, /gives nothing<\/span>.*>empty<\/span>/s, "an empty tag is easy to tell");
+    assert.match(closed, />2 skills not found<\/span>/);
+    assert.match(closed, />3 tags<\/span>/);
+    assert.doesNotMatch(closed, /Show all|Close all/);
+
+    const opened = html({ list, opened: ["Books"] });
+    assert.match(opened, /aria-expanded="true" aria-controls="tag-details-Books"/);
+    assert.match(opened, /id="tag-details-Books"/);
+    for (const detail of ["books__tool_0", "books__tool_39", "from books", "/vault/books", "How to shelve", "writes", "Close all"]) {
+      assert.ok(opened.includes(detail), `an opened tag shows ${detail}`);
+    }
+    assert.equal(opened.match(/aria-expanded="false"/g)?.length, 2, "the others stay closed");
+
+    const filtered = html({ list, filter: "OPS" });
+    assert.match(filtered, />1 of 3 tags<\/span>/);
+    assert.match(filtered, /Show all/);
+    assert.doesNotMatch(filtered, />Books</);
+    assert.match(filtered, />ops<\/span>/);
+
+    const none = html({ list, filter: "zzz" });
+    assert.match(none, /No tag's name contains “zzz”/);
+    assert.doesNotMatch(none, /No tags yet/);
+    assert.match(html({ list: [] }), /No tags yet/, "no tags is told apart from no match");
+    assert.doesNotMatch(html({ list: [] }), /Filter by name/);
+  });
+});

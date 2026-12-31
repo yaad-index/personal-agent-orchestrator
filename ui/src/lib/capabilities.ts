@@ -134,3 +134,25 @@ export function injectText(s: { inject_hosts?: string[]; inject_env?: string }):
   if (!s.inject_hosts?.length) return "";
   return `filled in for ${s.inject_hosts.join(", ")}` + (s.inject_env ? `; placeholder in ${s.inject_env}` : "");
 }
+
+// matchesName is whether a tag's name holds the filter, ignoring case and
+// the spaces around it; an empty filter matches every tag.
+export function matchesName(b: { name: string }, filter: string): boolean {
+  const q = filter.trim().toLowerCase();
+  return q === "" || b.name.toLowerCase().includes(q);
+}
+
+// tagWarnings are what a tag's compact row warns of, from the details it
+// shows when opened: a skills source that could not be read, and skills the
+// node's source does not list.
+export function tagWarnings(b: Bundle): string[] {
+  const missing = b.skills.filter((s) => s.missing).length;
+  return [b.skills_error ? "skills unreadable" : "", !b.skills_error && missing ? plural(missing, "skill") + " not found" : ""].filter(Boolean);
+}
+
+// summaryText is a tag's compact row: what it gives, counted, or that it
+// gives nothing.
+export function summaryText(b: Bundle): string {
+  const counts = grantCounts(b);
+  return counts.length ? counts.join(" · ") : "gives nothing";
+}
