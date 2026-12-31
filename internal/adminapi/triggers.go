@@ -41,7 +41,7 @@ type TriggersAPI interface {
 // WithTriggers serves the trigger routes.
 func WithTriggers(a TriggersAPI) Option { return func(s *Server) { s.triggers = a } }
 
-func (s *Server) registerTriggers(mux *http.ServeMux) {
+func (s *Server) registerTriggers(mux routeRegistrar) {
 	if s.triggers == nil {
 		return
 	}

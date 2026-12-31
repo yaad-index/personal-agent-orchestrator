@@ -40,7 +40,7 @@ func WithBundles(list func(ctx context.Context) ([]apitypes.BundleJSON, error)) 
 	return func(s *Server) { s.bundles = list }
 }
 
-func (s *Server) registerOperate(mux *http.ServeMux) {
+func (s *Server) registerOperate(mux routeRegistrar) {
 	if s.questions != nil {
 		mux.HandleFunc("GET /v1/questions", s.auth(func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusOK, s.questions())

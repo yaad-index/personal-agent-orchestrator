@@ -22,7 +22,7 @@ type StandingAPI interface {
 // WithStanding serves the standing-binding routes.
 func WithStanding(a StandingAPI) Option { return func(s *Server) { s.standing = a } }
 
-func (s *Server) registerStanding(mux *http.ServeMux) {
+func (s *Server) registerStanding(mux routeRegistrar) {
 	if s.standing == nil {
 		return
 	}

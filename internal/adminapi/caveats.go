@@ -12,7 +12,7 @@ func WithCaveats(f func() apitypes.CaveatsJSON) Option {
 	return func(s *Server) { s.caveats = f }
 }
 
-func (s *Server) registerCaveats(mux *http.ServeMux) {
+func (s *Server) registerCaveats(mux routeRegistrar) {
 	if s.caveats == nil {
 		return
 	}

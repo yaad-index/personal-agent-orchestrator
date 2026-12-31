@@ -356,7 +356,7 @@ func next(t *testing.T, ch <-chan event) event {
 func waitSubscribers(t *testing.T, s *Server, n int) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		return s.Channel.Subscribers() == n
+		return s.channel.Subscribers() == n
 	}, 3*time.Second, 5*time.Millisecond)
 }
 
@@ -368,7 +368,7 @@ func TestSendReachesEveryStream(t *testing.T) {
 	defer stop2()
 	waitSubscribers(t, s, 2)
 
-	require.NoError(t, s.Channel.Send(context.Background(), core.Message{
+	require.NoError(t, s.channel.Send(context.Background(), core.Message{
 		ID: "m5", Sender: "a", Kind: core.MessageContent, Text: "line one\nline two", Reply: "m4",
 	}))
 
@@ -389,7 +389,7 @@ func TestAStreamedMessageCarriesItsLabel(t *testing.T) {
 	one, stop := openStream(t, ts)
 	defer stop()
 	waitSubscribers(t, s, 1)
-	require.NoError(t, s.Channel.Send(context.Background(), core.Message{ID: "m6", Sender: "a", Kind: core.MessageContent, Text: "hi", Label: "TA:"}))
+	require.NoError(t, s.channel.Send(context.Background(), core.Message{ID: "m6", Sender: "a", Kind: core.MessageContent, Text: "hi", Label: "TA:"}))
 	var m apitypes.MessageJSON
 	require.NoError(t, json.Unmarshal([]byte(next(t, one).data), &m))
 	assert.Equal(t, "TA:", m.Label)
@@ -411,7 +411,7 @@ func TestAStreamedNoticeCarriesItsLevel(t *testing.T) {
 		{"no notice", nil, ""},
 	}
 	for _, c := range cases {
-		require.NoError(t, s.Channel.Send(context.Background(), core.Message{ID: "n-" + c.want, Sender: core.Pao, Kind: core.MessageSystemEvent, Text: "hi", Notice: c.notice}))
+		require.NoError(t, s.channel.Send(context.Background(), core.Message{ID: "n-" + c.want, Sender: core.Pao, Kind: core.MessageSystemEvent, Text: "hi", Notice: c.notice}))
 		data := next(t, one).data
 		var m apitypes.MessageJSON
 		require.NoError(t, json.Unmarshal([]byte(data), &m), c.name)

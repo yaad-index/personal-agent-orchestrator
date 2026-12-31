@@ -19,7 +19,7 @@ type ProfilesAPI interface {
 // WithProfiles serves the node's templates at /v1/templates.
 func WithProfiles(p ProfilesAPI) Option { return func(s *Server) { s.profiles = p } }
 
-func (s *Server) registerProfiles(mux *http.ServeMux) {
+func (s *Server) registerProfiles(mux routeRegistrar) {
 	if s.profiles == nil {
 		return
 	}

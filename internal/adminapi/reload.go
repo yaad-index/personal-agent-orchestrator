@@ -16,7 +16,7 @@ type ReloadAPI interface {
 // WithReload serves POST /v1/reload.
 func WithReload(a ReloadAPI) Option { return func(s *Server) { s.reload = a } }
 
-func (s *Server) registerReload(mux *http.ServeMux) {
+func (s *Server) registerReload(mux routeRegistrar) {
 	if s.reload == nil {
 		return
 	}

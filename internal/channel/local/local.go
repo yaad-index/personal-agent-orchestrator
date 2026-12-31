@@ -29,15 +29,15 @@ type Layer interface {
 
 // Channel delivers messages to connected operator streams.
 type Channel struct {
-	Layer
-	mu   sync.Mutex
-	subs map[chan core.Message]struct{}
+	layer Layer
+	mu    sync.Mutex
+	subs  map[chan core.Message]struct{}
 }
 
 var _ comm.Channel = (*Channel)(nil)
 
 func New(layer Layer) *Channel {
-	return &Channel{Layer: layer, subs: make(map[chan core.Message]struct{})}
+	return &Channel{layer: layer, subs: make(map[chan core.Message]struct{})}
 }
 
 // Name implements comm.Channel.
@@ -76,16 +76,21 @@ func (s *Channel) Subscribe() (<-chan core.Message, func()) {
 	}
 }
 
-// Subscribers returns the current number of connected streams.
+// Subscribers is a test hook that returns the current number of connected streams.
 func (s *Channel) Subscribers() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.subs) }
 
 // Post handles operator commands before routing ordinary messages.
 func (s *Channel) Post(ctx context.Context, in comm.Inbound) (*comm.Delivery, string, error) {
 	in.Source = Source
-	reply, d, command, err := s.CommandAsOperator(ctx, in)
+	reply, d, command, err := s.layer.CommandAsOperator(ctx, in)
 	if command || err != nil {
 		return d, reply, err
 	}
-	delivery, err := s.ReceiveAsOperator(ctx, in)
+	delivery, err := s.layer.ReceiveAsOperator(ctx, in)
 	return &delivery, "", err
+}
+
+// React forwards an operator reaction to the communication layer.
+func (s *Channel) React(id, by, emoji string) error {
+	return s.layer.React(id, by, emoji)
 }

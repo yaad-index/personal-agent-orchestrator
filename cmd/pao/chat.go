@@ -204,14 +204,14 @@ func (c ChatCmd) run(ctx context.Context, in io.Reader, out, errw io.Writer, bol
 	if token == "" {
 		return fmt.Errorf("environment variable %s is empty", c.TokenEnv)
 	}
-	client := &client.Client{URL: c.URL, Token: token}
+	cl := &client.Client{URL: c.URL, Token: token}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	streamDone := make(chan error, 1)
 	go func() {
-		streamDone <- client.Stream(ctx, func(m apitypes.MessageJSON) {
+		streamDone <- cl.Stream(ctx, func(m apitypes.MessageJSON) {
 			_, _ = fmt.Fprintln(out, chatLine(m, bold))
 		})
 	}()
@@ -246,12 +246,12 @@ func (c ChatCmd) run(ctx context.Context, in io.Reader, out, errw io.Writer, bol
 				continue
 			}
 			if decision, id, reason, ok := parseDecision(line); ok {
-				if err := client.Decide(ctx, id, decision, reason); err != nil {
+				if err := cl.Decide(ctx, id, decision, reason); err != nil {
 					_, _ = fmt.Fprintf(errw, "answer failed: %v\n", err)
 				}
 				continue
 			}
-			rep, err := client.Post(ctx, c.Sender, line, kind, value)
+			rep, err := cl.Post(ctx, c.Sender, line, kind, value)
 			if err != nil {
 				_, _ = fmt.Fprintf(errw, "send failed: %v\n", err)
 				continue

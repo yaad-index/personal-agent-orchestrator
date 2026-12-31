@@ -12,7 +12,7 @@ func WithLaunchProfile(get func(name string) (apitypes.LaunchProfileDetailJSON, 
 	return func(s *Server) { s.launchProfile = get }
 }
 
-func (s *Server) registerLaunchProfile(mux *http.ServeMux) {
+func (s *Server) registerLaunchProfile(mux routeRegistrar) {
 	if s.launchProfile == nil {
 		return
 	}

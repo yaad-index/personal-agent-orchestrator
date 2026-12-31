@@ -17,7 +17,7 @@ type RejectedAPI interface {
 // WithRejected serves the rejected-inbound listing.
 func WithRejected(a RejectedAPI) Option { return func(s *Server) { s.rejected = a } }
 
-func (s *Server) registerRejected(mux *http.ServeMux) {
+func (s *Server) registerRejected(mux routeRegistrar) {
 	if s.rejected == nil {
 		return
 	}

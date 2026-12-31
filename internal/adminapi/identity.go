@@ -46,7 +46,7 @@ type IdentityAPI interface {
 // WithIdentity serves the identity routes.
 func WithIdentity(a IdentityAPI) Option { return func(s *Server) { s.identity = a } }
 
-func (s *Server) registerIdentity(mux *http.ServeMux) {
+func (s *Server) registerIdentity(mux routeRegistrar) {
 	if s.identity == nil {
 		return
 	}

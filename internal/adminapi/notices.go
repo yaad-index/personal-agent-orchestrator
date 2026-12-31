@@ -22,7 +22,7 @@ type NoticesAPI interface {
 // POST /v1/notices/dismiss.
 func WithNotices(a NoticesAPI) Option { return func(s *Server) { s.notices = a } }
 
-func (s *Server) registerNotices(mux *http.ServeMux) {
+func (s *Server) registerNotices(mux routeRegistrar) {
 	if s.notices == nil {
 		return
 	}

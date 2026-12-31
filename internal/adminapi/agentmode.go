@@ -19,7 +19,7 @@ type AgentModer interface {
 // WithAgentMode serves the routes that read and set an agent's mode.
 func WithAgentMode(a AgentModer) Option { return func(s *Server) { s.agentMode = a } }
 
-func (s *Server) registerAgentMode(mux *http.ServeMux) {
+func (s *Server) registerAgentMode(mux routeRegistrar) {
 	if s.agentMode == nil {
 		return
 	}

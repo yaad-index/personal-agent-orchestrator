@@ -35,7 +35,7 @@ type Decider interface {
 // Server serves the operator HTTP API.
 type Server struct {
 	uploads   http.HandlerFunc
-	Channel   *local.Channel
+	channel   *local.Channel
 	decider   Decider
 	temp      TempAPI
 	streams   StreamAPI
@@ -121,17 +121,17 @@ func WithMount(path string, h http.Handler) Option {
 	return func(s *Server) { s.mounts = append(s.mounts, mount{path, h}) }
 }
 
-// WithDecider lets the operator answer the gate's questions over this channel.
+// WithDecider lets the operator answer the gate's questions through the operator API.
 func WithDecider(d Decider) Option { return func(s *Server) { s.decider = d } }
 
-// New returns a Server. An empty token is refused: the channel has no
+// New returns a Server. An empty token is refused: the operator API has no
 // unauthenticated mode.
 func New(layer local.Layer, token string, opts ...Option) (*Server, error) {
 	if token == "" {
-		return nil, errors.New("local channel needs a token")
+		return nil, errors.New("operator API needs a token")
 	}
 	s := &Server{
-		Channel:   local.New(layer),
+		channel:   local.New(layer),
 		token:     []byte(token),
 		heartbeat: 15 * time.Second,
 	}
@@ -141,9 +141,22 @@ func New(layer local.Layer, token string, opts ...Option) (*Server, error) {
 	return s, nil
 }
 
+// Channel returns the local chat channel for registration with the communication layer.
+func (s *Server) Channel() *local.Channel { return s.channel }
+
+type routeRegistrar interface {
+	Handle(string, http.Handler)
+	HandleFunc(string, func(http.ResponseWriter, *http.Request))
+}
+
 // Handler returns the HTTP API.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.registerRoutes(mux)
+	return mux
+}
+
+func (s *Server) registerRoutes(mux routeRegistrar) {
 	if s.uploads != nil {
 		mux.HandleFunc("/v1/uploads/", s.auth(s.uploads))
 	}
@@ -203,7 +216,6 @@ func (s *Server) Handler() http.Handler {
 	for _, m := range s.mounts {
 		mux.Handle(m.path, m.h)
 	}
-	return mux
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -250,7 +262,6 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := comm.Inbound{
-
 		Sender:     sender,
 		Text:       req.Text,
 		Kind:       core.MessageContent,
@@ -258,7 +269,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		ReplyQuote: req.ReplyQuote,
 		Target:     core.Target{Kind: kind, Value: req.Target.Value},
 	}
-	d, reply, err := s.Channel.Post(r.Context(), in)
+	d, reply, err := s.channel.Post(r.Context(), in)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -297,7 +308,7 @@ func (s *Server) postReaction(w http.ResponseWriter, r *http.Request) {
 	if by == "" {
 		by = defaultSender
 	}
-	if err := s.Channel.React(req.ID, by, req.Emoji); err != nil {
+	if err := s.channel.React(req.ID, by, req.Emoji); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -354,7 +365,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
-	ch, unsubscribe := s.Channel.Subscribe()
+	ch, unsubscribe := s.channel.Subscribe()
 	defer unsubscribe()
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
@@ -396,7 +407,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	status := statusFor(err)
 	if status == http.StatusInternalServerError {
-		slog.Error("local channel request failed", "error", err)
+		slog.Error("operator API request failed", "error", err)
 		writeError(w, status, "internal error")
 		return
 	}

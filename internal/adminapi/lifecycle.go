@@ -21,7 +21,7 @@ type LifecycleAPI interface {
 // WithLifecycle serves the agent lifecycle routes.
 func WithLifecycle(a LifecycleAPI) Option { return func(s *Server) { s.lifecycle = a } }
 
-func (s *Server) registerLifecycle(mux *http.ServeMux) {
+func (s *Server) registerLifecycle(mux routeRegistrar) {
 	if s.lifecycle == nil {
 		return
 	}

@@ -39,7 +39,7 @@ func WithFences(fences FenceRules) Option {
 	return func(s *Server) { s.fences = fences }
 }
 
-func (s *Server) registerFences(mux *http.ServeMux) {
+func (s *Server) registerFences(mux routeRegistrar) {
 	if s.fences == nil {
 		return
 	}
@@ -52,7 +52,7 @@ func (s *Server) registerFences(mux *http.ServeMux) {
 	}))
 }
 
-func (s *Server) registerRemembered(mux *http.ServeMux) {
+func (s *Server) registerRemembered(mux routeRegistrar) {
 	if s.remembered == nil {
 		return
 	}

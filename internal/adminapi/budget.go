@@ -11,7 +11,7 @@ func WithBudget(status func() []apitypes.BudgetJSON) Option {
 	return func(s *Server) { s.budget = status }
 }
 
-func (s *Server) registerBudget(mux *http.ServeMux) {
+func (s *Server) registerBudget(mux routeRegistrar) {
 	if s.budget == nil {
 		return
 	}

@@ -37,7 +37,7 @@ type TempAPI interface {
 // WithTemp serves the routes that start and end agents.
 func WithTemp(t TempAPI) Option { return func(s *Server) { s.temp = t } }
 
-func (s *Server) registerTemp(mux *http.ServeMux) {
+func (s *Server) registerTemp(mux routeRegistrar) {
 	if s.temp == nil {
 		return
 	}

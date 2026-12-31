@@ -27,7 +27,7 @@ type ChannelConfigAPI interface {
 // WithChannelConfig serves the channel configuration routes.
 func WithChannelConfig(a ChannelConfigAPI) Option { return func(s *Server) { s.channelConfig = a } }
 
-func (s *Server) registerChannelConfig(mux *http.ServeMux) {
+func (s *Server) registerChannelConfig(mux routeRegistrar) {
 	if s.channelConfig == nil {
 		return
 	}

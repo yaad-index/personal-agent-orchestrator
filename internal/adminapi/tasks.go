@@ -46,7 +46,7 @@ type TasksAPI interface {
 // WithTasks serves the task routes.
 func WithTasks(a TasksAPI) Option { return func(s *Server) { s.tasks = a } }
 
-func (s *Server) registerTasks(mux *http.ServeMux) {
+func (s *Server) registerTasks(mux routeRegistrar) {
 	if s.tasks == nil {
 		return
 	}

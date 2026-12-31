@@ -21,7 +21,7 @@ type ConfigSyncAPI interface {
 // WithConfigSync serves GET and POST /v1/config/sync.
 func WithConfigSync(a ConfigSyncAPI) Option { return func(s *Server) { s.configSync = a } }
 
-func (s *Server) registerConfigSync(mux *http.ServeMux) {
+func (s *Server) registerConfigSync(mux routeRegistrar) {
 	if s.configSync == nil {
 		return
 	}

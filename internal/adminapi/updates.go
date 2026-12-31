@@ -16,7 +16,7 @@ type NodeUpdates interface {
 
 func WithNodeUpdates(u NodeUpdates) Option { return func(s *Server) { s.updates = u } }
 
-func (s *Server) registerUpdates(mux *http.ServeMux) {
+func (s *Server) registerUpdates(mux routeRegistrar) {
 	mux.HandleFunc("GET /v1/node/update", s.auth(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, s.updates.Status())
 	}))

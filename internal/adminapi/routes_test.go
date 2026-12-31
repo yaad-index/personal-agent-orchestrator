@@ -12,6 +12,20 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 )
 
+type recordingMux struct {
+	http.ServeMux
+	patterns map[string]bool
+}
+
+func (m *recordingMux) Handle(pattern string, h http.Handler) {
+	m.patterns[pattern] = true
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *recordingMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.Handle(pattern, http.HandlerFunc(h))
+}
+
 // Enable all optional routes. A request reaching a feature before authentication
 // fails the test through a nil embedded interface or an unexpected call.
 func TestOperatorRoutes(t *testing.T) {
@@ -60,7 +74,8 @@ func TestOperatorRoutes(t *testing.T) {
 	s.channels = []apitypes.ChannelJSON{}
 	s.channelConfig = struct{ ChannelConfigAPI }{}
 
-	h := s.Handler()
+	h := &recordingMux{patterns: make(map[string]bool)}
+	s.registerRoutes(h)
 	for _, route := range []struct{ method, path string }{
 		{"POST", "/v1/uploads/"},
 		{"HEAD", "/v1/uploads/file"},
@@ -188,8 +203,10 @@ func TestOperatorRoutes(t *testing.T) {
 				r.Header.Set("Authorization", auth)
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, r)
+				delete(h.patterns, r.Pattern)
 				require.Equal(t, http.StatusUnauthorized, w.Code, "auth=%q", auth)
 			}
 		})
 	}
+	require.Empty(t, h.patterns, "registered routes missing authentication tests")
 }

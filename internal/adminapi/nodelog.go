@@ -8,7 +8,7 @@ import (
 )
 
 func WithNodeLog(dir string) Option { return func(s *Server) { s.logDir = dir } }
-func (s *Server) registerLog(mux *http.ServeMux) {
+func (s *Server) registerLog(mux routeRegistrar) {
 	if s.logDir == "" {
 		return
 	}

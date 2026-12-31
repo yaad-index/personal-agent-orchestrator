@@ -12,7 +12,7 @@ func WithSkills(view func(ctx context.Context) (apitypes.SkillsJSON, error)) Opt
 	return func(s *Server) { s.skills = view }
 }
 
-func (s *Server) registerSkills(mux *http.ServeMux) {
+func (s *Server) registerSkills(mux routeRegistrar) {
 	if s.skills == nil {
 		return
 	}

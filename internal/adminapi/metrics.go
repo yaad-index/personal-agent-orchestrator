@@ -46,7 +46,7 @@ func (s *Server) metricsAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (s *Server) registerMetrics(mux *http.ServeMux) {
+func (s *Server) registerMetrics(mux routeRegistrar) {
 	if s.metrics == nil {
 		return
 	}

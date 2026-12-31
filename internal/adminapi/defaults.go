@@ -19,7 +19,7 @@ type DefaultsAPI interface {
 // WithDefaults serves the default-agent routes.
 func WithDefaults(a DefaultsAPI) Option { return func(s *Server) { s.defaults = a } }
 
-func (s *Server) registerDefaults(mux *http.ServeMux) {
+func (s *Server) registerDefaults(mux routeRegistrar) {
 	if s.defaults == nil {
 		return
 	}

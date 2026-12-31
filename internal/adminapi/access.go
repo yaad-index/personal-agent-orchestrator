@@ -20,7 +20,7 @@ type GrantsAPI interface {
 // WithGrants serves the access-matrix routes.
 func WithGrants(a GrantsAPI) Option { return func(s *Server) { s.grants = a } }
 
-func (s *Server) registerGrants(mux *http.ServeMux) {
+func (s *Server) registerGrants(mux routeRegistrar) {
 	if s.grants == nil {
 		return
 	}

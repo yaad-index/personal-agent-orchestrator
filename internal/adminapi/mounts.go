@@ -17,7 +17,7 @@ type Mounts interface {
 // WithMounts serves the routes that list and clean up mounts.
 func WithMounts(m Mounts) Option { return func(s *Server) { s.mountsView = m } }
 
-func (s *Server) registerMounts(mux *http.ServeMux) {
+func (s *Server) registerMounts(mux routeRegistrar) {
 	if s.mountsView == nil {
 		return
 	}

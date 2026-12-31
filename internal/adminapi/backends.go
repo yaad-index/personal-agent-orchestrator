@@ -11,7 +11,7 @@ func WithBackends(list func() ([]apitypes.BackendJSON, error)) Option {
 	return func(s *Server) { s.backends = list }
 }
 
-func (s *Server) registerBackends(mux *http.ServeMux) {
+func (s *Server) registerBackends(mux routeRegistrar) {
 	if s.backends == nil {
 		return
 	}

@@ -1314,7 +1314,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return e.Task, err
 		}})
 	}
-	layer.AddChannel(srv.Channel)
+	layer.AddChannel(srv.Channel())
 
 	table := opts.Adapters
 	if table == nil {

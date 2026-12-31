@@ -18,7 +18,7 @@ type AgentTagger interface {
 // WithAgentTags serves the route that changes an agent's tags.
 func WithAgentTags(a AgentTagger) Option { return func(s *Server) { s.agentTags = a } }
 
-func (s *Server) registerAgentTags(mux *http.ServeMux) {
+func (s *Server) registerAgentTags(mux routeRegistrar) {
 	if s.agentTags == nil {
 		return
 	}

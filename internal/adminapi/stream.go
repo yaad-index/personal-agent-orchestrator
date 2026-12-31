@@ -18,7 +18,7 @@ type StreamAPI interface {
 // WithStream serves the stream and view routes.
 func WithStream(a StreamAPI) Option { return func(s *Server) { s.streams = a } }
 
-func (s *Server) registerStream(mux *http.ServeMux) {
+func (s *Server) registerStream(mux routeRegistrar) {
 	if s.streams == nil {
 		return
 	}

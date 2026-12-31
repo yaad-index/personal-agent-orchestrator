@@ -19,7 +19,7 @@ type PromptsAPI interface {
 // WithPrompts serves GET /v1/prompts and POST /v1/prompts/{id}.
 func WithPrompts(a PromptsAPI) Option { return func(s *Server) { s.prompts = a } }
 
-func (s *Server) registerPrompts(mux *http.ServeMux) {
+func (s *Server) registerPrompts(mux routeRegistrar) {
 	if s.prompts == nil {
 		return
 	}

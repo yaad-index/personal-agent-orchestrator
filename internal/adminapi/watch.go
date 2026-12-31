@@ -23,7 +23,7 @@ type WatchAPI interface {
 // WithWatch serves the watch route.
 func WithWatch(a WatchAPI) Option { return func(s *Server) { s.watch = a } }
 
-func (s *Server) registerWatch(mux *http.ServeMux) {
+func (s *Server) registerWatch(mux routeRegistrar) {
 	if s.watch == nil {
 		return
 	}
