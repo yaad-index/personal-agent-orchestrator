@@ -1,4 +1,4 @@
-import type { TaskStatus } from "./api";
+import type { Task, TaskStatus } from "./api";
 
 // Terminal statuses end a task; nothing more happens to it.
 export const terminal = (s: TaskStatus) => s === "done" || s === "failed" || s === "canceled";
@@ -55,7 +55,7 @@ export function statusText(s: TaskStatus, assignee?: string): string {
     case "running":
       return assignee ? `${assignee} is on it` : "being worked on";
     case "blocked":
-      return "stuck";
+      return "blocked";
     case "paused":
       return "paused";
     case "done":
@@ -65,4 +65,12 @@ export function statusText(s: TaskStatus, assignee?: string): string {
     case "canceled":
       return "canceled";
   }
+}
+
+// A report appends its comment before its status. Ignore earlier questions.
+export function blockingComment(t: Task) {
+  if (t.status !== "blocked") return;
+  const entries = [...(t.log ?? [])].reverse();
+  const block = entries.find((e) => e.status === "blocked");
+  return block && entries.find((e) => e.kind === "comment" && e.by === block.by && e.at === block.at)?.text;
 }

@@ -477,6 +477,9 @@ func (s *Service) report(ctx context.Context, who access.Subject, id string, r R
 		t.setStatus(r.Status)
 		t.add(LogEntry{At: at, By: by, Kind: EntryStatus, Status: r.Status})
 	}
+	if t.Status == Blocked {
+		t.detach()
+	}
 	// Only a successful report can bind a turn. A later report, even
 	// a repeated running status, supersedes the earlier one.
 	t.Interrupted = false
@@ -736,7 +739,20 @@ func (s *Service) pauseAssignments(agent string, reason func(Task) (string, stri
 	return out, nil
 }
 
-// Resume makes a paused task open again, the operator's act alone, and only
+// reopenBlocked runs under the service lock for operator resume and retry.
+func (s *Service) reopenBlocked(t Task, who access.Subject, reason string) (Task, error) {
+	if tag, missing := s.Unauthorized(t); missing {
+		return Task{}, fmt.Errorf("%w: its owner still lacks tag %q", ErrBadRequest, tag)
+	}
+	s.answer(&t, who, reason)
+	if err := s.Store.Put(FolderOpen, t); err != nil {
+		return Task{}, err
+	}
+	s.changed()
+	return t, nil
+}
+
+// Resume makes a paused or blocked task open again, the operator's act alone, and only
 // once its owner holds every tag it carries again (ADR-0060 point 4).
 func (s *Service) Resume(ctx context.Context, who access.Subject, id string) (Task, error) {
 	t, err := s.resume(who, id)
@@ -760,6 +776,9 @@ func (s *Service) resume(who access.Subject, id string) (Task, error) {
 	if !s.visible(who, t) {
 		return Task{}, ErrNotFound
 	}
+	if t.Status == Blocked {
+		return s.reopenBlocked(t, who, "resumed")
+	}
 	if t.Status != Paused {
 		return Task{}, fmt.Errorf("%w: task %s is %s, not paused", ErrBadRequest, t.ID, t.Status)
 	}
@@ -780,7 +799,7 @@ func (s *Service) resume(who access.Subject, id string) (Task, error) {
 	return t, nil
 }
 
-// Retry puts a task that ended abnormally, failed or canceled, back to open,
+// Retry puts a blocked, failed or canceled task back to open,
 // the operator's act alone, so it is dispatched afresh without being made by
 // hand again. It is checked as a new task is: its owner must hold every tag it
 // carries.
@@ -805,6 +824,9 @@ func (s *Service) retry(who access.Subject, id string) (Task, error) {
 	}
 	if !s.visible(who, t) {
 		return Task{}, ErrNotFound
+	}
+	if t.Status == Blocked {
+		return s.reopenBlocked(t, who, "retried")
 	}
 	if t.Status != Failed && t.Status != Canceled {
 		return Task{}, fmt.Errorf("%w: task %s is %s, not failed or canceled", ErrBadRequest, t.ID, t.Status)

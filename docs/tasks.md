@@ -21,6 +21,10 @@ pao tasks create --draft --description "Look into the flaky backup."
 pao tasks promote <id>
 ```
 
+When an agent reports **blocked**, include the question in that report’s comment. The owner gets one warning. A standing agent can take its next task immediately. pao harvests and removes a one-off and releases its folders. The task waits in **Needs attention** without a timeout, another dispatch or a charge against its attempt limit.
+
+Answer with a comment or edit, or use `pao tasks resume` or `pao tasks retry` to proceed unchanged. Once cleanup finishes, normal dispatch can choose the same standing agent or a different worker. Its brief includes the current task and the retained log, including the question and answer.
+
 `pao tasks dismiss` removes a failed, canceled, blocked or stalled task from Needs attention and its count without changing its status. Retrying a failed or canceled task clears the dismissal. `cancel` is for a task that is not over.
 
 Agents create, read and report on tasks over pao's MCP tools: `create_task`, `list_tasks`, `get_task`, `report_task`, `cancel_task`, `comment_task`, `edit_task`, `release_task`, `promote_task`. Every tag a task carries must be one its creator's own access reaches. An agent with a task-admin tag can also ask to make your tasks and triggers (see "An agent that makes your tasks and triggers" below).
@@ -67,7 +71,7 @@ if the brief still asks for work already completed.
 
 Whoever may cancel a task may also comment on it, edit it or release it while it is not over: its owner, you, and an agent with a task-admin tag for a task in its view (ADR-0072).
 
-- **Comment.** The comment goes into the task's log and, if the task has an assignee, to that agent's session as a labelled notice, starting the agent if it is stopped. This is how you answer a question an agent asked on a blocked task. The status stays the agent's to change: it reports running again when it goes on. A task with no assignee keeps the comment in its log only, and the next agent given it is briefed on its text, not its log, so put what it must know in an edit.
+- **Comment.** The comment goes into the task's log and, if the task has an assignee, to that agent's session as a labelled notice, starting the agent if it is stopped. On a blocked task, a comment reopens the task.
 - **Edit.** An edit changes the title, the description, the definition of done or the how, and nothing else: not the tags (but a draft's, see [Drafts](#drafts)), attachments, still-ask setting, owner or parent. The edited task is checked as a new one is and refused whole if any field fails. The log keeps each changed field's earlier text. The assignee is told the new text.
 - **Release.** A release takes a task that has an assignee and is not paused back from its agent, which is told to stop. The task is open again and dispatched afresh. A one-off working it is removed first, as when a run ends, and the task is not handed out until it is gone. pao may give it to the same agent again.
 

@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"sync"
 	"testing"
 	"time"
@@ -156,27 +157,17 @@ func TestIdleOperatorLaunchedAgentLosesItsBlockedTask(t *testing.T) {
 	d.Pass(t.Context())
 	item = get(t, s, item.ID)
 	require.Equal(t, "bee", item.Assignee)
-	told := &notices{}
-	s.Notify = told.notify
+	next := create(t, s, access.Operator, "r")
+	_, err := s.Report(t.Context(), access.Agent("bee"), item.ID, Report{Status: Blocked, Comment: "which file?"})
+	require.NoError(t, err)
 	a.stop("bee")
-	for attempt := 1; attempt <= d.MaxAttempts; attempt++ {
-		item.Status = Blocked
-		require.NoError(t, s.Store.Put(FolderOpen, item))
-		d.Pass(t.Context())
-		item = get(t, s, item.ID)
-		require.Empty(t, item.Assignee)
-		require.Equal(t, attempt, item.Attempts)
-		assert.Len(t, fleet.sent("bee"), attempt)
-		if attempt < d.MaxAttempts {
-			assert.Contains(t, last(item).Text, "attempt 1 of 2")
-			require.Equal(t, Open, item.Status)
-			d.Pass(t.Context())
-			item = get(t, s, item.ID)
-			require.Equal(t, "bee", item.Assignee)
-		}
-	}
-	assert.Equal(t, Failed, item.Status)
-	assert.Contains(t, told.all(), "operator: Task "+item.ID+" (Weekly report): failed: bee stopped answering for 11m0s, and pao gave up after 2 attempts.")
+	d.Pass(t.Context())
+	assert.Equal(t, "bee", get(t, s, next.ID).Assignee)
+	assert.Len(t, fleet.sent("bee"), 2)
+	got := get(t, s, item.ID)
+	assert.Empty(t, got.Assignee)
+	assert.Equal(t, Blocked, got.Status)
+	assert.Zero(t, got.Attempts)
 }
 
 func TestAOneOffWaitingOnTheOperatorIsNotUnresponsiveHere(t *testing.T) {
