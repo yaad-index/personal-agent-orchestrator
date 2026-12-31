@@ -189,7 +189,7 @@ func mustRead(t *testing.T, p string) string {
 func TestMigrateReportsCollisionsAndNeverOverwrites(t *testing.T) {
 	n := newNode(t, "")
 	n.write("sources/weekly.yaml", sourceText)
-	n.write("profiles/weekly.yaml", "backend: claude-code\nstartup:\n  command: claude\ntranscript:\n  format: claude-code\n")
+	n.write("profiles/weekly.yaml", "backend: claude-code\nstartup:\n  command: claude\n  ready_timeout: 60s\ntranscript:\n  format: claude-code\n")
 	o := opts(n)
 	o.Apply = true
 	rep, err := Run(o)

@@ -164,5 +164,5 @@ Nothing in the folder names an agent: standing bindings, streams and a channel's
 - Start another Claude Code agent on this node, or sign it in with an account login token: [claude-code.md](claude-code.md).
 - Give the agent tools: an MCP server's tools reach an agent through a tag it carries ([tags.md](tags.md)).
 - Decide what it may do unasked: its permission mode and the danger groups ([permissions.md](permissions.md)).
-- Write more profiles, and give pao tasks and triggers ([agents.md](agents.md#launch-profiles), [tasks.md](tasks.md)).
+- Write more profiles, and give pao tasks and triggers ([agents.md](agents.md#profiles), [tasks.md](tasks.md)).
 - Watch what each account has left ([budget.md](budget.md)).

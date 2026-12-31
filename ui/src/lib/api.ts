@@ -164,20 +164,17 @@ export interface Budget {
   headroom: boolean;
 }
 
-// Template is a template in the profiles directory, named by its file. The UI
-// reads templates; it does not write them.
-export interface Template {
+export interface ProfileFile {
   name: string;
   backend?: string;
+  model?: string;
+  description?: string;
   // account is the account its agents draw on unless their own names another.
   account?: string;
-  // error is why the file is no template the node would load.
+  // error is why the file is no profile the node would load.
   error?: string;
 }
 
-export interface TemplateFile extends Template {
-  text: string;
-}
 
 export const login = (token: string) => call<void>("POST", "/ui/api/login", { token });
 export const logout = () => call<void>("POST", "/ui/api/logout");
@@ -203,12 +200,11 @@ export interface Caveats {
 export const caveats = () => call<Caveats>("GET", "/v1/caveats");
 
 export const budget = () => call<Budget[]>("GET", "/v1/budget");
-export const templates = () => call<Template[]>("GET", "/v1/templates");
+export const profiles = () => call<ProfileFile[]>("GET", "/v1/profile-files");
 export const bundles = () => call<Bundle[]>("GET", "/v1/bundles");
 export const fences = () => call<{ rules: Fence[] }>("GET", "/v1/policy/rules").then((r) => r.rules);
 export const skillsView = () => call<Skills>("GET", "/v1/skills");
 export const backends = () => call<Backend[]>("GET", "/v1/backends");
-export const template = (name: string) => call<TemplateFile>("GET", `/v1/templates/${encodeURIComponent(name)}`);
 export const restartNode = () => call<void>("POST", "/v1/node/restart");
 
 // ConfigSyncState says whether the node's configuration folder is a git

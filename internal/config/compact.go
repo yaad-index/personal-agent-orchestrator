@@ -9,7 +9,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// checkCompactHowTo checks a template's compact how-to (ADR-0069 point 1): none,
+// checkCompactHowTo checks a profile's compact how-to (ADR-0069 point 1): none,
 // or a reader this build has, a window and a command. A reader reads one
 // transcript format, so the template's transcript must be in it.
 func (ld Loader) checkCompactHowTo(p core.Profile) error {
@@ -37,7 +37,7 @@ func (ld Loader) checkCompact(p core.Profile) error {
 		return fmt.Errorf("compact_policy: %w", err)
 	}
 	if p.CompactPolicy.Set() && !p.Compact.Set() {
-		return errors.New("compact_policy is set, but the template cannot be compacted: give the template compact.reader, compact.window and compact.command, or drop the policy")
+		return errors.New("compact_policy is set, but the profile cannot be compacted: give the profile compact.reader, compact.window and compact.command, or drop the policy")
 	}
 	return nil
 }

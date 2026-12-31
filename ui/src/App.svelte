@@ -4,10 +4,8 @@
   import Login from "./pages/Login.svelte";
   import Node from "./pages/Node.svelte";
   import Profiles from "./pages/Profiles.svelte";
-  import TemplateView from "./pages/TemplateView.svelte";
   import Tags from "./pages/Tags.svelte";
   import Skills from "./pages/Skills.svelte";
-  import LaunchProfiles from "./pages/LaunchProfiles.svelte";
   import LaunchProfileView from "./pages/LaunchProfileView.svelte";
   import Agents from "./pages/Agents.svelte";
   import Tasks from "./pages/Tasks.svelte";
@@ -189,6 +187,7 @@
         <div class="d-alert d-alert-warning d-alert-soft items-start" role="alert">
           <div class="min-w-0 flex-1">
             <p class="break-words whitespace-pre-wrap">{b.text}</p>
+            {#if b.key === "profiles" || b.key.startsWith("profile:")}<a class="d-link" href="#/profiles">Profiles</a>{/if}
             <p class="text-xs opacity-60">since {new Date(b.since).toLocaleString()}</p>
           </div>
           <button class="d-btn d-btn-ghost d-btn-sm" aria-label="Dismiss this notice" onclick={() => dismiss(b.key, b.rev)}>Dismiss</button>
@@ -252,14 +251,10 @@
       <Tags onLost={lost} />
     {:else if page === "skills"}
       <Skills onLost={lost} />
-    {:else if page === "launch-profiles"}
-      <LaunchProfiles onLost={lost} />
-    {:else if page.startsWith("launch-profiles/")}
-      {#key page}<LaunchProfileView name={decodeURIComponent(page.slice("launch-profiles/".length))} onLost={lost} />{/key}
+    {:else if page.startsWith("profiles/")}
+      {#key page}<LaunchProfileView name={decodeURIComponent(page.slice("profiles/".length))} onLost={lost} />{/key}
     {:else if page === "profiles"}
       <Profiles onLost={lost} />
-    {:else if page.startsWith("templates/")}
-      {#key page}<TemplateView name={decodeURIComponent(page.slice("templates/".length))} onLost={lost} />{/key}
     {:else}
       <p class="muted">No such page.</p>
     {/if}

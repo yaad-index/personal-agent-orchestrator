@@ -45,14 +45,14 @@ func skillsNode(t *testing.T, global string) (dir, path string) {
 }
 
 func TestATemplateNamesItsInstructionsFileInsideTheWorkdir(t *testing.T) {
-	p, err := ParseTemplate([]byte(compactable + "instructions: CLAUDE.md\n"))
+	p, err := DecodeProfileFields([]byte(compactable + "instructions: CLAUDE.md\n"))
 	require.NoError(t, err)
 	assert.Equal(t, "CLAUDE.md", p.Instructions)
-	p, err = ParseTemplate([]byte(compactable + "instructions: docs/AGENTS.md\n"))
+	p, err = DecodeProfileFields([]byte(compactable + "instructions: docs/AGENTS.md\n"))
 	require.NoError(t, err)
 	assert.Equal(t, "docs/AGENTS.md", p.Instructions)
 	for _, bad := range []string{"/etc/motd", "../CLAUDE.md", "a/../../b", `'a\b.md'`} {
-		_, err := ParseTemplate([]byte(compactable + "instructions: " + bad + "\n"))
+		_, err := DecodeProfileFields([]byte(compactable + "instructions: " + bad + "\n"))
 		assert.ErrorContains(t, err, "must be a file inside the working directory", bad)
 	}
 }
@@ -99,7 +99,7 @@ func TestAnAgentWithSkillsNeedsATemplateThatNamesAnInstructionsFile(t *testing.T
 		return err
 	}
 	require.NoError(t, agent("none", ""), "no skills on a plain template is fine")
-	assert.ErrorContains(t, agent("books", ""), "its tags carry skills (lights, shelve), but its template names no instructions file", "refused as the node checks the profile an agent starts from")
+	assert.ErrorContains(t, agent("books", ""), "its tags carry skills (lights, shelve), but its profile names no instructions file", "refused as the node checks the profile an agent starts from")
 	assert.NoError(t, agent("books", "instructions: CLAUDE.md\n"))
 }
 

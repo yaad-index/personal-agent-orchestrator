@@ -105,7 +105,7 @@ func TestTheProbeFindsTemplatesSkillsAndConfigurationThatDoNotLoad(t *testing.T)
 		got[n.Key] = n.Text
 	}
 	require.Len(t, got, 3)
-	assert.Contains(t, got[noticeTemplates], "Bad Name.yaml")
+	assert.Contains(t, got[noticeLaunchProfile+"Bad Name.yaml"], "Bad Name.yaml")
 	assert.Contains(t, got[noticeSkillsSource], "skills source does not read")
 	assert.Contains(t, got[noticeConfig], "would not come back after a restart: pao.yaml: bad listen")
 

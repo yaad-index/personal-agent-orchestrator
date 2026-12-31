@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -76,7 +75,7 @@ type Orchestrator struct {
 	// are refused at load. It is kept as the node it was written as, so the
 	// setting is refused whenever its key is present, even empty or null.
 	AgentsDir yaml.Node `yaml:"agents_dir,omitempty"`
-	// ProfilesDir holds the templates, one YAML file each, named by the file. A relative path is
+	// ProfilesDir holds the profiles, one YAML file each, named by the file. A relative path is
 	// resolved against the directory of the orchestrator config.
 	ProfilesDir string `yaml:"profiles_dir"`
 	// StateDir holds pao's own state (the message store). A relative path is
@@ -1318,6 +1317,7 @@ const (
 
 // Config is the loaded and validated result.
 type Config struct {
+	Profiles     *ProfileSet `json:"-" yaml:"-"`
 	TriggerFiles map[string][]byte
 	// ManagedRoutes is the startup snapshot for a node using the managed file.
 	ManagedRoutes *ManagedRoutes
@@ -1654,13 +1654,6 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	if o.AutoRestart.Agents.Kind != 0 {
 		return nil, fmt.Errorf("%s: auto_restart.agents is withdrawn: it switched automatic resume per configured agent, and agents are no longer configured (ADR-0146); remove it and set auto_restart.profiles by the profile agents start from", path)
 	}
-	templates, err := ld.LoadTemplates(dir)
-	if err != nil {
-		return nil, err
-	}
-
-	// The directory as a path the node can use after start, when the
-	// management UI reads templates there.
 	o.ProfilesDir = dir
 	if problems := o.skillSourceProblems(); len(problems) > 0 {
 		if ld.startupProblems == nil {
@@ -1682,14 +1675,12 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A template is held to its backend as an agent started from it is, so it
-	// is refused when it is loaded, not when an agent first starts from it.
-	for _, name := range slices.Sorted(maps.Keys(templates)) {
-		t := templates[name]
-		t.ProvisionedLogin = t.ShareLogin
-		if err := ld.CheckBackend(t, o); err != nil {
-			return nil, fmt.Errorf("%s: template %q: %w", path, name, err)
-		}
+	cfg.Profiles, err = ld.LoadProfiles(o)
+	if err != nil {
+		return nil, err
+	}
+	if err = cfg.Profiles.Err(); err != nil {
+		return nil, err
 	}
 	if err := checkBindings(path, &cfg.Orchestrator); err != nil {
 		return nil, err

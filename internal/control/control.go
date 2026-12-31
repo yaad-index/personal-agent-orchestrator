@@ -537,13 +537,13 @@ func (p *Plane) WatchMenus(ctx context.Context, prof core.Profile, interval time
 	}
 	blocking, err := regexp.Compile(prof.Blocking)
 	if err != nil {
-		slog.Warn("a template's blocking pattern does not compile, so its menus are not watched", "agent", prof.Name, "error", err)
+		slog.Warn("a profile's blocking pattern does not compile, so its menus are not watched", "agent", prof.Name, "error", err)
 		return
 	}
 	var ready *regexp.Regexp
 	if prof.Startup.ReadyPattern != "" {
 		if ready, err = regexp.Compile(prof.Startup.ReadyPattern); err != nil {
-			slog.Warn("a template's ready pattern does not compile, so its menus are not watched", "agent", prof.Name, "error", err)
+			slog.Warn("a profile's ready pattern does not compile, so its menus are not watched", "agent", prof.Name, "error", err)
 			return
 		}
 	}

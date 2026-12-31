@@ -31,7 +31,7 @@ func (o Orchestrator) skillSourceProblems() []error {
 	return problems
 }
 
-// checkInstructions checks a template's instruction file (ADR-0070 point 3):
+// checkInstructions checks a profile's instruction file (ADR-0070 point 3):
 // none, or a path inside the working directory.
 func checkInstructions(p core.Profile) error {
 	if p.Instructions == "" {
@@ -64,7 +64,7 @@ func (o Orchestrator) SkillsOf(tags []string) []string {
 // delivered.
 func (o Orchestrator) CheckSkillsDelivered(p core.Profile) error {
 	if s := o.SkillsOf(p.Tags); len(s) > 0 && p.Instructions == "" {
-		return fmt.Errorf("its tags carry skills (%s), but its template names no instructions file to list them in", strings.Join(s, ", "))
+		return fmt.Errorf("its tags carry skills (%s), but its profile names no instructions file to list them in", strings.Join(s, ", "))
 	}
 	return nil
 }

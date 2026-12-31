@@ -433,9 +433,9 @@ func TestASecretIsWipedWhenItsOneOffFailsToStart(t *testing.T) {
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
-		// A transcript format the node has no reader for: the spawn is refused
-		// after the secret was put in place.
-		body := strings.Replace(tempProfileYAML("@@SCRIPT@@", "broken", "READY>", "no-such-format"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
+		// The profile loads, but the process never emits the readiness marker.
+		// The one-off fails after the secret was put in place.
+		body := strings.Replace(tempProfileYAML("@@SCRIPT@@", "broken", "NEVER_READY>", "claude-code"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
 		require.NoError(t, os.WriteFile(filepath.Join(rdir, "broken.yaml"), []byte(strings.ReplaceAll(body, "@@SCRIPT@@", script)), 0o600))
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}

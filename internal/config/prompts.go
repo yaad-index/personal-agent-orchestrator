@@ -8,14 +8,14 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-// promptKeys are the named terminal keys a template's prompt may send; any
+// promptKeys are the named terminal keys a profile's prompt may send; any
 // other key is one letter or digit. A prompt answers a menu, so it moves and
 // confirms: it never types a line of text into the agent.
 var promptKeys = []string{"Enter", "Escape", "Tab", "Space", "Up", "Down", "Left", "Right", "Home", "End", "PageUp", "PageDown"}
 
 var promptChar = regexp.MustCompile(`^[A-Za-z0-9]$`)
 
-// checkPrompts checks a template's start-up prompts (ADR-0065 point 15) and
+// checkPrompts checks a profile's start-up prompts (ADR-0065 point 15) and
 // how its backend's menus look (ADR-0067 point 2).
 func checkPrompts(p core.Profile) error {
 	if p.Blocking != "" {

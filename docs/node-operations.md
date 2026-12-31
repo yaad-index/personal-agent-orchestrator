@@ -37,7 +37,7 @@ Names without a tool prefix in this table are operations of `operate_node`.
 
 | UI | CLI | Tools and operations |
 |---|---|---|
-| TriggerEdit, TriggerView, TemplateView | triggers list/show/remove/resume | `manage_node_triggers` including rename |
+| TriggerEdit, TriggerView | triggers list/show/remove/resume | `manage_node_triggers` including rename |
 | TriggerEdit, TriggerView | triggers set/fire/accept/key | `set_operator_trigger`, `fire_trigger`, `manage_node_triggers` accept. Only the operator provisions call keys. [Trigger restrictions](tasks.md) apply. |
 | Node | node-log, mounts | `read_node_log`, `list_mounts`, `clean_mounts` |
 | Node, Updates | run, version, reload | node, updates, check_update, reload, config_rollback, `restart_node`, `update_node` |
@@ -141,8 +141,8 @@ A dash indicates an operation implemented directly by the daemon.
 | `person_skills` | root | `PUT identity/subjects/{name}/skills` |
 | `person_tags` | root | `PATCH identity/subjects/{name}/tags` |
 | `priority` | admin | `PUT tasks/{name}/priority` |
-| `profile` | admin | `GET templates/{name}` |
-| `profiles` | admin | `GET templates` |
+| `profile` | admin | `GET profile-files/{name}` |
+| `profiles` | admin | `GET profile-files` |
 | `promote_task` | admin | `POST tasks/{name}/promote` |
 | `prompts` | admin | `GET prompts` |
 | `put_channel` | root | `PUT config/channels/{name}` |

@@ -120,11 +120,10 @@
     <article class="card">
       <h3>{b.name}</h3>
       <p>
-        <span class="muted">Templates:</span>
+        <span class="muted">Profiles:</span>
         {#if b.templates.length}
-          {#each b.templates as t, i (t.name)}{#if i > 0}{", "}{/if}<a href={"#/templates/" + encodeURIComponent(t.name)}>{t.name}</a>{#if t.account}{" "}<span class="muted">(account {t.account})</span>{/if}{/each}
+          {#each b.templates as t, i (t.name)}{#if i > 0}{", "}{/if}<a href={"#/profiles/" + encodeURIComponent(t.name)}>{t.name}</a>{#if t.account}{" "}<span class="muted">(account {t.account})</span>{/if}{/each}
         {:else}<span class="muted">none</span>{/if}
-        {#if b.launchProfiles.length}<br /><span class="muted">Launch profiles:</span> {#each b.launchProfiles as r, i (r)}{#if i > 0}{", "}{/if}<a href={"#/launch-profiles/" + encodeURIComponent(r)}>{r}</a>{/each}{/if}
       </p>
       {#if b.agents.length}
         <table class="trim">
@@ -136,7 +135,7 @@
               <tr>
                 <td>{a.name}</td>
                 <td><span class="state" class:running={a.state === "running"}>{a.state}</span></td>
-                <td>{#if a.profile}<a href={"#/launch-profiles/" + encodeURIComponent(a.profile)}>{a.profile}</a>{:else}—{/if}</td>
+                <td>{#if a.profile}<a href={"#/profiles/" + encodeURIComponent(a.profile)}>{a.profile}</a>{:else}—{/if}</td>
                 <td>{a.account || "—"}</td>
               </tr>
             {/each}

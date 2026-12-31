@@ -55,8 +55,7 @@ func TestLoadReadsTheTemplatesAndNoAgent(t *testing.T) {
 	assert.Equal(t, filepath.Join(filepath.Dir(path), "profiles"), cfg.Orchestrator.ProfilesDir)
 	assert.Zero(t, cfg.Orchestrator.AgentsDir.Kind, "no agents directory is resolved: none is read")
 
-	templates, err := LoadTemplates(cfg.Orchestrator.ProfilesDir)
-	require.NoError(t, err)
+	templates := cfg.Profiles.byName
 	assert.Len(t, templates, 2)
 	assert.Equal(t, 30*time.Second, templates["a"].Startup.ReadyTimeout)
 }

@@ -529,7 +529,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			for _, q := range p.Prompts {
 				re, err := regexp.Compile(q.Match)
 				if err != nil {
-					slog.Warn("a template's start-up prompt does not compile, so it is not answered", "agent", p.Name, "prompt", q.About, "error", err)
+					slog.Warn("a profile's start-up prompt does not compile, so it is not answered", "agent", p.Name, "prompt", q.About, "error", err)
 					continue
 				}
 				out = append(out, control.Prompt{About: q.About, Pattern: re, Keys: q.Keys, Tries: q.Tries})
@@ -657,7 +657,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// The node's templates, read from the management UI (ADR-0146).
 	var templates *templateFiles
 	if cfg.Orchestrator.ProfilesDir != "" {
-		templates = nb.newTemplateFiles(cfg.Orchestrator.ProfilesDir)
+		templates = nb.newTemplateFiles(orch)
 	}
 	session := func(p core.Profile) (string, error) {
 		adapter, ok := drivers[p.Backend].(backend.Resumer)
@@ -914,7 +914,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 			p, ok := set.Get(name)
 			if !ok {
-				return errors.New("unknown or unavailable profile. Choose an available launch profile")
+				return errors.New("unknown or unavailable profile. Choose an available profile")
 			}
 			if p.ShareLogin && owner.Kind != access.KindOperator {
 				return errors.New("shared login requires an operator launch")
@@ -1153,11 +1153,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		localOpts = append(localOpts, local.WithProfiles(templates))
 	}
 	localOpts = append(localOpts, local.WithSkills(skillsView(orch, reg, ids, skillsRef)))
-	var files templateLister // a nil *templateFiles would be a non-nil one
-	if templates != nil {
-		files = templates
-	}
-	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, files, mgr)), local.WithLaunchProfile(launchProfileOf(orch, reg, mgr)))
+	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, mgr)), local.WithLaunchProfile(launchProfileOf(orch, reg, mgr)))
 	modes := modeView(reg, orch, egressPl.ConfinedNow)
 	localOpts = append(localOpts, local.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
 	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, remode: mgr.Remode, view: modes}))

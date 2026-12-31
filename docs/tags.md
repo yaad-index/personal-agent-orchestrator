@@ -347,16 +347,16 @@ pao identity skills alice                      # remove it: alice's agents use t
 
 Each skill name a tag carries is looked up for the agent carrying it: in its user's source, and where it isn't there, in the node's. An agent whose user keeps no source uses the node's alone. So a person overrides one of the node's skills by keeping one of the same name, and inherits the rest.
 
-The template names the file its backend reads as instructions at the start of a session, where an agent's skills are listed:
+The profile names the file its backend reads as instructions at the start of a session, where an agent's skills are listed:
 
 ```yaml
-# in a template
+# in a profile
 instructions: CLAUDE.md
 ```
 
 For Codex, use `instructions: AGENTS.md` and [enable gated reads](multi-runtime.md#read-tag-skills) to open the listed files.
 
-An agent whose tags carry skills on a template with no `instructions` is refused when it is loaded, saved or spawned. `pao config check`, reload and sync check the whole node index, including unused files and folders, and require every tag's skills to appear in it. A broken snapshot is refused and a running node keeps its last accepted configuration. A node starting doesn't refuse an agent for a missing skill or a broken index. It logs each problem and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down. A person's override replaces the entire bundle.
+An agent whose tags carry skills on a profile with no `instructions` is refused when it is loaded, saved or spawned. `pao config check`, reload and sync check the whole node index, including unused files and folders, and require every tag's skills to appear in it. A broken snapshot is refused and a running node keeps its last accepted configuration. A node starting doesn't refuse an agent for a missing skill or a broken index. It logs each problem and starts. A source is a directory edited outside pao, and a change made while the node was down shouldn't keep it down. A person's override replaces the entire bundle.
 
 Each time an agent starts, before its backend does, pao delivers its skills into its working directory:
 
@@ -475,7 +475,7 @@ An agent carrying either management tier can ask to use these tools.
 
 | Configuration | Create | Replace | Remove |
 |---|---|---|---|
-| Profile template in `profiles_dir` | `create_profile` | `edit_profile` | `remove_profile` |
+| Profile in `profiles_dir` | `create_profile` | `edit_profile` | `remove_profile` |
 | Bundle under `tags` in `pao.yaml` | `create_tag` | `edit_tag` | `remove_tag` |
 
 Before editing, call `read_tag` with `{}` to list defined tag names in sorted
@@ -489,8 +489,8 @@ which is green: it runs unasked as any read does ([permissions.md](permissions.m
 Pass `name` without a directory or file extension. For create and edit, pass
 `yaml` as a string containing one complete mapping. For example, to create
 an empty bundle, call `create_tag` with `{"name":"review","yaml":"{}"}`.
-Tag edits require the configuration folder layout. Profile tools manage
-templates, so a profile definition must leave out instance fields such as
+Tag edits require the configuration folder layout.
+A profile definition must leave out instance fields such as
 the agent name and tags. Under ADR-0137 point 1, profile changes use the
 admin tier. A profile’s output levels control which messages appear. The
 root tier protects the gate’s danger levels and permission modes.

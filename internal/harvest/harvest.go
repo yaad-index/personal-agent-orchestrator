@@ -81,7 +81,7 @@ func (m *Manifest) UnmarshalJSON(data []byte) error {
 type Manifest struct {
 	ID    string `json:"id"`
 	Agent string `json:"agent"`
-	// Profile is the launch profile. Migration may also set it on older runs.
+	// Profile is the profile. Migration may also set it on older runs.
 	Profile string `json:"profile,omitempty"`
 	// LegacyOrigin preserves the original provenance of historical manifests.
 	LegacyOrigin string `json:"legacy_origin,omitempty"`

@@ -111,5 +111,5 @@ func TestCodexRefusesAMemoryMount(t *testing.T) {
 	require.Error(t, (Adapter{}).CheckMemoryMount(p))
 	require.False(t, memoryMatches(p, l), "a matching alias cannot authorize adoption")
 	_, err := (Adapter{}).Command(p, l)
-	require.ErrorContains(t, err, "launch profiles")
+	require.ErrorContains(t, err, "profiles")
 }

@@ -75,7 +75,7 @@
           <span class="badge">{a.running ? "running" : "stopped"}</span>
         </div>
         <p class="muted small">
-          {#if a.user}user {a.user}{" · "}{/if}{#if a.instructions}listed in <code>{a.instructions}</code>{:else}its template names no instructions file{/if}
+          {#if a.user}user {a.user}{" · "}{/if}{#if a.instructions}listed in <code>{a.instructions}</code>{:else}its profile names no instructions file{/if}
         </p>
         {#if a.error}
           <p class="error" role="alert">{a.error}</p>

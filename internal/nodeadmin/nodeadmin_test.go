@@ -460,7 +460,7 @@ func TestAProfileOutsideTheFolderStillNeedsTheFolderCommittable(t *testing.T) {
 	origin := gitSourced(t, f)
 	git(t, f.dir, "checkout", "-q", "--detach")
 	draft := filepath.Join(external, "draft.yaml")
-	c := config.EditProfile(config.Create, "draft", "backend: claude\ninherit: [instructions, mcp, skills, settings, memory]\n")
+	c := config.EditProfile(config.Create, "draft", "backend: claude\ninherit: [instructions, mcp, skills, settings, memory]\nstartup: {command: run, ready_timeout: 5s}\ntranscript: {format: claude-code}\n")
 
 	_, err := f.svc.Write(context.Background(), access.Agent("root"), "edit_profile", c)
 	require.ErrorIs(t, err, ErrGitSourced, "a pinned folder refuses a profile written outside it")

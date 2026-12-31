@@ -8,7 +8,7 @@ import (
 	"unicode"
 )
 
-// CompactHowTo is how a template's backend is compacted and how its context
+// CompactHowTo is how a profile's backend is compacted and how its context
 // usage is read (ADR-0069 point 1). Its zero value is a template pao cannot
 // compact.
 type CompactHowTo struct {
@@ -16,7 +16,7 @@ type CompactHowTo struct {
 	// backend's own source.
 	Reader string `yaml:"reader"`
 	// Window is the size, in tokens, of the context usage is a share of. It
-	// follows the model and tier the template runs, so it is stated here
+	// follows the model and tier the profile runs, so it is stated here
 	// rather than read from the backend.
 	Window int `yaml:"window"`
 	// Command is what pao sends into the agent's session to make the backend
@@ -42,7 +42,7 @@ func (h CompactHowTo) Validate(readers []string) error {
 	case !slices.Contains(readers, h.Reader):
 		return fmt.Errorf("reader %q is not a context reader in this build (have: %s)", h.Reader, strings.Join(readers, ", "))
 	case h.Window <= 0:
-		return errors.New("window must be positive: the context size in tokens, for the model and tier the template runs")
+		return errors.New("window must be positive: the context size in tokens, for the model and tier the profile runs")
 	case strings.TrimSpace(h.Command) == "":
 		return errors.New("command is required: what pao sends to make the backend compact")
 	case len(h.Command) > MaxCompactCommand:

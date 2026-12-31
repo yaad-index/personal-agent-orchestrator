@@ -20,7 +20,7 @@ var claudeNotes = map[string]string{
 	"Run unattended":             "Pao supplies the gate hook. Its rules and the agent's mode govern each call.",
 	"Edit and test":              "Authorize the file tools and shell commands the job needs.",
 	"Schedule an existing agent": "Use an account with enough budget headroom.",
-	"Start from a profile":       "[Profiles](agents.md#launch-profiles) support manual launches and scheduled one-offs, including checkout attachments and harvests.",
+	"Start from a profile":       "[Profiles](agents.md#profiles) support manual launches and scheduled one-offs, including checkout attachments and harvests.",
 	"Grant tools and skills":     "Tags grant tools and list skills in the agent's instructions.",
 	"Carry memory between tasks": "A [memory folder](permissions.md#a-memory-folder) can persist native auto-memory across disposable agents.",
 	"Restrict built-in tools":    "Move any custom `--tools` startup option into [profile settings](agents.md#turning-an-agents-own-tools-off).",
