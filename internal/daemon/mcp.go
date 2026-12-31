@@ -229,19 +229,13 @@ func (o mcpOps) Message(who access.Subject, id, quote string) (mcpsrv.MessageVie
 	if (id == "") == (quote == "") {
 		return out, errors.New("give exactly one of id and quote")
 	}
-	var m core.Message
-	var err error
-	if id != "" {
-		m, err = o.layer.Fetch(who.Name, id)
-	} else {
-		m, err = o.layer.ResolveQuote(who.Name, quote)
+	v, ok := o.reg.TempOf(who.Name)
+	if !ok {
+		return out, mcpsrv.ErrDenied
 	}
+	m, err := o.layer.Reference(who.Name, id, quote, v.Info.Created)
 	if err != nil {
 		return out, err
-	}
-	v, ok := o.reg.TempOf(who.Name)
-	if !ok || m.Time.Before(v.Info.Created) {
-		return out, errors.New("message not found")
 	}
 	out.ID, out.Sender, out.Text = m.ID, m.Sender, m.Text
 	for _, r := range m.Reactions {

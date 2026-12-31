@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -233,4 +234,23 @@ func TestScopedMessageReferences(t *testing.T) {
 	answer, err := o.layer.ResolveQuote("b", "answer")
 	require.NoError(t, err)
 	assert.Equal(t, m.ID, answer.Reply)
+}
+
+func TestQuoteSkipsThePreviousAgentOfTheSameName(t *testing.T) {
+	o, _ := sendOps(t, nil)
+	send := func() {
+		_, err := o.Send(context.Background(), access.Operator, false, "a", "same question", approved)
+		require.NoError(t, err)
+	}
+	send()
+	old, err := o.Message(access.Agent("a"), "", "question")
+	require.NoError(t, err)
+	require.NoError(t, o.reg.Remove("a"))
+	require.NoError(t, o.reg.AddTemp(core.Profile{Name: "a"}, registry.TempInfo{Created: time.Now()}))
+	_, err = o.Message(access.Agent("a"), old.ID, "")
+	require.ErrorIs(t, err, msgstore.ErrNotFound)
+	send()
+	fresh, err := o.Message(access.Agent("a"), "", "question")
+	require.NoError(t, err)
+	assert.NotEqual(t, old.ID, fresh.ID)
 }

@@ -150,6 +150,11 @@ func (s *Store) GetScoped(agent, id string) (core.Message, error) {
 // more than one is ErrAmbiguous: the caller tells the agent, who re-quotes,
 // and nothing is guessed.
 func (s *Store) Resolve(agent, quote string) (core.Message, error) {
+	return s.ResolveSince(agent, quote, time.Time{})
+}
+
+// ResolveSince excludes earlier agents with the same name before matching.
+func (s *Store) ResolveSince(agent, quote string, since time.Time) (core.Message, error) {
 	q := collapse(quote)
 	if q == "" {
 		return core.Message{}, ErrUnresolved
@@ -161,7 +166,7 @@ func (s *Store) Resolve(agent, quote string) (core.Message, error) {
 			if err := json.Unmarshal(v, &rec); err != nil {
 				return err
 			}
-			if !inScope(rec.Scopes, agent) {
+			if rec.Message.Time.Before(since) || !inScope(rec.Scopes, agent) {
 				return nil
 			}
 			if quotes(rec.Message, q) {

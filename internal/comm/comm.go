@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -447,4 +448,16 @@ func (l *Layer) ReactNative(ctx context.Context, agent, id, emoji string) error 
 		}
 	}
 	return errors.New("original platform message unavailable")
+}
+
+// Reference restricts both lookup forms to this lifetime of the agent.
+func (l *Layer) Reference(agent, id, quote string, since time.Time) (core.Message, error) {
+	if id == "" {
+		return l.store.ResolveSince(agent, quote, since)
+	}
+	m, err := l.Fetch(agent, id)
+	if err == nil && m.Time.Before(since) {
+		return core.Message{}, msgstore.ErrNotFound
+	}
+	return m, err
 }
