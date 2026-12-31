@@ -25,6 +25,16 @@ type Delivery struct {
 	Skill  Skill
 	// From is the skill's file in its source.
 	From string
+	// Content holds the rendered file when prepared for a particular agent.
+	Content []byte
+}
+
+// Read reads the bounded regular source unless already rendered.
+func (d Delivery) Read() ([]byte, error) {
+	if d.Content != nil {
+		return d.Content, nil
+	}
+	return readRegular(d.From, MaxFile)
 }
 
 // Delivered is what a delivery changed.
@@ -52,7 +62,7 @@ func Deliver(workdir, instructions string, ds []Delivery) (Delivered, error) {
 	entries := make([]Entry, 0, len(ds))
 	want := map[string][]byte{}
 	for _, d := range ds {
-		b, err := readRegular(d.From, MaxFile)
+		b, err := d.Read()
 		if err != nil {
 			return out, fmt.Errorf("skill %q: %w", d.Skill.Name, err)
 		}
@@ -89,7 +99,7 @@ func sum(s Skill, b []byte) string {
 func Sums(ds []Delivery) (map[string]string, error) {
 	out := make(map[string]string, len(ds))
 	for _, d := range ds {
-		b, err := readRegular(d.From, MaxFile)
+		b, err := d.Read()
 		if err != nil {
 			return nil, fmt.Errorf("skill %q: %w", d.Skill.Name, err)
 		}

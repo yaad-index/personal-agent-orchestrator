@@ -142,19 +142,12 @@ func mountTags(ms []config.Mount) string {
 // launchEnv uses the same destinations as the bind plan. Outside the
 // sandbox only explicitly shared writable folders can be used directly.
 func (t *tagMounts) launchEnv(p core.Profile, ms []config.Mount, off bool) ([]string, error) {
-	paths := map[string]string{}
-	for _, m := range ms {
-		if off {
-			paths[m.At] = m.Folder
-		} else {
-			paths[m.At] = mountPoint(p.Workdir, m)
-		}
-	}
+	paths := config.MountPaths(ms, p.Workdir, off)
 	used := map[string]bool{}
 	env := t.envOf(p.Tags)
 	for i, assignment := range env {
 		key, value, _ := strings.Cut(assignment, "=")
-		expanded, err := config.ExpandMountEnv(value, paths, used)
+		expanded, err := config.ExpandMounts(value, paths, used)
 		if err != nil {
 			return nil, fmt.Errorf("agent %q env %s: %w", p.Name, key, err)
 		}
@@ -162,6 +155,9 @@ func (t *tagMounts) launchEnv(p core.Profile, ms []config.Mount, off bool) ([]st
 	}
 	if off {
 		for _, m := range ms {
+			if m.SkillFolder {
+				continue
+			}
 			if !used[m.At] || !m.Write || !m.Concurrent || t.memoryOf(p.Tags) != "" {
 				return nil, refuseUnconfined(p, ms)
 			}

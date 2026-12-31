@@ -81,7 +81,7 @@ func TestBundleEnvValidation(t *testing.T) {
 func TestMountEnvValidation(t *testing.T) {
 	o := Orchestrator{Tags: map[string]Bundle{"dev": {Mounts: []TagMount{{Folder: "/srv/cache"}}, Env: map[string]string{"GOCACHE": "${mount:typo}/go"}}}}
 	require.ErrorContains(t, (Loader{}).checkLaunchTags("pao.yaml", o), `tags.dev.env.GOCACHE: unknown mount "typo"`)
-	got, err := ExpandMountEnv("$HOME:${mount:cache}:$${mount:missing}:${mount:cache}", map[string]string{"cache": "/dir/$HOME"}, nil)
+	got, err := ExpandMounts("$HOME:${mount:cache}:$${mount:missing}:${mount:cache}", map[string]string{"cache": "/dir/$HOME"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "$HOME:/dir/$HOME:${mount:missing}:/dir/$HOME", got)
 }

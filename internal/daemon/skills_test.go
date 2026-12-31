@@ -596,7 +596,7 @@ func TestSkillFolderFollowsUserLookupAndKeepsATagMountWithOneWarning(t *testing.
 	p := skilled("a", "u", "talk")
 	p.Workdir = t.TempDir()
 	r, told := deliverer(o, sourced{"u": src})
-	assert.Equal(t, []config.Mount{{At: "voice", Folder: folder, Tags: []string{"talk"}}}, r.d.mounts(p))
+	assert.Equal(t, []config.Mount{{At: "voice", Folder: folder, SkillFolder: true, Tags: []string{"talk"}}}, r.d.mounts(p))
 	r.atStart(t.Context(), p)
 	assert.Contains(t, readFile(t, filepath.Join(p.Workdir, p.Instructions)), ".pao/skills/voice.md, voice/")
 	assert.Empty(t, *told)
@@ -607,4 +607,46 @@ func TestSkillFolderFollowsUserLookupAndKeepsATagMountWithOneWarning(t *testing.
 	r.atStart(t.Context(), p)
 	require.Len(t, *told, 1)
 	assert.Contains(t, (*told)[0], "keeping the tag mount at voice/")
+}
+
+func TestSkillMountPaths(t *testing.T) {
+	for _, mode := range []string{"confined", "unconfined"} {
+		t.Run(mode, func(t *testing.T) {
+			src := skillDir(t, "voice")
+			folder := filepath.Join(src, "tools")
+			require.NoError(t, os.Mkdir(folder, 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(src, "index.yaml"), []byte("skills: [{name: voice, file: voice.md, description: speak, folder: tools}]"), 0600))
+			file := filepath.Join(src, "voice.md")
+			require.NoError(t, os.WriteFile(file, []byte("Run ${mount:voice}/voice-tts.sh $HOME"), 0600))
+			o := config.Orchestrator{Skills: src, Tags: map[string]config.Bundle{"talk": {Skills: []string{"voice"}}}}
+			p := skilled("a", "", "talk")
+			p.Workdir = t.TempDir()
+			var reports told
+			told := &reports
+			var n noticed
+			r := newSkillRefresher(skillDeliverer{o: fixed(o), ids: sourced{}, unconfined: mode == "unconfined"}, registry.New(), time.Hour, told.tell, n.notice)
+			at := filepath.Join(p.Workdir, "voice")
+			if r.d.unconfined {
+				at = folder
+			}
+			r.atStart(t.Context(), p)
+			dest := filepath.Join(p.Workdir, ".pao/skills/voice.md")
+			want := "Run " + at + "/voice-tts.sh $HOME"
+			require.Equal(t, want, readFile(t, dest))
+			assert.Empty(t, *told)
+			require.NoError(t, os.WriteFile(file, []byte("Changed ${mount:voice}"), 0600))
+			view := agentSkillsView(p, true, r)
+			assert.True(t, view.Pending)
+			assert.Equal(t, want, view.DeliveredText["voice"])
+			r.apply(t.Context(), p, true)
+			assert.Equal(t, "Changed "+at, readFile(t, dest))
+			assert.False(t, agentSkillsView(p, true, r).Pending)
+			require.NoError(t, os.WriteFile(file, []byte("${mount:absent}"), 0600))
+			r.apply(t.Context(), p, true)
+			assert.NoFileExists(t, dest)
+			require.Len(t, *told, 1)
+			assert.Contains(t, (*told)[0], `skill "voice" was not delivered: unknown mount "absent"`)
+			assert.Empty(t, agentSkillsView(p, true, r).Delivered)
+		})
+	}
 }

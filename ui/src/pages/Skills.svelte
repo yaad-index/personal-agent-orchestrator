@@ -107,6 +107,14 @@
             {/if}
             {#if a.pending}<span class="badge" title="pao brings a running agent up to date within a minute">update pending</span>{/if}
           </p>
+          {#each a.delivered ?? [] as name (name)}
+            {#if a.delivered_text?.[name] !== undefined}
+              <details>
+                <summary>Delivered {name}</summary>
+                <pre style="white-space: pre-wrap; overflow-wrap: anywhere">{a.delivered_text[name]}</pre>
+              </details>
+            {/if}
+          {/each}
         {/if}
         {#each a.problems as p, i (i)}
           <p class="error small" role="alert">{p}</p>

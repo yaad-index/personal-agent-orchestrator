@@ -46,7 +46,8 @@ type AgentSkillsJSON struct {
 	Error   string   `json:"error,omitempty"`
 	// Delivered are the skills last delivered to it while it ran, by name;
 	// nil when none were delivered since pao started or since it stopped.
-	Delivered []string `json:"delivered"`
+	Delivered     []string          `json:"delivered"`
+	DeliveredText map[string]string `json:"delivered_text,omitempty"`
 	// Pending says what it resolves to now differs from what was last
 	// delivered to it while it runs: a skill added, removed, or changed in
 	// its description or file. pao delivers again within a minute.

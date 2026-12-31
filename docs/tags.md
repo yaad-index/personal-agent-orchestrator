@@ -299,7 +299,7 @@ tags:
 
 At launch a confined agent gets the absolute path under its workdir, such as
 `/work/agent/cache/go`. An unconfined agent uses `/srv/build-cache/go` directly.
-That exception requires every folder to be referenced by the merged environment
+That exception requires every tag mount to be referenced by the merged environment
 and explicitly shared for concurrent writes. Memory mounts still require confinement.
 
 pao rejects a name no tag defines at load. Another tag can supply the mount,
@@ -374,7 +374,16 @@ A description is one line, at most 300 bytes, with no `<!--` or `-->`. An index 
 
 Keep the node's source in `skills/` beside `pao.yaml` (ADR-0152). A `skills:` path in `pao.yaml` still takes precedence, with relative paths resolved beside that file. A node with no skills can omit the directory.
 
-A bundle's optional `folder` must be a directory below the source. No part of its path may be a link. The example mounts `skills/tools/lighting` read-only at `lights/` in each carrying agent's working directory. The tag needs only the name. If a tag already mounts there, its mount and mode win and pao warns once. Remove the redundant mount and restart the agent to use the bundle's folder. Gaining or losing a folder takes effect at the next start.
+A bundle's optional `folder` must be a directory below the source. No part of its path may be a link. In confinement the example mounts `skills/tools/lighting` read-only at `lights/` in each carrying agent's working directory. The tag needs only the name. If a tag already mounts there, its mount and mode win and pao warns once. Remove the redundant mount and restart the agent to use the bundle's folder. Gaining or losing a folder takes effect at the next start.
+
+In skill Markdown, use `${mount:<at>}` for an absolute path that works even
+after changing directories. For example, a skill named `voice` with a
+`folder` can say `Run ${mount:voice}/voice-tts.sh`. Outside confinement
+the path points directly into the source folder with normal node permissions.
+The same [escaping rules](#environment-variables) apply. Only the delivered
+copy changes. If a mount is missing, pao omits that skill and tells the
+operator which skill and mount failed. The Skills page shows the last
+delivered text while edits await refresh.
 
 ```yaml
 # pao.yaml

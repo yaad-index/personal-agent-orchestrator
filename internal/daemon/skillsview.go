@@ -84,13 +84,15 @@ func agentSkillsView(p core.Profile, running bool, ref *skillRefresher) local.Ag
 		}
 		v.Missing = append(v.Missing, r.missing...)
 	}
-	delivered, told := ref.state(p.Name)
+	delivered, text, told := ref.state(p.Name)
+	v.DeliveredText = text
 	if delivered != nil {
 		v.Delivered = slices.Sorted(maps.Keys(delivered))
 		if running && r.problem == "" {
 			// a file that does not read now is a problem the next delivery
 			// tells; it is not shown as pending
-			if now, err := skills.Sums(r.ds); err == nil {
+			ds, _, err := ref.d.prepare(p, r, true)
+			if now, readErr := skills.Sums(ds); err == nil && readErr == nil {
 				v.Pending = !maps.Equal(now, delivered)
 			}
 		}

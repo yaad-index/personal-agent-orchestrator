@@ -103,9 +103,22 @@ func (o Orchestrator) EnvOf(tags []string) []string {
 	return env
 }
 
-// ExpandMountEnv resolves only mount references, in one pass so a path
+// MountPaths indexes the absolute paths visible to the agent by mount target.
+func MountPaths(ms []Mount, workdir string, unconfined bool) map[string]string {
+	paths := make(map[string]string, len(ms))
+	for _, m := range ms {
+		if unconfined {
+			paths[m.At] = m.Folder
+		} else {
+			paths[m.At] = filepath.Join(workdir, m.At)
+		}
+	}
+	return paths
+}
+
+// ExpandMounts resolves only mount references, in one pass so a path
 // containing another reference stays literal. A doubled dollar quotes the prefix.
-func ExpandMountEnv(value string, paths map[string]string, used map[string]bool) (string, error) {
+func ExpandMounts(value string, paths map[string]string, used map[string]bool) (string, error) {
 	const prefix = "${mount:"
 	var out strings.Builder
 	for {
@@ -194,6 +207,9 @@ func (ld Loader) checkLaunchTags(path string, o Orchestrator) error {
 	// Another tag may provide the mount. Check the actual grants at launch.
 	targets := map[string]string{}
 	for _, bundle := range o.Tags {
+		for _, name := range bundle.Skills {
+			targets[name] = name
+		}
 		for _, m := range bundle.Mounts {
 			targets[m.Target()] = m.Target()
 		}
@@ -207,7 +223,7 @@ func (ld Loader) checkLaunchTags(path string, o Orchestrator) error {
 			if strings.HasPrefix(key, "PAO_") || injected[key] {
 				return fmt.Errorf("%s: tags.%s.env: %s is reserved for pao or secret injection", path, name, key)
 			}
-			if _, err := ExpandMountEnv(b.Env[key], targets, nil); err != nil {
+			if _, err := ExpandMounts(b.Env[key], targets, nil); err != nil {
 				return fmt.Errorf("%s: tags.%s.env.%s: %w", path, name, key, err)
 			}
 			if strings.ContainsRune(b.Env[key], 0) {
@@ -346,7 +362,9 @@ const (
 
 // Mount is one folder an agent sees, from the union of its tags' mounts.
 type Mount struct {
-	Folder string
+	// SkillFolder identifies a folder supplied by a skill bundle.
+	SkillFolder bool `json:",omitempty"`
+	Folder      string
 	// At is where in the agent's home it is mounted, relative to the home:
 	// every tag naming the folder names the same place (checked at load).
 	At string
