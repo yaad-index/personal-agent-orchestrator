@@ -26,6 +26,10 @@ type Candidate struct {
 	// Running says its session is up. A stopped agent is still a
 	// candidate: delivering to it starts it, as routing does.
 	Running bool
+	// OneOff says the dispatcher started the agent for a task (ADR-0068). It is
+	// registered from before its task is assigned to it until after it is
+	// removed, but it never takes another task (#1071).
+	OneOff bool
 }
 
 // Fleet is the node's agents as dispatch sees them.
@@ -619,6 +623,13 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	var blockedTool string
 	var routeBlocked bool
 	for _, c := range candidates {
+		// A one-off runs only the task it was started for. Its registration,
+		// not the tasks the pass read, says so: a start that ends during the
+		// pass is among the candidates while the tasks it read show its task
+		// unassigned (#1071).
+		if c.OneOff {
+			continue
+		}
 		// A running agent is matched by tags alone: the task's profile only picks
 		// the model a one-off starts on, and a task that wants an agent of that
 		// profile asks for the tag it carries by that name (#914).
