@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -147,6 +148,9 @@ func (l *Layer) chatWants(person string, m core.Message) bool {
 	} else {
 		l.folders.ok(person)
 		shown = m.Notice.Level >= l.notices.ChatLevel(person)
+		if shown && l.policy != nil {
+			shown = l.policy.allow(person, m, time.Now())
+		}
 	}
 	l.shown.set(m.Notice, person, shown)
 	return shown

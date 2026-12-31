@@ -106,7 +106,9 @@ type Surface func(ctx context.Context, who access.Subject, text string)
 // Manager spawns and kills agents. All fields but Auth, Follow,
 // Surface, Locate and Now are required.
 type Manager struct {
-	Registry *registry.Registry
+	MaxAgents func(string) uint
+	admission sync.Mutex
+	Registry  *registry.Registry
 	// Loosens names a tag among tags that carries auto or skip mode, which
 	// only the operator confers (ADR-0094 point 5); nil names none.
 	Loosens func(tags []string) (string, bool)
@@ -564,7 +566,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if answers {
 		info.Answers = channel
 	}
-	if err := m.Registry.AddTemp(prof, info); err != nil {
+	if err := m.registerLaunch(prof, info); err != nil {
 		undo()
 		return core.Profile{}, err
 	}
@@ -957,4 +959,34 @@ func withProfileTag(tags []string, profile string) []string {
 		return tags
 	}
 	return append(slices.Clone(tags), profile)
+}
+
+// Serialize the count and registration across launches with different names.
+// Recovery restores existing reservations independently of a lowered limit.
+func (m *Manager) registerLaunch(p core.Profile, info registry.TempInfo) error {
+	m.admission.Lock()
+	defer m.admission.Unlock()
+	if m.MaxAgents != nil {
+		if limit := m.MaxAgents(p.Account); limit > 0 {
+			var used uint
+			var stopped []string
+			for _, v := range m.Registry.All() {
+				if v.Profile.Account != p.Account {
+					continue
+				}
+				used++
+				if v.State == core.Stopped {
+					stopped = append(stopped, v.Profile.Name)
+				}
+			}
+			if used >= limit {
+				detail := ""
+				if len(stopped) > 0 {
+					detail = " (stopped agents: " + strings.Join(stopped, ", ") + ")"
+				}
+				return fmt.Errorf("%w: account %q is at its agent limit%s", core.ErrUnavailable, p.Account, detail)
+			}
+		}
+	}
+	return m.Registry.AddTemp(p, info)
 }

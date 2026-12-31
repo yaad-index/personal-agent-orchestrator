@@ -142,3 +142,26 @@ tags:
 ```
 
 An agent carrying `ops-review` reads `~/operational/notices.jsonl` and the rotated files beside it. `<state_dir>/operational` and the folders in it are the only part of pao's state a tag may mount, and only with `mode: ro`. pao gives the folder no other special handling.
+
+## Limiting chat notices
+
+In pao.yaml, set `notice_quiet_hours: "22:00-07:00"` to suppress info from
+22:00 inclusive until 07:00 exclusive in node local time. Set
+`notice_per_minute: 10` to show each person up to ten distinct info notices
+per clock minute. Within that minute identical text and notice metadata
+count once. Omit either setting to disable that control. Restart to apply.
+
+After level selection, warn and error bypass both controls and never count
+toward the cap. Zero disables the cap and deduplication. Suppressed
+copies stay in the folder without a later chat replay. A folder failure
+still sends everything. Permission asks, replies and requested streams
+are outside this policy.
+
+## Account capacity
+
+Set `max_agents` on an account to limit launches across its profiles.
+Zero or omitted leaves capacity unlimited. Each registered agent reserves
+one slot until removed, including a stopped agent that can restart. Recovery
+keeps existing reservations even above a lowered limit. A full account
+refuses new launches without using a task retry. The task-waiting reason
+names the account and any stopped agents holding slots. Priority and budget still govern task dispatch.
