@@ -14,8 +14,13 @@ agent's workdir. Outside confinement there is no private bind destination.
 Resolve `${mount:<at>}` against the agent's launch mounts after merging tag
 environment variables. Use the bind destination inside confinement.
 
+At configuration load, reject an environment reference if no tag defines
+the named mount. If another tag supplies it, reject the launch if the
+agent lacks that mount. In environment values and skill files, write
+`$${mount:` for a literal `${mount:`.
+
 An unconfined agent may use the existing node paths directly when every
-tag mount is referenced and explicitly allows concurrent writes, with no memory
+tag mount is referenced in the environment and allows concurrent writes, with no memory
 folder. No bind or link is created. Other tag mounts still require
 confinement. This preserves read-only and exclusive writer requirements
 and leaves memory placement unchanged.

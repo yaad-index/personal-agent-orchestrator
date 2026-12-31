@@ -301,6 +301,8 @@ At launch a confined agent gets the absolute path under its workdir, such as
 `/work/agent/cache/go`. An unconfined agent uses `/srv/build-cache/go` directly.
 That exception requires every tag mount to be referenced by the merged environment
 and explicitly shared for concurrent writes. Memory mounts still require confinement.
+A reference in a skill file alone does not qualify a tag mount for an
+unconfined start. The environment must reference it too.
 
 pao rejects a name no tag defines at load. Another tag can supply the mount,
 but the agent must carry it at launch. Both errors name the variable and mount.
