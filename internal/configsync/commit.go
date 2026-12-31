@@ -213,7 +213,7 @@ func (w Writes) Commit(ctx context.Context, files []string, message string) ([]C
 	}
 	var done []Committed
 	for _, t := range trees {
-		c, ok, err := w.commitTree(ctx, t, message)
+		c, ok, err := w.commitTree(ctx, t, message, true)
 		if err != nil {
 			return done, fmt.Errorf("%s: %w", t.top, err)
 		}
@@ -224,7 +224,9 @@ func (w Writes) Commit(ctx context.Context, files []string, message string) ([]C
 	return done, nil
 }
 
-func (w Writes) commitTree(ctx context.Context, t tree, message string) (Committed, bool, error) {
+// commitTree commits t's files with message and, when push is set, pushes the
+// commit to the branch's remote.
+func (w Writes) commitTree(ctx context.Context, t tree, message string, push bool) (Committed, bool, error) {
 	var rels []string
 	for _, r := range t.rels {
 		// check-ignore exits 0 for an ignored path and 1 for one that is
@@ -264,7 +266,7 @@ func (w Writes) commitTree(ctx context.Context, t tree, message string) (Committ
 	}
 	c := Committed{Top: t.top, Commit: head, Branch: branch}
 	c.Remote = w.remote(ctx, t.top, branch)
-	if c.Remote != "" {
+	if c.Remote != "" && push {
 		c.Upstream = w.upstream(ctx, t.top, branch, c.Remote)
 		_, c.PushErr = w.run(ctx, t.top, nil, "push", "-q", c.Remote, "refs/heads/"+branch+":refs/heads/"+c.Upstream)
 		c.Pushed = c.PushErr == nil

@@ -2295,6 +2295,12 @@ type Loader struct {
 	// ignoreFolder reads the node as the old state files hold it, as an import
 	// does.
 	ignoreFolder bool
+	// Own, when set, carries each write pao makes on its own to the managed
+	// file (ADR-0055): it is given the file, the content written, a commit
+	// message naming the change, and the write itself, which it runs once,
+	// so a git-sourced folder commits and pushes the write (ADR-0140). The
+	// error it returns is the write's.
+	Own func(file string, content []byte, message string, write func() error) error
 }
 
 // decode reads path, or what the overlay says it is.

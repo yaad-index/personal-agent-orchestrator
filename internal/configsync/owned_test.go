@@ -1,0 +1,160 @@
+package configsync
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// own writes body to the clone's managed.yaml as pao's own write.
+func own(t *testing.T, clone, body string) ([]Committed, error) {
+	t.Helper()
+	path := filepath.Join(clone, "managed.yaml")
+	done, commitErr, err := Writes{}.Own(context.Background(), path, []byte(body), "pao: routes.assignments v2: default for team dropped", func() error {
+		return os.WriteFile(path, []byte(body), 0o600)
+	})
+	require.NoError(t, err)
+	return done, commitErr
+}
+
+// failCommits makes every commit in the clone fail, as a refusing hook does.
+func failCommits(t *testing.T, clone string) func() {
+	t.Helper()
+	hook := filepath.Join(clone, ".git", "hooks", "pre-commit")
+	require.NoError(t, os.MkdirAll(filepath.Dir(hook), 0o700))
+	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+	return func() { require.NoError(t, os.Remove(hook)) }
+}
+
+func TestPaosOwnWriteIsCommittedAndPushed(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	done, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	require.Len(t, done, 1)
+	assert.True(t, done[0].Pushed)
+	assert.Equal(t, done[0].Commit, run(t, origin, "rev-parse", "main"))
+	assert.Equal(t, "pao: routes.assignments v2: default for team dropped", run(t, clone, "log", "-1", "--format=%s"))
+	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
+
+	res, err := f.Sync(context.Background(), "", "")
+	require.NoError(t, err)
+	assert.False(t, res.Changed)
+}
+
+func TestSyncCommitsPaosOwnWriteLeftUncommitted(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	run(t, clone, "push", "-q", "origin", "main")
+
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr, "the commit fails; the write stays")
+	restore()
+	assert.Contains(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"), "managed.yaml")
+
+	res, err := f.Sync(context.Background(), "", "")
+	require.NoError(t, err, "sync is never blocked by pao's own write")
+	assert.NotEmpty(t, res.Owned)
+	assert.True(t, res.Pushed)
+	assert.Equal(t, res.Owned, run(t, origin, "rev-parse", "main"))
+	assert.Equal(t, "pao: routes.assignments v2: default for team dropped", run(t, clone, "log", "-1", "--format=%s"))
+	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
+}
+
+func TestSyncStillRefusesAHandEditToAFilePaoWrites(t *testing.T) {
+	_, clone, f := setup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	before := run(t, clone, "rev-parse", "HEAD")
+
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+	// Edited by hand after pao wrote it: not pao's to commit.
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("routes: {}\n# mine\n"), 0o600))
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "uncommitted changes")
+	require.ErrorContains(t, err, "managed.yaml")
+	assert.Equal(t, before, run(t, clone, "rev-parse", "HEAD"), "nothing was committed for pao")
+
+	// A hand edit pao never wrote at all is refused too.
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "pao.yaml"), []byte("good-by-hand"), 0o600))
+	_, err = f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "pao.yaml")
+	assert.Equal(t, before, run(t, clone, "rev-parse", "HEAD"))
+}
+
+func TestADivergedFolderIsRebasedOntoTheRemoteAndPushed(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	remote := commit(t, origin, "good2")
+	// pao's own commit, of another file, made while the remote moved.
+	done, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	require.Len(t, done, 1)
+	require.Error(t, done[0].PushErr, "the remote moved ahead, so the push was rejected")
+
+	res, err := f.Sync(context.Background(), "", "")
+	require.NoError(t, err)
+	assert.True(t, res.Rebased)
+	assert.True(t, res.Pushed)
+	assert.True(t, res.Changed)
+	tip := run(t, clone, "rev-parse", "HEAD")
+	assert.Equal(t, tip, res.Current)
+	assert.Equal(t, tip, run(t, origin, "rev-parse", "main"), "the remote has the rebased tip")
+	assert.Equal(t, remote, run(t, clone, "rev-parse", "HEAD~1"), "the local commit sits on the remote's")
+	assert.Equal(t, "pao: routes.assignments v2: default for team dropped", run(t, clone, "log", "-1", "--format=%s"))
+	b, _ := os.ReadFile(filepath.Join(clone, "pao.yaml"))
+	assert.Equal(t, "good2", string(b), "the folder holds both changes")
+	b, _ = os.ReadFile(filepath.Join(clone, "managed.yaml"))
+	assert.Equal(t, "routes: {}\n", string(b))
+	assert.Equal(t, "main", run(t, clone, "branch", "--show-current"))
+	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
+	assert.Len(t, strings.Split(run(t, clone, "worktree", "list"), "\n"), 1, "no scratch worktree is left")
+}
+
+func TestAConflictingDivergedFolderIsRefusedAndLeftAsItWas(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	remote := commit(t, origin, "good2")
+	local := commit(t, clone, "good3")
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "conflict")
+	require.ErrorContains(t, err, "pao.yaml")
+	require.ErrorContains(t, err, "nothing was changed")
+	assert.Equal(t, local, run(t, clone, "rev-parse", "HEAD"))
+	assert.Equal(t, local, run(t, clone, "rev-parse", "main"))
+	assert.Equal(t, "main", run(t, clone, "branch", "--show-current"))
+	assert.Empty(t, run(t, clone, "status", "--porcelain"))
+	assert.Equal(t, remote, run(t, origin, "rev-parse", "main"), "the remote is untouched")
+	b, _ := os.ReadFile(filepath.Join(clone, "pao.yaml"))
+	assert.Equal(t, "good3", string(b))
+}
+
+func TestADivergedFolderWhoseRebaseDoesNotValidateIsRefused(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	remote := commit(t, origin, "bad2")
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	local := run(t, clone, "rev-parse", "HEAD")
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "do not validate")
+	assert.Equal(t, local, run(t, clone, "rev-parse", "HEAD"))
+	assert.Equal(t, remote, run(t, origin, "rev-parse", "main"))
+	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
+}

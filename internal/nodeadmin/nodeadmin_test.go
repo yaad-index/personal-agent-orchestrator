@@ -489,6 +489,6 @@ func TestAPushBehindTheRemoteSaysToReconcileFirst(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, out.Commits, 1)
 	assert.False(t, out.Commits[0].Pushed)
-	assert.Contains(t, out.Result.Note, "reconcile the folder")
+	assert.Contains(t, out.Result.Note, "replays it on the remote's commits")
 	assert.NotContains(t, out.Result.Note, "'pao config sync' pushes it", "sync refuses a diverged folder")
 }

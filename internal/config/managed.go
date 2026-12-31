@@ -152,7 +152,14 @@ func (ld Loader) writeManaged(path string, m Managed, checks []func(*Config) err
 	if err != nil {
 		return err
 	}
-	return writeWhole(cfg.Orchestrator.Managed, b)
+	file := cfg.Orchestrator.Managed
+	write := func() error { return writeWhole(file, b) }
+	if ld.Own == nil {
+		return write()
+	}
+	var old Managed
+	_ = decodeFile(file, &old) // a file not there yet, or not readable, is described as empty
+	return ld.Own(file, b, ManagedMessage(old, m), write)
 }
 
 // CheckManaged is WriteManaged without the write: whether the configuration

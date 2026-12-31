@@ -125,7 +125,8 @@ func TestSyncRefusesLocalCommitsAndKeepsPin(t *testing.T) {
 	bad := commit(t, clone, "bad-local")
 	commit(t, origin, "good2")
 	_, err := f.Sync(context.Background(), "", "")
-	require.ErrorContains(t, err, "cannot fast-forward")
+	require.ErrorContains(t, err, "conflict")
+	require.ErrorContains(t, err, "pao.yaml")
 	assert.Equal(t, bad, run(t, clone, "rev-parse", "HEAD"))
 
 	// Pinned to a good commit with main holding the local commit: the pin and

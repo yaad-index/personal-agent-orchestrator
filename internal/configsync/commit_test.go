@@ -183,15 +183,6 @@ func TestSyncDoesNotPublishANewBranchThatDoesNotValidate(t *testing.T) {
 	require.Error(t, err, "nothing that does not validate is pushed")
 }
 
-func TestSyncStillRefusesADivergedFolder(t *testing.T) {
-	origin, clone, f := setup(t)
-	commit(t, origin, "good2")
-	before := commit(t, clone, "good3")
-	_, err := f.Sync(context.Background(), "", "")
-	require.ErrorContains(t, err, "cannot fast-forward")
-	assert.Equal(t, before, run(t, clone, "rev-parse", "HEAD"))
-}
-
 func TestReadyRefusesAPinnedOrDirtyFolder(t *testing.T) {
 	_, clone, f := setup(t)
 	ctx := context.Background()

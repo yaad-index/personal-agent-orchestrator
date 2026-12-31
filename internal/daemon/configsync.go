@@ -3,10 +3,15 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/configsync"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // configSyncTimeout bounds a sync asked from the management UI, as the
@@ -71,4 +76,36 @@ func (c configSyncer) Sync(ctx context.Context) (local.ConfigSyncJSON, error) {
 		out.Applied, out.Notes = got.Applied, got.Notes
 	}
 	return out, nil
+}
+
+// ownWriteTimeout bounds the commit and push of one of pao's own writes.
+const ownWriteTimeout = 2 * time.Minute
+
+// ownWrites commits and pushes each write pao makes on its own to a file of a
+// git-sourced configuration folder, such as a route change in the managed
+// file, as an agent's write is (ADR-0140 point 8). warn, once set, tells the
+// operator of a commit that failed: the write stays, and the next sync commits
+// it while the file holds what pao wrote.
+func ownWrites(warn *atomic.Pointer[func(kind, text string)]) func(file string, content []byte, message string, write func() error) error {
+	return func(file string, content []byte, message string, write func() error) error {
+		ctx, cancel := context.WithTimeout(context.Background(), ownWriteTimeout)
+		defer cancel()
+		done, commitErr, err := configsync.Writes{}.Own(ctx, file, content, message, write)
+		if err != nil {
+			return err
+		}
+		subject, _, _ := strings.Cut(message, "\n")
+		for _, c := range done {
+			if c.PushErr != nil {
+				slog.Warn("pao's own configuration change not pushed; the next 'pao config sync' pushes it", "file", file, "commit", c.Commit, "change", subject, "err", c.PushErr)
+			}
+		}
+		if commitErr != nil {
+			slog.Warn("pao's own configuration change not committed", "file", file, "change", subject, "err", commitErr)
+			if f := warn.Load(); f != nil {
+				(*f)(core.NoticeNodeChangeFailed, fmt.Sprintf("pao wrote %s (%s) in the git-sourced configuration folder but could not commit it: %v. The next 'pao config sync' commits it while the file holds what pao wrote.", file, subject, commitErr))
+			}
+		}
+		return nil
+	}
 }

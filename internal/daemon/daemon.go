@@ -195,6 +195,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	defer stopRun()
 	// The configuration in effect, which a reload replaces (ADR-0120).
 	nb := newNodeBackends(drivers)
+	// pao's own writes to the managed file are committed on a git-sourced
+	// folder (ADR-0140 point 8); a commit that fails is told to the operator
+	// once the operator can be told.
+	var warnOwnWrite atomic.Pointer[func(kind, text string)]
+	nb.Own = ownWrites(&warnOwnWrite)
 	if err := nb.checkTriggers(cfg); err != nil {
 		return err
 	}
@@ -615,6 +620,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			slog.Warn("could not tell the operator", "error", err)
 		}
 	}
+	warnOwnWrite.Store(&notifyOperator)
 	egressPl.WatchRefusals(nb.Loader, cfg.Orchestrator, notifyOperator)
 	// An agent's skills are delivered as it starts and kept current while it
 	// runs (ADR-0070 points 4 to 7).

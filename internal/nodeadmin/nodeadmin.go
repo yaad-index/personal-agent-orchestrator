@@ -325,8 +325,8 @@ func (s *Service) commit(ctx context.Context, who access.Subject, out *Outcome, 
 		default:
 			next := "'pao config sync' pushes it"
 			if rejectedAsBehind(c.PushErr) {
-				// Sync refuses a diverged folder, so it cannot push this one.
-				next = "the remote has moved ahead; reconcile the folder with it, then run 'pao config sync'"
+				// Sync replays the commit on the remote's new ones.
+				next = "the remote has moved ahead; 'pao config sync' replays it on the remote's commits and pushes it"
 			}
 			notes = append(notes, fmt.Sprintf("committed as %s on %s but not pushed (%v); %s", short(c.Commit), c.Branch, c.PushErr, next))
 			s.log().Warn("node change not pushed", "maker", who.String(), "action", out.Action, "commit", c.Commit, "err", c.PushErr)

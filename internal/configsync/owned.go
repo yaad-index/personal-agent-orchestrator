@@ -1,0 +1,224 @@
+package configsync
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// ownedName is the record, in a working tree's git common directory, of the
+// files pao wrote on its own and has not committed yet: for each, the content
+// it wrote and the message to commit it with. Sync commits a file it lists
+// only while the file still holds exactly that content, so an edit made by
+// hand is never committed for pao.
+const ownedName = "pao-owned.json"
+
+// ownedEntry is one file pao wrote on its own.
+type ownedEntry struct {
+	Sum     string `json:"sum"`     // sha256 of the content pao wrote
+	Message string `json:"message"` // the commit message for it
+}
+
+// Own writes a file pao writes on its own, such as the managed file
+// (ADR-0055), and on a git-sourced folder commits and pushes it as an agent's
+// write is (ADR-0140 point 8). content is what write writes to file. On a
+// folder not in git, write is all that runs. Otherwise the folder's lock is
+// held from before the write to the push, so a sync never sees the write
+// uncommitted, and the write is recorded first, so a commit that fails (or a
+// node stopped between the write and its commit) is made by the next sync.
+//
+// The error is the write's. A commit that failed, or could not be tried
+// (git unreadable, the folder busy), is commitErr, with the write in place.
+func (w Writes) Own(ctx context.Context, file string, content []byte, message string, write func() error) (done []Committed, commitErr, err error) {
+	// The write is pao's own state changing, so git never stops it: when
+	// git cannot be read, or the folder stays busy, it is written anyway and
+	// the commit is what failed.
+	trees, err := w.trees(ctx, []string{file})
+	if err != nil {
+		return nil, err, write()
+	}
+	if len(trees) == 0 {
+		return nil, nil, write()
+	}
+	t := trees[0]
+	unlock, err := w.lockDir(ctx, t.top)
+	if err != nil {
+		return nil, err, write()
+	}
+	defer unlock()
+	path := filepath.Join(t.top, filepath.FromSlash(t.rels[0]))
+	if err := w.record(ctx, t.top, func(m map[string]ownedEntry) { m[path] = ownedEntry{Sum: sum(content), Message: message} }); err != nil {
+		return nil, fmt.Errorf("record pao's write of %s: %w", path, err), write()
+	}
+	if err := write(); err != nil {
+		_ = w.record(ctx, t.top, func(m map[string]ownedEntry) { delete(m, path) })
+		return nil, nil, err
+	}
+	c, ok, cerr := w.commitTree(ctx, t, message, true)
+	if cerr != nil {
+		return nil, fmt.Errorf("%s: %w", t.top, cerr), nil
+	}
+	// Committed, or nothing to commit (the file was written as it was, or
+	// git ignores it): either way nothing is left for a sync to commit.
+	_ = w.record(ctx, t.top, func(m map[string]ownedEntry) { delete(m, path) })
+	if ok {
+		done = append(done, c)
+	}
+	return done, nil, nil
+}
+
+func sum(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+func (w Writes) ownedPath(ctx context.Context, top string) (string, error) {
+	dir, err := w.run(ctx, top, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, ownedName), nil
+}
+
+func (w Writes) owned(ctx context.Context, top string) (map[string]ownedEntry, error) {
+	path, err := w.ownedPath(ctx, top)
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]ownedEntry{}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return m, nil
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return m, nil
+}
+
+// record changes the record of pao's own writes. The folder's lock is held.
+func (w Writes) record(ctx context.Context, top string, change func(map[string]ownedEntry)) error {
+	m, err := w.owned(ctx, top)
+	if err != nil {
+		return err
+	}
+	change(m)
+	path, err := w.ownedPath(ctx, top)
+	if err != nil {
+		return err
+	}
+	if len(m) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// commitOwned commits, without pushing, the uncommitted changes in the
+// working tree at top that pao made on its own and that still hold exactly
+// what pao wrote, as one commit. Any other uncommitted change is left for
+// clean to refuse. The folder's lock is held and a branch is checked out.
+func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
+	m, err := w.owned(ctx, top)
+	if err != nil || len(m) == 0 {
+		return "", err
+	}
+	out, err := w.run(ctx, top, nil, "status", "--porcelain=v1", "-z", "--untracked-files=no")
+	if err != nil {
+		return "", err
+	}
+	dirty := map[string]bool{}
+	for _, e := range strings.Split(out, "\x00") {
+		// "XY path"; a rename's source follows as its own entry and is
+		// never a file pao wrote.
+		if len(e) > 3 {
+			dirty[filepath.Join(top, filepath.FromSlash(e[3:]))] = true
+		}
+	}
+	t := tree{top: top}
+	var msgs []string
+	stale := map[string]bool{}
+	for _, path := range slices.Sorted(maps.Keys(m)) {
+		if !strings.HasPrefix(path, top+string(filepath.Separator)) {
+			continue // another worktree of the repository
+		}
+		if !dirty[path] {
+			stale[path] = true // committed since, or discarded
+			continue
+		}
+		b, err := os.ReadFile(path)
+		if err != nil || sum(b) != m[path].Sum {
+			continue // changed by hand since: not pao's to commit
+		}
+		rel, err := filepath.Rel(top, path)
+		if err != nil {
+			continue
+		}
+		t.rels = append(t.rels, filepath.ToSlash(rel))
+		if !slices.Contains(msgs, m[path].Message) {
+			msgs = append(msgs, m[path].Message)
+		}
+		stale[path] = true
+	}
+	var commit string
+	if len(t.rels) > 0 {
+		c, ok, err := w.commitTree(ctx, t, ownMessage(msgs), false)
+		if err != nil {
+			return "", fmt.Errorf("committing pao's own changes failed: %w", err)
+		}
+		if ok {
+			commit = c.Commit
+		}
+	}
+	if len(stale) > 0 {
+		if err := w.record(ctx, top, func(m map[string]ownedEntry) {
+			for p := range stale {
+				delete(m, p)
+			}
+		}); err != nil {
+			return commit, err
+		}
+	}
+	return commit, nil
+}
+
+// ownMessage is one commit message for several of pao's writes: the one
+// message, or their subjects as the body under a subject of its own.
+func ownMessage(msgs []string) string {
+	if len(msgs) == 1 {
+		return msgs[0]
+	}
+	var b strings.Builder
+	b.WriteString("pao: its own configuration writes, committed by sync\n")
+	for _, m := range msgs {
+		subject, _, _ := strings.Cut(m, "\n")
+		b.WriteString("\n- " + subject)
+	}
+	return b.String()
+}

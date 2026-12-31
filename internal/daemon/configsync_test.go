@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -122,4 +123,50 @@ func TestAFolderOutsideGitHasNoUISync(t *testing.T) {
 	path, r := reloadNode(t, "")
 	s := configSyncer{folder: ConfigFolder(path), reload: r.Reload}
 	assert.False(t, s.State(context.Background()).Git)
+}
+
+// gitSourcedChannelNode is channelNode's configuration, with a managed file,
+// in a git working tree whose origin is a bare repository.
+func gitSourcedChannelNode(t *testing.T) (path, mf, origin string) {
+	t.Helper()
+	path, mf = channelNode(t, true)
+	dir := filepath.Dir(path)
+	origin = filepath.Join(t.TempDir(), "origin.git")
+	gitIn(t, dir, "init", "-q", "--bare", "-b", "main", origin)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("state/\n"), 0o600))
+	gitIn(t, dir, "init", "-q", "-b", "main")
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-q", "-m", "config")
+	gitIn(t, dir, "remote", "add", "origin", origin)
+	gitIn(t, dir, "push", "-q", "-u", "origin", "main")
+	return path, mf, origin
+}
+
+func TestARouteChangePaoMakesOnItsOwnIsCommittedAndSyncStillWorks(t *testing.T) {
+	path, mf, origin := gitSourcedChannelNode(t)
+	dir := filepath.Dir(path)
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	var warned atomic.Pointer[func(kind, text string)]
+	d, err := routingFiles(cfg, path, config.Loader{Own: ownWrites(&warned)}).defaults()
+	require.NoError(t, err)
+
+	_, err = d.Set("mine", "worker")
+	require.NoError(t, err)
+	assert.Empty(t, gitIn(t, dir, "status", "--porcelain", "--untracked-files=no"), "pao's own write leaves the folder clean")
+	assert.Equal(t, gitIn(t, dir, "rev-parse", "HEAD"), gitIn(t, origin, "rev-parse", "main"), "and is pushed")
+	msg := gitIn(t, dir, "log", "-1", "--format=%B")
+	assert.Contains(t, msg, "pao: routes.assignments v1: default for mine set to worker")
+	assert.Equal(t, "managed.yaml", gitIn(t, dir, "show", "--name-only", "--format=", "HEAD"))
+
+	// An agent taken away drops the channel's default: committed too.
+	_, err = d.Clear("mine")
+	require.NoError(t, err)
+	assert.Contains(t, gitIn(t, dir, "log", "-1", "--format=%s"), "default for mine dropped (was worker)")
+	_, err = os.Stat(mf)
+	require.NoError(t, err)
+
+	res, err := ConfigFolder(path).Sync(context.Background(), "", "")
+	require.NoError(t, err, "sync is not blocked by pao's own writes")
+	assert.False(t, res.Changed)
 }
