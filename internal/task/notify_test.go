@@ -67,12 +67,12 @@ func TestAPickupTellsTheOwnerOnceAndTheRunningAfterItNothing(t *testing.T) {
 	_, err = s.Report(ctx, access.Agent("bee"), tk.ID, Report{Status: Blocked})
 	require.NoError(t, err)
 	_, err = s.Report(ctx, access.Agent("bee"), tk.ID, Report{Status: Running})
-	require.NoError(t, err)
+	require.Error(t, err)
 	got := n.all()
-	require.Len(t, got, 3)
+	require.Len(t, got, 2)
 	assert.Equal(t, "agent:boss: Task "+tk.ID+" (Weekly report): agent:bee reported it blocked.", got[1])
-	assert.Equal(t, "agent:boss: Task "+tk.ID+" (Weekly report): agent:bee reported it running.", got[2], "running again after blocked is news")
-	assert.Equal(t, []string{"task-picked-up info", "task-blocked warn", "task-status info"}, n.kinds(), "each notice carries its kind's level (ADR-0148)")
+
+	assert.Equal(t, []string{"task-picked-up info", "task-blocked warn"}, n.kinds(), "each notice carries its kind's level (ADR-0148)")
 }
 
 func TestACommentReachesTheOwnerQuotedAsData(t *testing.T) {

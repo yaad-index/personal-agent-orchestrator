@@ -196,7 +196,9 @@ func (s Status) Terminal() bool { return s == Done || s == Failed || s == Cancel
 
 // stopped reports whether the task's agent has no more work on it: the task
 // is over, paused, or released from it.
-func (t Task) stopped() bool { return t.Status.Terminal() || t.Status == Paused || t.Released }
+func (t Task) stopped() bool {
+	return t.Status.Terminal() || t.Status == Blocked || t.Status == Paused || t.Released
+}
 
 // add appends e to the log, letting the oldest entries go past MaxLog.
 func (t *Task) add(e LogEntry) {

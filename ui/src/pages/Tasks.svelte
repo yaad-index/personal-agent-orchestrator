@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { tasks, triggers, fireTrigger, resumeTrigger, promoteTask, retryTask, dismissTask, bundles, fences, type Task, type Trigger } from "../lib/api";
-  import { terminal, warns, needsAttention, retryable, statusText } from "../lib/tasks";
+  import { terminal, warns, blockingComment, needsAttention, retryable, statusText } from "../lib/tasks";
   import { grouped, scheduleText } from "../lib/triggers";
   import TagChip from "../components/TagChip.svelte";
   import { tagRules } from "../lib/tagrules";
@@ -137,6 +137,7 @@
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
         {@render chips(t.tags)}
+        {#if blockingComment(t)}<p class="wrap-any w-full whitespace-pre-wrap">{blockingComment(t)}</p>{/if}
         {#if t.dismissed && !terminal(t.status)}<span class="d-badge d-badge-sm d-badge-ghost">Dismissed</span>{/if}
         {@render retryButton(t)}
         {#if t.unaccepted}<a class="d-badge d-badge-sm d-badge-warning" href={href(t.id)} title="An agent wrote part of it: every action asks you until you accept it">not accepted</a>
@@ -176,7 +177,7 @@
 
   {#if all !== null && attention.length && tab !== "attention"}
     <div class="d-alert d-alert-error d-alert-soft" role="alert">
-      <span>{attention.length === 1 ? "1 task failed, was canceled, is stuck or has gone quiet." : `${attention.length} tasks failed, were canceled, are stuck or have gone quiet.`}</span>
+      <span>{attention.length === 1 ? "1 task failed, was canceled, is blocked or has gone quiet." : `${attention.length} tasks failed, were canceled, are blocked or have gone quiet.`}</span>
       <button class="d-btn d-btn-xs d-btn-error" onclick={() => (tab = "attention")}>Review</button>
     </div>
   {/if}
@@ -195,7 +196,7 @@
       <p class="text-sm opacity-70">No open tasks.</p>
     {/if}
   {:else if tab === "attention"}
-    <p class="max-w-3xl text-sm opacity-70">Tasks that failed, were canceled, are stuck or have gone quiet. Retry puts a failed or canceled task back to open to be handed out again; Dismiss removes a task from this list without changing its status; a stuck one is answered on its page, with a note or by taking it back.</p>
+    <p class="max-w-3xl text-sm opacity-70">Tasks that failed, were canceled, are blocked or have gone quiet. Retry puts a failed or canceled task back to open to be handed out again; Dismiss removes a task from this list without changing its status; a blocked one is answered on its page, with Add a note or Change it.</p>
     {#if attention.length === 0}
       <p class="text-sm opacity-70">Nothing needs attention.</p>
     {:else}
@@ -205,6 +206,7 @@
             <span class="d-badge d-badge-sm d-badge-error">{statusText(t.status, t.assignee)}</span>
             <a class="wrap-any min-w-0 font-medium hover:underline" href={href(t.id)}>{t.title}</a>
             {@render chips(t.tags)}
+        {#if blockingComment(t)}<p class="wrap-any w-full whitespace-pre-wrap">{blockingComment(t)}</p>{/if}
             <span class="text-xs opacity-60">{when(t.updated)}</span>
             <span class="ms-auto flex gap-1">
               <a class="d-btn d-btn-xs d-btn-ghost" href={href(t.id)}>Open</a>
@@ -225,6 +227,7 @@
           <li class="flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-sm">
             <a class="wrap-any min-w-0 font-medium hover:underline" href={href(t.id)}>{t.title}</a>
             {@render chips(t.tags)}
+        {#if blockingComment(t)}<p class="wrap-any w-full whitespace-pre-wrap">{blockingComment(t)}</p>{/if}
             {#if t.owner !== "operator"}<span class="text-xs opacity-60">{maker(t.owner)}</span>{/if}
             <span class="text-xs opacity-60">{when(t.updated)}</span>
             <span class="ms-auto flex gap-1">

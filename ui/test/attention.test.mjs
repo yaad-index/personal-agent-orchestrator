@@ -5,7 +5,15 @@ import { createServer } from "vite";
 test("each dismissal removes one task from the attention list and count", async () => {
   const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false } });
   try {
-    const { needsAttention, retryable, terminal } = await server.ssrLoadModule("/src/lib/tasks.ts");
+    const { blockingComment, needsAttention, retryable, terminal } = await server.ssrLoadModule("/src/lib/tasks.ts");
+    const waiting = { status: "blocked", log: [
+      { kind: "comment", by: "agent:a", at: "1", text: "Which folder?" },
+      { kind: "status", by: "agent:a", at: "1", status: "blocked" },
+      { kind: "log", text: "removed" },
+    ] };
+    assert.equal(needsAttention(waiting), true);
+    assert.equal(blockingComment(waiting), "Which folder?");
+    assert.equal(needsAttention({ ...waiting, status: "open" }), false);
     const tasks = [
       { status: "failed" },
       { status: "canceled" },

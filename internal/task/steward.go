@@ -104,9 +104,27 @@ func (s *Service) taint(t *Task, who access.Subject, what string) {
 	t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryLog, Text: fmt.Sprintf("standing authorization off: %s %s it; every run of it goes to the gate until the operator accepts the task as it stands", who.String(), what)})
 }
 
+// detach keeps a one-off identifiable until harvest and removal finish.
+func (t *Task) detach() {
+	if t.OneOff && !t.Removed && t.Assignee != "" {
+		t.Released = true
+	} else {
+		t.Assignee, t.OneOff, t.Removed, t.Transcript, t.Released = "", false, false, "", false
+	}
+}
+
+// answer also handles assignments saved before blocked runs were released.
+func (s *Service) answer(t *Task, who access.Subject, reason string) {
+	if t.Status != Blocked {
+		return
+	}
+	t.detach()
+	t.setStatus(Open)
+	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryStatus, Status: Open, Text: reason})
+}
+
 // Comment adds a comment to a task's log and delivers it to the task's
-// assignee, if it has one (ADR-0072 point 2). The task's status is left to the
-// assignee. The owner is told of a comment someone else made.
+// assignee, if it has one (ADR-0072 point 2). An answer reopens a blocked task. The owner is told of a comment someone else made.
 func (s *Service) Comment(ctx context.Context, who access.Subject, id, text string) (Task, error) {
 	if strings.TrimSpace(text) == "" {
 		return Task{}, fmt.Errorf("%w: a comment has text", ErrBadRequest)
@@ -136,6 +154,7 @@ func (s *Service) comment(ctx context.Context, who access.Subject, id, text stri
 	}
 	t.add(LogEntry{At: s.now(), By: who.String(), Kind: EntryComment, Text: text})
 	s.taint(&t, who, "commented on")
+	s.answer(&t, who, "answered by comment")
 	if err := s.Store.Put(FolderOpen, t); err != nil {
 		return Task{}, err
 	}
@@ -236,6 +255,7 @@ func (s *Service) edit(ctx context.Context, who access.Subject, id string, e Edi
 		next.add(LogEntry{At: at, By: who.String(), Kind: EntryEdit, Field: f, Text: was[f]})
 	}
 	s.taint(&next, who, "edited")
+	s.answer(&next, who, "answered by edit")
 	if err := s.Store.Put(FolderOpen, next); err != nil {
 		return Task{}, nil, err
 	}

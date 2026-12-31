@@ -172,12 +172,12 @@ func TestACommentIsLoggedAndReachesTheAssignee(t *testing.T) {
 	ctx := context.Background()
 	s, _, h := stewardService(t)
 	tk := worked(t, s, access.Operator)
-	tk.Status = Blocked
+	tk.Status = Running
 	require.NoError(t, s.Store.Put(FolderOpen, tk))
 
 	got, err := s.Comment(ctx, access.Agent("boss"), tk.ID, "use the staging bucket")
 	require.NoError(t, err)
-	assert.Equal(t, Blocked, got.Status, "the status is the assignee's to change")
+	assert.Equal(t, Running, got.Status, "the status is the assignee's to change")
 	assert.Contains(t, got.Log, LogEntry{At: at, By: "agent:boss", Kind: EntryComment, Text: "use the staging bucket"})
 	require.Len(t, h.delivered, 1)
 	assert.Equal(t, "bee: Task "+tk.ID+" (Weekly report): agent:boss commented on it.\nTheir comment, quoted as written:\n> use the staging bucket", h.delivered[0])

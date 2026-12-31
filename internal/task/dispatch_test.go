@@ -626,6 +626,12 @@ func TestDismissalOnlyAcknowledgesTheCurrentProblem(t *testing.T) {
 				_, err = s.Dismiss(ctx, access.Operator, item.ID, live)
 				require.NoError(t, err)
 			}
+			if status == Blocked {
+				answered, err := s.Resume(ctx, access.Operator, item.ID)
+				require.NoError(t, err)
+				assert.False(t, answered.Dismissed)
+				return
+			}
 			_, err = s.Report(ctx, access.Agent("bee"), item.ID, Report{Status: Failed})
 			require.NoError(t, err)
 			failed := get(t, s, item.ID)

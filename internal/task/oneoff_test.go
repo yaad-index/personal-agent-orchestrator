@@ -24,6 +24,7 @@ type fakeOneOffs struct {
 	spawned   []string // "owner profile -> name"
 	killed    []string // "owner name"
 	spawnErr  error
+	exclusive bool
 	killErr   error
 	gone      bool
 	forgot    []string
@@ -42,6 +43,9 @@ func (f *fakeOneOffs) Spawn(_ context.Context, owner access.Subject, profile, se
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.exclusive && len(f.spawned) > len(f.killed) {
+		return core.Profile{}, &core.MountHeld{Folder: "/data", Holder: f.spawned[len(f.spawned)-1]}
+	}
 	if f.spawnErr != nil {
 		return core.Profile{}, f.spawnErr
 	}
@@ -1089,4 +1093,79 @@ func (d *Dispatcher) launching(name string) bool {
 	defer d.mu.Unlock()
 	_, ok := d.launches[name]
 	return ok
+}
+
+func TestBlockedOneOffReleasesFolderAndWaitsForAnswer(t *testing.T) {
+	fleet := &fakeFleet{}
+	o := &fakeOneOffs{exclusive: true, profiles: []Profile{{Name: "writer", Account: "sub"}}}
+	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+	a := newAnswering()
+	d.Responsive = a
+	first := create(t, s, access.Operator, "r")
+	passUntil(t, d, func() bool { return len(fleet.sent("writer-a")) == 1 })
+	second := create(t, s, access.Operator, "r")
+	d.Pass(t.Context())
+	d.Wait()
+	require.Empty(t, get(t, s, second.ID).Assignee)
+	_, err := s.Report(t.Context(), access.Agent("writer-a"), first.ID, Report{Status: Blocked, Comment: "Which bucket?", Log: "Prepared files"})
+	require.NoError(t, err)
+	a.stop("writer-a")
+	passUntil(t, d, func() bool { return len(fleet.sent("writer-b")) == 1 })
+	require.Equal(t, "writer-b", get(t, s, second.ID).Assignee)
+	_, err = s.Report(t.Context(), access.Agent("writer-b"), second.ID, Report{Status: Done})
+	require.NoError(t, err)
+	for range 4 {
+		d.Pass(t.Context())
+		d.Wait()
+	}
+	spawned, killed := o.snapshot()
+	require.Len(t, spawned, 2)
+	require.Equal(t, []string{"operator writer-a", "operator writer-b"}, killed)
+	waiting := get(t, s, first.ID)
+	assert.Equal(t, Blocked, waiting.Status)
+	assert.Empty(t, waiting.Assignee)
+	assert.Zero(t, waiting.Attempts)
+	_, err = s.Comment(t.Context(), access.Operator, first.ID, "Use staging")
+	require.NoError(t, err)
+	passUntil(t, d, func() bool { return len(fleet.sent("writer-c")) > 0 })
+	d.Pass(t.Context())
+	messages := fleet.sent("writer-c")
+	require.Len(t, messages, 1)
+	for _, text := range []string{"Which bucket?", "Use staging", "Prepared files"} {
+		assert.Contains(t, messages[0], text)
+	}
+}
+
+func TestAnswerDuringBlockedCleanup(t *testing.T) {
+	for _, act := range []string{"resume", "retry", "edit"} {
+		t.Run(act, func(t *testing.T) {
+			fleet := &fakeFleet{}
+			o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}}
+			d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
+			item := create(t, s, access.Operator, "r")
+			passUntil(t, d, func() bool { return len(fleet.sent("writer-a")) == 1 })
+			ctx := t.Context()
+			_, err := s.Report(ctx, access.Agent("writer-a"), item.ID, Report{Status: Blocked, Comment: "Which folder?"})
+			require.NoError(t, err)
+			var answered Task
+			switch act {
+			case "resume":
+				answered, err = s.Resume(ctx, access.Operator, item.ID)
+			case "retry":
+				answered, err = s.Retry(ctx, access.Operator, item.ID)
+			case "edit":
+				how := "Use staging"
+				answered, err = s.EditTask(ctx, access.Operator, item.ID, Edit{How: &how})
+			}
+			require.NoError(t, err)
+			require.True(t, answered.Released)
+			passUntil(t, d, func() bool { return len(fleet.sent("writer-b")) > 0 })
+			assert.Contains(t, fleet.sent("writer-b")[0], "Which folder?")
+			if act == "edit" {
+				assert.Contains(t, fleet.sent("writer-b")[0], "Use staging")
+			}
+			_, killed := o.snapshot()
+			assert.Equal(t, []string{"operator writer-a"}, killed)
+		})
+	}
 }
