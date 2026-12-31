@@ -195,6 +195,57 @@ func TestPaosNextWriteKeepsAHandEditStagedUnderTheFile(t *testing.T) {
 	assert.Equal(t, blob, run(t, clone, "rev-parse", ":managed.yaml"))
 }
 
+func TestPaosNextWriteKeepsAModeChangeStagedByHand(t *testing.T) {
+	_, clone, f := setup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	before := run(t, clone, "rev-parse", "HEAD")
+
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+	// The executable bit staged by hand over pao's own bytes.
+	run(t, clone, "update-index", "--chmod=+x", "managed.yaml")
+	staged := run(t, clone, "ls-files", "--stage", "managed.yaml")
+	require.True(t, strings.HasPrefix(staged, "100755 "))
+
+	done, commitErr := own(t, clone, "routes: {a: b}\n")
+	require.ErrorContains(t, commitErr, "staged")
+	assert.Empty(t, done)
+	assert.Equal(t, before, run(t, clone, "rev-parse", "HEAD"), "nothing was committed for pao")
+	assert.Equal(t, staged, run(t, clone, "ls-files", "--stage", "managed.yaml"), "the staged mode is kept")
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "uncommitted changes")
+	assert.Equal(t, before, run(t, clone, "rev-parse", "HEAD"))
+	assert.Equal(t, staged, run(t, clone, "ls-files", "--stage", "managed.yaml"))
+}
+
+func TestSyncRefusesAnExecutableBitSetByHandOnAFilePaoWrote(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	run(t, clone, "push", "-q", "origin", "main")
+	before := run(t, clone, "rev-parse", "HEAD")
+
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+	// pao's bytes, made executable by hand: git would commit 100755.
+	require.NoError(t, os.Chmod(filepath.Join(clone, "managed.yaml"), 0o755))
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "uncommitted changes")
+	require.ErrorContains(t, err, "managed.yaml")
+	assert.Equal(t, before, run(t, clone, "rev-parse", "HEAD"), "nothing was committed for pao")
+	assert.Equal(t, before, run(t, origin, "rev-parse", "main"), "nothing was pushed")
+}
+
 func TestPaosNextWriteCommitsItsOwnEarlierWriteLeftStaged(t *testing.T) {
 	origin, clone, _ := setup(t)
 	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")

@@ -119,12 +119,14 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 	return done, nil, nil
 }
 
-// regularSum is the sha256 of the regular file at path, false when it is not
-// one or cannot be read.
+// regularSum is the sha256 of the file at path, false when it is not a
+// regular file that is not executable, as pao writes it, or cannot be read.
 func regularSum(path string) (string, bool) {
 	// Only a regular file is what pao wrote: a symlink put in its place
-	// would be committed as the link, not the bytes it points to.
-	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
+	// would be committed as the link, not the bytes it points to. pao never
+	// writes one executable, so an executable bit set by hand would be
+	// committed as mode 100755 under pao's name.
+	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 != 0 {
 		return "", false
 	}
 	b, err := os.ReadFile(path)
@@ -297,21 +299,22 @@ func (w Writes) indexIsOwn(ctx context.Context, top, rel string, e ownedEntry) (
 	return true, nil
 }
 
-// stagedIsOwn reports whether the index holds, for rel, a regular file
-// with the content of one of pao's writes of it.
+// stagedIsOwn reports whether the index holds, for rel, a regular file that
+// is not executable with the content of one of pao's writes of it.
 func (w Writes) stagedIsOwn(ctx context.Context, top, rel string, e ownedEntry) bool {
 	out, err := w.run(ctx, top, nil, "ls-files", "--stage", "-z", "--", rel)
 	if err != nil {
 		return false
 	}
 	// "mode blob stage\tpath"; none for a deletion staged by hand, more
-	// than one for a conflict.
+	// than one for a conflict. pao never writes an executable file, so
+	// 100755 is a mode change staged by hand.
 	entries := strings.Split(strings.TrimRight(out, "\x00"), "\x00")
 	if len(entries) != 1 {
 		return false
 	}
 	f := strings.Fields(entries[0])
-	if len(f) < 3 || (f[0] != "100644" && f[0] != "100755") || f[2] != "0" {
+	if len(f) < 3 || f[0] != "100644" || f[2] != "0" {
 		return false
 	}
 	b, err := w.runRaw(ctx, top, nil, "cat-file", "blob", f[1])
