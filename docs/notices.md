@@ -48,7 +48,7 @@ Each kind of notice has one level:
 
 A refused secret is told when a host answers HTTP 401 to a call pao filled the secret into, once per secret until a call with it is accepted again, and then its acceptance. A 401 whose challenge (`WWW-Authenticate`) doesn't offer the scheme the secret was sent in refused the form, not the secret, and isn't told; github.com's Git endpoint answers that way to a token sent as `Bearer`, because it takes a token only as `Basic`. Each refusal is logged with the request's method and path, never its query.
 
-A task notice to an agent owner that couldn't be delivered to that agent goes to the operators at warn at least. A new kind of notice gets a level when it is added (`core.NoticeKindLevels`, which a test holds to this table).
+Task notices go to the owning user's notification channel at the level of the notice kind. A new kind of notice gets a level when it is added (`core.NoticeKindLevels`, which a test holds to this table).
 
 Some messages from pao aren't notices, so they always show in chat and aren't written to the folder:
 - permission asks: gate questions, task acceptance and interactive prompts;

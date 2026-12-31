@@ -821,12 +821,8 @@ func candidateBudget(candidates []Candidate, agent string) (string, core.BudgetR
 
 // pickedUp tells the task's owner it was handed to its agent: once, when the
 // agent has been told of it, so a handoff that fails and is taken back tells
-// no one (ADR-0061 point 4). An owner handed its own task is told by the
-// brief, not again.
+// no one (ADR-0061 point 4).
 func (d *Dispatcher) pickedUp(ctx context.Context, t Task) {
-	if t.Owner == access.Agent(t.Assignee).String() {
-		return
-	}
 	d.Svc.notify(ctx, t, Pao, core.NoticeTaskPickedUp, fmt.Sprintf("%s: picked up by agent %s.", head(t), t.Assignee))
 }
 

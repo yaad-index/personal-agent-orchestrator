@@ -518,39 +518,34 @@ func (r taskResponsiveness) Unresponsive(agent string, progress time.Time) (time
 	return silent, silent >= r.after
 }
 
-// taskNoticeTo is where a task's notice to its owner can go: into a running
-// agent's session, or to the operators.
-type taskNoticeTo interface {
-	Running(agent string) bool
-	Deliver(ctx context.Context, agent, owner, text string) error
+type taskNotifier interface {
+	operatorNotifier
+	NotifyPerson(context.Context, string, core.Message) (core.Message, error)
 }
 
-// notifyOwner delivers a task's notice to its owner (ADR-0061 point 2): into
-// the owner agent's own session when it is running, as an input it acts on,
-// and otherwise to the operators, as for an operator owner, so a notice is
-// never lost to a stopped agent. What cannot be delivered is logged, never
-// written to the task, so a failed notice is not itself a change.
-//
-// To the operators it is a notice at its kind's level (ADR-0148), and at least
-// a warning when the owner agent could not be told.
-func notifyOwner(to taskNoticeTo, operators operatorNotifier, notice func() string) func(ctx context.Context, owner string, n core.Notice, body string) {
+// Resolve legacy agent owners until the store rewrite in ADR-0155 point 11.
+func notifyOwner(userOf func(string) string, nodeOwner string, to taskNotifier, notice func() string) func(context.Context, string, core.Notice, string) {
 	return func(ctx context.Context, owner string, n core.Notice, body string) {
-		label := notice()
-		text := label + " " + body
-		if s, err := access.ParseSubject(owner); err == nil && s.Kind == access.KindAgent {
-			why := "which is not running"
-			if to.Running(s.Name) {
-				err := to.Deliver(ctx, s.Name, owner, text)
-				if err == nil {
-					return
-				}
-				slog.Warn("could not deliver a task notice to its owner; telling the operators", "owner", owner, "error", err)
-				why = "which could not be told"
-				n.Level = max(n.Level, core.NoticeWarn)
-			}
-			text = fmt.Sprintf("%s For %s, %s: %s", label, owner, why, body)
+		s, err := access.ParseSubject(owner)
+		if err != nil {
+			slog.Warn("invalid task owner", "owner", owner)
+			return
 		}
-		if err := tellOperators(ctx, operators, &n, text); err != nil {
+		if s.Kind == access.KindAgent {
+			user := userOf(s.Name)
+			s = access.Operator
+			if user != "" && user != nodeOwner {
+				s = access.Person(user)
+			}
+		}
+		n.Owner = s.String()
+		text := notice() + " " + body
+		if s.Kind == access.KindPerson {
+			_, err = to.NotifyPerson(ctx, s.Name, core.Message{Sender: core.Pao, Text: text, Notice: &n})
+		} else {
+			err = tellOperators(ctx, to, &n, text)
+		}
+		if err != nil {
 			slog.Warn("could not deliver a task notice", "owner", owner, "error", err)
 		}
 	}

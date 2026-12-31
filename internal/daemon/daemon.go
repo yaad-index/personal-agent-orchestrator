@@ -1083,7 +1083,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	dispatcher.FolderClash = cfg.Orchestrator.FolderClash
 	dispatcher.Gone = sessions.gone
 	tasks.Changed, tasks.Tell = dispatcher.Kick, fleet.Tell
-	tasks.Notify = notifyOwner(fleet, layer, notifyLabel)
+	tasks.Notify = notifyOwner(dispatcher.UserOf, cfg.Orchestrator.Owner, layer, notifyLabel)
 	tasks.Acceptance = acceptance
 	tasks.Deliver = func(ctx context.Context, agent, owner, text string) error {
 		return fleet.Deliver(ctx, agent, owner, notifyLabel()+" "+text)

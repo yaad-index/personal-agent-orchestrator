@@ -274,6 +274,27 @@ func (l *Layer) NotifyOperators(ctx context.Context, m core.Message) (core.Messa
 	return l.sendOperators(ctx, m, notificationChannel)
 }
 
+// NotifyPerson sends a notice only to the named user's notification channel.
+func (l *Layer) NotifyPerson(ctx context.Context, person string, m core.Message) (core.Message, error) {
+	if l.identity == nil {
+		return core.Message{}, fmt.Errorf("cannot route notice without identities")
+	}
+	m.Kind = core.MessageSystemEvent
+	defer l.sent(ctx, "", m)
+	t, ok := l.reachTarget(person, "", m, notificationChannel)
+	if !ok {
+		if l.shown.heldFromAnyone(m.Notice) {
+			return m, nil
+		}
+		return core.Message{}, fmt.Errorf("no notification channel for %q", person)
+	}
+	stored, err := l.store.Add(m)
+	if err != nil {
+		return core.Message{}, err
+	}
+	return stored, l.sendRouted(ctx, stored, outRoute{targets: []target{t}})
+}
+
 func (l *Layer) sendOperators(ctx context.Context, m core.Message, purpose deliveryPurpose) (core.Message, error) {
 	m.Kind = core.MessageSystemEvent
 	defer l.sent(ctx, "", m)
