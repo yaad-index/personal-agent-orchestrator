@@ -4,7 +4,22 @@ pao serves its operational metrics at `GET /metrics` on its own listener (`liste
 
 ## Reaching it
 
-The endpoint takes the operator's token, as every other route on the listener does, and a scraper sends it as a bearer token. A request without it is refused with 401. The management UI's session also reaches it from the browser.
+Give the scraper a **metrics token** of its own. It opens `GET /metrics` and nothing else: any other route, the UI's sign-in included, refuses it as unauthenticated. The operator's token would work too, but it authorizes every change on the listener (restarts, updates, configuration writes, gate answers, acting on tasks), which a tool that only reads counts should not hold.
+
+Make the token, keep it in a file only pao's user and the scraper can read, and name the file in `pao.yaml`:
+
+```sh
+head -c 32 /dev/urandom | base64 > /etc/pao/metrics-token
+chmod 600 /etc/pao/metrics-token
+```
+
+```yaml
+# pao.yaml
+metrics:
+  token_file: /etc/pao/metrics-token   # a relative path is resolved against pao.yaml's folder
+```
+
+pao reads the file at start, so restart it after setting or changing the token. pao does not start if the file cannot be read, is empty, or holds the operator's token. The token never goes in `pao.yaml` itself.
 
 ```yaml
 # prometheus.yml
@@ -14,14 +29,16 @@ scrape_configs:
       - targets: ["127.0.0.1:7744"]
     authorization:
       type: Bearer
-      credentials_file: /etc/pao/token
+      credentials_file: /etc/pao/metrics-token
 ```
 
 To check it by hand:
 
 ```sh
-curl -sH "Authorization: Bearer $PAO_TOKEN" http://127.0.0.1:7744/metrics
+curl -sH "Authorization: Bearer $(cat /etc/pao/metrics-token)" http://127.0.0.1:7744/metrics
 ```
+
+The operator's token and the management UI's session also reach the endpoint. Without `metrics.token_file` only they do, so nothing is opened by default. A request with none of them is refused with 401.
 
 pao does not push metrics anywhere (no OTLP). Point a collector that scrapes Prometheus endpoints at it if you use OpenTelemetry.
 

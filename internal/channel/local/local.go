@@ -104,7 +104,10 @@ type Server struct {
 	// channelConfig is the channel configuration's view and change.
 	channelConfig ChannelConfigAPI
 	token         []byte
-	heartbeat     time.Duration
+	// metricsToken opens GET /metrics and nothing else; empty, none does
+	// (ADR-0156 point 2).
+	metricsToken []byte
+	heartbeat    time.Duration
 
 	mu   sync.Mutex
 	subs map[chan core.Message]struct{}

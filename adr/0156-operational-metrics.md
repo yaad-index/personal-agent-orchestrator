@@ -21,10 +21,19 @@ that are only logged (a dispatch, a refused host) are not counted anywhere.
    in the Prometheus text exposition format (0.0.4). It does not push OTLP; a
    collector that scrapes Prometheus endpoints bridges to OpenTelemetry. No
    new dependency: the format is written with the standard library.
-2. The endpoint is behind the operator's token, like every other route on the
-   listener, and the management UI's session reaches it too. A scraper sends
-   the token as a bearer token. There is no unauthenticated variant: the
-   counts show what the node does and when.
+2. The endpoint takes a **metrics token**: a bearer token of its own that
+   opens `GET /metrics` and no other route. Any other route, the UI's sign-in
+   included, refuses it as unauthenticated. It is set by `metrics.token_file`,
+   a file pao reads at start; the token is never in `pao.yaml`. The operator's
+   token and the management UI's session reach the endpoint too, as they reach
+   every route. With no metrics token configured only they do, so nothing
+   opens by default, and there is no unauthenticated variant: the counts show
+   what the node does and when. The operator's token alone is not enough
+   because it authorizes every write on the listener (restarts, updates,
+   configuration writes, gate answers, acting on tasks); a scraper that only
+   reads counts should not hold it, and where it is kept cannot narrow what a
+   leaked copy can do. pao refuses to start with a metrics token that is the
+   operator's, which would undo the separation.
 3. Gauges are read at each request from the state pao already keeps, through
    the same views the listener serves: tasks by folder and status, the kind of
    reason open tasks wait for, stalled tasks, each account's budget state,
@@ -49,7 +58,8 @@ that are only logged (a dispatch, a refused host) are not counted anywhere.
 
 ## Consequences
 
-A scraper needs the operator's token, so it should read it from a file only
-it can read. Counters are lost on restart; history lives in the scraper.
+A scraper holds only the metrics token. A leaked copy reveals the counts and
+can change nothing; replacing it means writing the file and restarting pao.
+`metrics` is a node-root setting, as the other keys that name a credential. Counters are lost on restart; history lives in the scraper.
 Adding a metric is a docs change in the same pull request. Model, token and
 tool-call metrics, and a push exporter, are left for later ADRs.

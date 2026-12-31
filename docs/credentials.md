@@ -23,6 +23,7 @@ A node-root agent can manage these entries, but never a value: it names the file
 | Credential | Set by | Who holds it |
 |---|---|---|
 | The operator's token | `token_env` in `pao.yaml` | Whoever calls the API, the command line and the UI as the operator. The UI's sign-in lasts 12 hours. |
+| The metrics token | a file `metrics.token_file` in `pao.yaml` names ([metrics.md](metrics.md#reaching-it)) | A scraper, to read `GET /metrics` and nothing else. Optional. |
 | An agent's own token | pao, when the agent's session starts | The agent, to call pao's tools as itself. Kept in the state directory, readable by pao's user alone, so a restart keeps it. |
 | A chat provider's bot token | `credential_env` or `credential_secret` on the provider ([channels.md](channels.md)) | pao alone. The Conversations page says whether it can be read, never what it is. |
 | An MCP server's credential | `credential_env`, `secret` (with `header` or `secret_env`) or `oauth` on the server ([tags.md](tags.md)) | pao alone, which presents it to the server. No agent is given it. |

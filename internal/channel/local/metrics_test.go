@@ -12,6 +12,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 )
 
 // listTasks is a TasksAPI that only lists.
@@ -86,5 +87,38 @@ func TestMetricsAreReadFromTheStatePaoKeeps(t *testing.T) {
 	}
 	for _, secret := range []string{"never shown", "t-a", "a1", "secret must not show"} {
 		assert.NotContains(t, body, secret, "no task, agent or reason text is exposed")
+	}
+}
+
+const metricsToken = "metrics-only"
+
+func TestTheMetricsTokenReadsMetricsAndNothingElse(t *testing.T) {
+	sessions := webui.NewSessions()
+	restarts := 0
+	_, ts := newServer(t, &fakeLayer{},
+		WithMetrics(func() []metrics.Family { return nil }),
+		WithMetricsToken(metricsToken),
+		WithNode(func() NodeJSON { return NodeJSON{Build: "b"} }),
+		WithRestart(func() { restarts++ }),
+		WithSessions(sessions), WithMount(webui.Prefix, webui.Handler(sessions, token)))
+	scraper := "Bearer " + metricsToken
+
+	assert.Equal(t, http.StatusOK, do(t, ts, "GET", "/metrics", "", scraper).StatusCode)
+	assert.Equal(t, http.StatusOK, do(t, ts, "GET", "/metrics", "", bearer()).StatusCode, "the operator's token still reads it")
+
+	assert.Equal(t, http.StatusUnauthorized, do(t, ts, "GET", "/v1/node", "", scraper).StatusCode, "a read route refuses it")
+	assert.Equal(t, http.StatusUnauthorized, do(t, ts, "POST", "/v1/node/restart", "", scraper).StatusCode, "a write route refuses it")
+	assert.Zero(t, restarts)
+	assert.Equal(t, http.StatusUnauthorized,
+		send(t, "POST", ts.URL+"/ui/api/login", `{"token":"`+metricsToken+`"}`, map[string]string{webui.Header: "1"}, nil),
+		"nor does it sign in to the UI")
+}
+
+func TestWithoutAMetricsTokenOnlyTheOperatorReadsMetrics(t *testing.T) {
+	url, cookie := uiServer(t, &fakeLayer{}, WithMetrics(func() []metrics.Family { return nil }))
+	assert.Equal(t, http.StatusOK, send(t, "GET", url+"/metrics", "", nil, cookie), "the UI session reads it")
+	assert.Equal(t, http.StatusOK, send(t, "GET", url+"/metrics", "", map[string]string{"Authorization": bearer()}, nil))
+	for _, auth := range []string{"", "Bearer ", "Bearer " + metricsToken} {
+		assert.Equal(t, http.StatusUnauthorized, send(t, "GET", url+"/metrics", "", map[string]string{"Authorization": auth}, nil), auth)
 	}
 }

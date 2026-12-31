@@ -276,6 +276,7 @@ var rootSettings = map[string]string{
 	"egress_lan":       "it changes the addresses agents are fenced from",
 	"logs":             "it changes where and how long the node keeps its logs",
 	"managed":          "it changes the file pao manages beside pao.yaml",
+	"metrics":          "it changes the file the metrics token is read from",
 	"node":             "it changes the node's name",
 	"owner":            "it changes who owns the node",
 	"profile_defaults": "it changes what every profile carries",

@@ -1111,7 +1111,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	tasks.Deliver = func(ctx context.Context, agent, owner, text string) error {
 		return fleet.Deliver(ctx, agent, owner, notifyLabel()+" "+text)
 	}
-	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)), local.WithMetrics(metrics.Events))
+	metricsToken, err := readMetricsToken(cfg.Orchestrator.Metrics.TokenFile, token)
+	if err != nil {
+		return err
+	}
+	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)), local.WithMetrics(metrics.Events), local.WithMetricsToken(metricsToken))
 	ownerChangesAt := &ownerChanges{path: filepath.Join(cfg.Orchestrator.StateDir, ownerChangesFile)}
 	var channelConfig *channelConfigAPI
 	if opts.ConfigPath != "" {

@@ -18,12 +18,12 @@ import (
 )
 
 // uiServer is a local server with the management UI mounted, and a signed-in
-// session's cookie.
-func uiServer(t *testing.T, l Layer) (string, *http.Cookie) {
+// session's cookie. opts are added to the server's.
+func uiServer(t *testing.T, l Layer, opts ...Option) (string, *http.Cookie) {
 	t.Helper()
 	sessions := webui.NewSessions()
 	node := NodeJSON{Node: "n1", Build: "abc", Agents: []NodeAgentJSON{{Name: "a", Tags: []string{"home"}, Backend: "claude-code", State: "running"}}}
-	_, ts := newServer(t, l, WithSessions(sessions), WithMount(webui.Prefix, webui.Handler(sessions, token)), WithNode(func() NodeJSON { return node }))
+	_, ts := newServer(t, l, append([]Option{WithSessions(sessions), WithMount(webui.Prefix, webui.Handler(sessions, token)), WithNode(func() NodeJSON { return node })}, opts...)...)
 	req, err := http.NewRequest("POST", ts.URL+"/ui/api/login", strings.NewReader(`{"token":"`+token+`"}`))
 	require.NoError(t, err)
 	req.Header.Set(webui.Header, "1")

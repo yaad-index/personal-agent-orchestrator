@@ -2,6 +2,7 @@ package local
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -12,19 +13,43 @@ import (
 )
 
 // WithMetrics serves pao's operational metrics at GET /metrics, in the
-// Prometheus text format, behind the operator's token as every other route
-// (ADR-0156). The gauges are read at each request from the views this server
+// Prometheus text format, behind the operator's token and the UI session as
+// every other route, and the metrics token when one is set (ADR-0156). The
+// gauges are read at each request from the views this server
 // already serves (the tasks, the budget and the node); events adds the
 // families counted as things happen, metrics.Events in the daemon.
 func WithMetrics(events func() []metrics.Family) Option {
 	return func(s *Server) { s.metrics = events }
 }
 
+// WithMetricsToken sets a token that opens GET /metrics and no other route,
+// so a scraper need not hold the operator's token, which authorizes every
+// change on the listener (ADR-0156 point 2). Empty, there is none: only the
+// operator's token and the UI session reach the metrics.
+func WithMetricsToken(token string) Option {
+	return func(s *Server) { s.metricsToken = []byte(token) }
+}
+
+// metricsAuth lets a call with the metrics token through, and any other call
+// to the operator's check. Only GET /metrics is wrapped in it, so the metrics
+// token is unauthenticated everywhere else.
+func (s *Server) metricsAuth(next http.HandlerFunc) http.HandlerFunc {
+	operator := s.auth(next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		got, hasScheme := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if hasScheme && len(s.metricsToken) > 0 && subtle.ConstantTimeCompare([]byte(got), s.metricsToken) == 1 {
+			next(w, r)
+			return
+		}
+		operator(w, r)
+	}
+}
+
 func (s *Server) registerMetrics(mux *http.ServeMux) {
 	if s.metrics == nil {
 		return
 	}
-	mux.HandleFunc("GET /metrics", s.auth(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /metrics", s.metricsAuth(func(w http.ResponseWriter, r *http.Request) {
 		fams := s.gauges(r)
 		fams = append(fams, s.metrics()...)
 		var buf bytes.Buffer

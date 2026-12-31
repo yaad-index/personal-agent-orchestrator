@@ -144,6 +144,19 @@ func TestOrchestratorDefaultsAndResolution(t *testing.T) {
 	assert.Equal(t, DefaultAskTimeout, o.Gate.AskTimeout)
 }
 
+func TestTheMetricsTokenFileIsResolvedAgainstTheConfig(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "pao.yaml"), "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\nmetrics:\n  token_file: secrets/metrics\n")
+	cfg, err := Load(filepath.Join(dir, "pao.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, "secrets/metrics"), cfg.Orchestrator.Metrics.TokenFile)
+
+	write(t, filepath.Join(dir, "pao.yaml"), "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\n")
+	cfg, err = Load(filepath.Join(dir, "pao.yaml"))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Orchestrator.Metrics.TokenFile, "unset, there is no metrics token")
+}
+
 func TestGateSettings(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "pao.yaml"), "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\ngate:\n  auto_allow: [read, private]\n  ask_timeout: 90s\n")
