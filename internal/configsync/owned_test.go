@@ -137,6 +137,20 @@ func TestSyncStillRefusesAHandEditToAFilePaoWrites(t *testing.T) {
 	require.ErrorContains(t, err, "managed.yaml")
 	assert.Equal(t, before, run(t, clone, "rev-parse", "HEAD"), "nothing was committed for pao")
 
+	// Put back as pao wrote it, but as a symlink to a file of the same
+	// bytes: git would commit the link, so it is not pao's to commit.
+	path := filepath.Join(clone, "managed.yaml")
+	require.NoError(t, os.WriteFile(path+".mine", []byte("routes: {}\n"), 0o600))
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Symlink("managed.yaml.mine", path))
+	_, err = f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "uncommitted changes")
+	require.ErrorContains(t, err, "managed.yaml")
+	assert.Equal(t, before, run(t, clone, "rev-parse", "HEAD"), "the link was not committed for pao")
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Remove(path+".mine"))
+	require.NoError(t, os.WriteFile(path, []byte("routes: {}\n# mine\n"), 0o600))
+
 	// A hand edit pao never wrote at all is refused too.
 	require.NoError(t, os.WriteFile(filepath.Join(clone, "pao.yaml"), []byte("good-by-hand"), 0o600))
 	_, err = f.Sync(context.Background(), "", "")

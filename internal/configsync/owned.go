@@ -176,6 +176,11 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 			stale[path] = true // committed since, or discarded
 			continue
 		}
+		// Only a regular file is what pao wrote: a symlink put in its
+		// place would be committed as the link, not the bytes it points to.
+		if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
+			continue // replaced by hand since: not pao's to commit
+		}
 		b, err := os.ReadFile(path)
 		if err != nil || sum(b) != m[path].Sum {
 			continue // changed by hand since: not pao's to commit
