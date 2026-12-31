@@ -223,3 +223,33 @@ func TestARefusedRebaseLeavesBranchesAloneWithUpdateRefsOn(t *testing.T) {
 	assert.Equal(t, local, run(t, clone, "rev-parse", "main"))
 	assert.Equal(t, remote, run(t, origin, "rev-parse", "main"))
 }
+
+func TestADivergedFolderWhoseCommitsIncludeAMergeIsRefused(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	remote := commit(t, origin, "good2")
+	// A side branch merged locally, with managed.yaml added in the merge
+	// commit itself: a rebase would drop the merge and the file with it.
+	run(t, clone, "switch", "-q", "-c", "side")
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "side.yaml"), []byte("side\n"), 0o600))
+	run(t, clone, "add", "side.yaml")
+	run(t, clone, "commit", "-q", "-m", "side")
+	run(t, clone, "switch", "-q", "main")
+	run(t, clone, "merge", "-q", "--no-ff", "--no-commit", "side")
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("routes: {}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "merge side")
+	local := run(t, clone, "rev-parse", "HEAD")
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "merge")
+	require.ErrorContains(t, err, "nothing was changed")
+	assert.Equal(t, local, run(t, clone, "rev-parse", "HEAD"))
+	assert.Equal(t, local, run(t, clone, "rev-parse", "main"))
+	assert.Equal(t, "main", run(t, clone, "branch", "--show-current"))
+	assert.Equal(t, remote, run(t, origin, "rev-parse", "main"), "the remote is untouched")
+	b, err := os.ReadFile(filepath.Join(clone, "managed.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, "routes: {}\n", string(b))
+	assert.Len(t, strings.Split(run(t, clone, "worktree", "list"), "\n"), 1, "no scratch worktree is left")
+}

@@ -403,10 +403,21 @@ func (f Folder) Sync(ctx context.Context, remote, branch string) (Result, error)
 // rebase replays the folder's commits from the point local and target
 // diverged onto target, in a scratch worktree, validates the result as
 // `pao config check` would, and pushes it to up on remote. It returns the
-// remote's new tip. A conflict, a result that does not validate, or a push
+// remote's new tip. Local commits that include a merge, a conflict, a
+// result that does not validate, or a push
 // that fails is refused, naming the files for a conflict, with the folder,
 // its branches and the remote as they were.
 func (f Folder) rebase(ctx context.Context, top, rel, remote, up, local, target string) (string, error) {
+	// A rebase drops merge commits and with them any change made in the
+	// merge itself, so a folder whose own commits include a merge is left
+	// for a hand reconcile rather than replayed without it.
+	merges, err := f.git(ctx, top, "rev-list", "--merges", target+".."+local)
+	if err != nil {
+		return "", err
+	}
+	if merges != "" {
+		return "", fmt.Errorf("the folder and %s/%s have both moved, and the folder's own commits include a merge, which replaying would drop; reconcile them by hand (nothing was changed). Merge commits:\n%s", remote, up, merges)
+	}
 	tmp, err := os.MkdirTemp("", "pao-config-rebase-")
 	if err != nil {
 		return "", err
