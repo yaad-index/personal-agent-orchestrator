@@ -42,6 +42,8 @@ type Gate interface {
 // the access matrix decides who may create a task for which tags and who may
 // see one, and the gate judges an agent's request (ADR-0016 point 4).
 type Service struct {
+	// AgentOwner resolves an agent to its user subject, or empty if unknown.
+	AgentOwner func(string) string
 	// Acceptance tracks decisions on agent-made tasks. Calls are serialized
 	// with task writes and must not wait on chat delivery.
 	Acceptance interface {
@@ -292,11 +294,41 @@ func (s *Service) storeError(who access.Subject, err error) error {
 	return err
 }
 
-// visible reports whether who may see t: its owner may, as may whoever may see
-// an agent carrying one of its tags, since such an agent is where it runs.
+// Legacy stores name the agent as owner and implicit grantor.
+func (s *Service) userOwner(t Task) string {
+	if a, err := access.ParseSubject(t.Owner); err == nil && a.Kind == access.KindAgent {
+		return s.agentOwner(a.Name)
+	}
+	return t.Owner
+}
+
+func (s *Service) agentOwner(name string) string {
+	if name == "" || s.AgentOwner == nil {
+		return ""
+	}
+	return s.AgentOwner(name)
+}
+
+func (s *Service) administers(who access.Subject, t Task) bool {
+	if !s.admin(who) {
+		return false
+	}
+	user := s.agentOwner(who.Name)
+	return user != "" && user == s.userOwner(t)
+}
+
 func (s *Service) visible(who access.Subject, t Task) bool {
-	if who.String() != "" && who.String() == t.Owner {
+	switch who.Kind {
+	case access.KindOperator:
 		return true
+	case access.KindPerson:
+		return who.String() == s.userOwner(t) || who.String() == s.agentOwner(t.Assignee)
+	case access.KindAgent:
+		if who.String() == t.grantor() {
+			return true
+		}
+	default:
+		return false
 	}
 	for _, tag := range t.Tags {
 		if access.Allowed(s.Auth, who, access.List, access.Resource{Kind: access.ResourceAgent, Tags: []string{tag}}) {
@@ -306,13 +338,8 @@ func (s *Service) visible(who access.Subject, t Task) bool {
 	return false
 }
 
-// readable reports whether who may list and read t: whoever may see it, the
-// agent it is assigned to, since the task is that agent's own assignment
-// (ADR-0036 point 4), and an agent carrying a task-admin tag where the
-// operator may see it, through the operator's grants read afresh (ADR-0071
-// point 2).
 func (s *Service) readable(who access.Subject, t Task) bool {
-	return s.visible(who, t) || assigned(who, t) || (s.admin(who) && s.visible(access.Operator, t))
+	return s.visible(who, t) || assigned(who, t) || s.administers(who, t)
 }
 
 // admin reports whether who is an agent carrying a task-admin tag now.
@@ -537,7 +564,7 @@ func (s *Service) cancel(ctx context.Context, who access.Subject, id, reason str
 	if !s.readable(who, t) {
 		return Task{}, ErrNotFound
 	}
-	if who.String() != t.Owner && who.Kind != access.KindOperator && !s.admin(who) {
+	if !s.steward(who, t) {
 		return Task{}, fmt.Errorf("%w: only the task's owner, the operator or an agent with a task-admin tag cancels it", ErrDenied)
 	}
 	if t.Status.Terminal() {

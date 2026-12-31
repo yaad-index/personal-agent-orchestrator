@@ -69,7 +69,10 @@ func (e Edit) fields() []field {
 // owner, the operator for a task it can see, and an agent carrying a
 // task-admin tag for a task in its view (ADR-0072 point 1).
 func (s *Service) steward(who access.Subject, t Task) bool {
-	return who.String() == t.Owner || who.Kind == access.KindOperator || s.admin(who)
+	if who.Kind == access.KindAgent {
+		return who.String() == t.grantor() || s.administers(who, t)
+	}
+	return s.visible(who, t)
 }
 
 // open reads task id for an act by one who may cancel it, under s.mu: a task

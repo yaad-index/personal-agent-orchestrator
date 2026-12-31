@@ -67,6 +67,8 @@ type Attachments struct {
 
 // Task is one task file.
 type Task struct {
+	// Grantor is optional while legacy owners still carry authorization.
+	Grantor      string        `yaml:"grantor,omitempty" json:"grantor,omitempty"`
 	DispatchWait *dispatchWait `yaml:"dispatch_wait,omitempty" json:"-"`
 	// ReportTurn is the last running report's opaque correlation key.
 	// Keep it in the local store only, never in task responses.
@@ -348,4 +350,11 @@ func items(what string, vs []string) error {
 		}
 	}
 	return nil
+}
+
+func (t Task) grantor() string {
+	if t.Grantor != "" {
+		return t.Grantor
+	}
+	return t.Owner
 }
