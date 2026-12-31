@@ -149,7 +149,9 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 	if err != nil || len(m) == 0 {
 		return "", err
 	}
-	out, err := w.run(ctx, top, nil, "status", "--porcelain=v1", "-z", "--untracked-files=no")
+	// Untracked files count: a file pao created whose commit failed
+	// before it was staged is untracked, and still pao's to commit.
+	out, err := w.run(ctx, top, nil, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return "", err
 	}

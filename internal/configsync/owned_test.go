@@ -70,6 +70,28 @@ func TestSyncCommitsPaosOwnWriteLeftUncommitted(t *testing.T) {
 	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
 }
 
+func TestSyncCommitsANewFilePaoWroteWhoseCommitFailedBeforeStaging(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	// managed.yaml is not there yet, and the index is locked, so git add
+	// fails and the new file is left untracked.
+	lock := filepath.Join(clone, ".git", "index.lock")
+	require.NoError(t, os.WriteFile(lock, nil, 0o600))
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr, "the commit fails; the write stays")
+	require.NoError(t, os.Remove(lock))
+	assert.Contains(t, run(t, clone, "status", "--porcelain", "--untracked-files=all"), "?? managed.yaml")
+
+	res, err := f.Sync(context.Background(), "", "")
+	require.NoError(t, err)
+	assert.NotEmpty(t, res.Owned)
+	assert.True(t, res.Pushed)
+	assert.Equal(t, res.Owned, run(t, origin, "rev-parse", "main"))
+	assert.Equal(t, "pao: routes.assignments v2: default for team dropped", run(t, clone, "log", "-1", "--format=%s"))
+	assert.Equal(t, "routes: {}\n", run(t, clone, "show", "HEAD:managed.yaml")+"\n")
+	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=all", "--", "managed.yaml"))
+}
+
 func TestSyncStillRefusesAHandEditToAFilePaoWrites(t *testing.T) {
 	_, clone, f := setup(t)
 	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
