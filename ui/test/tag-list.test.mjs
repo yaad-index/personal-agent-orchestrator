@@ -26,6 +26,7 @@ const execOnly = {
   tools: ["exec"],
   tool_info: [{ name: "exec", command: true }],
   exec: { hosts: ["ops@10.0.0.1", "ops@10.0.0.2"], allow: [], deny: [] },
+  requires: ["audit"],
 };
 const broken = { ...bare, name: "ops", skills: [{ name: "deploy", missing: true }, { name: "roll", missing: true }] };
 
@@ -83,6 +84,8 @@ test("the Tags list shows each tag collapsed, and an opened one in full", async 
     assert.equal(opened.match(/aria-expanded="false"/g)?.length, 3, "the others stay closed");
     const shell = html({ list, opened: ["shell"] });
     assert.equal(shell.match(/<li[^>]*><code[^>]*>exec<\/code>/g)?.length, 1, "the opened exec-only tag lists the one tool its row counts");
+    assert.match(shell, /<h3[^>]*>Requires<\/h3>.*must also carry:<\/span> audit/s, "an opened tag lists the tags it requires");
+    assert.doesNotMatch(opened, />Requires</, "a tag that requires none shows no Requires section");
 
     const filtered = html({ list, filter: "OPS" });
     assert.match(filtered, />1 of 4 tags<\/span>/);
