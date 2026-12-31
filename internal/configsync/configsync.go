@@ -418,7 +418,10 @@ func (f Folder) rebase(ctx context.Context, top, rel, remote, up, local, target 
 	}
 	defer f.git(context.WithoutCancel(ctx), top, "worktree", "remove", "--force", wt) //nolint:errcheck // best effort; tmp is removed anyway
 	w := Writes{Git: f.Git}
-	if _, err := w.run(ctx, wt, w.identity(ctx, wt), "rebase", "-q", "--no-autostash", target); err != nil {
+	// rebase.updateRefs=false keeps the rebase to the scratch tree's detached
+	// HEAD: with it on, git would move any branch pointing into the replayed
+	// commits, such as the folder's own, before the result is validated.
+	if _, err := w.run(ctx, wt, w.identity(ctx, wt), "-c", "rebase.updateRefs=false", "rebase", "-q", "--no-autostash", target); err != nil {
 		files, _ := f.git(ctx, wt, "diff", "--name-only", "--diff-filter=U")
 		_, _ = f.git(context.WithoutCancel(ctx), wt, "rebase", "--abort")
 		if files == "" {

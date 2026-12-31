@@ -206,3 +206,20 @@ func TestADivergedFolderWhoseRebaseDoesNotValidateIsRefused(t *testing.T) {
 	assert.Equal(t, remote, run(t, origin, "rev-parse", "main"))
 	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
 }
+
+func TestARefusedRebaseLeavesBranchesAloneWithUpdateRefsOn(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	remote := commit(t, origin, "bad2")
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	local := run(t, clone, "rev-parse", "HEAD")
+	run(t, clone, "config", "rebase.updateRefs", "true")
+	run(t, clone, "checkout", "-q", "--detach")
+
+	_, err := f.Sync(context.Background(), "", "main")
+	require.ErrorContains(t, err, "do not validate")
+	assert.Equal(t, local, run(t, clone, "rev-parse", "HEAD"))
+	assert.Equal(t, local, run(t, clone, "rev-parse", "main"))
+	assert.Equal(t, remote, run(t, origin, "rev-parse", "main"))
+}
