@@ -20,32 +20,45 @@ import (
 // profiles and the secrets its agents would be given. It returns the notes the
 // check makes beside it.
 func CheckConfig(path string) (*config.Config, []string, error) {
-	return compiledBackends().CheckConfig(path)
+	nb := compiledBackends()
+	schema := nb.schema()
+	schema.PersonalSkills = true
+	return nb.checkSchema(path, schema)
 }
 func (nb nodeBackends) CheckConfig(path string) (*config.Config, []string, error) {
-	cfg, err := nb.Load(path)
+	return nb.checkSchema(path, nb.schema())
+}
+func (nb nodeBackends) checkSchema(path string, schema config.Schema) (*config.Config, []string, error) {
+	cfg, err := schema.Check(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	return nb.checkLoaded(path, cfg)
+	return nb.configNotes(cfg)
 }
 
-// checkLoaded also checks proposed edits, using the candidate loader for
-// profiles so the running files need not be changed for validation.
+func (nb nodeBackends) schema() config.Schema {
+	return config.Schema{
+		Loader:    nb.Loader,
+		Providers: builtin.CheckChannels,
+		Trigger:   nb.checkTriggers,
+		Injection: nb.CheckInjected,
+	}
+}
+
+// checkLoaded checks a proposed edit against the same adapter schema.
 func (nb nodeBackends) checkLoaded(path string, cfg *config.Config) (*config.Config, []string, error) {
-	if err := nb.checkTriggers(cfg); err != nil {
+	if err := nb.schema().CheckAdapters(path, cfg); err != nil {
 		return nil, nil, err
 	}
-	if err := builtin.CheckChannels(path, cfg.Orchestrator); err != nil {
-		return nil, nil, err
-	}
+	return nb.configNotes(cfg)
+}
+
+func (nb nodeBackends) configNotes(cfg *config.Config) (*config.Config, []string, error) {
 	notes, err := nb.profileNotes(cfg.Orchestrator, cfg.Profiles)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := nb.CheckInjected(cfg); err != nil {
-		return nil, nil, err
-	}
+
 	notes = append(notes, cfg.Orchestrator.Priorities.Notes()...)
 	notes = append(notes, cfg.Orchestrator.UntaggedSecretNotes()...)
 	return cfg, notes, nil
@@ -178,13 +191,7 @@ func (nb nodeBackends) CheckInjected(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	for _, n := range set.Names() {
-		r, _ := set.Get(n)
-		if err := r.CheckWith(check); err != nil {
-			return fmt.Errorf("%s: %w", set.Path(n), err)
-		}
-	}
-	return nil
+	return set.CheckWith(check)
 }
 
 func (nb nodeBackends) profilesFor(cfg *config.Config) (*config.ProfileSet, error) {

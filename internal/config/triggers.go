@@ -16,6 +16,7 @@ func (s source) triggerFiles() (map[string][]byte, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	var errs problems
 	files := map[string][]byte{}
 	for _, entry := range entries {
 		name, ok := strings.CutSuffix(entry.Name(), ".yaml")
@@ -24,7 +25,8 @@ func (s source) triggerFiles() (map[string][]byte, error) {
 		}
 		b, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			return nil, err
+			errs.add(err)
+			continue
 		}
 		files[name] = b
 	}
@@ -40,9 +42,9 @@ func (s source) triggerFiles() (map[string][]byte, error) {
 		}
 	}
 	if len(files) == 0 {
-		return nil, nil
+		files = nil
 	}
-	return files, nil
+	return files, errors.Join(errs...)
 }
 
 // ProposeTrigger checks a single template change against the live generation.
