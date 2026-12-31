@@ -1,10 +1,11 @@
 package temp
 
 import (
+	"testing"
+
 	"github.com/stretchr/testify/require"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
-	"testing"
 )
 
 func TestLaunchLimit(t *testing.T) {
