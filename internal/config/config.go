@@ -1673,6 +1673,7 @@ func (schema Schema) loadFolder(path string, override *Managed) (*Config, error)
 	errs.add(checkMounts(path, &o))
 	errs.add(checkNodeTags(path, o))
 	errs.add(ld.checkLaunchTags(path, o))
+	errs.add(checkTagRequires(path, o))
 	cfg := &Config{Orchestrator: o}
 	cfg.TriggerFiles, err = src.triggerFiles()
 	errs.add(err)

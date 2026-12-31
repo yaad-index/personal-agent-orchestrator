@@ -101,6 +101,9 @@ func (nb nodeBackends) tempProfileCheck(live orchestrator) func(core.Profile) er
 		if err := o.CheckSkillsDelivered(p); err != nil {
 			return err
 		}
+		if err := o.CheckTagsRequired(p.Tags); err != nil {
+			return err
+		}
 		if err := o.CheckSkillNames(p, ""); err != nil {
 			return err
 		}

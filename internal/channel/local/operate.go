@@ -112,6 +112,10 @@ type BundleJSON struct {
 	Loopback bool `json:"loopback,omitempty"`
 	// TaskAdmin says the tag is a task-admin tag (ADR-0071).
 	TaskAdmin bool `json:"task_admin,omitempty"`
+	// Requires are the tags an agent carrying this one must carry too
+	// (#613), as configured; RequiredBy are the tags that require it.
+	Requires   []string `json:"requires"`
+	RequiredBy []string `json:"required_by"`
 	// Node is the node management level the tag gives (ADR-0137): "admin",
 	// "root", or empty for neither.
 	Node string `json:"node,omitempty"`

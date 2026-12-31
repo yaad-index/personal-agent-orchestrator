@@ -283,6 +283,7 @@ func TestEveryBundleFieldIsShownOnTheTag(t *testing.T) {
 		"LaunchTools": "launch_tools",
 		"Sandbox":     "sandbox",
 		"Loopback":    "loopback",
+		"Requires":    "requires, required_by",
 	}
 	ty := reflect.TypeFor[config.Bundle]()
 	for i := range ty.NumField() {

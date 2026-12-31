@@ -334,6 +334,10 @@ export interface Bundle {
   ssh: string[];
   // launch_tools are the backend's built-in tools the tag adds at launch.
   launch_tools: string[];
+  // requires are the tags an agent carrying this one must carry too (#613);
+  // required_by are the tags that require it.
+  requires: string[];
+  required_by: string[];
   // mode is the permission mode the tag carries; sandbox the backend's
   // sandbox mode it sets; loopback lets a confined shell bind local
   // listeners; task_admin makes it a task-admin tag; node is the

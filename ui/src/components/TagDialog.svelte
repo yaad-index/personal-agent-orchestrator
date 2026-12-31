@@ -164,6 +164,22 @@
           </details>
         {/if}
 
+        {#if b.requires?.length || b.required_by?.length}
+          <details class="d-collapse d-collapse-arrow border border-base-300">
+            <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">Requires <span class="font-normal opacity-60">· {b.requires?.length ?? 0}</span></summary>
+            <div class="d-collapse-content flex flex-col gap-2 text-sm">
+              {#if b.requires?.length}
+                <p class="text-xs opacity-70">An agent carrying this tag must also carry these, or it is refused at spawn.</p>
+                <div class="flex flex-wrap gap-1">{#each b.requires as t, i (i)}<code class="rounded-field bg-base-200 px-1.5">{t}</code>{/each}</div>
+              {/if}
+              {#if b.required_by?.length}
+                <p class="text-xs opacity-70">Required by:</p>
+                <div class="flex flex-wrap gap-1">{#each b.required_by as t, i (i)}<code class="rounded-field bg-base-200 px-1.5">{t}</code>{/each}</div>
+              {/if}
+            </div>
+          </details>
+        {/if}
+
         {#if b.launch_tools?.length}
           <details class="d-collapse d-collapse-arrow border border-base-300">
             <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">Launch tools <span class="font-normal opacity-60">· {b.launch_tools.length}</span></summary>

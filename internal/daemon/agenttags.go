@@ -42,6 +42,9 @@ type agentTagger struct {
 	// so its session does not write memory where the folder is no longer
 	// mounted (ADR-0116 point 5); nil restarts none.
 	remember func(ctx context.Context, agent string)
+	// required refuses tags among which one requires a tag not there
+	// (#613); nil refuses none.
+	required func(tags []string) error
 }
 
 func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.TagChangeJSON) (local.AgentTagsJSON, error) {
@@ -76,6 +79,13 @@ func (a agentTagger) changeTags(ctx context.Context, name string, c local.TagCha
 		}
 	}
 	after := changedTags(p.Tags, c)
+	if a.required != nil {
+		// Refused before anything is written, as a spawn with these tags
+		// would be (#613).
+		if err := a.required(after); err != nil {
+			return nil, nil, translated{local.ErrBadRequest, fmt.Errorf("agent %q: %w", name, err)}
+		}
+	}
 	if a.retag != nil {
 		if err := a.retag(name, after); err != nil {
 			return nil, nil, err

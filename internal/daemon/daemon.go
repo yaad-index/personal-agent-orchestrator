@@ -1183,6 +1183,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		announceMounts: egressPl.AnnounceMounts,
 		drivers:        nb.Drivers(),
 		memory:         memoryIn(orch),
+		required:       requiredIn(orch),
 		remember:       egress.MemoryLoss{Registry: reg, Pause: dispatcher.PauseRunOf, Restart: life.restartSession, Tell: func(text string) { notifyOperator(core.NoticeAgentFailed, text) }}.Lost}))
 	// A reload puts a new configuration in effect whole or not at all
 	// (ADR-0120). What reads the configuration at each use sees it at once;
