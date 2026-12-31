@@ -22,6 +22,10 @@ const (
 	refusedPlaceholder = "placeholder"
 )
 
+// Every refusal reason is a sample from the start, at zero, so the first
+// refusal after pao starts is an increase.
+func init() { metrics.EgressRefused.Seed(refusedHost, refusedPlaceholder) }
+
 var (
 	shared       = netip.MustParsePrefix("100.64.0.0/10")
 	benchmarking = netip.MustParsePrefix("198.18.0.0/15")

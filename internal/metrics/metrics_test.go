@@ -31,6 +31,35 @@ func TestACounterWithoutLabelsIsOneSample(t *testing.T) {
 	assert.Equal(t, []Sample{{Value: 2}}, c.Family().Samples)
 }
 
+func TestACounterWithoutLabelsStartsAtZero(t *testing.T) {
+	var b strings.Builder
+	require.NoError(t, Write(&b, []Family{NewCounter("pao_plain_total", "Plain.").Family()}))
+	assert.Equal(t, "# HELP pao_plain_total Plain.\n# TYPE pao_plain_total counter\npao_plain_total 0\n", b.String())
+}
+
+func TestASeededLabelIsWrittenAtZeroBeforeItCounts(t *testing.T) {
+	c := NewCounter("pao_seeded_total", "Seeded.", "reason")
+	c.Inc("b")
+	c.Seed("a", "b")
+	c.Seed("a")
+
+	var first, second strings.Builder
+	require.NoError(t, Write(&first, []Family{c.Family()}))
+	assert.Equal(t, `# HELP pao_seeded_total Seeded.
+# TYPE pao_seeded_total counter
+pao_seeded_total{reason="a"} 0
+pao_seeded_total{reason="b"} 1
+`, first.String(), "a seeded value starts at zero; seeding keeps what was counted")
+
+	c.Inc("a")
+	require.NoError(t, Write(&second, []Family{c.Family()}))
+	assert.Contains(t, second.String(), `pao_seeded_total{reason="a"} 1`+"\n", "the first event is an increase from zero")
+
+	two := NewCounter("pao_two_total", "Two labels.", "x", "y")
+	two.Seed("a")
+	assert.Empty(t, two.Family().Samples, "only a one-label counter is seeded")
+}
+
 func TestWriteIsThePrometheusTextFormat(t *testing.T) {
 	var b strings.Builder
 	require.NoError(t, Write(&b, []Family{

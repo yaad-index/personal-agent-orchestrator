@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 )
 
 const agentsBusy = "every agent that could run it holds another task"
@@ -44,6 +45,10 @@ const (
 	WaitOther WaitKind = "other"
 )
 
+// WaitKinds are every kind of wait.
+var WaitKinds = []WaitKind{WaitAcceptance, WaitTriggerTurn, WaitUndefinedTag, WaitLaunch, WaitAgentsBusy,
+	WaitNoAgent, WaitBudget, WaitOneOffUnavailable, WaitOneOffRetry, WaitParked, WaitOther}
+
 // The outcomes of dispatch the metrics count (ADR-0156).
 const (
 	// DispatchAssigned is a task handed to an agent that carries its tags.
@@ -53,6 +58,18 @@ const (
 	// DispatchOneOffFailed is a one-off that could not be started.
 	DispatchOneOffFailed = "oneoff_failed"
 )
+
+// The counters whose labels are this package's fixed sets start with every
+// label value at zero, so the first event after pao starts is an increase.
+func init() {
+	metrics.DispatchOutcomes.Seed(DispatchAssigned, DispatchOneOff, DispatchOneOffFailed)
+	for _, k := range WaitKinds {
+		metrics.DispatchWaits.Seed(string(k))
+	}
+	for _, s := range Statuses {
+		metrics.TaskTransitions.Seed(string(s))
+	}
+}
 
 // pickWait is the kind of the reason pick, or the one-off selection after it,
 // gave for finding no agent.

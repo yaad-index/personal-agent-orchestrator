@@ -77,3 +77,23 @@ func TestPickWaitKinds(t *testing.T) {
 	assert.Equal(t, WaitBudget, pickWait("no agent; the selected profile has no budget headroom (account a)"))
 	assert.Equal(t, WaitNoAgent, pickWait("no agent carries its tags"))
 }
+
+func TestDispatchAndWaitCountersStartWithEveryLabelValue(t *testing.T) {
+	has := func(c *metrics.CounterVec, value string) bool {
+		for _, s := range c.Family().Samples {
+			if len(s.Labels) == 1 && s.Labels[0] == value {
+				return true
+			}
+		}
+		return false
+	}
+	for _, o := range []string{DispatchAssigned, DispatchOneOff, DispatchOneOffFailed} {
+		assert.True(t, has(metrics.DispatchOutcomes, o), "outcome %s is a sample before it counts", o)
+	}
+	for _, k := range WaitKinds {
+		assert.True(t, has(metrics.DispatchWaits, string(k)), "wait kind %s is a sample before it counts", k)
+	}
+	for _, s := range Statuses {
+		assert.True(t, has(metrics.TaskTransitions, string(s)), "status %s is a sample before it counts", s)
+	}
+}

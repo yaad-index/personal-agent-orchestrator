@@ -57,9 +57,32 @@ type CounterVec struct {
 	values map[string]float64
 }
 
-// NewCounter returns a counter named name, with the given label names.
+// NewCounter returns a counter named name, with the given label names. A
+// counter without labels starts with its one sample at zero.
 func NewCounter(name, help string, labels ...string) *CounterVec {
-	return &CounterVec{name: name, help: help, labels: labels, values: map[string]float64{}}
+	c := &CounterVec{name: name, help: help, labels: labels, values: map[string]float64{}}
+	if len(labels) == 0 {
+		c.values[key(nil)] = 0
+	}
+	return c
+}
+
+// Seed makes each of these label values a sample from the start, at zero
+// unless it has already counted. A counter's first sample gives a scraper no
+// baseline, so increase() over it misses the first event; a label from a
+// fixed set is seeded where the set is defined. Seed takes the values of a
+// counter with exactly one label.
+func (c *CounterVec) Seed(values ...string) {
+	if len(c.labels) != 1 {
+		return
+	}
+	c.mu.Lock()
+	for _, v := range values {
+		if _, ok := c.values[key([]string{v})]; !ok {
+			c.values[key([]string{v})] = 0
+		}
+	}
+	c.mu.Unlock()
 }
 
 // key joins label values with a separator no label value carries.

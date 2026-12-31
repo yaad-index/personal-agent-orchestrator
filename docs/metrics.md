@@ -32,7 +32,7 @@ Labels only take values from a bounded set: a status, a reason kind, or the name
 There are two kinds of metric:
 
 - **Gauges** are read from the state pao keeps each time the endpoint is asked: the tasks in the store (what `GET /v1/tasks` lists), the budget (what `GET /v1/budget` serves) and the agents (what `GET /v1/node` serves).
-- **Counters** (`_total`) count events since this run of pao started, and start again at zero after a restart, as Prometheus expects. A counter is listed even before it has counted anything.
+- **Counters** (`_total`) count events since this run of pao started, and start again at zero after a restart, as Prometheus expects. A counter is listed even before it has counted anything. Where a label takes its values from a fixed set (a status, a dispatch outcome, a wait kind, a refusal reason), every value is a sample from the start, at 0, and so is a counter without labels; so `increase()` sees the first event after pao starts. A counter labelled by account, profile or backend gets a sample on its first event.
 
 ### Gauges
 
@@ -86,7 +86,14 @@ Budget overrides are gone (a [budget-exempt priority](tasks.md#priority) on a ta
 
 - `pao_budget_state{state="fault"} == 1` for 15 minutes: an account's figure cannot be read.
 - `sum(pao_budget_headroom) == 0`: no account has headroom, so budget-gated work is held.
-- `pao_tasks_waiting > 0` with `increase(pao_dispatch_total[1h]) == 0`: tasks wait and nothing is dispatched.
+- Tasks wait and nothing is handed off: sum the waiting tasks and the dispatches that handed off work (a one-off that failed to start hands off nothing) per pao, then compare:
+
+  ```promql
+  sum by (job, instance) (pao_tasks_waiting) > 0
+    and on (job, instance)
+  sum by (job, instance) (increase(pao_dispatch_total{outcome!="oneoff_failed"}[1h])) == 0
+  ```
+
 - `increase(pao_dispatch_total{outcome="oneoff_failed"}[1h]) > 0`: one-offs fail to start.
 - `pao_tasks_stalled > 0`: an agent has gone quiet on its task.
 - `increase(pao_egress_refused_total[1h]) > 0`: an agent reached for something it may not.
