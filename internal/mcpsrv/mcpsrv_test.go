@@ -178,14 +178,14 @@ func TestTheServerOffersItsTools(t *testing.T) {
 	for _, tool := range res.Tools {
 		got = append(got, tool.Name)
 		switch tool.Name {
-		case "spawn_agent", "kill_agent", "send_message":
+		case "spawn_agent", "kill_agent", "send_message", "react_message":
 			assert.False(t, tool.Annotations.ReadOnlyHint, tool.Name)
 		default:
 			assert.True(t, tool.Annotations.ReadOnlyHint, "%s only reads", tool.Name)
 		}
 		assert.NotEmpty(t, tool.Description)
 	}
-	assert.ElementsMatch(t, []string{"list_agents", "list_profiles", "spawn_agent", "kill_agent", "list_harvests", "read_harvest", "send_message"}, got)
+	assert.ElementsMatch(t, []string{"list_agents", "list_profiles", "spawn_agent", "kill_agent", "list_harvests", "read_harvest", "send_message", "react_message", "fetch_message"}, got)
 }
 
 func TestTheOperatorSeesEverything(t *testing.T) {

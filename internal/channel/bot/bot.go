@@ -176,7 +176,7 @@ func newBot(spec adapter.Spec, h adapter.Handler) (*Bot, error) {
 		api.WithServerURL(set.server),
 		api.WithHTTPClient(b.poll+time.Second, client),
 		api.WithSkipGetMe(),
-		api.WithAllowedUpdates(api.AllowedUpdates{"message", "callback_query"}),
+		api.WithAllowedUpdates(api.AllowedUpdates{"message", "callback_query", "message_reaction"}),
 		api.WithWorkers(1),
 		api.WithNotAsyncHandlers(),
 		api.WithUpdatesChannelCap(0),
@@ -469,6 +469,10 @@ const usage = "address an agent: /pao agent <name> <message>, or see /pao help."
 // person or text is not a message to a bot.
 func (b *Bot) handle(ctx context.Context, u *models.Update) {
 	if u == nil {
+		return
+	}
+	if r := u.MessageReaction; r != nil {
+		b.reactions(ctx, r)
 		return
 	}
 	if u.CallbackQuery != nil {
@@ -1012,4 +1016,39 @@ func (b *Bot) press(ctx context.Context, q *models.CallbackQuery) {
 	default:
 		answer = res.Reply
 	}
+}
+
+func (b *Bot) reactions(ctx context.Context, r *models.MessageReactionUpdated) {
+	if r.User == nil || r.User.IsBot || r.User.ID == 0 {
+		return
+	}
+	in := comm.ChannelInbound{Provider: b.name, Sender: strconv.FormatInt(r.User.ID, 10), Native: native(r.Chat.ID, r.MessageID)}
+	if r.Chat.Type != models.ChatTypePrivate {
+		in.Group = true
+		in.Conversation = strconv.FormatInt(r.Chat.ID, 10)
+	}
+	for i, set := range [][]models.ReactionType{r.OldReaction, r.NewReaction} {
+		in.RemoveReaction = i == 0
+		for _, item := range set {
+			if e := item.ReactionTypeEmoji; e != nil && e.Emoji != "" {
+				in.Reaction = e.Emoji
+				_, _ = b.h.ReceiveFromChannel(ctx, in)
+			}
+		}
+	}
+}
+
+func (f *Face) ReactNative(ctx context.Context, key, emoji string) error {
+	chat, msg, _ := strings.Cut(key, ":")
+	c, e1 := strconv.ParseInt(chat, 10, 64)
+	id, e2 := strconv.Atoi(msg)
+	if e1 != nil || e2 != nil {
+		return errors.New("invalid reaction target")
+	}
+	const kind = models.ReactionTypeTypeEmoji
+	ok, err := f.b.api.SetMessageReaction(ctx, &api.SetMessageReactionParams{ChatID: c, MessageID: id, Reaction: []models.ReactionType{{Type: kind, ReactionTypeEmoji: &models.ReactionTypeEmoji{Type: kind, Emoji: emoji}}}})
+	if err != nil || !ok {
+		return errors.New("platform refused reaction")
+	}
+	return nil
 }

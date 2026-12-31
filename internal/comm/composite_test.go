@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -265,4 +266,38 @@ func TestANativeIdSeenTwiceTakesOneSlotOfTheWindow(t *testing.T) {
 		_, ok := l.ResolveComposite("1-" + n)
 		assert.True(t, ok, "both still fit in a window of two: %s", n)
 	}
+}
+
+type reactingChannel struct {
+	fakeChannel
+	target string
+}
+
+func (c *reactingChannel) ReactNative(_ context.Context, key, emoji string) error {
+	c.target = key + emoji
+	return nil
+}
+func TestNativeReactionUsesOriginalAndNeverRoutesText(t *testing.T) {
+	l, r, _ := compSetup(t)
+	c := &reactingChannel{fakeChannel: fakeChannel{name: "chat"}}
+	l.AddChannel(c)
+	ctx := context.Background()
+	in := ChannelInbound{Channel: "chat", Sender: "op", Text: "question", Target: byName("a"), Native: "12:34"}
+	res, err := l.ReceiveFromChannel(ctx, in)
+	require.NoError(t, err)
+	id := res.Delivery.Message.ID
+	require.Error(t, l.ReactNative(ctx, "b", id, "👍"))
+	assert.Empty(t, c.target)
+	require.NoError(t, l.ReactNative(ctx, "a", id, "👍"))
+	assert.Equal(t, "12:34👍", c.target)
+	in.Text, in.Reaction = "", "👍"
+	for _, remove := range []bool{false, true} {
+		in.RemoveReaction = remove
+		_, err = l.ReceiveFromChannel(ctx, in)
+		require.NoError(t, err)
+		m, err := l.Fetch("a", id)
+		require.NoError(t, err)
+		assert.Equal(t, !remove, slices.Contains(m.Reactions, core.Reaction{By: "alice", Emoji: "👍"}))
+	}
+	assert.Len(t, r.routed, 1)
 }

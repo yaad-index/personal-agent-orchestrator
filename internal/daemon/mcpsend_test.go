@@ -67,7 +67,7 @@ func sendOps(t *testing.T, auth access.Authorizer) (mcpOps, *sink) {
 	sk := &sink{}
 	router := route.New(reg, sk, sk)
 	layer := comm.New(store, router)
-	return mcpOps{layer: layer, auth: auth, resolve: router.Resolve}, sk
+	return mcpOps{reg: reg, layer: layer, auth: auth, resolve: router.Resolve}, sk
 }
 
 func TestAnOperatorMessageReachesEveryAddressedAgentAsFromTheOperator(t *testing.T) {
@@ -214,4 +214,23 @@ func TestAnAgentSendsMarkdownAndTheOperatorSendsPlainText(t *testing.T) {
 	m, err = store.Resolve("b", "from the operator")
 	require.NoError(t, err)
 	assert.Equal(t, core.FormatPlain, m.Format, "the operator's are plain")
+}
+
+func TestScopedMessageReferences(t *testing.T) {
+	o, _ := sendOps(t, routeTo{agent: "a", tag: "team"})
+	ctx := context.Background()
+	_, err := o.Send(ctx, access.Operator, true, "team", "shared question", approved)
+	require.NoError(t, err)
+	m, err := o.Message(access.Agent("a"), "", "question")
+	require.NoError(t, err)
+	assert.Equal(t, "shared question", m.Text)
+	_, err = o.Message(access.Agent("c"), m.ID, "")
+	require.Error(t, err)
+	_, err = o.Message(access.Operator, m.ID, "")
+	require.Error(t, err)
+	_, err = o.Reply(ctx, access.Agent("a"), false, "b", "answer", "question", approved)
+	require.NoError(t, err)
+	answer, err := o.layer.ResolveQuote("b", "answer")
+	require.NoError(t, err)
+	assert.Equal(t, m.ID, answer.Reply)
 }

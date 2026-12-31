@@ -2,8 +2,11 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
@@ -152,6 +155,19 @@ func sentFormat(who access.Subject) core.Format {
 }
 
 func (o mcpOps) Send(ctx context.Context, who access.Subject, byTag bool, target, text string, approve func() error) ([]mcpsrv.Delivered, error) {
+	return o.Reply(ctx, who, byTag, target, text, "", approve)
+}
+
+func (o mcpOps) Reply(ctx context.Context, who access.Subject, byTag bool, target, text, quote string, approve func() error) ([]mcpsrv.Delivered, error) {
+	var reply string
+	if quote != "" {
+		m, err := o.Message(who, "", quote)
+		if err != nil {
+			return nil, err
+		}
+		reply = m.ID
+		text = "> " + strings.ReplaceAll(quote, "\n", "\n> ") + "\n" + text
+	}
 	sender, ok := senderName(who)
 	if !ok {
 		// Nobody sends nothing; to whoever it was it is the same as an agent
@@ -178,7 +194,7 @@ func (o mcpOps) Send(ctx context.Context, who access.Subject, byTag bool, target
 		return nil, err
 	}
 	d, err := o.layer.Receive(ctx, comm.Inbound{
-		Source: "mcp", Sender: sender, Text: text, Kind: core.MessageContent, Format: sentFormat(who),
+		Reply: reply, Source: "mcp", Sender: sender, Text: text, Kind: core.MessageContent, Format: sentFormat(who),
 		Target: core.Target{Kind: kind, Value: target},
 		// Routing is bounded by what the caller may address: an agent it may
 		// not is left out, and when none is left the target matches nothing.
@@ -203,4 +219,43 @@ func targetKind(byTag bool) core.TargetKind {
 		return core.ByTag
 	}
 	return core.ByName
+}
+
+func (o mcpOps) Message(who access.Subject, id, quote string) (mcpsrv.MessageView, error) {
+	var out mcpsrv.MessageView
+	if who.Kind != access.KindAgent || who.Name == "" {
+		return out, mcpsrv.ErrDenied
+	}
+	if (id == "") == (quote == "") {
+		return out, errors.New("give exactly one of id and quote")
+	}
+	var m core.Message
+	var err error
+	if id != "" {
+		m, err = o.layer.Fetch(who.Name, id)
+	} else {
+		m, err = o.layer.ResolveQuote(who.Name, quote)
+	}
+	if err != nil {
+		return out, err
+	}
+	v, ok := o.reg.TempOf(who.Name)
+	if !ok || m.Time.Before(v.Info.Created) {
+		return out, errors.New("message not found")
+	}
+	out.ID, out.Sender, out.Text = m.ID, m.Sender, m.Text
+	for _, r := range m.Reactions {
+		out.Reactions = append(out.Reactions, r.By+" "+r.Emoji)
+	}
+	return out, nil
+}
+
+func (o mcpOps) React(ctx context.Context, who access.Subject, id, emoji string) error {
+	if _, err := o.Message(who, id, ""); err != nil {
+		return err
+	}
+	if emoji == "" || len(emoji) > 64 || strings.IndexFunc(emoji, func(r rune) bool { return r < 128 || unicode.IsSpace(r) }) >= 0 {
+		return errors.New("expected a Unicode emoji")
+	}
+	return o.layer.ReactNative(ctx, who.Name, id, emoji)
 }

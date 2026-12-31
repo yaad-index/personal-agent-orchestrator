@@ -63,7 +63,7 @@ func TestTheGatewayIsAskedForMessagesAndTheirText(t *testing.T) {
 	s.mu.Unlock()
 	assert.Equal(t, tok, id["token"])
 	// guild messages (1<<9), direct messages (1<<12), message content (1<<15)
-	assert.EqualValues(t, 1<<9|1<<12|1<<15, id["intents"])
+	assert.EqualValues(t, 1<<9|1<<10|1<<12|1<<13|1<<15, id["intents"])
 }
 
 func TestAPrivateMessageReachesTheLayerWithItsSender(t *testing.T) {

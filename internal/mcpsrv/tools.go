@@ -83,7 +83,7 @@ const (
 const DefaultServerName = "pao"
 
 // ToolNames are the names of pao's own tools.
-var ToolNames = []string{"list_agents", "list_profiles", "send_message", "spawn_agent", "kill_agent", "list_harvests", "read_harvest"}
+var ToolNames = []string{"list_agents", "list_profiles", "fetch_message", "react_message", "send_message", "spawn_agent", "kill_agent", "list_harvests", "read_harvest"}
 
 // ProxiedAction is the name the gate judges pao's call of a proxied tool by:
 // "pao." and the tool's pao-side name. A backend's own tool names never begin
@@ -198,6 +198,8 @@ type listLaunchProfilesOutput struct {
 }
 
 func (s *Server) addTools(srv *mcp.Server) {
+	mcp.AddTool(srv, &mcp.Tool{Name: "fetch_message", Description: "Read a recent message in your scope by id or unique quote.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, s.fetchMessage)
+	mcp.AddTool(srv, &mcp.Tool{Name: "react_message", Annotations: &mcp.ToolAnnotations{}, Description: "React to an original platform message in your scope with a Unicode emoji."}, s.reactMessage)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_agents",
 		Description: "List the agents pao runs, each with its name, tags, state, the profile it was started from, its channel and its status flag. Only agents you may see are listed.",
@@ -385,9 +387,10 @@ func (s *Server) listLaunchProfiles(ctx context.Context, req *mcp.CallToolReques
 }
 
 type sendInput struct {
-	Name string `json:"name,omitempty" jsonschema:"the agent to send to; give this or tag"`
-	Tag  string `json:"tag,omitempty" jsonschema:"send to every agent carrying this tag; give this or name"`
-	Text string `json:"text" jsonschema:"the message"`
+	Quote string `json:"quote,omitempty" jsonschema:"unique excerpt of a message shared with every recipient to reply to"`
+	Name  string `json:"name,omitempty" jsonschema:"the agent to send to; give this or tag"`
+	Tag   string `json:"tag,omitempty" jsonschema:"send to every agent carrying this tag; give this or name"`
+	Text  string `json:"text" jsonschema:"the message"`
 }
 
 type sendOutput struct {
@@ -406,9 +409,66 @@ func (s *Server) sendMessage(ctx context.Context, req *mcp.CallToolRequest, in s
 		target, byTag = in.Tag, true
 	}
 	who := subject(req)
-	ds, err := s.ops.Send(ctx, who, byTag, target, in.Text, func() error { return s.approve(ctx, who, ActionRoute, in) })
+	approve := func() error { return s.approve(ctx, who, ActionRoute, in) }
+	var ds []Delivered
+	var err error
+	if in.Quote != "" {
+		ops, ok := s.ops.(messageOps)
+		if !ok {
+			return nil, sendOutput{}, ErrDenied
+		}
+		ds, err = ops.Reply(ctx, who, byTag, target, in.Text, in.Quote, approve)
+	} else {
+		ds, err = s.ops.Send(ctx, who, byTag, target, in.Text, approve)
+	}
 	if ds == nil {
 		ds = []Delivered{}
 	}
 	return nil, sendOutput{Delivered: ds}, err
+}
+
+type messageOps interface {
+	Message(access.Subject, string, string) (MessageView, error)
+	React(context.Context, access.Subject, string, string) error
+	Reply(context.Context, access.Subject, bool, string, string, string, func() error) ([]Delivered, error)
+}
+
+type MessageView struct {
+	ID        string   `json:"id"`
+	Sender    string   `json:"sender"`
+	Text      string   `json:"text"`
+	Reactions []string `json:"reactions,omitempty"`
+}
+type fetchInput struct {
+	ID    string `json:"id,omitempty"`
+	Quote string `json:"quote,omitempty"`
+}
+
+func (s *Server) fetchMessage(_ context.Context, req *mcp.CallToolRequest, in fetchInput) (*mcp.CallToolResult, MessageView, error) {
+	ops, ok := s.ops.(messageOps)
+	if !ok {
+		return nil, MessageView{}, ErrDenied
+	}
+	m, err := ops.Message(subject(req), in.ID, in.Quote)
+	return nil, m, err
+}
+
+type reactInput struct {
+	ID    string `json:"id"`
+	Emoji string `json:"emoji"`
+}
+
+func (s *Server) reactMessage(ctx context.Context, req *mcp.CallToolRequest, in reactInput) (*mcp.CallToolResult, struct{}, error) {
+	ops, ok := s.ops.(messageOps)
+	if !ok {
+		return nil, struct{}{}, ErrDenied
+	}
+	who := subject(req)
+	if _, err := ops.Message(who, in.ID, ""); err != nil {
+		return nil, struct{}{}, err
+	}
+	if err := s.approve(ctx, who, ActionRoute, in); err != nil {
+		return nil, struct{}{}, err
+	}
+	return nil, struct{}{}, ops.React(ctx, who, in.ID, in.Emoji)
 }
