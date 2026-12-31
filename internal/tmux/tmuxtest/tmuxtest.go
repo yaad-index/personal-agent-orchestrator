@@ -31,8 +31,10 @@ func Main(m *testing.M) int {
 	}
 	dir, err := testdir.New("pt")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "tmuxtest:", err)
-		return 1
+		// The tests that need tmux skip or fail on their own; the rest of
+		// the package still runs.
+		fmt.Fprintln(os.Stderr, "tmuxtest: tmux keeps its default socket directory:", err)
+		return m.Run()
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	if err := os.Setenv("TMUX_TMPDIR", filepath.Clean(dir)); err != nil {

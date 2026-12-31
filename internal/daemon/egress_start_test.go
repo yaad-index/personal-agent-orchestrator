@@ -73,9 +73,7 @@ func TestOneOffInjectsItsTaskSecretBeforeAssignment(t *testing.T) {
 		assert.Equal(t, "Bearer real-value", r.Header.Get("Authorization"))
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	dir, err := testdir.New("eg")
-	require.NoError(t, err)
-	defer func() { _ = os.RemoveAll(dir) }()
+	dir := testdir.Short(t)
 	var logs strings.Builder
 	drv := &proxy.Driver{Dir: dir, Log: slog.New(slog.NewTextHandler(&logs, nil)), Carries: egressTags(reg, func() *task.Dispatcher { return d }), LookupNetIP: egresstest.LookupPublic, UpstreamRoots: roots, SystemBundle: os.DevNull,
 		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {

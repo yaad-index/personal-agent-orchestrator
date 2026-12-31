@@ -43,14 +43,12 @@ func TestContract(t *testing.T) {
 }
 
 func TestAnAgentsEgressIsServedAgainInTheDirectoryItWasLeft(t *testing.T) {
-	dir, err := testdir.New("eg")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := testdir.Short(t)
 	d := &proxy.Driver{Dir: dir}
 	ctx := context.Background()
 	pol := core.EgressPolicy{Pass: []string{"api.model.example"}}
 
-	_, err = d.Reopen(ctx, "a", pol)
+	_, err := d.Reopen(ctx, "a", pol)
 	require.Error(t, err, "nothing was left to serve again")
 	assert.NoDirExists(t, filepath.Join(dir, "a"))
 

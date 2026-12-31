@@ -59,9 +59,7 @@ func newSSHFixture(t *testing.T) *sshFixture {
 			go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
 		}
 	}()
-	dir, err := testdir.New("eg")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := testdir.Short(t)
 	f := &sshFixture{pub: sshPub}
 	f.d = &proxy.Driver{
 		Dir: dir,

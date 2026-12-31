@@ -28,6 +28,9 @@ func TestARestartedNodeIsTheSameProcessAndStillHasItsToken(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs pao")
 	}
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
 	dir := testdir.Short(t)
 	bin := filepath.Join(dir, "pao")
 	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()

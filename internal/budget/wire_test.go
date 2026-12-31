@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,9 +19,7 @@ import (
 // socket does, and returns the socket's path.
 func serveReports(t *testing.T, b *Book, accounts map[string]string) string {
 	t.Helper()
-	dir, err := testdir.New("pao-report")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := testdir.Short(t)
 	sock := filepath.Join(dir, "gate.sock")
 	ln, err := net.Listen("unix", sock)
 	require.NoError(t, err)

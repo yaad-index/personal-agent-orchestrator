@@ -39,8 +39,9 @@ type Driver struct {
 	// it, so the terminal has taken the paste before the key arrives.
 	settle time.Duration
 
-	// env, when set, is the whole environment every tmux command runs with,
-	// so a server this driver starts has that and nothing of pao's own.
+	// env, when set, is the environment every tmux command runs with, so a
+	// server this driver starts has that and nothing of pao's own, except
+	// pao's TMUX_TMPDIR when env has none (see clientEnv).
 	env []string
 
 	mu         sync.Mutex
@@ -56,8 +57,10 @@ func WithSocket(name string) Option { return func(d *Driver) { d.socket = name }
 // WithBinary sets the tmux executable.
 func WithBinary(path string) Option { return func(d *Driver) { d.bin = path } }
 
-// WithEnv sets the whole environment (KEY=value entries) tmux is run with. A
-// server it starts holds only that, and every session inherits it.
+// WithEnv sets the environment (KEY=value entries) tmux is run with. A
+// server it starts holds only that, and every session inherits it. The one
+// exception is TMUX_TMPDIR: when env does not set it, pao's own is added,
+// since it says where the server's socket is; a TMUX_TMPDIR in env wins.
 func WithEnv(env []string) Option {
 	return func(d *Driver) { d.env = append([]string{}, env...) }
 }
