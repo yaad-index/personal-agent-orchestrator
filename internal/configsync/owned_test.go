@@ -70,6 +70,72 @@ func TestSyncCommitsPaosOwnWriteLeftUncommitted(t *testing.T) {
 	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
 }
 
+// ownFailing is pao's own write of body to the clone's managed.yaml that
+// fails: before it touches the file, or, with landed, after it replaced it.
+func ownFailing(t *testing.T, clone, body string, landed bool) {
+	t.Helper()
+	path := filepath.Join(clone, "managed.yaml")
+	_, _, err := Writes{}.Own(context.Background(), path, []byte(body), "pao: second write", func() error {
+		if landed {
+			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		}
+		return os.ErrPermission
+	})
+	require.ErrorIs(t, err, os.ErrPermission)
+}
+
+func TestAFailedSecondWriteKeepsTheFirstWritesRecord(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	run(t, clone, "push", "-q", "origin", "main")
+
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+	// A second write fails before it replaces the file: the first write's
+	// content is still on disk, and still pao's to commit.
+	ownFailing(t, clone, "routes: {a: b}\n", false)
+
+	res, err := f.Sync(context.Background(), "", "")
+	require.NoError(t, err, "the first write is still pao's own")
+	assert.NotEmpty(t, res.Owned)
+	assert.True(t, res.Pushed)
+	assert.Equal(t, res.Owned, run(t, origin, "rev-parse", "main"))
+	assert.Equal(t, "pao: routes.assignments v2: default for team dropped", run(t, clone, "log", "-1", "--format=%s"))
+	assert.Equal(t, "routes: {}\n", run(t, clone, "show", "HEAD:managed.yaml")+"\n")
+	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
+}
+
+func TestAWriteThatFailsAfterReplacingTheFileIsStillCommittedBySync(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	run(t, clone, "push", "-q", "origin", "main")
+
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+	// The second write replaces the file and then reports an error (as a
+	// failed sync of the directory after the rename does).
+	ownFailing(t, clone, "routes: {a: b}\n", true)
+
+	res, err := f.Sync(context.Background(), "", "")
+	require.NoError(t, err, "what is on disk is pao's second write")
+	assert.NotEmpty(t, res.Owned)
+	assert.True(t, res.Pushed)
+	assert.Equal(t, res.Owned, run(t, origin, "rev-parse", "main"))
+	assert.Equal(t, "pao: second write", run(t, clone, "log", "-1", "--format=%s"))
+	assert.Equal(t, "routes: {a: b}\n", run(t, clone, "show", "HEAD:managed.yaml")+"\n")
+	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
+}
+
 func TestSyncCommitsANewFilePaoWroteWhoseCommitFailedBeforeStaging(t *testing.T) {
 	origin, clone, f := setup(t)
 	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")

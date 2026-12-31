@@ -57,11 +57,29 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 	}
 	defer unlock()
 	path := filepath.Join(t.top, filepath.FromSlash(t.rels[0]))
-	if err := w.record(ctx, t.top, func(m map[string]ownedEntry) { m[path] = ownedEntry{Sum: sum(content), Message: message} }); err != nil {
+	entry := ownedEntry{Sum: sum(content), Message: message}
+	var prev ownedEntry
+	var hadPrev bool
+	if err := w.record(ctx, t.top, func(m map[string]ownedEntry) {
+		prev, hadPrev = m[path]
+		m[path] = entry
+	}); err != nil {
 		return nil, fmt.Errorf("record pao's write of %s: %w", path, err), write()
 	}
 	if err := write(); err != nil {
-		_ = w.record(ctx, t.top, func(m map[string]ownedEntry) { delete(m, path) })
+		// A write can fail before it replaces the file or after. Keep the
+		// entry for what is on disk: this write's when it landed, else an
+		// earlier write of pao's still left for a sync to commit.
+		_ = w.record(ctx, t.top, func(m map[string]ownedEntry) {
+			switch s, ok := regularSum(path); {
+			case ok && s == entry.Sum:
+				m[path] = entry
+			case hadPrev:
+				m[path] = prev
+			default:
+				delete(m, path)
+			}
+		})
 		return nil, nil, err
 	}
 	c, ok, cerr := w.commitTree(ctx, t, message, true)
@@ -75,6 +93,21 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 		done = append(done, c)
 	}
 	return done, nil, nil
+}
+
+// regularSum is the sha256 of the regular file at path, false when it is not
+// one or cannot be read.
+func regularSum(path string) (string, bool) {
+	// Only a regular file is what pao wrote: a symlink put in its place
+	// would be committed as the link, not the bytes it points to.
+	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
+		return "", false
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	return sum(b), true
 }
 
 func sum(b []byte) string {
@@ -176,14 +209,10 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 			stale[path] = true // committed since, or discarded
 			continue
 		}
-		// Only a regular file is what pao wrote: a symlink put in its
-		// place would be committed as the link, not the bytes it points to.
-		if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
-			continue // replaced by hand since: not pao's to commit
-		}
-		b, err := os.ReadFile(path)
-		if err != nil || sum(b) != m[path].Sum {
-			continue // changed by hand since: not pao's to commit
+		// Changed or replaced by hand since (a symlink in its place
+		// included): not pao's to commit.
+		if s, ok := regularSum(path); !ok || s != m[path].Sum {
+			continue
 		}
 		rel, err := filepath.Rel(top, path)
 		if err != nil {
