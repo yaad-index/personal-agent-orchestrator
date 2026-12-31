@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -423,3 +424,40 @@ func (l *Layer) React(id, by, emoji string) error {
 // ReactAs records an agent's reaction, only on a message in the agent's scope.
 // A message outside it is reported as not found.
 func (l *Layer) ReactAs(agent, id, emoji string) error { return l.store.ReactAs(agent, id, emoji) }
+
+// ReactNative targets only the original inbound copy. Mirrors may have
+// different readers and must never be selected as a fallback.
+func (l *Layer) ReactNative(ctx context.Context, agent, id, emoji string) error {
+	m, err := l.Fetch(agent, id)
+	if err != nil {
+		return err
+	}
+	composite, _ := l.CompositeOf(id)
+	native, ok := l.NativeOf(m.Channel, composite)
+	if ok && m.Channel != "" {
+		for _, c := range l.channels {
+			r, supported := c.(interface {
+				ReactNative(context.Context, string, string) error
+			})
+			if supported && c.Name() == m.Channel {
+				if err := r.ReactNative(ctx, native, emoji); err != nil {
+					return err
+				}
+				return l.ReactAs(agent, id, emoji)
+			}
+		}
+	}
+	return errors.New("original platform message unavailable")
+}
+
+// Reference restricts both lookup forms to this lifetime of the agent.
+func (l *Layer) Reference(agent, id, quote string, since time.Time) (core.Message, error) {
+	if id == "" {
+		return l.store.ResolveSince(agent, quote, since)
+	}
+	m, err := l.Fetch(agent, id)
+	if err == nil && m.Time.Before(since) {
+		return core.Message{}, msgstore.ErrNotFound
+	}
+	return m, err
+}

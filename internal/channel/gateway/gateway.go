@@ -51,7 +51,7 @@ const (
 // and in private conversations, and their text. The text of a group channel's
 // messages is an intent the service makes a bot's owner turn on; without it the
 // gateway is closed with a code that says so (see closeReason).
-var intents = []gw.Intents{gw.IntentGuildMessages, gw.IntentDirectMessages, gw.IntentMessageContent}
+var intents = []gw.Intents{gw.IntentGuildMessageReactions, gw.IntentDirectMessageReactions, gw.IntentGuildMessages, gw.IntentDirectMessages, gw.IntentMessageContent}
 
 // Adapter is the provider.
 type Adapter struct {
@@ -314,6 +314,10 @@ func (a *Adapter) event(_ gw.Gateway, _ gw.EventType, _ int, e gw.EventData) {
 		a.mu.Lock()
 		a.self = ev.User.ID
 		a.mu.Unlock()
+	case gw.EventMessageReactionAdd:
+		a.reaction(ev.UserID, ev.ChannelID, ev.MessageID, ev.GuildID != nil, ev.Emoji, false)
+	case gw.EventMessageReactionRemove:
+		a.reaction(ev.UserID, ev.ChannelID, ev.MessageID, ev.GuildID != nil, ev.Emoji, true)
 	case gw.EventMessageCreate:
 		a.handle(a.context(), ev.Message)
 	case gw.EventInteractionCreate:
@@ -758,4 +762,35 @@ func (c *cappedBody) Read(p []byte) (int, error) {
 	n, err := c.ReadCloser.Read(p)
 	c.left -= int64(n)
 	return n, err
+}
+
+func (a *Adapter) reaction(user, ch, msg snowflake.ID, group bool, e model.PartialEmoji, remove bool) {
+	if user == 0 || e.Name == nil || *e.Name == "" || e.ID != nil {
+		return
+	}
+	a.mu.Lock()
+	self := a.self
+	a.mu.Unlock()
+	if user == self {
+		return
+	}
+	in := comm.ChannelInbound{Provider: a.name, Sender: user.String(), Native: native(ch, msg), Reaction: *e.Name, RemoveReaction: remove}
+	if group {
+		in.Group = true
+		in.Conversation = ch.String()
+	}
+	_, _ = a.h.ReceiveFromChannel(a.context(), in)
+}
+
+func (f *Face) ReactNative(ctx context.Context, key, emoji string) error {
+	ch, msg, _ := strings.Cut(key, ":")
+	c, e1 := snowflake.Parse(ch)
+	id, e2 := snowflake.Parse(msg)
+	if e1 != nil || e2 != nil {
+		return errors.New("invalid reaction target")
+	}
+	if err := f.a.api.AddReaction(c, id, emoji, rest.WithCtx(ctx)); err != nil {
+		return errors.New("platform refused reaction")
+	}
+	return nil
 }

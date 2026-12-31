@@ -542,7 +542,7 @@ func TestTheOffsetAdvancesPastWhatWasHandled(t *testing.T) {
 	assert.Equal(t, "1", s.polls[0]["offset"], "nothing confirmed yet: update ids start at 1")
 	assert.Equal(t, "10", s.polls[1]["offset"], "one past the last update handled")
 	assert.Empty(t, s.polls[0]["timeout"], "poll_timeout 0 asks for no wait")
-	assert.Equal(t, `["message","callback_query"]`, s.polls[0]["allowed_updates"], "messages, and presses of pao's buttons")
+	assert.Equal(t, `["message","callback_query","message_reaction"]`, s.polls[0]["allowed_updates"], "messages, and presses of pao's buttons")
 }
 
 func TestRegisterIsTheRegistrationEntryPointAndItsSecretIsNotARoutedMessage(t *testing.T) {

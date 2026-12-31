@@ -78,6 +78,8 @@ type Recorder interface {
 // ChannelInbound is what a channel adapter hands the layer for one incoming
 // message (ADR-0020 point 5).
 type ChannelInbound struct {
+	Reaction       string
+	RemoveReaction bool
 	// Channel is the configured channel's name, the namespace of its bindings.
 	// An adapter that carries several channels leaves it empty and names its
 	// Provider; the layer places the inbound in one of the provider's channels.
@@ -463,6 +465,16 @@ func (l *Layer) receiveFromGroup(ctx context.Context, in ChannelInbound) (Channe
 // 4), or a channel's owner in their own channel (ADR-0128 point 2). What it
 // reaches is what the person reaches.
 func (l *Layer) receiveFromPerson(ctx context.Context, in ChannelInbound, subject string) (ChannelResult, error) {
+	if in.Reaction != "" {
+		id, ok := l.ResolveComposite(FormatComposite(l.channelIDs[in.Channel], in.Native))
+		if !ok {
+			return ChannelResult{}, nil
+		}
+		if in.RemoveReaction {
+			return ChannelResult{}, l.store.Unreact(id, subject, in.Reaction)
+		}
+		return ChannelResult{}, l.React(id, subject, in.Reaction)
+	}
 	// Media is taken for its agent, or refused with the reason, never delivered
 	// raw and never dropped unseen (ADR-0045 point 5).
 	if in.Media != "" {

@@ -263,3 +263,28 @@ managed: managed.yaml   # the default; relative to pao.yaml's directory, or an a
 With `managed: none`, pao writes no configuration and the UI changes none of those settings. The file is created on pao's first write; until then it holds nothing. It takes channels, written as in `pao.yaml`, and nothing else: any other setting in it is an error.
 
 At start, the channels of both files are joined. A channel, group or topic defined in both, by name or by number, stops pao from loading, and the error names both files; pao never picks one. pao writes the file only with content that loads and that this build's channel adapters accept, and writes it whole, so it is never half-written. Read it, back it up or delete it as you like, but don't edit it while pao runs: pao's next write replaces it. `pao config check` names it.
+
+## References and reactions
+
+An agent can call `fetch_message` with a unique `quote` such as
+`{"quote":"which branch should ship?"}`, then use the returned `id`
+for another fetch. Only recent messages in its scope since launch are
+available. Missing or ambiguous quotes fail. The result includes text,
+sender and reactions. It omits channel details and attachment paths.
+
+On `send_message`, add `quote` to reply to a message shared with every
+recipient. They see the excerpt above the answer. Ordinary replies
+through the agent's stream need no reference.
+
+Use `react_message` with `id` and `emoji` (for example 👍) to react as
+the provider bot on an original inbound message. This uses the route gate
+and needs the live native mapping. A restart or eviction can expire it.
+The platform decides which emoji it accepts and may replace a previous
+bot reaction. The local record identifies the agent that reacted.
+
+The bot and gateway accept named users' standard emoji additions and
+removals through the usual conversation and sender checks. Reactions
+update the referenced message without starting a turn or answering a
+permission ask. The bot needs administrator access to receive reaction
+updates. Those updates lack a topic id, so topic-only channels cannot
+be resolved from them. Anonymous counts and custom emoji are ignored.
