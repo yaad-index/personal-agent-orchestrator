@@ -62,6 +62,7 @@ func (a *channelConfigAPI) List(context.Context) (local.ChannelConfigListJSON, e
 	}
 	o := cfg.Orchestrator
 	out := local.ChannelConfigListJSON{
+		Owner:       o.Owner,
 		ManagedFile: o.ManagedPath(),
 		Channels:    []local.ChannelConfigEntryJSON{},
 		Providers:   []local.ProviderJSON{},

@@ -75,6 +75,7 @@ type ChannelConfigEntryJSON struct {
 // ChannelConfigListJSON is the configuration's channels and what a form needs
 // to define one.
 type ChannelConfigListJSON struct {
+	Owner string `json:"owner"`
 	// ManagedFile is the file pao manages, or empty when the configuration
 	// names none, in which case nothing here can be changed.
 	ManagedFile string                   `json:"managed_file"`

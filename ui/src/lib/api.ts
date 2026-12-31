@@ -859,6 +859,7 @@ export interface Provider {
 }
 
 export interface ChannelConfigList {
+  owner: string;
   managed_file: string;
   channels: ChannelConfigEntry[];
   restart_needed: boolean;
