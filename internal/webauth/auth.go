@@ -11,6 +11,7 @@ import (
 	"time"
 )
 
+// Config defines cookie policy for one listener.
 type Config struct {
 	CookieName  string
 	TTL         time.Duration
@@ -23,6 +24,7 @@ type Session struct {
 	Expires     time.Time
 }
 
+// Sessions stores sign-ins in memory. Restarting signs everyone out.
 type Sessions struct {
 	cfg Config
 	mu  sync.Mutex
@@ -30,6 +32,7 @@ type Sessions struct {
 	now func() time.Time
 }
 
+// NewSessions requires a nonempty cookie name and a TTL of at least one second.
 func NewSessions(cfg Config) *Sessions {
 	return &Sessions{cfg: cfg, ids: make(map[string]Session), now: time.Now}
 }
@@ -44,6 +47,8 @@ func (s *Sessions) cookie(r *http.Request, value string, age int) *http.Cookie {
 }
 
 // SignIn issues a cookie after the caller has authenticated subject.
+// Each sign-in creates an independent session with no per-subject limit.
+// SignIn and List prune expired entries.
 func (s *Sessions) SignIn(w http.ResponseWriter, r *http.Request, subject string) error {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -60,6 +65,7 @@ func (s *Sessions) SignIn(w http.ResponseWriter, r *http.Request, subject string
 	return nil
 }
 
+// SignOut revokes the presented session and clears its cookie.
 func (s *Sessions) SignOut(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(s.cfg.CookieName); err == nil {
 		s.Revoke(sessionID(c.Value))
@@ -104,12 +110,14 @@ func (s *Sessions) List() []Session {
 	return out
 }
 
+// Revoke removes a session by Session.ID, the hash of the bearer value.
 func (s *Sessions) Revoke(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.ids, id)
 }
 
+// RevokeSubject removes every session belonging to subject.
 func (s *Sessions) RevokeSubject(subject string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

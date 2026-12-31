@@ -55,12 +55,17 @@ func (a AutoRestart) Allows(profile string) bool {
 	return a.Enabled
 }
 
+// UI configures operator browser sessions.
+type UI struct {
+	// OperatorSessionTTL defaults to 12 hours when zero.
+	OperatorSessionTTL time.Duration `yaml:"operator_session_ttl"`
+	SecureCookie       bool          `yaml:"secure_cookie"`
+}
+
 // Orchestrator is the node-level config. Sources, channels, routing and
 // credentials join it as the milestones that need them land.
 type Orchestrator struct {
-	UI struct {
-		OperatorSessionTTL time.Duration `yaml:"operator_session_ttl"`
-	} `yaml:"ui"`
+	UI               UI             `yaml:"ui"`
 	NoticeQuietHours string         `yaml:"notice_quiet_hours,omitempty"`
 	NoticePerMinute  uint           `yaml:"notice_per_minute,omitempty"`
 	AutoRestart      AutoRestart    `yaml:"auto_restart"`

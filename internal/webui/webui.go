@@ -32,8 +32,8 @@ const CookieName = "pao_ui"
 var failDelay = time.Second
 
 // NewSessions creates a dedicated operator store.
-func NewSessions(ttl time.Duration) *webauth.Sessions {
-	return webauth.NewSessions(webauth.Config{CookieName: CookieName, TTL: ttl})
+func NewSessions(ttl time.Duration, secure bool) *webauth.Sessions {
+	return webauth.NewSessions(webauth.Config{CookieName: CookieName, TTL: ttl, ForceSecure: secure})
 }
 
 // Handler serves the UI and its sign-in at Prefix. token is the node's
@@ -47,6 +47,33 @@ func Handler(sessions *webauth.Sessions, token string) http.Handler {
 	want := []byte(token)
 
 	mux := http.NewServeMux()
+	sessionAction := func(action http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if !webauth.FromUI(r) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			if !sessions.Authorized(r) {
+				writeError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			action(w, r)
+		}
+	}
+	mux.HandleFunc("GET "+Prefix+"api/sessions", sessionAction(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(sessions.List())
+	}))
+	mux.HandleFunc("DELETE "+Prefix+"api/sessions/{id}", sessionAction(func(w http.ResponseWriter, r *http.Request) {
+		sessions.Revoke(r.PathValue("id"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	mux.HandleFunc("DELETE "+Prefix+"api/sessions", sessionAction(func(w http.ResponseWriter, r *http.Request) {
+		sessions.RevokeSubject("operator")
+		sessions.SignOut(w, r)
+		w.WriteHeader(http.StatusNoContent)
+	}))
 	mux.HandleFunc("POST "+Prefix+"api/login", func(w http.ResponseWriter, r *http.Request) {
 		if !webauth.FromUI(r) {
 			http.Error(w, "forbidden", http.StatusForbidden)

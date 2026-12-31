@@ -43,7 +43,7 @@ func signIn(t *testing.T, h http.Handler) *http.Cookie {
 }
 
 func TestThePageIsServedWithAPolicyThatAllowsOnlyPao(t *testing.T) {
-	h := Handler(NewSessions(12*time.Hour), token)
+	h := Handler(NewSessions(12*time.Hour, false), token)
 	w := do(t, h, "GET", "/ui/", "", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), `<div id="app">`)
@@ -63,7 +63,7 @@ func TestThePageIsServedWithAPolicyThatAllowsOnlyPao(t *testing.T) {
 }
 
 func TestTheBuiltFilesAreServedAndCachedForGood(t *testing.T) {
-	h := Handler(NewSessions(12*time.Hour), token)
+	h := Handler(NewSessions(12*time.Hour, false), token)
 	page := do(t, h, "GET", "/ui/", "", nil).Body.String()
 	i := strings.Index(page, "/ui/assets/")
 	require.GreaterOrEqual(t, i, 0, "the page names its script")
@@ -77,7 +77,7 @@ func TestTheBuiltFilesAreServedAndCachedForGood(t *testing.T) {
 }
 
 func TestSigningInNeedsTheTokenAndTheUIsOwnHeader(t *testing.T) {
-	s := NewSessions(12 * time.Hour)
+	s := NewSessions(12*time.Hour, false)
 	h := Handler(s, token)
 	assert.Equal(t, http.StatusForbidden, do(t, h, "POST", "/ui/api/login", `{"token":"`+token+`"}`, nil).Code, "not from the UI's page")
 	w := do(t, h, "POST", "/ui/api/login", `{"token":"wrong"}`, ui)
@@ -101,7 +101,7 @@ func TestSigningInNeedsTheTokenAndTheUIsOwnHeader(t *testing.T) {
 }
 
 func TestSigningOutEndsTheSession(t *testing.T) {
-	s := NewSessions(12 * time.Hour)
+	s := NewSessions(12*time.Hour, false)
 	h := Handler(s, token)
 	c := signIn(t, h)
 	assert.Equal(t, http.StatusForbidden, do(t, h, "POST", "/ui/api/logout", "", nil, c).Code, "a page elsewhere cannot sign you out")
@@ -129,6 +129,27 @@ func TestOnlyTheUIsOwnPageMayChangeSomething(t *testing.T) {
 }
 
 func TestNoTokenMeansNoSignIn(t *testing.T) {
-	h := Handler(NewSessions(12*time.Hour), "")
+	h := Handler(NewSessions(12*time.Hour, false), "")
 	assert.Equal(t, http.StatusUnauthorized, do(t, h, "POST", "/ui/api/login", `{"token":""}`, ui).Code)
+}
+
+func TestManageOperatorSessions(t *testing.T) {
+	s := NewSessions(time.Hour, false)
+	h := Handler(s, token)
+	a, b := signIn(t, h), signIn(t, h)
+	const path = "/ui/api/sessions"
+	require.Equal(t, 401, do(t, h, "GET", path, "", ui).Code)
+	require.Equal(t, 403, do(t, h, "DELETE", path, "", nil, a).Code)
+	w := do(t, h, "GET", path, "", ui, a)
+	require.Equal(t, 200, w.Code)
+	r := httptest.NewRequest("GET", path, nil)
+	r.AddCookie(b)
+	session, ok := s.Lookup(r)
+	require.True(t, ok)
+	require.Contains(t, w.Body.String(), session.ID)
+	require.NotContains(t, w.Body.String(), b.Value)
+	require.Equal(t, 204, do(t, h, "DELETE", path+"/"+session.ID, "", ui, a).Code)
+	require.False(t, s.Authorized(r))
+	require.Equal(t, 204, do(t, h, "DELETE", path, "", ui, a).Code)
+	require.Empty(t, s.List())
 }

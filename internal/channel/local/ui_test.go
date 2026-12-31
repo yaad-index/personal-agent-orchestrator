@@ -23,7 +23,7 @@ import (
 // session's cookie. opts are added to the server's.
 func uiServer(t *testing.T, l Layer, opts ...Option) (string, *http.Cookie) {
 	t.Helper()
-	sessions := webui.NewSessions(12 * time.Hour)
+	sessions := webui.NewSessions(12*time.Hour, false)
 	node := apitypes.NodeJSON{Node: "n1", Build: "abc", Agents: []apitypes.NodeAgentJSON{{Name: "a", Tags: []string{"home"}, Backend: "claude-code", State: "running"}}}
 	_, ts := newServer(t, l, append([]Option{WithSessions(sessions), WithMount(webui.Prefix, webui.Handler(sessions, token)), WithNode(func() apitypes.NodeJSON { return node })}, opts...)...)
 	req, err := http.NewRequest("POST", ts.URL+"/ui/api/login", strings.NewReader(`{"token":"`+token+`"}`))
@@ -73,7 +73,7 @@ func TestAUISessionIsTheOperatorsAndAChangeMustComeFromItsPage(t *testing.T) {
 }
 
 func TestWithoutSessionsACookieIsNothing(t *testing.T) {
-	sessions := webui.NewSessions(12 * time.Hour)
+	sessions := webui.NewSessions(12*time.Hour, false)
 	_, ts := newServer(t, &fakeLayer{}, WithMount(webui.Prefix, webui.Handler(sessions, token)), WithNode(func() apitypes.NodeJSON { return apitypes.NodeJSON{} }))
 	req, err := http.NewRequest("POST", ts.URL+"/ui/api/login", strings.NewReader(`{"token":"`+token+`"}`))
 	require.NoError(t, err)
@@ -114,7 +114,7 @@ func keys(m map[string]any) []any {
 
 func TestARestartIsAskedOnlyByTheOperator(t *testing.T) {
 	asked := 0
-	sessions := webui.NewSessions(12 * time.Hour)
+	sessions := webui.NewSessions(12*time.Hour, false)
 	_, ts := newServer(t, &fakeLayer{}, WithRestart(func() { asked++ }), WithSessions(sessions), WithMount(webui.Prefix, webui.Handler(sessions, token)))
 	assert.Equal(t, http.StatusUnauthorized, send(t, "POST", ts.URL+"/v1/node/restart", "", nil, nil))
 	assert.Equal(t, 0, asked)

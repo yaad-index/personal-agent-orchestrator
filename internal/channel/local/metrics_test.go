@@ -96,7 +96,7 @@ func TestMetricsAreReadFromTheStatePaoKeeps(t *testing.T) {
 const metricsToken = "metrics-only"
 
 func TestTheMetricsTokenReadsMetricsAndNothingElse(t *testing.T) {
-	sessions := webui.NewSessions(12 * time.Hour)
+	sessions := webui.NewSessions(12*time.Hour, false)
 	restarts := 0
 	_, ts := newServer(t, &fakeLayer{},
 		WithMetrics(func() []metrics.Family { return nil }),

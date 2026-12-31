@@ -65,6 +65,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/webauth"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
@@ -1151,7 +1152,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		restartCheck = channelConfig.RestartCheck
 	}
 	localOpts = append(localOpts, local.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, nb.noticeProbe(notices, orch, mgr.LaunchProfiles, restartCheck))}))
-	uiSessions := webui.NewSessions(cfg.Orchestrator.UI.OperatorSessionTTL)
+	uiSessions := operatorSessions(cfg.Orchestrator.UI)
 	docsSite, err := docsite.New(docs.Pages)
 	if err != nil {
 		return err
@@ -1930,4 +1931,8 @@ func reportDropped(dropped []gate.Rule) {
 		// A scope from a later pao (ADR-0091): the command is asked again.
 		slog.Warn("dropped a remembered approval with a scope this pao does not know", "tool", r.Tool, "binary", r.Command.Binary, "scope", r.Scope)
 	}
+}
+
+func operatorSessions(ui config.UI) *webauth.Sessions {
+	return webui.NewSessions(ui.OperatorSessionTTL, ui.SecureCookie)
 }
