@@ -345,5 +345,6 @@ func TestNoticePolicy(t *testing.T) {
 	assert.True(t, l.policy.allow("one", m, at))
 	assert.True(t, l.policy.allow("two", m, at))
 	assert.True(t, l.policy.allow("one", m, at.Add(time.Minute)))
+	assert.NotContains(t, l.policy.people, "two")
 	assert.True(t, l.chatWants("one", core.Message{}))
 }

@@ -13,6 +13,9 @@ func TestLaunchLimit(t *testing.T) {
 		return m.registerLaunch(core.Profile{Name: name, Account: account}, registry.TempInfo{})
 	}
 	require.NoError(t, add("a", "first"))
+	_, state, found := m.Registry.Lookup("a")
+	require.True(t, found)
+	require.Equal(t, core.Stopped, state)
 	require.Error(t, add("b", "first"))
 	require.NoError(t, add("c", "second"))
 	require.NoError(t, m.Registry.Remove("a"))

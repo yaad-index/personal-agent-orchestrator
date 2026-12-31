@@ -12,11 +12,11 @@ type noticePolicy struct {
 	mu         sync.Mutex
 	start, end int
 	limit      uint
+	minute     int64
 	people     map[string]*noticeMinute
 }
 type noticeMinute struct {
-	minute int64
-	seen   map[noticeKey]bool
+	seen map[noticeKey]bool
 }
 type noticeKey struct {
 	notice core.Notice
@@ -46,9 +46,13 @@ func (p *noticePolicy) allow(person string, m core.Message, now time.Time) bool 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	minute := now.Unix() / 60
+	if p.minute != minute {
+		clear(p.people)
+		p.minute = minute
+	}
 	w := p.people[person]
-	if w == nil || w.minute != minute {
-		w = &noticeMinute{minute: minute, seen: make(map[noticeKey]bool)}
+	if w == nil {
+		w = &noticeMinute{seen: make(map[noticeKey]bool)}
 		p.people[person] = w
 	}
 	key := noticeKey{*m.Notice, m.Text}

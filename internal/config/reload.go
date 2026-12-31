@@ -57,13 +57,13 @@ var orchestratorReach = map[string]Reach{
 	"StateDir":         RestartOnly, // every store pao keeps is opened in it at start
 	"Logs":             RestartOnly, // supervisor and daemon install their writers at startup
 	"Metrics":          RestartOnly, // the metrics token is read at start
-	"NoticeQuietHours": RestartOnly,
-	"NoticePerMinute":  RestartOnly,
 	"Owner":            RestartOnly, // the owner's identity record is made at start
 	"Listen":           RestartOnly, // the listening socket the MCP sessions are on
 	"TokenEnv":         RestartOnly, // read from the environment once, then taken out of it
 	"TmuxSocket":       RestartOnly, // the server the running agents' sessions are on
 	"MessageWindow":    RestartOnly, // the message store is opened with it
+	"NoticeQuietHours": RestartOnly, // the chat layer parses the window at startup
+	"NoticePerMinute":  RestartOnly, // the chat layer sets its limit at startup
 	"Level":            Reloadable,
 	"MessagePrefix":    RestartOnly, // the control plane is made with it
 	"NotifyLabel":      Reloadable,
