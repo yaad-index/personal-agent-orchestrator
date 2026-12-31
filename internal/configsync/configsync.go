@@ -432,7 +432,10 @@ func (f Folder) rebase(ctx context.Context, top, rel, remote, up, local, target 
 	// rebase.updateRefs=false keeps the rebase to the scratch tree's detached
 	// HEAD: with it on, git would move any branch pointing into the replayed
 	// commits, such as the folder's own, before the result is validated.
-	if _, err := w.run(ctx, wt, w.identity(ctx, wt), "-c", "rebase.updateRefs=false", "rebase", "-q", "--no-autostash", target); err != nil {
+	// --reapply-cherry-picks replays every local commit even when the same
+	// patch appears upstream: the remote may have added and then reverted it,
+	// and skipping it would drop the change from the folder.
+	if _, err := w.run(ctx, wt, w.identity(ctx, wt), "-c", "rebase.updateRefs=false", "rebase", "-q", "--no-autostash", "--reapply-cherry-picks", target); err != nil {
 		files, _ := f.git(ctx, wt, "diff", "--name-only", "--diff-filter=U")
 		_, _ = f.git(context.WithoutCancel(ctx), wt, "rebase", "--abort")
 		if files == "" {

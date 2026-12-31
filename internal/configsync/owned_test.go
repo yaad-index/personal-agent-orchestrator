@@ -386,6 +386,34 @@ func TestADivergedFolderIsRebasedOntoTheRemoteAndPushed(t *testing.T) {
 	assert.Len(t, strings.Split(run(t, clone, "worktree", "list"), "\n"), 1, "no scratch worktree is left")
 }
 
+func TestADivergedFolderKeepsALocalCommitTheRemoteAddedAndReverted(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	// The remote adds the same managed.yaml pao is about to write, reverts it,
+	// and moves on, so its tip lacks the file though the patch is in its history.
+	require.NoError(t, os.WriteFile(filepath.Join(origin, "managed.yaml"), []byte("routes: {}\n"), 0o600))
+	run(t, origin, "add", "managed.yaml")
+	run(t, origin, "commit", "-q", "-m", "add")
+	run(t, origin, "revert", "--no-edit", "HEAD")
+	remote := commit(t, origin, "good2")
+	done, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	require.Len(t, done, 1)
+	require.Error(t, done[0].PushErr, "the remote moved ahead, so the push was rejected")
+
+	res, err := f.Sync(context.Background(), "", "")
+	require.NoError(t, err)
+	assert.True(t, res.Rebased)
+	assert.True(t, res.Pushed)
+	tip := run(t, clone, "rev-parse", "HEAD")
+	assert.Equal(t, tip, run(t, origin, "rev-parse", "main"), "the remote has the rebased tip")
+	assert.Equal(t, remote, run(t, clone, "rev-parse", "HEAD~1"), "the local commit sits on the remote's")
+	assert.Equal(t, "routes: {}", run(t, origin, "show", "main:managed.yaml"), "pao's write reached the remote")
+	b, err := os.ReadFile(filepath.Join(clone, "managed.yaml"))
+	require.NoError(t, err, "pao's write is still in the folder")
+	assert.Equal(t, "routes: {}\n", string(b))
+}
+
 func TestAConflictingDivergedFolderIsRefusedAndLeftAsItWas(t *testing.T) {
 	origin, clone, f := setup(t)
 	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
