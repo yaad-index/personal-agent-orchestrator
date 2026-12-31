@@ -30,6 +30,8 @@ const (
 	// toSubject is a private conversation of one subject: the sender of a
 	// command a later answer is for.
 	toSubject
+	// toPersonal is a verified private handle, independent of notice readers.
+	toPersonal
 )
 
 // target is one place an agent's message goes.
@@ -283,6 +285,8 @@ func (l *Layer) routed(channel string, m core.Message, r outRoute) []string {
 			for _, c := range l.privately(channel, m) {
 				add(c)
 			}
+		case toPersonal:
+			add(t.at.conversation)
 		case toStderr, toSubject:
 			if l.noticeMay(t.at, m) {
 				add(t.at.conversation)
