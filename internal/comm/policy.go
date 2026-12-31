@@ -1,11 +1,11 @@
 package comm
 
 import (
-	"fmt"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 type noticePolicy struct {
@@ -26,15 +26,10 @@ type noticeKey struct {
 // SetNoticePolicy configures chat suppression before the layer starts.
 func (l *Layer) SetNoticePolicy(hours string, limit uint) error {
 	p := &noticePolicy{limit: limit, people: make(map[string]*noticeMinute)}
-	if hours != "" {
-		a, b, _ := strings.Cut(hours, "-")
-		start, e1 := time.Parse("15:04", a)
-		end, e2 := time.Parse("15:04", b)
-		if e1 != nil || e2 != nil || start.Equal(end) {
-			return fmt.Errorf("notice_quiet_hours needs distinct HH:MM-HH:MM endpoints")
-		}
-		p.start = start.Hour()*60 + start.Minute()
-		p.end = end.Hour()*60 + end.Minute()
+	var err error
+	p.start, p.end, err = config.QuietMinutes(hours)
+	if err != nil {
+		return err
 	}
 	l.policy = p
 	return nil

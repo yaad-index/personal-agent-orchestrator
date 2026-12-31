@@ -1420,6 +1420,9 @@ func (schema Schema) loadFolder(path string, override *Managed) (*Config, error)
 	if o.TmuxSocket == "" {
 		o.TmuxSocket = DefaultTmuxSocket
 	}
+	if _, _, err := QuietMinutes(o.NoticeQuietHours); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	if o.MessageWindow == 0 {
 		o.MessageWindow = DefaultMessageWindow
 	}
@@ -2361,3 +2364,17 @@ func (l Logs) MaxSize() int64 {
 
 // Kept is how many rotated files are kept.
 func (l Logs) Kept() int { return cmp.Or(l.Keep, DefaultLogKeep) }
+
+// QuietMinutes returns local start and end minutes, both zero when disabled.
+func QuietMinutes(hours string) (int, int, error) {
+	if hours == "" {
+		return 0, 0, nil
+	}
+	a, b, _ := strings.Cut(hours, "-")
+	start, e1 := time.Parse("15:04", a)
+	end, e2 := time.Parse("15:04", b)
+	if e1 != nil || e2 != nil || start.Equal(end) || len(hours) != 11 {
+		return 0, 0, fmt.Errorf("notice_quiet_hours needs distinct HH:MM-HH:MM endpoints")
+	}
+	return start.Hour()*60 + start.Minute(), end.Hour()*60 + end.Minute(), nil
+}
