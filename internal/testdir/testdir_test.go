@@ -20,13 +20,16 @@ func useBases(t *testing.T, tmp, short string) {
 	t.Cleanup(func() { shortBase = old })
 }
 
-// scratch is a fresh directory under /tmp, the short base the tests build
-// their bases in.
+// scratch is a fresh short directory the tests build their bases in: under
+// /tmp, or, on a host without a writable /tmp, a relative one in the
+// package's directory, so the cases still run there.
 func scratch(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "b")
 	if err != nil {
-		t.Skip("no writable /tmp:", err)
+		dir, err = os.MkdirTemp(".", "b")
+		require.NoError(t, err, "no writable /tmp and no writable package directory")
+		dir = filepath.Clean(dir)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
@@ -74,6 +77,20 @@ func TestWithoutTheShortBaseALongTempDirThatFitsIsUsed(t *testing.T) {
 	dir, err := New("x")
 	require.NoError(t, err)
 	within(t, dir, long)
+}
+
+func TestWithinHoldsToTheCallersLimit(t *testing.T) {
+	short := scratch(t)
+	long := mkdir(t, short, 60)
+	useBases(t, long, filepath.Join(short, "missing"))
+	_, err := New("x")
+	require.Error(t, err, "a directory under a 60-byte base passes New's limit")
+	dir, err := Within("x", 80)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	assert.Equal(t, long, filepath.Dir(dir))
+	assert.Greater(t, len(dir), maxDir)
+	assert.LessOrEqual(t, len(dir), 80)
 }
 
 func TestWhenNothingFitsNewSaysWhyAndShortSkips(t *testing.T) {

@@ -29,6 +29,12 @@ var shortBase = "/tmp"
 // else under the temporary directory when the new directory's path still
 // fits. It fails only when none of them gives one. The caller removes it.
 func New(prefix string) (string, error) {
+	return Within(prefix, maxDir)
+}
+
+// Within is New for a caller that knows how long the socket paths below the
+// directory get: the directory's path is at most limit bytes long.
+func Within(prefix string, limit int) (string, error) {
 	tmp := os.TempDir()
 	bases := []string{shortBase, tmp}
 	if len(tmp) <= maxBase {
@@ -41,9 +47,9 @@ func New(prefix string) (string, error) {
 			errs = append(errs, err)
 			continue
 		}
-		if len(dir) > maxDir {
+		if len(dir) > limit {
 			_ = os.RemoveAll(dir)
-			errs = append(errs, fmt.Errorf("%s is longer than %d bytes", dir, maxDir))
+			errs = append(errs, fmt.Errorf("%s is longer than %d bytes", dir, limit))
 			continue
 		}
 		return dir, nil

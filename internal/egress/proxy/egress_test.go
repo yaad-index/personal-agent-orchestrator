@@ -22,6 +22,10 @@ import (
 func TestContract(t *testing.T) {
 	filled, refused := metrics.EgressSubstitutions.Value(), metrics.EgressRefused.Value("placeholder")
 	t.Cleanup(func() {
+		if t.Skipped() {
+			// A contract skipped before it ran counted nothing.
+			return
+		}
 		// The contract fills secrets and refuses foreign placeholders; both
 		// are counted, never named (ADR-0156).
 		assert.Greater(t, metrics.EgressSubstitutions.Value(), filled)

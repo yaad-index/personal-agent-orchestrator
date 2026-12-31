@@ -19,6 +19,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux/tmuxtest"
 )
 
 // A restart asked of a running node starts it again in the same process, with
@@ -28,9 +29,7 @@ func TestARestartedNodeIsTheSameProcessAndStillHasItsToken(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs pao")
 	}
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not installed")
-	}
+	tmuxtest.Need(t)
 	dir := testdir.Short(t)
 	bin := filepath.Join(dir, "pao")
 	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()

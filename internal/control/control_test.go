@@ -16,6 +16,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux/tmuxtest"
 )
 
 // fakeTerm is a scripted Terminal for the logic that does not need a terminal.
@@ -204,9 +205,7 @@ func TestAsReadinessErrorIgnoresOtherErrors(t *testing.T) {
 
 func realPlane(t *testing.T) *Plane {
 	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not installed")
-	}
+	tmuxtest.Need(t)
 	sock := fmt.Sprintf("pao-ctl-test-%d", time.Now().UnixNano())
 	d := tmux.New(tmux.WithSocket(sock), tmux.WithPasteSettle(50*time.Millisecond))
 	t.Cleanup(func() {

@@ -16,15 +16,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux/tmuxtest"
 )
 
 // newDriver returns a Driver on a private tmux server that is torn down with
 // the test. The tests run real tmux; without it they cannot say anything.
 func newDriver(t *testing.T) *Driver {
 	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not installed")
-	}
+	tmuxtest.Need(t)
 	sock := fmt.Sprintf("pao-test-%d", time.Now().UnixNano())
 	d := New(WithSocket(sock), WithPasteSettle(50*time.Millisecond))
 	t.Cleanup(func() { _, _ = d.run(context.Background(), nil, "kill-server") })
