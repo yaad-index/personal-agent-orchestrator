@@ -114,7 +114,7 @@ func ownWrites(warn *atomic.Pointer[func(kind, text string)]) func(file string, 
 				case errors.Is(commitErr, configsync.ErrStagedByHand):
 					// Recorded, but sync never stages over a version staged
 					// by hand.
-					next = "No sync will commit it while that version stays staged: until it is unstaged ('git restore --staged' on the file, after which the next sync commits pao's write) or the folder's changes are committed by hand, 'pao config sync' refuses the folder for an uncommitted change."
+					next = "No sync will commit it while that version stays staged: until it is unstaged ('git restore --staged' on the file, after which the next sync commits pao's write; a new file not yet in the repository is then untracked and stays yours) or the folder's changes are committed by hand, 'pao config sync' refuses the folder for an uncommitted change."
 				case errors.Is(commitErr, configsync.ErrPinned):
 					// Recorded, but sync commits nothing on a pinned folder.
 					next = "No sync will commit it while the folder is pinned: until it is committed or reverted by hand in the folder, 'pao config sync --branch' refuses the folder for an uncommitted change."

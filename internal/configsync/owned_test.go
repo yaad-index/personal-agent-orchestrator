@@ -822,3 +822,82 @@ func TestARecoveredCommitIsReportedWhenItsRecordThenFails(t *testing.T) {
 	assert.NotEqual(t, before, res.Owned)
 	assert.Contains(t, err.Error(), "were committed as "+short(res.Owned))
 }
+
+// removeByHand takes managed.yaml out of the repository, keeping the file,
+// and commits and pushes that, as an operator does.
+func removeByHand(t *testing.T, clone string) {
+	t.Helper()
+	run(t, clone, "rm", "-q", "--cached", "-f", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "keep managed.yaml local")
+	run(t, clone, "push", "-q", "origin", "main")
+}
+
+func TestARemovalCommittedByHandIsKeptByTheNextWriteAndSync(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		origin, clone, f := setup(t)
+		run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+		require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+		run(t, clone, "add", "managed.yaml")
+		run(t, clone, "commit", "-q", "-m", "managed")
+		run(t, clone, "push", "-q", "origin", "main")
+		restore := failCommits(t, clone)
+		_, commitErr := own(t, clone, "routes: {}\n")
+		require.Error(t, commitErr, "the commit fails; the write is recorded")
+		restore()
+		// The bytes still match pao's write, and the record is there.
+		removeByHand(t, clone)
+		head := run(t, clone, "rev-parse", "HEAD")
+
+		if edited {
+			require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("channels: []\n"), 0o600))
+			done, commitErr := own(t, clone, "routes: {streams: {}}\n")
+			require.NoError(t, commitErr, edited)
+			assert.Empty(t, done, edited)
+		}
+		_, err := f.Sync(context.Background(), "", "")
+		require.NoError(t, err, edited)
+		assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"), "nothing committed (edited %v)", edited)
+		assert.Empty(t, run(t, origin, "ls-tree", "main", "managed.yaml"), "the removal stands (edited %v)", edited)
+		assert.Contains(t, run(t, clone, "status", "--porcelain", "--untracked-files=all"), "?? managed.yaml", edited)
+		_, err = os.Stat(filepath.Join(clone, ".git", ownedName))
+		assert.ErrorIs(t, err, os.ErrNotExist, "the record is dropped (edited %v)", edited)
+	}
+}
+
+func TestANewFilePaoCreatedThenCommittedAndRemovedByHandIsNotPutBack(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	lock := filepath.Join(clone, ".git", "index.lock")
+	require.NoError(t, os.WriteFile(lock, nil, 0o600))
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr, "the commit fails before staging; pao created the file")
+	require.NoError(t, os.Remove(lock))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed, by hand")
+	removeByHand(t, clone)
+	head := run(t, clone, "rev-parse", "HEAD")
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.NoError(t, err)
+	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"))
+	assert.Empty(t, run(t, origin, "ls-tree", "main", "managed.yaml"), "the removal stands")
+}
+
+func TestANewFileStagedByHandThenUnstagedStaysTheOperators(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	// The operator creates managed.yaml and stages it, never committing it.
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.ErrorIs(t, commitErr, ErrStagedByHand)
+	// Unstaged, it is untracked again, holding pao's bytes: pao did not
+	// create it, so it is the operator's.
+	run(t, clone, "rm", "-q", "--cached", "-f", "managed.yaml")
+	head := run(t, clone, "rev-parse", "HEAD")
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.NoError(t, err)
+	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"))
+	assert.Empty(t, run(t, origin, "ls-tree", "main", "managed.yaml"))
+}

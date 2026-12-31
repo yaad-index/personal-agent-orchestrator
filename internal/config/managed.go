@@ -123,19 +123,24 @@ func WriteManaged(path string, m Managed, checks ...func(*Config) error) error {
 func (ld Loader) WriteManaged(path string, m Managed, checks ...func(*Config) error) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	return ld.writeManaged(path, m, checks)
+	return ld.writeManaged(path, "", func([]byte) (Managed, error) { return m, nil }, checks)
 }
 
 // EditManaged serializes read-modify-write across channel and routing controls.
+// The edit is made to what the file holds when it is written: one that finds
+// the file changed since it was read, by a sync or anything else outside this
+// process, is made again to the new content.
 func (ld Loader) EditManaged(path, managedPath string, edit func(*Managed), checks ...func(*Config) error) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	var m Managed
-	if err := decodeFile(managedPath, &m); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	edit(&m)
-	return ld.writeManaged(path, m, append(checks, func(cfg *Config) error {
+	return ld.writeManaged(path, managedPath, func(before []byte) (Managed, error) {
+		var m Managed
+		if err := decodeStrict(managedPath, before, &m); err != nil {
+			return Managed{}, err
+		}
+		edit(&m)
+		return m, nil
+	}, append(checks, func(cfg *Config) error {
 		if cfg.Orchestrator.ManagedPath() != managedPath || cfg.ManagedRoutes == nil {
 			return errors.New("managed configuration changed, restart before editing")
 		}
@@ -143,23 +148,89 @@ func (ld Loader) EditManaged(path, managedPath string, edit func(*Managed), chec
 	}))
 }
 
-func (ld Loader) writeManaged(path string, m Managed, checks []func(*Config) error) error {
-	cfg, err := ld.checkManaged(path, m, checks)
-	if err != nil {
+// managedTries bounds how often a write of the managed file starts over
+// because the file changed between its read and its write.
+const managedTries = 5
+
+// errManagedChanged is a write that found the managed file no longer holding
+// what it was read as.
+var errManagedChanged = errors.New("the managed file kept changing while pao wrote it; try the change again")
+
+// writeManaged writes the managed file of the configuration at path, with the
+// content next makes from what the file holds (nil when it is not there yet).
+// file is the managed file when the caller knows it, else it is learned from
+// the configuration. The file is read again right before it is replaced, under
+// the git-sourced folder's lock when Own takes it, and a write that finds it
+// changed starts over from the new content, so a sync that installed a new
+// version between the two is never written over.
+func (ld Loader) writeManaged(path, file string, next func(before []byte) (Managed, error), checks []func(*Config) error) error {
+	for try := 1; ; try++ {
+		var before []byte
+		if file != "" {
+			b, err := readIfThere(file)
+			if err != nil {
+				return err
+			}
+			before = b
+		}
+		m, err := next(before)
+		if err != nil {
+			return err
+		}
+		cfg, err := ld.checkManaged(path, m, checks)
+		if err != nil {
+			return err
+		}
+		target := cfg.Orchestrator.Managed
+		if target != file {
+			// Learned from the configuration: what it holds now.
+			file = target
+			if before, err = readIfThere(file); err != nil {
+				return err
+			}
+		}
+		b, err := encodeManaged(m)
+		if err != nil {
+			return err
+		}
+		err = ld.replaceManaged(file, before, m, b)
+		if errors.Is(err, errManagedChanged) && try < managedTries {
+			continue
+		}
 		return err
 	}
-	b, err := encodeManaged(m)
-	if err != nil {
-		return err
+}
+
+// replaceManaged writes b, the encoding of m, to file, only while file still
+// holds before.
+func (ld Loader) replaceManaged(file string, before []byte, m Managed, b []byte) error {
+	write := func() error {
+		now, err := readIfThere(file)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(now, before) {
+			return errManagedChanged
+		}
+		return writeWhole(file, b)
 	}
-	file := cfg.Orchestrator.Managed
-	write := func() error { return writeWhole(file, b) }
 	if ld.Own == nil {
 		return write()
 	}
+	// The message describes the change from before, which is what the
+	// write replaces whenever it runs.
 	var old Managed
-	_ = decodeFile(file, &old) // a file not there yet, or not readable, is described as empty
+	_ = decodeStrict(file, before, &old) // not there yet, or not readable, is described as empty
 	return ld.Own(file, b, ManagedMessage(old, m), write)
+}
+
+// readIfThere is the content of path, nil when there is no such file.
+func readIfThere(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
 }
 
 // CheckManaged is WriteManaged without the write: whether the configuration

@@ -41,6 +41,14 @@ type ownedEntry struct {
 	// its last commit and possibly staged by a commit that then failed: the
 	// index may hold one of them, and that is still pao's.
 	Earlier []string `json:"earlier,omitempty"`
+	// Created is set when pao's write created the file, untracked until
+	// committed, and Base is the commit checked out then (empty on a branch
+	// with no commits yet). Only such a file, still holding pao's content
+	// and with no commit to its path since Base, is pao's to commit while
+	// it is untracked: any other untracked file the operator keeps out of
+	// the repository, a removal of the file committed by hand included.
+	Created bool   `json:"created,omitempty"`
+	Base    string `json:"base,omitempty"`
 }
 
 // knows reports whether s is the sum of this write or an earlier one.
@@ -82,14 +90,19 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 	path := filepath.Join(t.top, filepath.FromSlash(t.rels[0]))
 	// A file there already but untracked is kept out of the repository by
 	// the operator, as an agent's write leaves it (ADR-0140 point 3): write
-	// it, and neither record nor commit it. One pao created and recorded
-	// itself, whose commit failed before staging it, is still pao's.
-	if local, err := w.untrackedNotOwn(ctx, t.top, t.rels[0], path); err != nil {
+	// it, and neither record nor commit it. One pao created itself, whose
+	// commit failed before staging it, is still pao's while it holds what
+	// pao wrote and no commit has touched its path since.
+	created, base, local, err := w.creation(ctx, t.top, t.rels[0], path)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnrecorded, err), write()
-	} else if local {
+	}
+	if local {
+		// Whatever was recorded for it is no longer pao's to commit.
+		_ = w.record(ctx, t.top, func(m map[string]ownedEntry) { delete(m, path) })
 		return nil, nil, write()
 	}
-	entry := ownedEntry{Sum: sum(content), Message: message}
+	entry := ownedEntry{Sum: sum(content), Message: message, Created: created, Base: base}
 	var prev ownedEntry
 	var hadPrev bool
 	if err := w.record(ctx, t.top, func(m map[string]ownedEntry) {
@@ -142,27 +155,89 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 	return done, nil, nil
 }
 
-// untrackedNotOwn reports whether the file at path, rel in the working tree
-// at top, is there already, untracked, and not recorded as a write of pao's.
-func (w Writes) untrackedNotOwn(ctx context.Context, top, rel, path string) (bool, error) {
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	} else if err != nil {
-		return false, err
+// creation reads, before pao writes the file at path (rel in the working tree
+// at top), whether the write creates it as a new file of pao's, and from which
+// commit, or whether it is an untracked file of the operator's (local), which
+// pao writes but never records or commits.
+func (w Writes) creation(ctx context.Context, top, rel, path string) (created bool, base string, local bool, err error) {
+	_, err = os.Lstat(path)
+	exists := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, "", false, err
 	}
 	out, err := w.run(ctx, top, nil, "ls-files", "-z", "--", rel)
 	if err != nil {
-		return false, err
+		return false, "", false, err
 	}
-	if out != "" {
-		return false, nil // tracked, or staged
-	}
+	tracked := out != ""
 	m, err := w.owned(ctx, top)
+	if err != nil {
+		return false, "", false, err
+	}
+	prev, recorded := m[path]
+	switch {
+	case !exists && !tracked:
+		// pao creates it now.
+		base, err := w.head(ctx, top)
+		return err == nil, base, false, err
+	case !tracked:
+		// There already and untracked: pao's only if pao created it.
+		own, err := w.stillCreated(ctx, top, rel, path, prev, recorded)
+		return own, prev.Base, !own, err
+	default:
+		// Tracked, or staged (a new file of pao's whose commit failed
+		// after staging it stays pao's new file).
+		return recorded && prev.Created, prev.Base, false, nil
+	}
+}
+
+// stillCreated reports whether the untracked file at path is one pao created:
+// recorded as created, holding one of pao's writes of it, and with no commit
+// to rel since pao created it (such as one removing it from the repository).
+func (w Writes) stillCreated(ctx context.Context, top, rel, path string, e ownedEntry, recorded bool) (bool, error) {
+	if !recorded || !e.Created {
+		return false, nil
+	}
+	if s, ok := regularSum(path); !ok || !e.knows(s) {
+		return false, nil
+	}
+	touched, err := w.touchedSince(ctx, top, rel, e.Base)
+	return !touched, err
+}
+
+// head is the commit checked out in the working tree at top, empty on a
+// branch with no commits yet.
+func (w Writes) head(ctx context.Context, top string) (string, error) {
+	if _, err := w.run(ctx, top, nil, "symbolic-ref", "-q", "HEAD"); err == nil {
+		// On a branch: no commit is a branch with none yet.
+		if c, err := w.run(ctx, top, nil, "rev-parse", "-q", "--verify", "HEAD^{commit}"); err == nil {
+			return c, nil
+		}
+		return "", nil
+	}
+	return w.run(ctx, top, nil, "rev-parse", "--verify", "HEAD^{commit}")
+}
+
+// touchedSince reports whether a commit checked out in the working tree at
+// top, made since base (since the start when base is empty), changes rel. A
+// base git no longer knows counts as touched.
+func (w Writes) touchedSince(ctx context.Context, top, rel, base string) (bool, error) {
+	head, err := w.head(ctx, top)
+	if err != nil || head == "" {
+		return false, err // no commits at all
+	}
+	rng := head
+	if base != "" {
+		if _, err := w.run(ctx, top, nil, "cat-file", "-e", base+"^{commit}"); err != nil {
+			return true, nil
+		}
+		rng = base + ".." + head
+	}
+	out, err := w.run(ctx, top, nil, "rev-list", "-1", rng, "--", rel)
 	if err != nil {
 		return false, err
 	}
-	_, recorded := m[path]
-	return !recorded, nil
+	return out != "", nil
 }
 
 // regularSum is the sha256 of the file at path, false when it is not a
@@ -268,14 +343,23 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 	}
 	dirty := map[string]bool{}
 	staged := map[string]bool{}
+	untracked := map[string]bool{}
+	source := false
 	for _, e := range strings.Split(out, "\x00") {
-		// "XY path"; a rename's source follows as its own entry and is
-		// never a file pao wrote. X is the index against HEAD: a space
-		// when nothing is staged, "?" when the file is untracked.
+		// "XY path"; a rename's or copy's source follows as a bare path,
+		// with no "XY ", and is skipped. X is the index against HEAD: a
+		// space when nothing is staged, "?" when the file is untracked.
+		if source {
+			source = false
+			continue
+		}
 		if len(e) > 3 {
+			source = strings.ContainsAny(e[:2], "RC")
 			p := filepath.Join(top, filepath.FromSlash(e[3:]))
 			dirty[p] = true
-			if e[0] != ' ' && e[0] != '?' {
+			if e[0] == '?' {
+				untracked[p] = true
+			} else if e[0] != ' ' {
 				staged[p] = true
 			}
 		}
@@ -299,6 +383,19 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 		rel, err := filepath.Rel(top, path)
 		if err != nil {
 			continue
+		}
+		// An untracked file is pao's only if pao created it and no commit
+		// has touched it since; any other is the operator's (a removal
+		// committed by hand included), and no longer pao's to commit.
+		if untracked[path] {
+			own, err := w.stillCreated(ctx, top, filepath.ToSlash(rel), path, m[path], true)
+			if err != nil {
+				return "", err
+			}
+			if !own {
+				stale[path] = true
+				continue
+			}
 		}
 		// Committing stages the file over the index, so a version staged
 		// by hand would be lost: what is staged must be one pao wrote.

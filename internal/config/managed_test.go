@@ -217,3 +217,55 @@ func TestAReaderNeverSeesAHalfWrittenManagedFile(t *testing.T) {
 	assert.Positive(t, reads.Load())
 	assert.Zero(t, bad.Load(), "of %d reads", reads.Load())
 }
+
+// A sync can install a new managed file between EditManaged's read and its
+// write: the write, made under the folder's lock (Own), finds that and makes
+// the edit again to what the sync installed, never writing the old version
+// back over it.
+func TestAnEditIsMadeAgainToAManagedFileASyncChangedUnderIt(t *testing.T) {
+	pao, mf := managedSetup(t, "", "channels:\n  - id: 2\n    name: ui-a\n"+chanUI)
+	synced := "channels:\n  - id: 3\n    name: ui-b\n    provider: p3\n    owner: alice\n    target: private\n"
+	var messages []string
+	ld := Loader{Own: func(file string, content []byte, message string, write func() error) error {
+		if len(messages) == 0 {
+			// The sync, holding the lock, installs its version first.
+			writeRaw(t, file, synced)
+		}
+		messages = append(messages, message)
+		return write()
+	}}
+	edits := 0
+	require.NoError(t, ld.EditManaged(pao, mf, func(m *Managed) {
+		edits++
+		m.Channels = append(m.Channels, Channel{ID: 4, Name: "ui-c", Provider: "p4", Owner: "alice", Target: TargetPrivate})
+	}))
+	assert.Equal(t, 2, edits, "made again to the synced file")
+	cfg, err := Load(pao)
+	require.NoError(t, err)
+	var names []string
+	for _, c := range cfg.Orchestrator.Channels {
+		names = append(names, c.Name)
+	}
+	assert.Equal(t, []string{"ui-b", "ui-c"}, names, "the sync's change kept, the edit made on it")
+	require.Len(t, messages, 2)
+	assert.Contains(t, messages[1], "ui-c")
+	assert.NotContains(t, messages[1], "ui-a", "the message describes the change from what the write replaced")
+}
+
+func TestAManagedFileThatKeepsChangingIsRefusedAndLeftAsTheOtherWriterLeftIt(t *testing.T) {
+	pao, mf := managedSetup(t, "", "channels:\n  - id: 2\n    name: ui-a\n"+chanUI)
+	n := 0
+	var last string
+	ld := Loader{Own: func(file string, content []byte, message string, write func() error) error {
+		n++
+		last = fmt.Sprintf("channels:\n  - id: %d\n    name: ui-x%d\n    provider: p%d\n    owner: alice\n    target: private\n", 10+n, n, 10+n)
+		writeRaw(t, file, last)
+		return write()
+	}}
+	err := ld.EditManaged(pao, mf, func(m *Managed) { m.Channels = nil })
+	require.ErrorIs(t, err, errManagedChanged)
+	assert.Equal(t, managedTries, n)
+	b, err := os.ReadFile(mf)
+	require.NoError(t, err)
+	assert.Equal(t, last, string(b))
+}
