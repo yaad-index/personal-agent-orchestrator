@@ -647,6 +647,41 @@ func TestAWriteThatCouldNotBeRecordedIsMarked(t *testing.T) {
 	assert.Equal(t, "routes: {}\n", string(b))
 }
 
+func TestANullRecordIsMarkedAndTheWriteStands(t *testing.T) {
+	_, clone, _ := setup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, ".git", ownedName), []byte("null\n"), 0o600))
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.ErrorIs(t, commitErr, ErrUnrecorded)
+	b, err := os.ReadFile(filepath.Join(clone, "managed.yaml"))
+	require.NoError(t, err, "the write stands")
+	assert.Equal(t, "routes: {}\n", string(b))
+}
+
+func TestAnUntrackedFileThereAlreadyIsWrittenButNeverCommitted(t *testing.T) {
+	origin, clone, f := setup(t)
+	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")
+	head := run(t, clone, "rev-parse", "HEAD")
+	// The operator keeps a local managed.yaml out of the repository.
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+
+	done, commitErr := own(t, clone, "routes: {}\n")
+	require.NoError(t, commitErr)
+	assert.Empty(t, done)
+	b, err := os.ReadFile(filepath.Join(clone, "managed.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, "routes: {}\n", string(b), "the write stands")
+	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"))
+	assert.Contains(t, run(t, clone, "status", "--porcelain", "--untracked-files=all"), "?? managed.yaml")
+	_, err = os.Stat(filepath.Join(clone, ".git", ownedName))
+	assert.ErrorIs(t, err, os.ErrNotExist, "nothing is recorded for a sync to commit")
+
+	_, err = f.Sync(context.Background(), "", "")
+	require.NoError(t, err)
+	assert.Equal(t, head, run(t, clone, "rev-parse", "HEAD"))
+	assert.Empty(t, run(t, origin, "ls-tree", "main", "managed.yaml"), "the local file never reaches the remote")
+	assert.Contains(t, run(t, clone, "status", "--porcelain", "--untracked-files=all"), "?? managed.yaml")
+}
+
 // checkoutDuringCheck runs git with args in the clone at the nth call of
 // f's check, as a git client that does not take pao's lock would.
 func checkoutDuringCheck(t *testing.T, clone string, f *Folder, n int, args ...string) {

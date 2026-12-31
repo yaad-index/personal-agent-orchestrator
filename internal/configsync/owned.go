@@ -80,6 +80,15 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 	}
 	defer unlock()
 	path := filepath.Join(t.top, filepath.FromSlash(t.rels[0]))
+	// A file there already but untracked is kept out of the repository by
+	// the operator, as an agent's write leaves it (ADR-0140 point 3): write
+	// it, and neither record nor commit it. One pao created and recorded
+	// itself, whose commit failed before staging it, is still pao's.
+	if local, err := w.untrackedNotOwn(ctx, t.top, t.rels[0], path); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnrecorded, err), write()
+	} else if local {
+		return nil, nil, write()
+	}
 	entry := ownedEntry{Sum: sum(content), Message: message}
 	var prev ownedEntry
 	var hadPrev bool
@@ -133,6 +142,29 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 	return done, nil, nil
 }
 
+// untrackedNotOwn reports whether the file at path, rel in the working tree
+// at top, is there already, untracked, and not recorded as a write of pao's.
+func (w Writes) untrackedNotOwn(ctx context.Context, top, rel, path string) (bool, error) {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	out, err := w.run(ctx, top, nil, "ls-files", "-z", "--", rel)
+	if err != nil {
+		return false, err
+	}
+	if out != "" {
+		return false, nil // tracked, or staged
+	}
+	m, err := w.owned(ctx, top)
+	if err != nil {
+		return false, err
+	}
+	_, recorded := m[path]
+	return !recorded, nil
+}
+
 // regularSum is the sha256 of the file at path, false when it is not a
 // regular file that is not executable, as pao writes it, or cannot be read.
 func regularSum(path string) (string, bool) {
@@ -181,6 +213,10 @@ func (w Writes) owned(ctx context.Context, top string) (map[string]ownedEntry, e
 	}
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if m == nil {
+		// "null" decodes to no map at all, which a change could not fill.
+		return nil, fmt.Errorf("%s: not a record of pao's writes", path)
 	}
 	return m, nil
 }
