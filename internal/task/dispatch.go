@@ -186,6 +186,8 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 	// or one starting for it: one task holds a trigger's turn at a time
 	// (ADR-0126 point 5).
 	running := map[string]string{}
+	// A stalled task can reserve a turn too. Only live holders make the queue quiet.
+	live := map[string]bool{}
 	// parked holds, for each trigger, the one-offs of its tasks that wait on
 	// the operator and so hold no turn.
 	parked := map[string][]string{}
@@ -207,6 +209,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 			}
 			busy[t.Assignee] = true
 			active[t.Assignee] = t.Status == Running || t.Status == Assigned
+			live[t.ID] = active[t.Assignee]
 			if d.parkedTask(t) {
 				parked[t.Trigger] = append(parked[t.Trigger], t.Assignee)
 			} else {
@@ -244,7 +247,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		return open[i].ID < open[j].ID
 	})
 	candidates := d.Fleet.Candidates()
-	for _, t := range open {
+	for i, t := range open {
 		if ctx.Err() != nil {
 			return
 		}
@@ -259,6 +262,10 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		// rest wait behind it, whether it is dispatched now or not.
 		if t.Trigger != "" {
 			if first, ok := running[t.Trigger]; ok && first != t.ID {
+				if starting[first] || live[first] {
+					// Skip this pass's warning without changing the stored episode.
+					open[i].DispatchWait = nil
+				}
 				d.wait(t.ID, fmt.Sprintf("task %s of trigger %s is not over, and a trigger's tasks run one at a time", first, t.Trigger))
 				continue
 			}
@@ -307,6 +314,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 						d.end(d.spawning, t.ID)
 						continue
 					}
+					live[t.ID] = true
 					ps, prev := d.queueSpawn(t.Tags)
 					d.inflight.Go(func() {
 						defer d.finishSpawn(ps)
@@ -347,6 +355,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		}
 		account, rule := candidateBudget(candidates, agent)
 		if note, ok := d.admit(t, account, rule); ok && d.assign(ctx, t.ID, agent, note) {
+			live[t.ID] = true
 			busy[agent] = true
 			d.end(d.told, t.ID)
 		}
@@ -692,6 +701,7 @@ func (d *Dispatcher) wait(id, why string) {
 	d.noteWait(id, why, "", false)
 }
 
+// noteWait records a new wait episode when the reason changes.
 func (d *Dispatcher) noteWait(id, why, holder string, busy bool) {
 	text := "waiting: " + why
 	d.Svc.mu.Lock()

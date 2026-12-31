@@ -1042,6 +1042,7 @@ type Temp struct {
 
 // Tasks are the settings of how tasks are run.
 type Tasks struct {
+	// WaitWarnAfter sets how long dispatch waits before warning the owner.
 	WaitWarnAfter time.Duration `yaml:"wait_warn_after"`
 	MaxAttempts   int           `yaml:"max_attempts"`
 	// UnresponsiveAfter is how long a task assignee may go with no question
@@ -1057,6 +1058,7 @@ const DefaultUnresponsiveAfter = 30 * time.Minute
 // DefaultMaxAttempts is the shared task failure limit when omitted.
 const DefaultMaxAttempts = 3
 
+// DefaultWaitWarnAfter applies when tasks.wait_warn_after is omitted.
 const DefaultWaitWarnAfter = 15 * time.Minute
 
 // Gate is the approval gate's settings.

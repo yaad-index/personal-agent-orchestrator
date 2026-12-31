@@ -127,3 +127,20 @@ func TestBudgetWaitWarningWithBusyAgent(t *testing.T) {
 	require.Contains(t, (*bodies)[0], job.ID)
 	require.Contains(t, (*bodies)[0], "no budget headroom (account sub)")
 }
+
+func TestLiveTriggerTurnDoesNotWarn(t *testing.T) {
+	fleet := &fakeFleet{candidates: []Candidate{
+		{Name: "bee", Tags: []string{"r"}, Account: "sub", Running: true},
+		{Name: "ant", Tags: []string{"r"}, Account: "sub", Running: true},
+	}}
+	d, s := dispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true})
+	first := fired(t, s, "review", 0)
+	second := fired(t, s, "review", 1)
+	bodies := waitWarnings(t, s)
+	d.Pass(t.Context())
+	require.Equal(t, Assigned, get(t, s, first.ID).Status)
+	s.Now = func() time.Time { return at.Add(20 * time.Minute) }
+	d.Pass(t.Context())
+	require.Equal(t, waitingText(first), last(get(t, s, second.ID)).Text)
+	require.Empty(t, *bodies)
+}
