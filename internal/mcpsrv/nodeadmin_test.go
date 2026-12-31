@@ -432,3 +432,70 @@ func TestOperateNode(t *testing.T) {
 	out := structured[map[string][]string](t, connect(t, u, "a"), "operate_node", map[string]any{"operation": "node"})
 	require.Equal(t, []string{"helper", "node"}, out["result"])
 }
+
+func TestGatePolicyToolsAreOfferedOnlyAtNodeRoot(t *testing.T) {
+	url, _, live, g := nodeToolServer(t)
+	for _, token := range []string{"a", "b", "o"} {
+		names := listed(t, connect(t, url, token))
+		for _, tool := range rootNodeTools {
+			assert.NotContains(t, names, tool.name, token)
+		}
+	}
+	root := connect(t, url, "r")
+	names := listed(t, root)
+	for _, tool := range rootNodeTools {
+		assert.Contains(t, names, tool.name)
+	}
+	out := structured[nodeOutput](t, root, "set_danger_group", map[string]any{"name": "deploys", "yaml": "level: red\ndescription: Ships a build.\ncommands: [deploy]\n"})
+	assert.True(t, out.Applied)
+	assert.Equal(t, "red", live.Orchestrator().Gate.Groups["deploys"].Level)
+	structured[nodeOutput](t, root, "set_gate_setting", map[string]any{"name": "ask_timeout", "yaml": "5m"})
+	assert.Equal(t, "5m0s", live.Orchestrator().Gate.AskTimeout.String())
+	structured[nodeOutput](t, root, "set_gate_setting", map[string]any{"name": "ask_timeout"})
+	assert.NotEqual(t, "5m0s", live.Orchestrator().Gate.AskTimeout.String(), "no value removes the setting")
+	structured[nodeOutput](t, root, "remove_danger_group", map[string]any{"name": "deploys"})
+	assert.NotContains(t, live.Orchestrator().Gate.Groups, "deploys")
+	qs := g.questions()
+	require.Len(t, qs, 4)
+	for i, tool := range []string{"set_danger_group", "set_gate_setting", "set_gate_setting", "remove_danger_group"} {
+		assert.Equal(t, "pao.node_root."+tool, qs[i].Tool)
+	}
+	assert.Contains(t, string(qs[0].Input), "Ships a build.", "the gate is shown the group")
+}
+
+func TestNodeSettingsAreTieredByWhatTheyHold(t *testing.T) {
+	url, dir, _, g := nodeToolServer(t)
+	admin, root := connect(t, url, "a"), connect(t, url, "r")
+	assert.Contains(t, listed(t, admin), "set_node_setting")
+	onDisk := func() config.Orchestrator {
+		cfg, err := config.Load(filepath.Join(dir, "pao.yaml"))
+		require.NoError(t, err)
+		return cfg.Orchestrator
+	}
+
+	out := structured[nodeOutput](t, admin, "set_node_setting", map[string]any{"name": "budget", "yaml": "poll: 7m\n"})
+	assert.Equal(t, config.NoteRestart, out.Note, "the budget is taken at start")
+	assert.Equal(t, "7m0s", onDisk().Budget.Poll.String())
+	qs := g.questions()
+	require.Len(t, qs, 1)
+	assert.Equal(t, "pao.node_admin.set_node_setting", qs[0].Tool)
+
+	failed, msg := toolText(t, admin, "set_node_setting", map[string]any{"name": "unattended_tags", "yaml": "[upkeep]"})
+	require.True(t, failed)
+	assert.Contains(t, msg, "node-root")
+	assert.Contains(t, msg, "without the gate asking")
+	for _, key := range []string{"hosts", "listen"} {
+		failed, msg = toolText(t, root, "set_node_setting", map[string]any{"name": key, "yaml": "{}"})
+		require.True(t, failed, key)
+		assert.Contains(t, msg, "the operator's alone")
+	}
+	assert.Len(t, g.questions(), 1, "a refused setting never reaches the gate")
+
+	structured[nodeOutput](t, root, "set_node_setting", map[string]any{"name": "unattended_tags", "yaml": "[upkeep]"})
+	assert.Equal(t, []string{"upkeep"}, onDisk().UnattendedTags)
+	assert.Equal(t, "pao.node_root.set_node_setting", g.questions()[1].Tool)
+	structured[nodeOutput](t, admin, "set_node_setting", map[string]any{"name": "budget"})
+	body, err := os.ReadFile(filepath.Join(dir, "pao.yaml"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), "budget:", "no value removes the setting")
+}
