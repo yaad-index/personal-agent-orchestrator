@@ -13,8 +13,6 @@
 package metrics
 
 import (
-	"bufio"
-	"fmt"
 	"io"
 	"math"
 	"slices"
@@ -162,32 +160,31 @@ const ContentType = "text/plain; version=0.0.4; charset=utf-8"
 // in the order given. A family with no samples is written with its HELP and
 // TYPE lines only, so a scraper sees it exists.
 func Write(w io.Writer, fams []Family) error {
-	bw := bufio.NewWriter(w)
+	var b strings.Builder
 	for _, f := range fams {
-		fmt.Fprintf(bw, "# HELP %s %s\n", f.Name, escapeHelp(f.Help))
-		fmt.Fprintf(bw, "# TYPE %s %s\n", f.Name, f.Type)
+		b.WriteString("# HELP " + f.Name + " " + escapeHelp(f.Help) + "\n")
+		b.WriteString("# TYPE " + f.Name + " " + string(f.Type) + "\n")
 		for _, s := range f.Samples {
-			bw.WriteString(f.Name)
+			b.WriteString(f.Name)
 			if len(f.Labels) > 0 {
-				bw.WriteByte('{')
+				b.WriteByte('{')
 				for i, l := range f.Labels {
 					if i > 0 {
-						bw.WriteByte(',')
+						b.WriteByte(',')
 					}
 					v := ""
 					if i < len(s.Labels) {
 						v = s.Labels[i]
 					}
-					fmt.Fprintf(bw, "%s=\"%s\"", l, escapeLabel(v))
+					b.WriteString(l + `="` + escapeLabel(v) + `"`)
 				}
-				bw.WriteByte('}')
+				b.WriteByte('}')
 			}
-			bw.WriteByte(' ')
-			bw.WriteString(formatValue(s.Value))
-			bw.WriteByte('\n')
+			b.WriteString(" " + formatValue(s.Value) + "\n")
 		}
 	}
-	return bw.Flush()
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 func escapeHelp(s string) string {
