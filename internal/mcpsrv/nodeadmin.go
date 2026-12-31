@@ -17,6 +17,7 @@ import (
 // Mounts provides the mount operations exposed by the administration tools.
 type Mounts interface {
 	Mounts(agent string) apitypes.MountsJSON
+	// CleanMounts removes only approved mounts that are still leftovers.
 	CleanMounts(approved []apitypes.LeftoverJSON) (apitypes.MountCleanJSON, error)
 }
 
