@@ -94,11 +94,15 @@ func TestATriggersTaskWhoseOneOffIsStartingHoldsItsTurn(t *testing.T) {
 	d, s := oneOffDispatcher(t, opGrants("r"), fleet, headroomOf{"sub": true}, o)
 	first := fired(t, s, "review", 0)
 	second := fired(t, s, "review", 1)
+	bodies := waitWarnings(t, s)
+	d.Pass(t.Context())
+	s.Now = func() time.Time { return at.Add(20 * time.Minute) }
 	for range 3 {
 		d.Pass(context.Background())
 	}
 	assert.Equal(t, waitingText(first), last(get(t, s, second.ID)).Text, "the first's one-off is starting, so the second waits")
 	close(o.block)
+	assert.Empty(t, *bodies)
 	passUntil(t, d, func() bool { return get(t, s, first.ID).Assignee != "" })
 	for range 3 {
 		d.Pass(context.Background())

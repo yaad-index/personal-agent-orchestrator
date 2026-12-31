@@ -1042,7 +1042,9 @@ type Temp struct {
 
 // Tasks are the settings of how tasks are run.
 type Tasks struct {
-	MaxAttempts int `yaml:"max_attempts"`
+	// WaitWarnAfter sets how long dispatch waits before warning the owner.
+	WaitWarnAfter time.Duration `yaml:"wait_warn_after"`
+	MaxAttempts   int           `yaml:"max_attempts"`
 	// UnresponsiveAfter is how long a task assignee may go with no question
 	// waiting, no call running, and nothing written or sent to it, before
 	// its task is given back (ADR-0126 point 5).
@@ -1055,6 +1057,9 @@ const DefaultUnresponsiveAfter = 30 * time.Minute
 
 // DefaultMaxAttempts is the shared task failure limit when omitted.
 const DefaultMaxAttempts = 3
+
+// DefaultWaitWarnAfter applies when tasks.wait_warn_after is omitted.
+const DefaultWaitWarnAfter = 15 * time.Minute
 
 // Gate is the approval gate's settings.
 type Gate struct {
@@ -1443,6 +1448,12 @@ func (ld Loader) load(path string, override *Managed) (*Config, error) {
 	}
 	if o.Temp.IdleAfter == 0 {
 		o.Temp.IdleAfter = DefaultIdleAfter
+	}
+	if o.Tasks.WaitWarnAfter == 0 {
+		o.Tasks.WaitWarnAfter = DefaultWaitWarnAfter
+	}
+	if o.Tasks.WaitWarnAfter < 0 {
+		return nil, fmt.Errorf("%s: tasks.wait_warn_after must be positive", path)
 	}
 	if o.Tasks.MaxAttempts < 1 {
 		return nil, fmt.Errorf("%s: tasks.max_attempts must be at least 1", path)

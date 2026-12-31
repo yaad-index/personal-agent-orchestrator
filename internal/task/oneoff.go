@@ -219,10 +219,12 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, own
 		refused = true
 		// Launch diagnostics include a new worker name on every pass.
 		// Give wait only the stable conflict so it can recognize a repeat.
+		holder := ""
 		if held, ok := errors.AsType[*core.MountHeld](err); ok {
 			err = held
+			holder = held.Holder
 		}
-		d.wait(id, fmt.Sprintf("a one-off from profile %s cannot start yet: %v", profile, err))
+		d.noteWait(id, fmt.Sprintf("a one-off from profile %s cannot start yet: %v", profile, err), holder, false)
 		return
 	}
 	if err != nil {

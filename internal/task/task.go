@@ -67,6 +67,7 @@ type Attachments struct {
 
 // Task is one task file.
 type Task struct {
+	DispatchWait *dispatchWait `yaml:"dispatch_wait,omitempty" json:"-"`
 	// ReportTurn is the last running report's opaque correlation key.
 	// Keep it in the local store only, never in task responses.
 	ReportTurn string `yaml:"report_turn,omitempty" json:"-"`

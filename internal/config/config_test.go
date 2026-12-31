@@ -976,13 +976,15 @@ func TestTaskSettingsDefaultsAndMinimums(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 30*time.Minute, cfg.Orchestrator.Tasks.UnresponsiveAfter)
 	assert.Equal(t, 3, cfg.Orchestrator.Tasks.MaxAttempts)
+	assert.Equal(t, 15*time.Minute, cfg.Orchestrator.Tasks.WaitWarnAfter)
 
 	base := "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"
-	write(t, path, base+"tasks:\n  unresponsive_after: 1m\n  max_attempts: 1\n")
+	write(t, path, base+"tasks:\n  unresponsive_after: 1m\n  wait_warn_after: 5m\n  max_attempts: 1\n")
 	cfg, err = Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, time.Minute, cfg.Orchestrator.Tasks.UnresponsiveAfter)
 	assert.Equal(t, 1, cfg.Orchestrator.Tasks.MaxAttempts)
+	assert.Equal(t, 5*time.Minute, cfg.Orchestrator.Tasks.WaitWarnAfter)
 	for _, bad := range []string{"0", "-1"} {
 		write(t, path, base+"tasks:\n  max_attempts: "+bad+"\n")
 		_, err = Load(path)

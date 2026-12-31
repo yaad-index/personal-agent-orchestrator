@@ -61,7 +61,8 @@ type Headroom interface {
 // that holds no other task, and whose account has headroom. With none, the
 // task waits.
 type Dispatcher struct {
-	MaxAttempts int
+	WaitWarnAfter time.Duration
+	MaxAttempts   int
 	// inflight are the spawns and removals a pass started beside itself,
 	// which Wait waits for.
 	inflight sync.WaitGroup
@@ -162,7 +163,7 @@ func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 
 // NewDispatcher returns a dispatcher whose Kick wakes its Run.
 func NewDispatcher(svc *Service, fleet Fleet, budget Headroom) *Dispatcher {
-	return &Dispatcher{MaxAttempts: config.DefaultMaxAttempts, Svc: svc, Fleet: fleet, Budget: budget, kick: make(chan struct{}, 1),
+	return &Dispatcher{WaitWarnAfter: config.DefaultWaitWarnAfter, MaxAttempts: config.DefaultMaxAttempts, Svc: svc, Fleet: fleet, Budget: budget, kick: make(chan struct{}, 1),
 		spawning: map[string]bool{}, removing: map[string]bool{}, retryAt: map[string]time.Time{}, spawnAt: map[string]time.Time{}, told: map[string]bool{}, toldHeld: map[string]bool{}}
 }
 
@@ -180,10 +181,13 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		slog.Warn("dispatch: some task files could not be read", "error", err)
 	}
 	busy := map[string]bool{}
+	active := map[string]bool{}
 	// running holds, for each trigger, the one of its tasks that has an agent,
 	// or one starting for it: one task holds a trigger's turn at a time
 	// (ADR-0126 point 5).
 	running := map[string]string{}
+	// A stalled task can reserve a turn too. Only live holders make the queue quiet.
+	live := map[string]bool{}
 	// parked holds, for each trigger, the one-offs of its tasks that wait on
 	// the operator and so hold no turn.
 	parked := map[string][]string{}
@@ -204,6 +208,8 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 				continue
 			}
 			busy[t.Assignee] = true
+			active[t.Assignee] = t.Status == Running || t.Status == Assigned
+			live[t.ID] = active[t.Assignee]
 			if d.parkedTask(t) {
 				parked[t.Trigger] = append(parked[t.Trigger], t.Assignee)
 			} else {
@@ -241,7 +247,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		return open[i].ID < open[j].ID
 	})
 	candidates := d.Fleet.Candidates()
-	for _, t := range open {
+	for i, t := range open {
 		if ctx.Err() != nil {
 			return
 		}
@@ -256,6 +262,10 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 		// rest wait behind it, whether it is dispatched now or not.
 		if t.Trigger != "" {
 			if first, ok := running[t.Trigger]; ok && first != t.ID {
+				if starting[first] || live[first] {
+					// Skip this pass's warning without changing the stored episode.
+					open[i].DispatchWait = nil
+				}
 				d.wait(t.ID, fmt.Sprintf("task %s of trigger %s is not over, and a trigger's tasks run one at a time", first, t.Trigger))
 				continue
 			}
@@ -304,6 +314,7 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 						d.end(d.spawning, t.ID)
 						continue
 					}
+					live[t.ID] = true
 					ps, prev := d.queueSpawn(t.Tags)
 					d.inflight.Go(func() {
 						defer d.finishSpawn(ps)
@@ -326,19 +337,30 @@ func (d *Dispatcher) Pass(ctx context.Context) {
 				}
 				continue
 			}
-			why += "; " + rwhy
+			// Group budget waits by the limiting account even when the
+			// tasks need different tags and pick gave different reasons.
+			if strings.HasSuffix(rwhy, "the selected profile has no budget headroom") {
+				why = rwhy
+				if account, _ := d.profileBudget(t.Profile); account != "" {
+					why += fmt.Sprintf(" (account %s)", account)
+				}
+			} else {
+				why += "; " + rwhy
+			}
 			d.noOneOff(t, rwhy+detail)
 		}
 		if agent == "" {
-			d.wait(t.ID, why)
+			d.noteWait(t.ID, why, "", why == agentsBusy)
 			continue
 		}
 		account, rule := candidateBudget(candidates, agent)
 		if note, ok := d.admit(t, account, rule); ok && d.assign(ctx, t.ID, agent, note) {
+			live[t.ID] = true
 			busy[agent] = true
 			d.end(d.told, t.ID)
 		}
 	}
+	d.warnWaiting(ctx, open, active)
 }
 
 // pendingStart is a one-off being started, with the tags it will carry.
@@ -629,7 +651,7 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	case carriers == 0:
 		return "", fmt.Sprintf("no agent its owner may reach, and that reaches its tools, carries every tag of %s", strings.Join(t.Tags, ", "))
 	case len(free) == 0:
-		return "", "every agent that could run it holds another task"
+		return "", agentsBusy
 	case len(withHeadroom) == 0:
 		return "", "no agent that could run it has budget headroom"
 	}
@@ -676,6 +698,11 @@ func carries(have, want []string) bool {
 
 // wait notes in the task's log why it waits, once for each new reason.
 func (d *Dispatcher) wait(id, why string) {
+	d.noteWait(id, why, "", false)
+}
+
+// noteWait records a new wait episode when the reason changes.
+func (d *Dispatcher) noteWait(id, why, holder string, busy bool) {
 	text := "waiting: " + why
 	d.Svc.mu.Lock()
 	defer d.Svc.mu.Unlock()
@@ -683,14 +710,10 @@ func (d *Dispatcher) wait(id, why string) {
 	if err != nil || t.Status != Open || t.Assignee != "" {
 		return
 	}
-	for i := len(t.Log) - 1; i >= 0; i-- {
-		if e := t.Log[i]; e.By == Pao && strings.HasPrefix(e.Text, "waiting: ") {
-			if e.Text == text {
-				return
-			}
-			break
-		}
+	if w := t.DispatchWait; w != nil && w.Reason == why {
+		return
 	}
+	t.DispatchWait = &dispatchWait{Reason: why, Since: d.Svc.now(), Holder: holder, Busy: busy}
 	t.add(LogEntry{At: d.Svc.now(), By: Pao, Kind: EntryLog, Text: text})
 	if err := d.Svc.Store.Put(folder, t); err != nil {
 		slog.Warn("dispatch: could not note why a task waits", "task", id, "error", err)
