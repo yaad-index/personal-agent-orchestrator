@@ -126,7 +126,7 @@ func (e *Engine) setAnswered(who access.Subject, t, old Trigger, found, answered
 	}
 	t.Maker, t.Unaccepted = who.String(), !answered
 	by := " by " + who.String() + " for the operator, " + how
-	got, _, err := e.write(t, now, found, "changed"+by, "made"+by)
+	got, _, err := e.write(t, now, found, "changed"+by, "made"+by, who.String())
 	return got, err
 }
 

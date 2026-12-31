@@ -419,7 +419,7 @@ func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 	if who.Kind == access.KindAgent {
 		t.Maker = who.String()
 	}
-	return e.write(t, old, found, "changed", "made")
+	return e.write(t, old, found, "changed", "made", "")
 }
 
 // checkTags refuses a trigger whose task carries a tag its owner does not hold,
@@ -471,7 +471,7 @@ func (e *Engine) current(name string) (Trigger, bool, error) {
 // trigger keeps its history and logs its earlier definition under changed; a
 // new one logs made. It returns a new call trigger's key, the one time it is
 // shown.
-func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made string) (Trigger, string, error) {
+func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made, approvedWriter string) (Trigger, string, error) {
 	now := e.now()
 	// A key's hash is pao's alone to set: never one the request carries.
 	t.KeyHash = ""
@@ -501,7 +501,7 @@ func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made string)
 	if err := t.Validate(); err != nil {
 		return Trigger{}, "", fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if err := e.edit(t.Name, &t, t.Maker); err != nil {
+	if err := e.edit(t.Name, &t, approvedWriter); err != nil {
 		return Trigger{}, "", err
 	}
 	if err := e.Store.Put(t); err != nil {
