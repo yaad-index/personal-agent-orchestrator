@@ -9,7 +9,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
 // TestASpawnMissingARequiredTagIsRefused pins #613: an agent whose tags
@@ -56,4 +59,27 @@ func TestATagListsTheTagsItRequiresAndThoseRequiringIt(t *testing.T) {
 	assert.Equal(t, []string{"github", "pr"}, by["forge"].RequiredBy)
 	assert.Equal(t, []string{"github"}, by["creds"].RequiredBy)
 	assert.NotNil(t, by["creds"].Requires, "an empty list, not null")
+}
+
+// TestARetagMissingARequiredTagIsRefused pins #613 for a running agent: a
+// tag change that would leave it carrying a tag without the tag it requires
+// is refused before its record or its live tags change.
+func TestARetagMissingARequiredTagIsRefused(t *testing.T) {
+	reg := registry.New()
+	p := core.Profile{Name: "worker", Backend: "claude-code", Tags: []string{"github", "forge"}}
+	require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
+	o := config.Orchestrator{Tags: map[string]config.Bundle{"github": {Requires: []string{"forge"}}, "forge": {}}}
+	var kept [][]string
+	a := agentTagger{reg: reg, required: requiredIn(fixed(o)), retag: func(_ string, tags []string) error { kept = append(kept, tags); return nil }}
+
+	_, err := a.ChangeAgentTags(t.Context(), p.Name, local.TagChangeJSON{Remove: []string{"forge"}})
+	require.ErrorIs(t, err, local.ErrBadRequest)
+	assert.ErrorContains(t, err, `tag "github" requires tag "forge"`)
+	assert.Empty(t, kept, "the record is not rewritten")
+	got, _, _ := reg.Lookup(p.Name)
+	assert.Equal(t, []string{"github", "forge"}, got.Tags, "the live tags are unchanged")
+
+	_, err = a.ChangeAgentTags(t.Context(), p.Name, local.TagChangeJSON{Remove: []string{"github", "forge"}})
+	require.NoError(t, err, "removing both leaves nothing missing")
+	assert.Equal(t, [][]string{{}}, kept)
 }

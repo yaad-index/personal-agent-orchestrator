@@ -327,6 +327,7 @@ tags:
 
 - Each required tag must be defined in the registry. A tag may not require itself, name one tag twice, or require itself through others (`a` requires `b` requires `a`). pao refuses such a configuration at load, so `remove_tag` refuses to remove a tag another one requires.
 - An agent whose tags include one that requires a tag it does not carry is refused at spawn, with the missing pairs named, so no incomplete agent starts. The profile's own tag counts among an agent's tags.
+- A change to a running agent's tags (`pao agent tags`) is refused the same way when it would leave such a pair: removing `forge` alone from an agent carrying `github` and `forge` is refused, and its tags stay as they were.
 - `pao config check` notes a trigger whose task would start such an agent, as `trigger "<name>" (triggers/<name>.yaml): its task's agent would be refused at spawn: tag "github" requires tag "forge"`. It is a note, not a refusal, while the configuration is edited.
 - It is a declaration and a check: pao never adds a required tag for you, and requirements are not followed further. A tag that `github` requires and that itself requires a third tag is checked on its own when it is carried.
 - The Tags page and the tag dialog show each tag's requirements and the tags that require it (`requires` and `required_by` in `GET /v1/bundles`).

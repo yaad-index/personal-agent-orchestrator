@@ -116,6 +116,12 @@ func memoryIn(o orchestrator) func(tags []string) (string, error) {
 	return func(tags []string) (string, error) { return o().MemoryFolder(tags) }
 }
 
+// requiredIn refuses tags missing a tag one of them requires, in the
+// configuration in effect (#613).
+func requiredIn(o orchestrator) func(tags []string) error {
+	return func(tags []string) error { return o().CheckTagsRequired(tags) }
+}
+
 // taskAdminIn says whether a tag is a task-admin tag in the configuration in
 // effect.
 func taskAdminIn(o orchestrator) func(tag string) bool {
