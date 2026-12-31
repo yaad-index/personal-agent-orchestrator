@@ -459,7 +459,7 @@ func checkReportedFailure(t *testing.T, offline bool) {
 	const id = "t-20261220-123456-a45678"
 	store := &task.Store{Root: filepath.Join(n.stateDir, "tasks")}
 	now := time.Now().UTC()
-	require.NoError(t, store.Put(task.FolderOpen, task.Task{ID: id, Title: "test", Description: "check", Done: "checked", Owner: "operator", Tags: []string{"team"}, Assignee: p.Name, Status: task.Assigned, Created: now, Updated: now}))
+	require.NoError(t, store.Put(task.FolderOpen, task.Task{ID: id, Title: "test", Description: "check", Done: "checked", Owner: "person:" + p.User, Grantor: "operator", Tags: []string{"team"}, Assignee: p.Name, Status: task.Assigned, Created: now, Updated: now}))
 	cs := mcpSession(t, n, agentToken(t, n, p.Name))
 	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "report_task", Arguments: map[string]string{"id": id, "status": "running"}, Meta: mcp.Meta{"x-codex-turn-metadata": map[string]string{"thread_id": thread, "turn_id": turn}}})
 	require.NoError(t, err)
