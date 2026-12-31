@@ -20,9 +20,10 @@ func (l *Layer) Destinations(channel string, m core.Message) []string {
 	if l.identity == nil {
 		return nil
 	}
+	var route outRoute
 	var out []string
 	if r, ok := l.routes.Load(m.ID); ok {
-		route := r.(outRoute)
+		route = r.(outRoute)
 		if agent := route.about; agent != "" {
 			m.Sender, m.Kind = agent, core.MessageContent
 		}
@@ -33,6 +34,8 @@ func (l *Layer) Destinations(channel string, m core.Message) []string {
 	out = l.inScope(channel, m, out)
 	if len(out) == 0 {
 		l.warnUnshown(channel, m)
+	} else if route.privateSelected != nil {
+		route.privateSelected.Store(true)
 	}
 	return out
 }

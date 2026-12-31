@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -30,6 +31,8 @@ const (
 	// toSubject is a private conversation of one subject: the sender of a
 	// command a later answer is for.
 	toSubject
+	// toPersonal is a verified private handle, independent of notice readers.
+	toPersonal
 )
 
 // target is one place an agent's message goes.
@@ -46,8 +49,9 @@ type target struct {
 // outRoute is where one stored message of an agent's is going, held while the
 // channels are handed it so each can tell its conversations apart.
 type outRoute struct {
-	about   string // A restart notice has the same audience as this agent’s output.
-	targets []target
+	privateSelected *atomic.Bool // Set after the private destination passes inScope.
+	about           string       // A restart notice has the same audience as this agent’s output.
+	targets         []target
 	// covered are the conversations a standing binding of the agent's shows the
 	// output in. A wide target leaves them out: they get the binding's copy.
 	covered map[origin]bool
@@ -283,6 +287,8 @@ func (l *Layer) routed(channel string, m core.Message, r outRoute) []string {
 			for _, c := range l.privately(channel, m) {
 				add(c)
 			}
+		case toPersonal:
+			add(t.at.conversation)
 		case toStderr, toSubject:
 			if l.noticeMay(t.at, m) {
 				add(t.at.conversation)
