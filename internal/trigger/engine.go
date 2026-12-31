@@ -238,7 +238,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 		Title: cmp.Or(f.title, t.Task.Title), Description: withPayload(t.Task.Description, payload), Done: t.Task.Done, How: t.Task.How,
 		Profile: t.Task.Profile, Tags: t.Task.Tags, Attachments: t.Task.Attachments, Trigger: t.Name, StillAsk: t.Task.StillAsk, Priority: t.Task.Priority,
 		// A task is as accepted as the trigger that fired it (ADR-0073 point 5).
-		Maker: f.maker, Unaccepted: t.Unaccepted,
+		Maker: cmp.Or(f.maker, t.Maker), Unaccepted: t.Unaccepted,
 	}
 	n.TriggerTarget = f.targetDigest()
 	n.AllowDuplicates = t.Task.AllowDuplicates
@@ -403,9 +403,7 @@ func (e *Engine) Unschedule(name string) (Trigger, error) {
 // Set makes or replaces a trigger owned by who, who must hold every tag its
 // task carries (ADR-0060 point 3). A replaced trigger keeps its history, and
 // its log keeps its earlier definition; a new one starts active, its schedule
-// counting from now. Only RotateKey issues a key. A trigger set
-// whole this way is its owner's own: made by no agent, and accepted (ADR-0073
-// point 5).
+// counting from now. Only RotateKey issues a key. A direct set is accepted.
 func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -418,6 +416,9 @@ func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 		return Trigger{}, "", err
 	}
 	t.Maker, t.Unaccepted = "", false
+	if who.Kind == access.KindAgent {
+		t.Maker = who.String()
+	}
 	return e.write(t, old, found, "changed", "made")
 }
 

@@ -32,6 +32,10 @@ func TestATriggerGivesItsTasksTheirPriority(t *testing.T) {
 	_, _, err = e.Set(access.Agent("bee"), agents)
 	assert.ErrorIs(t, err, ErrForbidden)
 	agents.Task.Priority = "low"
-	_, _, err = e.Set(access.Agent("bee"), agents)
+	set, _, err := e.Set(access.Agent("bee"), agents)
 	require.NoError(t, err)
+	assert.Equal(t, "agent:bee", set.Maker)
+	made, err = e.Fire(context.Background(), "bees", FireInput{})
+	require.NoError(t, err)
+	assert.Equal(t, set.Maker, made.Maker)
 }

@@ -54,7 +54,7 @@ func TestAnAgentSetTriggerFiresTheOperatorsTasksThroughTheTaskService(t *testing
 	made, err = e.Fire(ctx, "sweep", FireInput{})
 	require.NoError(t, err)
 	assert.False(t, made.Unaccepted)
-	assert.Empty(t, made.Maker, "the operator fired it")
+	assert.Equal(t, "agent:clerk", made.Maker)
 
 	notAdmin := access.Subject{Kind: access.KindAgent, Name: "bee"}
 	_, err = e.SetForOperator(ctx, notAdmin, report("other", Signal{Kind: SignalManual}))
