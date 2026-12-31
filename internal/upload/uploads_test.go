@@ -1,4 +1,4 @@
-package daemon
+package upload
 
 import (
 	"bytes"
@@ -18,18 +18,27 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/rejected"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 )
 
+type assignedSession struct{ received []string }
+
+func (*assignedSession) Alive(context.Context, string) bool         { return false }
+func (*assignedSession) Launch(context.Context, core.Profile) error { return nil }
+func (p *assignedSession) Deliver(_ context.Context, a core.Profile, m core.Message) error {
+	p.received = append(p.received, a.Name+" "+m.Text)
+	return nil
+}
+
 type uploadTest struct {
 	t       *testing.T
-	s       *uploadServer
+	s       *Server
 	session *assignedSession
 	handler http.Handler
 	url     string
@@ -46,25 +55,20 @@ func newUploadTest(t *testing.T) *uploadTest {
 	t.Cleanup(func() { _ = store.Close(); _ = rejects.Close() })
 	session := &assignedSession{}
 	layer := comm.New(store, route.New(reg, session, session))
-	x := &uploadTest{t: t, session: session, s: &uploadServer{root: filepath.Join(dir, "uploads"), reg: reg, rejects: rejects, receive: layer.ReceiveAsOperator, limit: 64 << 20}}
+	x := &uploadTest{t: t, session: session, s: New(dir, 64<<20, reg, rejects, layer.ReceiveAsOperator)}
 	x.restart()
 	return x
 }
 
 func (x *uploadTest) restart() {
 	s := x.s
-	x.s = &uploadServer{root: s.root, reg: s.reg, rejects: s.rejects, receive: s.receive, limit: s.limit}
-	srv, err := local.New(nil, "token", local.WithUploads(x.s.serve))
-	require.NoError(x.t, err)
-	x.handler = srv.Handler()
+	x.s = New(filepath.Dir(s.root), s.limit, s.reg, s.rejects, s.receive)
+	x.handler = x.s.Handler(Operator)
 }
 
 func (x *uploadTest) request(method string, b []byte, headers map[string]string, status int) *httptest.ResponseRecorder {
 	x.t.Helper()
 	r := httptest.NewRequest(method, x.url, bytes.NewReader(b))
-	if status != 401 {
-		r.Header.Set("Authorization", "Bearer token")
-	}
 	r.Header.Set("Tus-Resumable", "1.0.0")
 	for k, v := range headers {
 		r.Header.Set(k, v)
@@ -91,15 +95,26 @@ func (x *uploadTest) patch(offset int, data []byte, status int) {
 	x.request("PATCH", data, map[string]string{"Upload-Offset": fmt.Sprint(offset), "Content-Type": "application/offset+octet-stream", "Upload-Checksum": "sha256 " + base64.StdEncoding.EncodeToString(sum[:])}, status)
 }
 
+func TestUploadUnknownCaller(t *testing.T) {
+	x := newUploadTest(t)
+	x.handler = x.s.Handler(0)
+	x.create(0, sha256.Sum256(nil), 403)
+	require.NoDirExists(t, x.s.root)
+}
+
 func TestUploadResumeAndChannelNotice(t *testing.T) {
 	x := newUploadTest(t)
 	sum := sha256.Sum256([]byte("abcd"))
 	x.create(4, sum, 201)
-	x.patch(0, []byte("ab"), 401)
+	x.handler = x.s.Handler(0)
+	x.patch(0, []byte("ab"), 403)
+	x.request("HEAD", nil, nil, 403)
+	x.request("DELETE", nil, nil, 403)
+	x.handler = x.s.Handler(Operator)
 	x.patch(0, []byte("ab"), 204)
 	x.patch(2, []byte("cd"), 460)
 	require.Empty(t, x.session.received)
-	dir := filepath.Join(filepath.Dir(x.s.root), inboxDir, "worker")
+	dir := filepath.Join(filepath.Dir(x.s.root), egress.InboxDir, "worker")
 	require.NoDirExists(t, dir)
 	part := filepath.Join(x.s.root, filepath.Base(x.url), "part")
 	require.NoError(t, os.WriteFile(part, []byte("abc"), 0600))
@@ -118,7 +133,7 @@ func TestUploadResumeAndChannelNotice(t *testing.T) {
 	b, err := os.ReadFile(a.Ref)
 	require.NoError(t, err)
 	require.Equal(t, sum, sha256.Sum256(b))
-	require.Equal(t, []string{"worker " + mediaText("file", a, 4, "hello")}, x.session.received)
+	require.Equal(t, []string{"worker " + MediaText("file", a, 4, "hello")}, x.session.received)
 }
 
 func TestUploadLimitCancelExpiryAndRefusals(t *testing.T) {
@@ -208,7 +223,12 @@ func TestUploadReceiveFailure(t *testing.T) {
 		}
 		data := []byte("ab")
 		x.create(2, sha256.Sum256(data), 201)
-		x.patch(0, data, 422)
+		if stored {
+			x.patch(0, data, 424)
+			require.Equal(t, "failed", x.request("HEAD", nil, nil, 200).Header().Get("Upload-Delivery"))
+		} else {
+			x.patch(0, data, 422)
+		}
 		require.NotEmpty(t, path)
 		if stored {
 			got, err := os.ReadFile(path)

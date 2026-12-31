@@ -27,7 +27,7 @@
           if (run !== generation) return;
           hash.update(bytes);
           checksums.set(offset, btoa(String.fromCharCode(...sha256(bytes))));
-          progress = (offset + bytes.length) / file.size;
+          progress = (offset + bytes.length) / (2 * file.size);
         }
         const digest = bytesToHex(hash.digest());
         const metadata = { agent, filename: file.name, filetype: file.type || "application/octet-stream", caption, sha256: digest };
@@ -53,20 +53,21 @@
           },
           onShouldRetry(error) {
             const code = error.originalResponse?.getStatus() ?? 0;
-            return !code || code === 460 || code === 409 || (code >= 500 && code !== 507);
+            return !code || code === 460 || (code === 409 && error.originalRequest?.getMethod() === "PATCH") || (code >= 500 && code !== 507);
           },
           onProgress(sent, total) {
-            progress = sent / (total || 1);
+            progress = 0.5 + sent / (2 * (total || 1));
             status = sent === total ? "Verifying" : "Uploading";
           },
           onError(error) {
             status = "causingError" in error && error.causingError?.message === "Sign in again to resume"
               ? error.causingError.message
               : ("originalResponse" in error && error.originalResponse?.getBody()) || error.message;
+            if ("originalResponse" in error && error.originalResponse?.getStatus() === 424) finished = true;
             stopped = true;
           },
-          onSuccess() {
-            status = "Sent";
+          onSuccess({ lastResponse }) {
+            status = lastResponse.getHeader("Upload-Delivery") === "failed" ? "Saved, delivery failed" : "Sent";
             progress = 1;
             finished = true;
           },
@@ -75,7 +76,6 @@
         if (run !== generation) return;
         if (previous) client.resumeFromPreviousUpload(previous);
         upload = client;
-        progress = 0;
       }
       status = "Uploading";
       upload.start();

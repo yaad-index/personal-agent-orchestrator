@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/upload"
 )
 
 // inboxDir is the inbox's directory in the state directory.
@@ -119,7 +119,7 @@ func (b *inbox) Take(ctx context.Context, in comm.MediaInbound) (comm.MediaTaken
 	}
 	stored := core.Attachment{Name: in.Attachment.Name, MIME: in.Attachment.MIME, Ref: path}
 	if !spoken {
-		return comm.MediaTaken{Text: mediaText(in.Kind, stored, int64(len(data)), in.Caption), Attachment: stored}, nil
+		return comm.MediaTaken{Text: upload.MediaText(in.Kind, stored, int64(len(data)), in.Caption), Attachment: stored}, nil
 	}
 	text, err := b.speech.Transcribe(ctx, in.Attachment.Name, data)
 	if err != nil {
@@ -151,22 +151,6 @@ func spokenText(kind string, a core.Attachment, said, caption string) string {
 	return out
 }
 
-var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-
-// keptName is a sent file's name made safe to keep: no directory, no leading
-// dot, only plain characters, and not too long.
-func keptName(name string) string {
-	name = unsafeName.ReplaceAllString(filepath.Base(name), "_")
-	name = strings.TrimLeft(name, "._")
-	if len(name) > 80 {
-		name = name[len(name)-80:]
-	}
-	if name == "" {
-		name = "file"
-	}
-	return name
-}
-
 // keep writes data as a new file in the agent's inbox, never over another,
 // and says where.
 func (b *inbox) keep(agent, name string, data []byte) (string, error) {
@@ -178,7 +162,7 @@ func (b *inbox) keep(agent, name string, data []byte) (string, error) {
 	if _, err := rand.Read(r[:]); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, b.now().UTC().Format("20060102T150405Z")+"-"+hex.EncodeToString(r[:])+"-"+keptName(name))
+	path := filepath.Join(dir, b.now().UTC().Format("20060102T150405Z")+"-"+hex.EncodeToString(r[:])+"-"+upload.KeptName(name))
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
@@ -193,31 +177,6 @@ func (b *inbox) keep(agent, name string, data []byte) (string, error) {
 		return "", err
 	}
 	return path, nil
-}
-
-// mediaText is what the agent reads in an attachment's place: what it is and
-// where to open it, then the caption sent with it.
-func mediaText(kind string, a core.Attachment, size int64, caption string) string {
-	var head string
-	if kind == "photo" {
-		head = fmt.Sprintf("[photo: %s]", a.Ref)
-	} else {
-		head = fmt.Sprintf("[%s %s (%s, %s): %s]", kind, a.Name, a.MIME, humanSize(size), a.Ref)
-	}
-	if caption = strings.TrimSpace(caption); caption != "" {
-		return head + "\n" + caption
-	}
-	return head
-}
-
-func humanSize(n int64) string {
-	switch {
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.0f KB", float64(n)/(1<<10))
-	}
-	return fmt.Sprintf("%d bytes", n)
 }
 
 // sweep removes media kept longer than keep from every agent's inbox, and an

@@ -1,4 +1,4 @@
-package daemon
+package upload
 
 import (
 	"context"
@@ -22,14 +22,41 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/rejected"
 )
 
-type uploadServer struct {
+// Caller is supplied by the authenticated API surface.
+type Caller uint8
+
+const Operator Caller = 1
+
+func New(stateDir string, limitBytes int64, reg *registry.Registry, rejects *rejected.Store, receive func(context.Context, comm.Inbound) (comm.Delivery, error)) *Server {
+	return &Server{root: filepath.Join(stateDir, "uploads"), limit: limitBytes, reg: reg, rejects: rejects, receive: receive}
+}
+
+// Handler binds the authenticated caller. Creation names the target in
+// metadata. Later requests use only the persisted target.
+func (s *Server) Handler(caller Caller) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { s.serve(w, r, caller) }
+}
+
+func (s *Server) authorize(w http.ResponseWriter, caller Caller, u upload) bool {
+	if caller != Operator {
+		w.WriteHeader(http.StatusForbidden)
+		return false
+	}
+	if _, _, ok := s.reg.Lookup(u.Agent); !ok {
+		s.refuse(w, u, 404, "Unknown or ended agent")
+		return false
+	}
+	return true
+}
+
+type Server struct {
 	root    string
 	limit   int64
 	reg     *registry.Registry
@@ -43,10 +70,10 @@ type upload struct {
 	Agent, Name, MIME, Caption, Digest string
 	Metadata                           string
 	Length, Offset                     int64
-	Done                               bool
+	Done, DeliveryFailed               bool
 }
 
-func (s *uploadServer) refuse(w http.ResponseWriter, u upload, status int, reason string) {
+func (s *Server) refuse(w http.ResponseWriter, u upload, status int, reason string) {
 	if err := s.rejects.Record("ui", "operator", "", rejected.Message, reason, u.Agent+": "+u.Name); err != nil {
 		slog.Error("record upload refusal", "error", err)
 	}
@@ -67,7 +94,7 @@ func (u upload) save(dir string) error {
 	return os.Rename(tmp, filepath.Join(dir, "info"))
 }
 
-func (s *uploadServer) serve(w http.ResponseWriter, r *http.Request) {
+func (s *Server) serve(w http.ResponseWriter, r *http.Request, caller Caller) {
 	h := w.Header()
 	h.Set("Tus-Resumable", "1.0.0")
 	h.Set("Tus-Version", "1.0.0")
@@ -83,9 +110,9 @@ func (s *uploadServer) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(412)
 		return
 	}
-	id := strings.TrimPrefix(r.URL.Path, "/v1/uploads/")
+	id := r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]
 	if id == "" && r.Method == "POST" {
-		s.create(w, r)
+		s.create(w, r, caller)
 		return
 	}
 	key, err := hex.DecodeString(id)
@@ -101,6 +128,9 @@ func (s *uploadServer) serve(w http.ResponseWriter, r *http.Request) {
 	data, err := os.ReadFile(filepath.Join(dir, "info"))
 	if err != nil || json.Unmarshal(data, &u) != nil {
 		w.WriteHeader(404)
+		return
+	}
+	if !s.authorize(w, caller, u) {
 		return
 	}
 	switch r.Method {
@@ -121,6 +151,9 @@ func (s *uploadServer) serve(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(404)
 				return
 			}
+		}
+		if u.DeliveryFailed {
+			h.Set("Upload-Delivery", "failed")
 		}
 		h.Set("Upload-Metadata", u.Metadata)
 		h.Set("Upload-Length", strconv.FormatInt(u.Length, 10))
@@ -153,7 +186,7 @@ func (s *uploadServer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *uploadServer) create(w http.ResponseWriter, r *http.Request) {
+func (s *Server) create(w http.ResponseWriter, r *http.Request, caller Caller) {
 	m := map[string]string{}
 	for field := range strings.SplitSeq(r.Header.Get("Upload-Metadata"), ",") {
 		k, v, _ := strings.Cut(strings.TrimSpace(field), " ")
@@ -182,8 +215,7 @@ func (s *uploadServer) create(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, u, 400, "Invalid file metadata")
 		return
 	}
-	if _, _, ok := s.reg.Lookup(u.Agent); !ok {
-		s.refuse(w, u, 404, "Unknown or ended agent")
+	if !s.authorize(w, caller, u) {
 		return
 	}
 	if n > s.limit {
@@ -211,11 +243,11 @@ func (s *uploadServer) create(w http.ResponseWriter, r *http.Request) {
 	if n == 0 && !s.finish(w, r, dir, &u) {
 		return
 	}
-	w.Header().Set("Location", "/v1/uploads/"+id)
+	w.Header().Set("Location", r.URL.Path+id)
 	w.WriteHeader(201)
 }
 
-func (s *uploadServer) patch(w http.ResponseWriter, r *http.Request, dir string, u *upload) bool {
+func (s *Server) patch(w http.ResponseWriter, r *http.Request, dir string, u *upload) bool {
 	alg, sum, _ := strings.Cut(r.Header.Get("Upload-Checksum"), " ")
 	var h hash.Hash
 	switch alg {
@@ -268,7 +300,7 @@ func (s *uploadServer) patch(w http.ResponseWriter, r *http.Request, dir string,
 	return true
 }
 
-func (s *uploadServer) finish(w http.ResponseWriter, r *http.Request, dir string, u *upload) bool {
+func (s *Server) finish(w http.ResponseWriter, r *http.Request, dir string, u *upload) bool {
 	part := filepath.Join(dir, "part")
 	f, err := os.Open(part)
 	if err != nil {
@@ -288,17 +320,17 @@ func (s *uploadServer) finish(w http.ResponseWriter, r *http.Request, dir string
 		s.refuse(w, *u, 404, "Unknown or ended agent")
 		return false
 	}
-	dest := filepath.Join(filepath.Dir(s.root), inboxDir, u.Agent)
-	path := filepath.Join(dest, time.Now().UTC().Format("20060102T150405Z")+"-"+filepath.Base(dir)+"-"+keptName(u.Name))
+	dest := filepath.Join(filepath.Dir(s.root), egress.InboxDir, u.Agent)
+	path := filepath.Join(dest, time.Now().UTC().Format("20060102T150405Z")+"-"+filepath.Base(dir)+"-"+KeptName(u.Name))
 	if os.MkdirAll(dest, 0700) != nil || os.Rename(part, path) != nil {
 		s.refuse(w, *u, 500, "Cannot save file to inbox")
 		return false
 	}
 	a := core.Attachment{Name: u.Name, MIME: u.MIME, Ref: path}
 	d, err := s.receive(context.WithoutCancel(r.Context()), comm.Inbound{
-		Source: local.Source, Sender: "operator", Kind: core.MessageContent,
+		Source: "local", Sender: "operator", Kind: core.MessageContent,
 		Target: core.Target{Kind: core.ByName, Value: u.Agent},
-		Text:   mediaText("file", a, n, u.Caption), Attachments: []core.Attachment{a},
+		Text:   MediaText("file", a, n, u.Caption), Attachments: []core.Attachment{a},
 	})
 	if err != nil {
 		_ = os.Remove(path)
@@ -308,20 +340,26 @@ func (s *uploadServer) finish(w http.ResponseWriter, r *http.Request, dir string
 	}
 	// Keep only a receipt so HEAD after a lost final response sees completion.
 	u.Done = true
+	// The notice already references the file even when launch failed.
+	var deliveryErr error
+	for _, res := range d.Results {
+		if res.Err != nil {
+			deliveryErr = res.Err
+			break
+		}
+	}
+	u.DeliveryFailed = deliveryErr != nil
 	if err = u.save(dir); err != nil {
 		_ = os.RemoveAll(dir)
 	}
-	// Receive stores the notice before attempting delivery. Its file must remain available.
-	for _, res := range d.Results {
-		if res.Err != nil {
-			http.Error(w, "File saved but delivery failed: "+res.Err.Error(), http.StatusUnprocessableEntity)
-			return false
-		}
+	if deliveryErr != nil {
+		http.Error(w, "File saved but delivery failed: "+deliveryErr.Error(), http.StatusFailedDependency)
+		return false
 	}
 	return true
 }
 
-func (s *uploadServer) clean(ctx context.Context) {
+func (s *Server) Clean(ctx context.Context) {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
 	for {
@@ -334,7 +372,7 @@ func (s *uploadServer) clean(ctx context.Context) {
 	}
 }
 
-func (s *uploadServer) sweep(now time.Time) {
+func (s *Server) sweep(now time.Time) {
 	entries, _ := os.ReadDir(s.root)
 	for _, entry := range entries {
 		key, err := hex.DecodeString(entry.Name())
