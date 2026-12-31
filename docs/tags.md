@@ -458,7 +458,7 @@ Each tool takes a `name` and a single `yaml` mapping. Omit `yaml` for removal.
 
 For operator triggers use [the existing trigger tools](tasks.md).
 
-Before anything goes to the gate, pao checks the whole change as a load would. A change that would not load is refused and nothing is written. If the configuration on disk changes while you are being asked, the change is refused too, and the agent must ask again. pao rewrites only the `accounts:`, `tags:`, `gate:`, `secrets:` and `mcp_upstreams:` keys of `pao.yaml`, and keeps every other key and comment as you wrote them. Every other key stays yours alone.
+Before anything goes to the gate, pao checks the whole change as a load would. A change that would not load is refused and nothing is written. If the configuration on disk changes while you are being asked, the change is refused too, and the agent must ask again. pao rewrites a key of `pao.yaml` as a whole node edit and keeps every other key and comment as you wrote them. `hosts:`, `listen:` and `mcp_bindable:` stay yours alone: no tool writes them.
 
 On a configuration folder inside a git working tree (a [git-sourced folder](running.md#a-configuration-folder-in-git)), an allowed change is committed once it is written, as its own commit naming the act and the agent, and pushed to the branch's remote, so the folder stays clean and `pao config sync` keeps working. The commit uses the working tree's own branch, remote, git identity and credentials (a fallback name of `pao` only where the tree has no identity configured). A file git ignores, or one that was there already but untracked, is written but left out of the commit, so nothing you keep out of the repository is put in it. If the push fails, the commit stays and the next `pao config sync` pushes it before it fetches. If the commit itself fails (a hook refusing it, say), the change stays written but uncommitted, and pao tells you: commit or discard it before the next sync. The result's note says which happened. A folder not in git is written as before, with no commit.
 
@@ -505,6 +505,23 @@ like any other change on a git-sourced folder.
 The result reports whether the definition was unchanged or applied and
 includes a note when a restart or reload is needed. A running session keeps
 its launch settings. New launches read the updated profile.
+
+### Managing the gate and other settings from an agent
+
+These tools take a `name` and a `yaml` value, as the others do.
+
+| Tool | Gate action | Takes |
+|---|---|---|
+| `set_danger_group` | `pao.node_root.set_danger_group` | a group name and its whole mapping: `level`, `description`, and `tools`, `commands`, `flagged` or `matches` |
+| `remove_danger_group` | `pao.node_root.remove_danger_group` | a group name only |
+| `set_gate_setting` | `pao.node_root.set_gate_setting` | one of `ask_timeout`, `auto_allow`, `auto_floor`, `exec` and `levels`, and its value; no `yaml` removes it |
+| `set_node_setting` | `pao.node_admin.set_node_setting` or `pao.node_root.set_node_setting` | a top-level key of `pao.yaml` and its whole value; no `yaml` removes it |
+
+The danger group and gate setting tools are offered only to a node-root agent. A group named like one pao ships replaces it, and removing it brings the shipped one back.
+
+`set_node_setting` sets any key of `pao.yaml` that has no tool of its own. `hosts:` and `listen:` are not among them: a wrong value there can cut the node off, so they stay yours. Nor is `mcp_bindable:`, nor a key with its own tools (`accounts:`, `tags:`, `gate:`, `secrets:`, `mcp_upstreams:`). A setting that holds a credential, a path pao trusts, the network fence or what runs without the gate needs `node: root`: `bindings`, `channels`, `egress_lan`, `logs`, `managed`, `node`, `owner`, `profile_defaults`, `profiles_dir`, `providers`, `self_update`, `skills`, `speech`, `ssh`, `state_dir`, `tmux_socket`, `token_env` and `unattended_tags`. The rest, such as `budget`, `priorities`, `tasks` and `temp`, needs `node: admin`. For example, `{"name":"budget","yaml":"poll: 10m"}`. Most of these settings are taken at start, so the result says `written, takes effect at next restart`.
+
+Access grants and remembered allows are `operate_node` operations, all `node: root`: `grant` takes the grant as `body` (`subject`, `kind`, and `name` or `tag`), `revoke_grant` takes the same fields as `query`, and `remember` adds an allow as an "always" answer would, with `body` naming the `tool` and either the exact `input` or a `command` with its `scope`. `forget` takes one back ([node-operations.md](node-operations.md)).
 
 ### Managing proxied MCP servers from an agent
 

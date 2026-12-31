@@ -43,16 +43,17 @@ Names without a tool prefix in this table are operations of `operate_node`.
 | Node, Updates | run, version, reload | node, updates, check_update, reload, config_rollback, `restart_node`, `update_node` |
 | Profiles, LaunchProfiles, LaunchProfileView | agent, spawn | profiles, profile, launch_profiles, launch_profile, launch_failures, spawn, start, stop, resume, restart, `create_profile`, `edit_profile`, `remove_profile` |
 | Tags | | tags, bundles, `read_tag`, `create_tag`, `edit_tag`, `remove_tag` |
-| Access, Bindings | access, identity, channel, bindings | people, handles, grants, delete_person, chat_level, bindings, defaults, channels and related changes below. `create_person`, `edit_person`, `create_channel`, `edit_channel`, `remove_channel`, `set_routes`. Grant writes belong to #926. |
+| Access, Bindings | access, identity, channel, bindings | people, handles, grants, grant, revoke_grant, delete_person, chat_level, bindings, defaults, channels and related changes below. `create_person`, `edit_person`, `create_channel`, `edit_channel`, `remove_channel`, `set_routes`. |
 | Agents, Watch, Conversations | chat, message, kill, collect, agents, stream, watch, attach, view | node, agents, message, kill, collect, stream, watch, session, view, channel_config, defaults, bindings |
 | Harvests, HarvestView, Rejected | harvests, inbound | harvests, lineage, harvest, harvest_file, delete_harvest, rejected |
 | Tasks, NewTask, TaskView | tasks | tasks, task, create_task, edit_task, priority and the task actions below |
-| Advanced, Skills, Approvals, Login, Caveats | config, budget, upstream | config_check, config_sync, config_rollback, upgrade, migrate_profiles, migrate_workflows, budget, skills, questions, decide, remembered, forget, rules, caveats, backends. `create_account`, `edit_account`, `remove_account`, `create_mcp_upstream`, `edit_mcp_upstream`, `remove_mcp_upstream`. Interactive login and upstream authorization require a human. |
+| Advanced, Skills, Approvals, Login, Caveats | config, budget, upstream | config_check, config_sync, config_rollback, upgrade, migrate_profiles, migrate_workflows, budget, skills, questions, decide, remembered, remember, forget, rules, caveats, backends. `set_danger_group`, `remove_danger_group`, `set_gate_setting`, `set_node_setting`, `create_account`, `edit_account`, `remove_account`, `create_mcp_upstream`, `edit_mcp_upstream`, `remove_mcp_upstream`. Interactive login and upstream authorization require a human. |
 | Diagnostics | hook, egress-exec, egress-connect, statusline | diagnose_hook, diagnose_egress, diagnose_statusline |
 
 Secret values, including one-time identity invitation and channel claim
-tokens, stay with the operator. Configuration keys without an editor,
-trusted rules, grants, secrets entries and gate policy are tracked in #926.
+tokens, stay with the operator, as do the `hosts:`, `listen:` and
+`mcp_bindable:` keys of `pao.yaml`, which no tool writes. Secret entries are
+tracked in #926.
 
 ## Inputs and results
 
@@ -117,6 +118,7 @@ A dash indicates an operation implemented directly by the daemon.
 | `dismiss_task` | admin | `POST tasks/{name}/dismiss` |
 | `edit_task` | admin | `PATCH tasks/{name}` |
 | `forget` | root | `DELETE policy/remembered` |
+| `grant` | root | `POST access/grants` |
 | `grants` | admin | `GET access/grants` |
 | `handles` | admin | `GET identity/bindings` |
 | `harvest` | admin | `GET harvests/{name}` |
@@ -149,6 +151,7 @@ A dash indicates an operation implemented directly by the daemon.
 | `questions` | admin | `GET questions` |
 | `reject_task` | admin | `POST tasks/{name}/reject` |
 | `rejected` | admin | `GET inbound/rejected` |
+| `remember` | root | `POST policy/remembered` |
 | `release_task` | admin | `POST tasks/{name}/release` |
 | `reload` | root | `POST reload` |
 | `remembered` | admin | `GET policy/remembered` |
@@ -158,6 +161,7 @@ A dash indicates an operation implemented directly by the daemon.
 | `resume_task` | admin | `POST tasks/{name}/resume` |
 | `retag` | root | `PATCH agents/{name}/tags` |
 | `retry_task` | admin | `POST tasks/{name}/retry` |
+| `revoke_grant` | root | `DELETE access/grants` |
 | `revoke_invitation` | root | `DELETE identity/invitations/{name}` |
 | `rules` | admin | `GET policy/rules` |
 | `session` | admin | `GET agents/{name}/session` |

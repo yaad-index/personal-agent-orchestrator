@@ -11,13 +11,19 @@ import (
 )
 
 // paoNote is put once at the top of pao.yaml when pao first rewrites one of its
-// keys, so whoever reads the file knows the rest is theirs. pao rewrites the
+// keys, so whoever reads the file knows what is theirs. pao rewrites the
 // accounts: key (ADR-0133 point 6), the tags:, gate: and secrets: keys
-// (ADR-0137 point 8) and the mcp_upstreams: key (ADR-0138 point 1), each as a YAML node edit that keeps every other key and
-// comment.
+// (ADR-0137 point 8), the mcp_upstreams: key (ADR-0138 point 1) and every
+// other key but OperatorKeys (ADR-0137 point 8), each as a YAML node edit that
+// keeps every other key and comment.
 const (
-	paoMarker = "pao rewrites only the accounts:, tags:, gate:, secrets: and mcp_upstreams: keys of this file"
+	paoMarker = "pao rewrites the keys of this file other than hosts:, listen: and mcp_bindable:"
 	paoNote   = "# " + paoMarker + ", when they are changed\n# through its management surfaces; everything else, comments included, is left as written."
+
+	// earlierPaoNote is the note pao put while it rewrote only accounts:,
+	// tags:, gate:, secrets: and mcp_upstreams:. It is replaced by paoNote
+	// rather than kept beside it.
+	earlierPaoNote = "# pao rewrites only the accounts:, tags:, gate:, secrets: and mcp_upstreams: keys of this file, when they are changed\n# through its management surfaces; everything else, comments included, is left as written."
 
 	// prevPaoNote is the note pao put before it rewrote mcp_upstreams:
 	// (ADR-0138). It is replaced by paoNote rather than kept beside it.
@@ -28,7 +34,7 @@ const (
 	oldPaoNote = "# pao rewrites only the accounts: key of this file, when accounts are changed\n# in its management UI; everything else, comments included, is left as written."
 )
 
-// The keys of pao.yaml pao rewrites. Every other key is the operator's alone.
+// The keys of pao.yaml pao rewrites with an editor of their own.
 const (
 	KeyAccounts = "accounts"
 	KeyTags     = "tags"
@@ -36,8 +42,15 @@ const (
 	KeySecrets  = "secrets"
 )
 
-// RewrittenKeys are the keys of pao.yaml pao may rewrite, sorted.
-var RewrittenKeys = []string{KeyAccounts, KeyGate, KeyMCPUpstreams, KeySecrets, KeyTags}
+// RewrittenKeys are the keys of pao.yaml pao may rewrite, sorted: those with
+// an editor of their own and SettingKeys. OperatorKeys are never among them.
+var RewrittenKeys = rewrittenKeys()
+
+func rewrittenKeys() []string {
+	out := append([]string{KeyAccounts, KeyGate, KeyMCPUpstreams, KeySecrets, KeyTags}, SettingKeys...)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
 
 // rootOf returns the top-level mapping of a parsed file, making one of an empty
 // file.
@@ -139,6 +152,7 @@ func withKey(b []byte, key string, val *yaml.Node) ([]byte, error) {
 	}
 	if !strings.Contains(doc.HeadComment, paoMarker) {
 		head := strings.Replace(doc.HeadComment, oldPaoNote, "", 1)
+		head = strings.Replace(head, earlierPaoNote, "", 1)
 		head = strings.TrimSpace(strings.Replace(head, prevPaoNote, "", 1))
 		note := paoNote
 		if head != "" {

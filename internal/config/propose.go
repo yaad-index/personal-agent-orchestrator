@@ -72,26 +72,32 @@ func (p *Proposal) PaoKeys() []string {
 
 // Tier is the tier the proposal needs (ADR-0137 point 1), with why for
 // NodeRoot: ChangeTier of the configuration before and after, and NodeRoot too
-// for any rewrite of the gate: or secrets: key of pao.yaml, even one whose
-// effect is what the defaults already were.
+// for any rewrite of the gate:, secrets: or mcp_upstreams: key of pao.yaml,
+// or of a setting that holds a key in all but name (rootSettings), even one
+// whose effect is what the defaults already were.
 func (p *Proposal) Tier() (NodeTier, []string) {
 	t, why := ChangeTier(p.Before, p.After)
 	for _, k := range p.PaoKeys() {
-		if (k == KeyGate || k == KeySecrets || k == KeyMCPUpstreams) && !slices.Contains(why, keyWhy(k)) {
-			t, why = NodeRoot, append(why, keyWhy(k))
+		if w := keyWhy(k); w != "" && !slices.Contains(why, w) {
+			t, why = NodeRoot, append(why, w)
 		}
 	}
 	return t, why
 }
 
+// keyWhy is why a rewrite of the top-level key k of pao.yaml is a node-root
+// change whatever it does, empty for a key whose tier is judged by what the
+// change does alone.
 func keyWhy(k string) string {
 	switch k {
 	case KeyGate:
 		return "it changes the gate's settings"
 	case KeyMCPUpstreams:
 		return "it changes the proxied MCP servers"
+	case KeySecrets:
+		return "it changes the secret entries"
 	}
-	return "it changes the secret entries"
+	return rootSettings[k]
 }
 
 // Propose applies c to a candidate of the configuration and checks the whole

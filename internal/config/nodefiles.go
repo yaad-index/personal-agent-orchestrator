@@ -21,6 +21,8 @@ const (
 	Create  Edit = "create"
 	Replace Edit = "edit"
 	Remove  Edit = "remove"
+	// Set creates the entry or replaces the one there.
+	Set Edit = "set"
 )
 
 func (e Edit) check(name string, exists bool) error {
@@ -33,6 +35,7 @@ func (e Edit) check(name string, exists bool) error {
 		if !exists {
 			return fmt.Errorf("%q does not exist", name)
 		}
+	case Set:
 	default:
 		return fmt.Errorf("unknown edit %q", e)
 	}

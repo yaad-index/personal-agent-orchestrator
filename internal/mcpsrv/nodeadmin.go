@@ -88,6 +88,25 @@ var nodeTools = []nodeTool{
 	{"create_tag", config.Create, config.EditTag, "Create a new tag from a YAML bundle mapping. Setting node, mode or groups requires node-root."},
 	{"edit_tag", config.Replace, config.EditTag, "Replace an existing tag with a complete YAML bundle mapping. Changing or dropping node, mode or groups requires node-root."},
 	{"remove_tag", config.Remove, config.EditTag, "Remove an existing tag. Removing node, mode or groups requires node-root. Supply only the name."},
+	{"set_node_setting", config.Set, setOrRemove(config.EditNodeSetting), "Set one top-level key of pao.yaml that has no tool of its own (" + strings.Join(config.SettingKeys, ", ") + ") to the YAML value given, whole; omit yaml to remove it, back to its default. hosts, listen and mcp_bindable stay the operator's. A key that holds a credential, a path pao trusts, the network fence or what runs without the gate requires node-root; the gate is told which and why."},
+}
+
+// rootNodeTools change the node's keys alone (ADR-0137 point 1), so they are
+// offered only while the caller carries a node-root tag.
+var rootNodeTools = []nodeTool{
+	{"set_danger_group", config.Set, config.EditDangerGroup, "Create or replace one of the node's danger groups under gate.groups with its complete YAML mapping: level, description (needed for red), and tools, commands, flagged or matches. A group named as one pao ships replaces it."},
+	{"remove_danger_group", config.Remove, config.EditDangerGroup, "Remove one of the node's danger groups from gate.groups, so pao's shipped group of that name, if any, applies again. Supply only the name."},
+	{"set_gate_setting", config.Set, setOrRemove(config.EditGateSetting), "Set one setting of gate (" + strings.Join(config.GateSettings, ", ") + ") to the YAML value given, whole; omit yaml to remove it, back to its default. Danger groups are set with set_danger_group."},
+}
+
+// setOrRemove is a set of name to the YAML given, or its removal when none is.
+func setOrRemove(edit func(config.Edit, string, string) config.Change) func(config.Edit, string, string) config.Change {
+	return func(e config.Edit, name, text string) config.Change {
+		if e == config.Set && strings.TrimSpace(text) == "" {
+			return edit(config.Remove, name, "")
+		}
+		return edit(e, name, text)
+	}
 }
 
 type readTagInput struct {
@@ -231,18 +250,24 @@ func (s *Server) syncNodeTools(o *offer, enabled, root bool) {
 			o.srv.RemoveTools(tool.name)
 			continue
 		}
-		mcp.AddTool(o.srv, &mcp.Tool{Name: tool.name, Description: tool.description + " Every change goes to the node administration gate."},
-			func(ctx context.Context, req *mcp.CallToolRequest, in nodeInput) (*mcp.CallToolResult, nodeOutput, error) {
-				out, err := s.admin.Write(ctx, subject(req), tool.name, tool.change(tool.edit, in.Name, in.YAML))
-				if err != nil {
-					return nil, nodeOutput{}, err
-				}
-				if out.Result.Applied && s.adminApplied != nil {
-					s.adminApplied()
-				}
-				return nil, nodeOutput{Unchanged: out.Unchanged, Applied: out.Result.Applied, Note: out.Result.Note}, nil
-			})
+		s.addNodeTool(o, tool)
 	}
+}
+
+// addNodeTool offers tool, each call a write through the node administration
+// gate.
+func (s *Server) addNodeTool(o *offer, tool nodeTool) {
+	mcp.AddTool(o.srv, &mcp.Tool{Name: tool.name, Description: tool.description + " Every change goes to the node administration gate."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in nodeInput) (*mcp.CallToolResult, nodeOutput, error) {
+			out, err := s.admin.Write(ctx, subject(req), tool.name, tool.change(tool.edit, in.Name, in.YAML))
+			if err != nil {
+				return nil, nodeOutput{}, err
+			}
+			if out.Result.Applied && s.adminApplied != nil {
+				s.adminApplied()
+			}
+			return nil, nodeOutput{Unchanged: out.Unchanged, Applied: out.Result.Applied, Note: out.Result.Note}, nil
+		})
 }
 
 func (s *Server) syncMCPUpstreamTools(o *offer, enabled bool) {
@@ -250,6 +275,13 @@ func (s *Server) syncMCPUpstreamTools(o *offer, enabled bool) {
 		return
 	}
 	o.root = enabled
+	for _, tool := range rootNodeTools {
+		if !enabled {
+			o.srv.RemoveTools(tool.name)
+			continue
+		}
+		s.addNodeTool(o, tool)
+	}
 	for _, tool := range mcpUpstreamTools {
 		if !enabled {
 			o.srv.RemoveTools(tool.name)

@@ -148,7 +148,7 @@ What alice writes to the bot now goes to `notes`, and its answers come back ther
 Everything the operator decides lives in one folder of text files, so it can sit in git and be handed to an agent. Runtime state (`state_dir`: messages, tokens, harvests, budget figures) is separate, and deleting it loses history, not the node.
 
 ```
-pao.yaml                  node settings                                [you; pao rewrites only accounts:, tags:, gate: and secrets:]
+pao.yaml                  node settings                                [you; pao rewrites all but hosts:, listen: and mcp_bindable:]
 skills/index.yaml         optional skill bundles and their paths       [you]
 access.yaml               grants beyond ownership                      [pao]
 people/<name>/
