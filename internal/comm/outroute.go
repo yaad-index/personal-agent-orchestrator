@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -48,8 +49,9 @@ type target struct {
 // outRoute is where one stored message of an agent's is going, held while the
 // channels are handed it so each can tell its conversations apart.
 type outRoute struct {
-	about   string // A restart notice has the same audience as this agent’s output.
-	targets []target
+	privateSelected *atomic.Bool // Set after the private destination passes inScope.
+	about           string       // A restart notice has the same audience as this agent’s output.
+	targets         []target
 	// covered are the conversations a standing binding of the agent's shows the
 	// output in. A wide target leaves them out: they get the binding's copy.
 	covered map[origin]bool

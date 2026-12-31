@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -60,6 +61,9 @@ func (l *Layer) Tell(ctx context.Context, channel, subject string, m core.Messag
 
 // SendPrivate sends sensitive text to the person's own handle on their base
 // channel. It bypasses storage, notice policy, observers and delivery logs.
+// A group base channel or multiple handles on its provider are refused without fallback.
+// Plain Send avoids recording composite IDs even for a NativeSender. Success means
+// the adapter selected the destination and returned no error, without a delivery receipt.
 func (l *Layer) SendPrivate(ctx context.Context, person, text string) error {
 	unreachable := errors.New("no private conversation")
 	if person == "" || l.identity == nil {
@@ -88,12 +92,16 @@ func (l *Layer) SendPrivate(ctx context.Context, person, text string) error {
 	// address in the route table and discard errors that may echo the text.
 	m := core.Message{ID: "private-" + rand.Text(), Kind: core.MessageSystemEvent, Sender: core.Pao, Text: text}
 	at := origin{channel: ch, conversation: to}
-	l.routes.Store(m.ID, outRoute{targets: []target{{kind: toPersonal, at: at}}})
+	var selected atomic.Bool
+	l.routes.Store(m.ID, outRoute{privateSelected: &selected, targets: []target{{kind: toPersonal, at: at}}})
 	defer l.routes.Delete(m.ID)
 	for _, c := range l.channels {
 		if c.Name() == ch {
 			if err := c.Send(ctx, m); err != nil {
 				return errors.New("private send failed")
+			}
+			if !selected.Load() {
+				return unreachable
 			}
 			return nil
 		}
