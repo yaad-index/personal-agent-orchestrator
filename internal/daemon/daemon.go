@@ -907,6 +907,16 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}},
 	}
 	tasks := &task.Service{
+		AgentOwner: func(name string) string {
+			p, _, ok := reg.Lookup(name)
+			if !ok || p.User == "" {
+				return ""
+			}
+			if p.User == cfg.Orchestrator.Owner {
+				return access.Operator.String()
+			}
+			return access.Person(p.User).String()
+		},
 		CheckProfile: func(name, checkout string, owner access.Subject) error {
 			set, err := mgr.LaunchProfiles()
 			if err != nil {

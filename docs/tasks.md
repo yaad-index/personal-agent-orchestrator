@@ -116,9 +116,7 @@ tags:
 ```
 
 An agent carrying it:
-- lists and reads every task you may see, open or archived: your own, and those whose tags your grants reach, as well as the tasks it would see anyway. It sees no further: a task whose tags your grants do not reach stays out of its sight;
-- may cancel any of those tasks that is not over. The cancel goes to the gate with the task's title and owner, is logged under the agent's name, and the task's owner and its assignee are told, as for any cancel;
-- may comment on, edit and release any of them, as above;
+- sees and may comment on, edit, release and cancel tasks of its own user through the gate. Only agents of the node owner gain this access to operator tasks. A list grant alone allows reading. The agent named as grantor keeps owner actions. Maker alone grants no access.
 - may ask to create your tasks and drafts, promote your drafts, and set and fire your triggers, as below;
 - does nothing else to a task it does not own: it does not report on one, resume one or accept one.
 

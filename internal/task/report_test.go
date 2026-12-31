@@ -178,7 +178,7 @@ func TestTheOwnerOrTheOperatorCancels(t *testing.T) {
 	third, err := s.Create(ctx, access.Agent("bee"), newTask("r"))
 	require.NoError(t, err)
 	_, err = s.Cancel(ctx, access.Operator, third.ID, "")
-	assert.ErrorIs(t, err, ErrNotFound, "but not one it cannot see")
+	assert.NoError(t, err, "operator access is independent of list grants")
 }
 
 func TestAGateRefusedCancelLeavesTheTask(t *testing.T) {

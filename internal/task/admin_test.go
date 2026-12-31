@@ -23,6 +23,12 @@ func adminService(t *testing.T) (*Service, *fakeGate) {
 		"agent:wasp": {tagGrant("agent:wasp", "x")},
 	}
 	s, fg := service(t, g)
+	s.AgentOwner = func(name string) string {
+		if name == "wasp" {
+			return "person:other"
+		}
+		return "operator"
+	}
 	s.Carries = func(agent string) []string {
 		if agent == "boss" {
 			return []string{"taskmaster"}
@@ -41,8 +47,8 @@ func ids(es []Entry) []string {
 	return out
 }
 
-// TestATaskAdminAgentSeesWhatTheOperatorSeesAndNoMore pins ADR-0071 point 2.
-func TestATaskAdminAgentSeesWhatTheOperatorSeesAndNoMore(t *testing.T) {
+// TestATaskAdminAgentSeesItsUsersTasks pins ADR-0071 point 2.
+func TestATaskAdminAgentSeesItsUsersTasks(t *testing.T) {
 	s, fg := adminService(t)
 	ctx := context.Background()
 	mine, err := s.Create(ctx, access.Operator, newTask("r"))
@@ -67,7 +73,7 @@ func TestATaskAdminAgentSeesWhatTheOperatorSeesAndNoMore(t *testing.T) {
 	_, err = s.Get(ctx, boss, bees.ID)
 	assert.NoError(t, err)
 	_, err = s.Get(ctx, boss, wasps.ID)
-	assert.ErrorIs(t, err, ErrNotFound, "a task the operator may not see stays out of sight")
+	assert.ErrorIs(t, err, ErrNotFound, "a different user owns the task")
 
 	wasp, err := s.List(ctx, access.Agent("wasp"))
 	require.NoError(t, err)
@@ -83,8 +89,13 @@ func TestATaskAdminAgentsViewIsReadAfresh(t *testing.T) {
 	ctx := context.Background()
 	boss := access.Agent("boss")
 	for name, change := range map[string]func(*Service){
-		"the operator loses its grant": func(s *Service) {
-			s.Auth = access.Matrix{Grants: grants{"agent:bee": {tagGrant("agent:bee", "r")}}}
+		"the administrator belongs to another user": func(s *Service) {
+			s.AgentOwner = func(name string) string {
+				if name == "boss" {
+					return "person:other"
+				}
+				return "operator"
+			}
 		},
 		"the agent no longer carries the tag": func(s *Service) { s.Carries = func(string) []string { return nil } },
 		"the tag loses its mark":              func(s *Service) { s.TaskAdmin = func(string) bool { return false } },
@@ -249,4 +260,23 @@ func TestADispatchHoldsATaskWhoseTagTheRegistryNoLongerDefines(t *testing.T) {
 	got := get(t, s, tk.ID)
 	assert.Empty(t, got.Assignee)
 	assert.Equal(t, `waiting: undefined tag "r" in node configuration`, got.Log[len(got.Log)-1].Text)
+}
+
+func TestUserAndGrantorAccess(t *testing.T) {
+	s, _ := adminService(t)
+	item := Task{Owner: "person:pat", Grantor: "agent:author", Maker: "agent:boss", Assignee: "wasp", Tags: []string{"r"}}
+	for _, who := range []access.Subject{access.Operator, access.Person("pat"), access.Person("other"), access.Agent("author")} {
+		assert.True(t, s.readable(who, item), who.String())
+		assert.True(t, s.steward(who, item), who.String())
+	}
+	for _, who := range []access.Subject{access.Agent("boss"), access.Person("stranger")} {
+		assert.False(t, s.readable(who, item))
+		assert.False(t, s.steward(who, item))
+	}
+	for _, name := range []string{"bee", "wasp"} {
+		assert.True(t, s.readable(access.Agent(name), item))
+		assert.False(t, s.steward(access.Agent(name), item))
+	}
+	item.Owner = "operator"
+	assert.True(t, s.steward(access.Agent("boss"), item))
 }
