@@ -73,6 +73,8 @@ Behaviour lives in `internal/<concern>`; `cmd/pao` only parses and wires.
   - Before you merge, read the title once more. A title that is not
     conventional is fixed (`gh pr edit <n> --title …`) before the merge, not
     after; once merged, the subject on `main` cannot change.
+  - The `pr-title` check (`.github/workflows/pr-title.yml`) fails a PR whose
+    title, or whose single commit's subject, is not one of these subjects.
 
 ## The management UI
 

@@ -1,0 +1,60 @@
+name: PR title
+
+# A pull request is squash-merged, and release-please reads the squash commit's
+# subject to build the changelog and pick the next version. That subject is the
+# pull request's title, or, for a pull request with one commit, that commit's
+# subject (GitHub's default, unless the merge passes --subject). A subject that
+# is not a conventional commit of a type the release configuration knows is
+# left out of both, so the check refuses a title that is not one, and for a
+# single-commit pull request also a commit subject that is not one.
+#
+# This check reports; it blocks a merge only once `pr-title` is a required
+# status check in the `main` ruleset.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Check the title and a single commit's subject
+        env:
+          # Passed through the environment, never expanded into the script.
+          TITLE: ${{ github.event.pull_request.title }}
+          COMMITS: ${{ github.event.pull_request.commits }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The `type` values of `changelog-sections` in
+          # release-please-config.json. Change both together.
+          types='feat|fix|perf|revert|deps|docs|test|refactor|build|ci|chore|style'
+          conventional() {
+            [[ "$1" =~ ^($types)(\([^()]+\))?!?:\ [^[:space:]].*$ ]]
+          }
+          help="must be '<type>(<optional scope>)!: <description>', with <type> one of: ${types//|/, }. Example: 'fix(tasks): show every task that needs attention'."
+
+          failed=0
+          if conventional "$TITLE"; then
+            echo "Title follows the release-please syntax: $TITLE"
+          else
+            echo "::error title=PR title::Title '$TITLE' $help"
+            failed=1
+          fi
+
+          if [[ "$COMMITS" == 1 ]]; then
+            subject=$(gh api "repos/$REPO/pulls/$NUMBER/commits" --jq '.[0].commit.message | split("\n")[0]')
+            if conventional "$subject"; then
+              echo "The single commit's subject follows the release-please syntax: $subject"
+            else
+              echo "::error title=PR title::This pull request has one commit, and GitHub squashes it under that commit's subject, not the title. Subject '$subject' $help"
+              failed=1
+            fi
+          fi
+          exit "$failed"
