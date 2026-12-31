@@ -447,7 +447,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			// relaunch (ADR-0109). One it gains later is named at its next
 			// start.
 			tags := startTags(agent)
-			env = append(env, orch().EnvOf(tags)...)
 			return append(env, secrets.Env(agent, fileSecrets.Granted(tags))...)
 		}),
 		control.WithCommand(func(p core.Profile) (string, []string, error) {

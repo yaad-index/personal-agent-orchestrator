@@ -281,7 +281,32 @@ If two tags set the same variable, the last tag in that order wins, regardless
 of the order on the agent. For example, `reports` overrides `base`. Changes
 take effect at the next start of the agent session.
 
-Values are literal strings. An empty string sets an empty value, and `$HOME`
+Use `${mount:<at>}` to name a mount by its `at` (the folder's basename by
+default). For example, to share Go caches across development agents:
+
+```yaml
+tags:
+  development:
+    env:
+      GOCACHE: ${mount:cache}/go
+      GOMODCACHE: ${mount:cache}/gomod
+    mounts:
+      - folder: /srv/build-cache
+        at: cache
+        mode: rw
+        concurrent: true
+```
+
+At launch a confined agent gets the absolute path under its workdir, such as
+`/work/agent/cache/go`. An unconfined agent uses `/srv/build-cache/go` directly.
+That exception requires every folder to be referenced by the merged environment
+and explicitly shared for concurrent writes. Memory mounts still require confinement.
+
+pao rejects a name no tag defines at load. Another tag can supply the mount,
+but the agent must carry it at launch. Both errors name the variable and mount.
+Write `$${mount:` for a literal `${mount:`. No other text is expanded.
+
+An empty string sets an empty value, and `$HOME`
 stays literal. Values cannot contain NUL. Use shell variable names such as
 `SERVICE_HOST`. pao rejects names beginning with `PAO_`, names reserved by the
 egress proxy and names used by any secret's `inject.env`.
@@ -502,7 +527,7 @@ An agent carrying either management tier can ask to use these tools.
 Before editing, call `read_tag` with `{}` to list defined tag names in sorted
 order, or with `{"name":"review"}` to get that tag’s complete `yaml` mapping.
 The read uses the saved configuration, including changes awaiting restart.
-Literal `env` settings are part of the bundle. The separate `secrets` list
+Tag `env` settings are part of the bundle. The separate `secrets` list
 contains only names bound to this tag. Leave it out of the mapping passed to
 `edit_tag`. Both reads go through the gate as `pao.node_admin.read_tag`,
 which is green: it runs unasked as any read does ([permissions.md](permissions.md)).
