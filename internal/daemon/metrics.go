@@ -21,10 +21,10 @@ func readMetricsToken(path, operator string) (string, error) {
 		return "", fmt.Errorf("metrics.token_file: %w", err)
 	}
 	tok := strings.TrimSpace(string(b))
-	switch {
-	case tok == "":
+	switch tok {
+	case "":
 		return "", fmt.Errorf("metrics.token_file: %s is empty", path)
-	case tok == operator:
+	case operator:
 		return "", errors.New("metrics.token_file holds the operator's token; give the scraper a token of its own")
 	}
 	return tok, nil
