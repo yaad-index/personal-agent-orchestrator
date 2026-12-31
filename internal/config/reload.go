@@ -49,46 +49,48 @@ const (
 // environment once, holds a live connection, or is made into something at
 // start that nothing makes again. Each says why.
 var orchestratorReach = map[string]Reach{
-	"EgressLAN":       RestartOnly, // the egress plane's networks are made at start
-	"Node":            RestartOnly, // names the local installation
-	"Managed":         RestartOnly, // the file pao writes its managed settings to
-	"AgentsDir":       RestartOnly, // withdrawn and refused at load (ADR-0146)
-	"ProfilesDir":     RestartOnly, // the profile files the UI edits are opened at start
-	"StateDir":        RestartOnly, // every store pao keeps is opened in it at start
-	"Logs":            RestartOnly, // supervisor and daemon install their writers at startup
-	"Metrics":         RestartOnly, // the metrics token is read at start
-	"Owner":           RestartOnly, // the owner's identity record is made at start
-	"Listen":          RestartOnly, // the listening socket the MCP sessions are on
-	"TokenEnv":        RestartOnly, // read from the environment once, then taken out of it
-	"TmuxSocket":      RestartOnly, // the server the running agents' sessions are on
-	"MessageWindow":   RestartOnly, // the message store is opened with it
-	"Level":           Reloadable,
-	"MessagePrefix":   RestartOnly, // the control plane is made with it
-	"NotifyLabel":     Reloadable,
-	"UnattendedTags":  Reloadable,
-	"Hosts":           Reloadable,
-	"SSH":             RestartOnly, // its key is resolved once, at start
-	"Tags":            Reloadable,
-	"Skills":          Reloadable,
-	"Gate":            Reloadable,
-	"Temp":            Reloadable,
-	"ProfileDefaults": Reloadable,
-	"Providers":       RestartOnly, // each holds a live connection, opened at start
-	"Channels":        Reloadable,
-	"MCPBindable":     RestartOnly, // reserves secrets and daemon variables before agents start
-	"MCPUpstreams":    RestartOnly, // each holds a live connection, its credential read from the environment once
-	"Bindings":        RestartOnly, // applied to the channels once, at start
-	"Accounts":        RestartOnly, // the budget book and its readers are made at start
-	"Budget":          RestartOnly, // the budget book polls on the schedule it starts with
-	"SelfUpdate":      RestartOnly, // the self-update looks on the schedule it starts with
-	"Priorities":      Reloadable,
-	"Secrets":         RestartOnly, // read from the environment once, then taken out of it
-	"Speech":          RestartOnly, // the inbox's speech client is made at start
-	"InboxDays":       RestartOnly, // the inbox sweep runs on the schedule it starts with
-	"InboxMaxMB":      RestartOnly, // the inbox is made with it
-	"OutboundFiles":   RestartOnly, // given to the channel layer once, at start
-	"AutoRestart":     Reloadable,
-	"Tasks":           RestartOnly, // the dispatcher is given the silence threshold once, at start
+	"EgressLAN":        RestartOnly, // the egress plane's networks are made at start
+	"Node":             RestartOnly, // names the local installation
+	"Managed":          RestartOnly, // the file pao writes its managed settings to
+	"AgentsDir":        RestartOnly, // withdrawn and refused at load (ADR-0146)
+	"ProfilesDir":      RestartOnly, // the profile files the UI edits are opened at start
+	"StateDir":         RestartOnly, // every store pao keeps is opened in it at start
+	"Logs":             RestartOnly, // supervisor and daemon install their writers at startup
+	"Metrics":          RestartOnly, // the metrics token is read at start
+	"Owner":            RestartOnly, // the owner's identity record is made at start
+	"Listen":           RestartOnly, // the listening socket the MCP sessions are on
+	"TokenEnv":         RestartOnly, // read from the environment once, then taken out of it
+	"TmuxSocket":       RestartOnly, // the server the running agents' sessions are on
+	"MessageWindow":    RestartOnly, // the message store is opened with it
+	"NoticeQuietHours": RestartOnly, // the chat layer parses the window at startup
+	"NoticePerMinute":  RestartOnly, // the chat layer sets its limit at startup
+	"Level":            Reloadable,
+	"MessagePrefix":    RestartOnly, // the control plane is made with it
+	"NotifyLabel":      Reloadable,
+	"UnattendedTags":   Reloadable,
+	"Hosts":            Reloadable,
+	"SSH":              RestartOnly, // its key is resolved once, at start
+	"Tags":             Reloadable,
+	"Skills":           Reloadable,
+	"Gate":             Reloadable,
+	"Temp":             Reloadable,
+	"ProfileDefaults":  Reloadable,
+	"Providers":        RestartOnly, // each holds a live connection, opened at start
+	"Channels":         Reloadable,
+	"MCPBindable":      RestartOnly, // reserves secrets and daemon variables before agents start
+	"MCPUpstreams":     RestartOnly, // each holds a live connection, its credential read from the environment once
+	"Bindings":         RestartOnly, // applied to the channels once, at start
+	"Accounts":         RestartOnly, // the budget book and its readers are made at start
+	"Budget":           RestartOnly, // the budget book polls on the schedule it starts with
+	"SelfUpdate":       RestartOnly, // the self-update looks on the schedule it starts with
+	"Priorities":       Reloadable,
+	"Secrets":          RestartOnly, // read from the environment once, then taken out of it
+	"Speech":           RestartOnly, // the inbox's speech client is made at start
+	"InboxDays":        RestartOnly, // the inbox sweep runs on the schedule it starts with
+	"InboxMaxMB":       RestartOnly, // the inbox is made with it
+	"OutboundFiles":    RestartOnly, // given to the channel layer once, at start
+	"AutoRestart":      Reloadable,
+	"Tasks":            RestartOnly, // the dispatcher is given the silence threshold once, at start
 }
 
 // derived are the fields read from no setting of their own but made from

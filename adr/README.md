@@ -130,6 +130,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0154 — Blocked tasks release their agents](0154-blocked-tasks-release-their-agents.md) (amends 0036 and 0072, #1077)
 - [0155 — Tasks are owned by a user, and a Grantor carries their authorization](0155-tasks-are-owned-by-a-user.md) (amends 0036, 0068, 0071, 0072 and 0073; replaces docs/design/task-ownership.md; #995)
 - [0156 — Operational metrics on the local listener](0156-operational-metrics.md) (#474)
+- [0157 — Limit chat notices and reserve account slots](0157-notice-and-launch-limits.md) (amends 0014, #526)
 - [0158 — Mount paths in tag environment variables and skills](0158-mount-paths-in-tag-env-and-skills.md) (#1106)
 
 ## Withdrawn

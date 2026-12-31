@@ -606,6 +606,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// shown those at or above their chat level (ADR-0148).
 	folders := operationalFolders(cfg.Orchestrator)
 	ensureFolders(folders, ids)
+	if err := layer.SetNoticePolicy(cfg.Orchestrator.NoticeQuietHours, cfg.Orchestrator.NoticePerMinute); err != nil {
+		return err
+	}
 	layer.SetNoticeLog(noticeLog{Folders: folders, ids: ids})
 	node.layer = layer
 	// A host that refuses a secret pao put in is told to the operator, an
@@ -806,6 +809,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	harvests := harvest.New(filepath.Join(cfg.Orchestrator.StateDir, "harvest"), auth)
 	check := nb.tempProfileCheck(orch)
 	mgr := &temp.Manager{
+		MaxAgents: func(name string) uint { a, _ := orch().Account(name); return a.MaxAgents },
 		Loosens:   loosens(orch),
 		Undefined: func(tags []string) (string, bool) { return orch().UndefinedTag(tags) },
 		Launch: func(be string, tags []string) launchcfg.Extra {

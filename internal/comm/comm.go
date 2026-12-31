@@ -180,6 +180,7 @@ type Layer struct {
 	// says which reach their chat (ADR-0148); nil files none and holds none
 	// back. folders are the people whose folder is failing.
 	notices NoticeLog
+	policy  *noticePolicy
 	folders folderFailures
 	shown   shownFor
 }
