@@ -9,20 +9,22 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 type fakeWatch struct {
 	// before is returned without admitting the watch.
 	before error
 	// lines are emitted once admitted, then end is returned.
-	lines []WatchLineJSON
+	lines []apitypes.WatchLineJSON
 	end   error
 	// hold keeps an admitted watch open until the request ends.
 	hold bool
 	got  chan [3]any
 }
 
-func (f *fakeWatch) Watch(ctx context.Context, agent string, level, entries int, opened func(), emit func(WatchLineJSON) error) error {
+func (f *fakeWatch) Watch(ctx context.Context, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error {
 	if f.got != nil {
 		f.got <- [3]any{agent, level, entries}
 	}
@@ -46,12 +48,12 @@ func watchClient(ts string) *Client { return &Client{URL: ts, Token: token} }
 
 func TestAWatchEndedByTheNodeAfterItStartedIsReportedToTheClient(t *testing.T) {
 	_, ts := newServer(t, &fakeLayer{}, WithWatch(&fakeWatch{
-		lines: []WatchLineJSON{{Text: "a", History: true}, {Text: "b"}},
+		lines: []apitypes.WatchLineJSON{{Text: "a", History: true}, {Text: "b"}},
 		end:   errors.New("the transcript closed"),
 	}))
-	var got []WatchLineJSON
-	err := watchClient(ts.URL).Watch(context.Background(), "bee", 2, 3, func(l WatchLineJSON) { got = append(got, l) })
-	assert.Equal(t, []WatchLineJSON{{Text: "a", History: true}, {Text: "b"}}, got)
+	var got []apitypes.WatchLineJSON
+	err := watchClient(ts.URL).Watch(context.Background(), "bee", 2, 3, func(l apitypes.WatchLineJSON) { got = append(got, l) })
+	assert.Equal(t, []apitypes.WatchLineJSON{{Text: "a", History: true}, {Text: "b"}}, got)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the transcript closed", "a watch that ends is told why, not left to look like a quiet agent")
 }
@@ -61,23 +63,23 @@ func TestAWatchRefusedBeforeItStartedIsAStatusWithItsMeaning(t *testing.T) {
 		err  error
 		want string
 	}{
-		{ErrNotFound, "404"}, {ErrBadRequest, "400"}, {ErrBusy, "429"},
+		{apitypes.ErrNotFound, "404"}, {apitypes.ErrBadRequest, "400"}, {apitypes.ErrBusy, "429"},
 	} {
 		_, ts := newServer(t, &fakeLayer{}, WithWatch(&fakeWatch{before: c.err}))
-		err := watchClient(ts.URL).Watch(context.Background(), "bee", 1, 0, func(WatchLineJSON) {})
+		err := watchClient(ts.URL).Watch(context.Background(), "bee", 1, 0, func(apitypes.WatchLineJSON) {})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), c.want)
 	}
 }
 
 func TestAWatchPassesItsAgentLevelAndEntriesAndStopsWhenTheClientDoes(t *testing.T) {
-	f := &fakeWatch{hold: true, lines: []WatchLineJSON{{Text: "x"}}, got: make(chan [3]any, 1)}
+	f := &fakeWatch{hold: true, lines: []apitypes.WatchLineJSON{{Text: "x"}}, got: make(chan [3]any, 1)}
 	_, ts := newServer(t, &fakeLayer{}, WithWatch(f))
 	ctx, stop := context.WithCancel(context.Background())
 	seen := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- watchClient(ts.URL).Watch(ctx, "bee", 2, 7, func(WatchLineJSON) { close(seen) })
+		done <- watchClient(ts.URL).Watch(ctx, "bee", 2, 7, func(apitypes.WatchLineJSON) { close(seen) })
 	}()
 	assert.Equal(t, [3]any{"bee", 2, 7}, <-f.got)
 	select {

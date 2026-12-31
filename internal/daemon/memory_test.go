@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
@@ -37,15 +37,15 @@ func TestATagAddedThatGivesASecondMemoryFolderIsRefused(t *testing.T) {
 	o := config.Orchestrator{Tags: memoryTags()}
 	var kept [][]string
 	a := agentTagger{reg: reg, memory: o.MemoryFolder, retag: func(_ string, tags []string) error { kept = append(kept, tags); return nil }}
-	_, err := a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Add: []string{"m2"}})
+	_, err := a.ChangeAgentTags(context.Background(), "t", apitypes.TagChangeJSON{Add: []string{"m2"}})
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, local.ErrBadRequest), "%v", err)
+	assert.True(t, errors.Is(err, apitypes.ErrBadRequest), "%v", err)
 	assert.ErrorContains(t, err, `agent "t": tags m1, m2 each name a memory folder`)
 	p, _, _ := reg.Lookup("t")
 	assert.Equal(t, []string{"m1"}, p.Tags)
 	assert.Empty(t, kept, "nothing written")
 
-	out, err := a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Add: []string{"m2"}, Remove: []string{"m1"}})
+	out, err := a.ChangeAgentTags(context.Background(), "t", apitypes.TagChangeJSON{Add: []string{"m2"}, Remove: []string{"m1"}})
 	after := out.Tags
 	require.NoError(t, err, "one memory folder swapped for another is one")
 	assert.Equal(t, []string{"m2"}, after)
@@ -61,18 +61,18 @@ func TestAnAgentThatLosesItsMemoryFolderIsRestarted(t *testing.T) {
 	var restarted []string
 	a := agentTagger{reg: reg, memory: o.MemoryFolder, remember: func(_ context.Context, agent string) { restarted = append(restarted, agent) }}
 	ctx := context.Background()
-	_, err := a.ChangeAgentTags(ctx, "t", local.TagChangeJSON{Remove: []string{"plain"}})
+	_, err := a.ChangeAgentTags(ctx, "t", apitypes.TagChangeJSON{Remove: []string{"plain"}})
 	require.NoError(t, err)
-	_, err = a.ChangeAgentTags(ctx, "t", local.TagChangeJSON{Remove: []string{"data"}})
+	_, err = a.ChangeAgentTags(ctx, "t", apitypes.TagChangeJSON{Remove: []string{"data"}})
 	require.NoError(t, err)
 	assert.Empty(t, restarted, "its memory folder is still mounted")
-	_, err = a.ChangeAgentTags(ctx, "t", local.TagChangeJSON{Remove: []string{"m1"}, Add: []string{"m2"}})
+	_, err = a.ChangeAgentTags(ctx, "t", apitypes.TagChangeJSON{Remove: []string{"m1"}, Add: []string{"m2"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"t"}, restarted, "its memory folder moved")
-	_, err = a.ChangeAgentTags(ctx, "t", local.TagChangeJSON{Remove: []string{"m2"}})
+	_, err = a.ChangeAgentTags(ctx, "t", apitypes.TagChangeJSON{Remove: []string{"m2"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"t", "t"}, restarted, "its memory folder is gone")
-	_, err = a.ChangeAgentTags(ctx, "t", local.TagChangeJSON{Add: []string{"m1"}})
+	_, err = a.ChangeAgentTags(ctx, "t", apitypes.TagChangeJSON{Add: []string{"m1"}})
 	require.NoError(t, err)
 	assert.Len(t, restarted, 2, "a memory folder gained is mounted at its next start")
 }
@@ -153,9 +153,9 @@ func TestATaskWhoseOneOffWouldHoldTwoMemoryFoldersWaits(t *testing.T) {
 		cfg.Orchestrator.Tags = memoryTags()
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "Scratch work", Description: "Do it.", Done: "Done.", Tags: []string{"temp", "m1", "m2"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "fake", Title: "Scratch work", Description: "Do it.", Done: "Done.", Tags: []string{"temp", "m1", "m2"}})
 	require.NoError(t, err)
-	var got local.TaskJSON
+	var got apitypes.TaskJSON
 	require.Eventually(t, func() bool {
 		got, err = n.client.Task(ctx, created.ID)
 		if err != nil || len(got.Log) == 0 {
@@ -240,8 +240,8 @@ func TestCodexLaunchProfileMemoryRetag(t *testing.T) {
 	require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 	o := config.Orchestrator{Tags: memoryTags()}
 	a := agentTagger{reg: reg, drivers: compiledBackends().Drivers(), memory: o.MemoryFolder, retag: func(string, []string) error { t.Fatal("unexpected write"); return nil }}
-	_, err := a.ChangeAgentTags(t.Context(), p.Name, local.TagChangeJSON{Add: []string{"m1"}})
-	require.ErrorIs(t, err, local.ErrBadRequest)
+	_, err := a.ChangeAgentTags(t.Context(), p.Name, apitypes.TagChangeJSON{Add: []string{"m1"}})
+	require.ErrorIs(t, err, apitypes.ErrBadRequest)
 	require.ErrorContains(t, err, "do not support memory mounts")
 	got, _, _ := reg.Lookup(p.Name)
 	assert.Equal(t, p.Tags, got.Tags)

@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
@@ -32,19 +32,19 @@ func modeOf(reg *registry.Registry, o orchestrator) func(agent string) core.Mode
 // point 6): its own, the one in effect, and the tags the one in effect is
 // taken from where it is not its own. ok is false for an agent the node does
 // not run.
-func modeView(reg *registry.Registry, o orchestrator, confined func(agent string) bool) func(agent string) (local.AgentModeJSON, bool) {
-	return func(agent string) (local.AgentModeJSON, bool) {
+func modeView(reg *registry.Registry, o orchestrator, confined func(agent string) bool) func(agent string) (apitypes.AgentModeJSON, bool) {
+	return func(agent string) (apitypes.AgentModeJSON, bool) {
 		tags := o().Tags
 		p, _, ok := reg.Lookup(agent)
 		if !ok {
-			return local.AgentModeJSON{}, false
+			return apitypes.AgentModeJSON{}, false
 		}
 		ms := []core.Mode{p.Mode}
 		for _, t := range p.Tags {
 			ms = append(ms, tags[t].Mode)
 		}
 		in := core.Narrowest(ms...)
-		out := local.AgentModeJSON{Set: string(p.Mode), Mode: string(in), Unconfined: in.Confined() && !confined(agent)}
+		out := apitypes.AgentModeJSON{Set: string(p.Mode), Mode: string(in), Unconfined: in.Confined() && !confined(agent)}
 		if in != core.Narrowest(p.Mode) {
 			for _, t := range p.Tags {
 				if tags[t].Mode == in && !slices.Contains(out.From, t) {

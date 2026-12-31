@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
@@ -36,13 +37,13 @@ type noticesAPI struct {
 
 var _ local.NoticesAPI = noticesAPI{}
 
-func (a noticesAPI) Notices(context.Context) ([]local.NoticeJSON, error) {
+func (a noticesAPI) Notices(context.Context) ([]apitypes.NoticeJSON, error) {
 	if a.probe != nil {
 		a.probe()
 	}
-	out := []local.NoticeJSON{}
+	out := []apitypes.NoticeJSON{}
 	for _, n := range a.store.List() {
-		out = append(out, local.NoticeJSON{Key: n.Key, Text: n.Text, Since: n.Since, Rev: n.Rev})
+		out = append(out, apitypes.NoticeJSON{Key: n.Key, Text: n.Text, Since: n.Since, Rev: n.Rev})
 	}
 	return out, nil
 }
@@ -50,9 +51,9 @@ func (a noticesAPI) Notices(context.Context) ([]local.NoticeJSON, error) {
 func (a noticesAPI) DismissNotice(_ context.Context, key string, rev uint64) error {
 	switch err := a.store.Dismiss(key, rev); {
 	case errors.Is(err, notice.ErrNotFound):
-		return fmt.Errorf("notice %q: %w", key, local.ErrNotFound)
+		return fmt.Errorf("notice %q: %w", key, apitypes.ErrNotFound)
 	case errors.Is(err, notice.ErrChanged):
-		return fmt.Errorf("notice %q: %w", key, local.ErrNoticeChanged)
+		return fmt.Errorf("notice %q: %w", key, apitypes.ErrNoticeChanged)
 	}
 	return nil
 }

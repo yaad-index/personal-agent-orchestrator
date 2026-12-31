@@ -8,17 +8,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 type fakeTagger struct {
 	name   string
-	change TagChangeJSON
+	change apitypes.TagChangeJSON
 	err    error
 }
 
-func (f *fakeTagger) ChangeAgentTags(_ context.Context, name string, c TagChangeJSON) (AgentTagsJSON, error) {
+func (f *fakeTagger) ChangeAgentTags(_ context.Context, name string, c apitypes.TagChangeJSON) (apitypes.AgentTagsJSON, error) {
 	f.name, f.change = name, c
-	return AgentTagsJSON{Tags: []string{"team", "night"}, Mounts: []string{"Tag night adds /srv/n at n. b is running, so the folder appears after its next restart."}}, f.err
+	return apitypes.AgentTagsJSON{Tags: []string{"team", "night"}, Mounts: []string{"Tag night adds /srv/n at n. b is running, so the folder appears after its next restart."}}, f.err
 }
 
 func TestAnAgentsTagsChangeOnlyWithTheOperatorsToken(t *testing.T) {
@@ -31,14 +33,14 @@ func TestAnAgentsTagsChangeOnlyWithTheOperatorsToken(t *testing.T) {
 	assert.Empty(t, f.name, "nothing reached the tagger")
 
 	c := &Client{URL: ts.URL, Token: token}
-	out, err := c.ChangeAgentTags(context.Background(), "b", TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}})
+	out, err := c.ChangeAgentTags(context.Background(), "b", apitypes.TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"team", "night"}, out.Tags)
 	assert.Equal(t, []string{"Tag night adds /srv/n at n. b is running, so the folder appears after its next restart."}, out.Mounts, "a mount change waiting is said")
 	assert.Equal(t, "b", f.name)
-	assert.Equal(t, TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}}, f.change)
+	assert.Equal(t, apitypes.TagChangeJSON{Add: []string{"night"}, Remove: []string{"old"}}, f.change)
 
-	f.err = errors.Join(ErrNotFound, errors.New("no agent \"b\""))
-	_, err = c.ChangeAgentTags(context.Background(), "b", TagChangeJSON{Add: []string{"x"}})
+	f.err = errors.Join(apitypes.ErrNotFound, errors.New("no agent \"b\""))
+	_, err = c.ChangeAgentTags(context.Background(), "b", apitypes.TagChangeJSON{Add: []string{"x"}})
 	assert.ErrorContains(t, err, "404")
 }

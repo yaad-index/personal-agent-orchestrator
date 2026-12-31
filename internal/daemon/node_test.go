@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
@@ -63,7 +63,7 @@ func TestTheChannelsListedForTheUIHoldNothingButNames(t *testing.T) {
 			Topics: []config.Topic{{ID: "42", Name: "family-news"}}}},
 	}}
 	got := channelsOf(provs, chans)
-	assert.Equal(t, []local.ChannelJSON{
+	assert.Equal(t, []apitypes.ChannelJSON{
 		{Name: "local", Kind: "local", Groups: []string{}},
 		{Name: "tg", Kind: "telegram", Groups: []string{"family", "family-news"}},
 	}, got)
@@ -93,14 +93,14 @@ func TestTheTagsOfferedAreThoseKnownHereWithWhatRunsThem(t *testing.T) {
 	ctx := context.Background()
 	got, err := n.client.Tags(ctx)
 	require.NoError(t, err)
-	byName := map[string]local.TagJSON{}
+	byName := map[string]apitypes.TagJSON{}
 	for _, tag := range got {
 		byName[tag.Name] = tag
 	}
-	assert.Equal(t, local.TagJSON{Name: "team", Held: true, Registered: true, Carried: true}, byName["team"])
-	assert.Equal(t, local.TagJSON{Name: "reports", Held: true, Registered: true}, byName["reports"])
-	assert.Equal(t, local.TagJSON{Name: "orphan", Held: true}, byName["orphan"])
-	assert.Equal(t, local.TagJSON{Name: "steer", Held: true, Carried: true}, byName["steer"])
+	assert.Equal(t, apitypes.TagJSON{Name: "team", Held: true, Registered: true, Carried: true}, byName["team"])
+	assert.Equal(t, apitypes.TagJSON{Name: "reports", Held: true, Registered: true}, byName["reports"])
+	assert.Equal(t, apitypes.TagJSON{Name: "orphan", Held: true}, byName["orphan"])
+	assert.Equal(t, apitypes.TagJSON{Name: "steer", Held: true, Carried: true}, byName["steer"])
 }
 
 func TestALaunchProfileThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {
@@ -118,8 +118,8 @@ func TestALaunchProfileThatCannotBeReadDoesNotHideTheOtherTags(t *testing.T) {
 	assert.NotContains(t, failed[0].Error, rdir, "the file is its own column")
 	got, err := n.client.Tags(context.Background())
 	require.NoError(t, err)
-	assert.Contains(t, got, local.TagJSON{Name: "team", Held: true, Registered: true, Carried: true})
-	assert.Contains(t, got, local.TagJSON{Name: "temp", Held: true, Registered: true})
+	assert.Contains(t, got, apitypes.TagJSON{Name: "team", Held: true, Registered: true, Carried: true})
+	assert.Contains(t, got, apitypes.TagJSON{Name: "temp", Held: true, Registered: true})
 }
 
 func TestTheTagsPageListsEachBundleWithWhatCarriesIt(t *testing.T) {
@@ -134,40 +134,40 @@ func TestTheTagsPageListsEachBundleWithWhatCarriesIt(t *testing.T) {
 		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "ha")
 	})
 	ctx := context.Background()
-	created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "fake", Title: "Switch off", Description: "d", Done: "d", Tags: []string{"temp"}})
+	created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "fake", Title: "Switch off", Description: "d", Done: "d", Tags: []string{"temp"}})
 	require.NoError(t, err)
 
 	got, err := n.client.Bundles(ctx)
 	require.NoError(t, err)
-	by := map[string]local.BundleJSON{}
+	by := map[string]apitypes.BundleJSON{}
 	for _, b := range got {
 		by[b.Name] = b
 	}
-	assert.Equal(t, local.BundleJSON{Name: "ha", Declared: true, Tools: []string{"ha__TurnOff"},
-		Groups: []local.TagGroupJSON{{Name: "fridge", Level: "red", Description: "Turns the fridge off.", Tools: []string{},
-			Matches: []local.ToolMatchJSON{{Tool: "ha__TurnOff", Match: "fridge"}}, Commands: []string{}}},
-		Agents: []string{"a"}, Tasks: []local.TaskRefJSON{},
-		ToolInfo: []local.ToolInfoJSON{{Name: "ha__TurnOff", Server: "ha"}}, Skills: []local.SkillRefJSON{},
-		Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{},
-		Secrets: []local.SecretGrantJSON{}, SSH: []string{}, LaunchTools: []string{}, Requires: []string{}, RequiredBy: []string{}}, by["ha"])
+	assert.Equal(t, apitypes.BundleJSON{Name: "ha", Declared: true, Tools: []string{"ha__TurnOff"},
+		Groups: []apitypes.TagGroupJSON{{Name: "fridge", Level: "red", Description: "Turns the fridge off.", Tools: []string{},
+			Matches: []apitypes.ToolMatchJSON{{Tool: "ha__TurnOff", Match: "fridge"}}, Commands: []string{}}},
+		Agents: []string{"a"}, Tasks: []apitypes.TaskRefJSON{},
+		ToolInfo: []apitypes.ToolInfoJSON{{Name: "ha__TurnOff", Server: "ha"}}, Skills: []apitypes.SkillRefJSON{},
+		Granted: []apitypes.TagGrantJSON{}, Users: []string{}, Mounts: []apitypes.MountJSON{},
+		Secrets: []apitypes.SecretGrantJSON{}, SSH: []string{}, LaunchTools: []string{}, Requires: []string{}, RequiredBy: []string{}}, by["ha"])
 	assert.False(t, by["alice"].Declared, "an owner tag defined nowhere is listed, empty")
 	assert.Equal(t, []string{"a"}, by["alice"].Agents)
-	assert.Equal(t, []local.TaskRefJSON{{ID: created.ID, Title: "Switch off"}}, by["temp"].Tasks, "an open task needing it")
+	assert.Equal(t, []apitypes.TaskRefJSON{{ID: created.ID, Title: "Switch off"}}, by["temp"].Tasks, "an open task needing it")
 }
 
 func TestAgentOverviewCurrentTask(t *testing.T) {
 	store := &task.Store{Root: t.TempDir()}
 	job := task.Task{ID: "t-20300101-000000-000001", Title: "Check inventory", Description: "Count items", Done: "Count recorded", Tags: []string{"team"}, Owner: "operator", Assignee: "worker"}
-	overview := func(state string) *local.AgentTaskJSON {
+	overview := func(state string) *apitypes.AgentTaskJSON {
 		require.NoError(t, store.Put(task.FolderOpen, job))
-		agents := []local.NodeAgentJSON{{Name: "idle", State: "running"}, {Name: "worker", State: state}}
+		agents := []apitypes.NodeAgentJSON{{Name: "idle", State: "running"}, {Name: "worker", State: state}}
 		attachCurrentTasks(agents, store)
 		assert.Nil(t, agents[0].CurrentTask)
 		return agents[1].CurrentTask
 	}
 	for _, status := range []task.Status{task.Assigned, task.Running, task.Blocked} {
 		job.Status = status
-		assert.Equal(t, &local.AgentTaskJSON{ID: job.ID, Title: job.Title, Status: string(status)}, overview("running"))
+		assert.Equal(t, &apitypes.AgentTaskJSON{ID: job.ID, Title: job.Title, Status: string(status)}, overview("running"))
 		assert.Nil(t, overview("stopped"))
 	}
 	for _, status := range []task.Status{task.Paused, task.Done, task.Canceled, task.Failed} {

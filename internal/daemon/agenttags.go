@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
@@ -47,23 +47,23 @@ type agentTagger struct {
 	required func(tags []string) error
 }
 
-func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c local.TagChangeJSON) (local.AgentTagsJSON, error) {
+func (a agentTagger) ChangeAgentTags(ctx context.Context, name string, c apitypes.TagChangeJSON) (apitypes.AgentTagsJSON, error) {
 	tags, mounts, err := a.changeTags(ctx, name, c)
-	return local.AgentTagsJSON{Tags: tags, Mounts: mounts}, err
+	return apitypes.AgentTagsJSON{Tags: tags, Mounts: mounts}, err
 }
 
-func (a agentTagger) changeTags(ctx context.Context, name string, c local.TagChangeJSON) ([]string, []string, error) {
+func (a agentTagger) changeTags(ctx context.Context, name string, c apitypes.TagChangeJSON) ([]string, []string, error) {
 	for _, t := range append(slices.Clone(c.Add), c.Remove...) {
 		if err := config.CheckTagName(t); err != nil {
-			return nil, nil, translated{local.ErrBadRequest, err}
+			return nil, nil, translated{apitypes.ErrBadRequest, err}
 		}
 		if slices.Contains(c.Add, t) && slices.Contains(c.Remove, t) {
-			return nil, nil, translated{local.ErrBadRequest, fmt.Errorf("tag %q is both added and removed", t)}
+			return nil, nil, translated{apitypes.ErrBadRequest, fmt.Errorf("tag %q is both added and removed", t)}
 		}
 	}
 	p, _, ok := a.reg.Lookup(name)
 	if !ok {
-		return nil, nil, translated{local.ErrNotFound, fmt.Errorf("no agent %q", name)}
+		return nil, nil, translated{apitypes.ErrNotFound, fmt.Errorf("no agent %q", name)}
 	}
 	if a.memory != nil {
 		// Refused before anything is written: the tags it would carry give it
@@ -75,7 +75,7 @@ func (a agentTagger) changeTags(ctx context.Context, name string, c local.TagCha
 			err = a.drivers.CheckMemoryMount(candidate)
 		}
 		if err != nil {
-			return nil, nil, translated{local.ErrBadRequest, fmt.Errorf("agent %q: %w", name, err)}
+			return nil, nil, translated{apitypes.ErrBadRequest, fmt.Errorf("agent %q: %w", name, err)}
 		}
 	}
 	after := changedTags(p.Tags, c)
@@ -83,7 +83,7 @@ func (a agentTagger) changeTags(ctx context.Context, name string, c local.TagCha
 		// Refused before anything is written, as a spawn with these tags
 		// would be (#613).
 		if err := a.required(after); err != nil {
-			return nil, nil, translated{local.ErrBadRequest, fmt.Errorf("agent %q: %w", name, err)}
+			return nil, nil, translated{apitypes.ErrBadRequest, fmt.Errorf("agent %q: %w", name, err)}
 		}
 	}
 	if a.retag != nil {
@@ -93,7 +93,7 @@ func (a agentTagger) changeTags(ctx context.Context, name string, c local.TagCha
 	}
 	before, err := a.reg.SetTags(name, after)
 	if err != nil {
-		return nil, nil, translated{local.ErrNotFound, err}
+		return nil, nil, translated{apitypes.ErrNotFound, err}
 	}
 	if a.changed != nil {
 		a.changed(ctx)
@@ -130,7 +130,7 @@ func (a agentTagger) changeTags(ctx context.Context, name string, c local.TagCha
 }
 
 // changedTags are tags with c's removals taken out and its additions put in.
-func changedTags(tags []string, c local.TagChangeJSON) []string {
+func changedTags(tags []string, c apitypes.TagChangeJSON) []string {
 	out := slices.DeleteFunc(slices.Clone(tags), func(t string) bool { return slices.Contains(c.Remove, t) })
 	for _, t := range c.Add {
 		if !slices.Contains(out, t) {

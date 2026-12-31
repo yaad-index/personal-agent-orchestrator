@@ -7,6 +7,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -90,7 +91,7 @@ func (c chatCommands) Mode(ctx context.Context, agent, mode string) (command.Age
 		return command.AgentMode{}, errors.New("this node does not set modes")
 	}
 	var (
-		m   local.AgentModeJSON
+		m   apitypes.AgentModeJSON
 		err error
 	)
 	if mode == "" {
@@ -162,12 +163,12 @@ func (c chatCommands) Agents(context.Context) ([]command.Agent, error) {
 }
 
 func (c chatCommands) Bind(ctx context.Context, by command.By, b command.Binding) (command.Binding, error) {
-	set, err := c.standing.bindBy(ctx, by, local.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To, Level: b.Level, Prefix: b.Prefix})
+	set, err := c.standing.bindBy(ctx, by, apitypes.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To, Level: b.Level, Prefix: b.Prefix})
 	return commandBinding(set), err
 }
 
 func (c chatCommands) Unbind(ctx context.Context, by command.By, b command.Binding) (command.Binding, error) {
-	gone, err := c.standing.unbindBy(ctx, by, local.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To})
+	gone, err := c.standing.unbindBy(ctx, by, apitypes.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To})
 	return commandBinding(gone), err
 }
 
@@ -183,7 +184,7 @@ func (c chatCommands) Bindings(ctx context.Context, by command.By, agent string)
 	return out, nil
 }
 
-func commandBinding(b local.StandingJSON) command.Binding {
+func commandBinding(b apitypes.StandingJSON) command.Binding {
 	return command.Binding{Agent: b.Agent, Stream: b.Stream, To: b.To, Level: b.Level, Prefix: b.Prefix, From: b.From}
 }
 
@@ -191,7 +192,7 @@ func commandBinding(b local.StandingJSON) command.Binding {
 func (c chatCommands) Spawn(ctx context.Context, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error) {
 	// A chat command is the operator's: the agent is the node owner's (ADR-0078),
 	// and answers on the channel it was asked for on (ADR-0079).
-	return c.temps.Spawn(ctx, local.SpawnRequestJSON{Profile: profile, Name: name, Channel: channel, TakeOver: takeOver, Seed: seed, Tags: tags})
+	return c.temps.Spawn(ctx, apitypes.SpawnRequestJSON{Profile: profile, Name: name, Channel: channel, TakeOver: takeOver, Seed: seed, Tags: tags})
 }
 
 func (c chatCommands) Kill(ctx context.Context, name string, noCollect bool) (command.Killed, error) {

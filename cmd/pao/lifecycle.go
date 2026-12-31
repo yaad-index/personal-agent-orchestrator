@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 )
 
@@ -91,7 +91,7 @@ func (c AgentTagsCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	out, err := cl.ChangeAgentTags(ctx, c.Name, local.TagChangeJSON{Add: c.Add, Remove: c.Remove})
+	out, err := cl.ChangeAgentTags(ctx, c.Name, apitypes.TagChangeJSON{Add: c.Add, Remove: c.Remove})
 	if err != nil {
 		return err
 	}
@@ -157,7 +157,7 @@ func (c AgentModeCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	var m local.AgentModeJSON
+	var m apitypes.AgentModeJSON
 	if c.Mode == "" {
 		m, err = cl.AgentMode(ctx, c.Name)
 	} else {

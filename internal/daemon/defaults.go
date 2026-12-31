@@ -7,7 +7,7 @@ import (
 	"sort"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -72,13 +72,13 @@ func newDefaultsAPI(store *defaultagent.Store, chs []config.Channel, resolve fun
 func (a defaultsAPI) notOwners(key, agent string) error {
 	ps, err := a.resolve(core.Target{Kind: core.ByName, Value: agent})
 	if err != nil || len(ps) != 1 || ps[0].Name != agent {
-		return translated{local.ErrNotFound, fmt.Errorf("no agent %q", agent)}
+		return translated{apitypes.ErrNotFound, fmt.Errorf("no agent %q", agent)}
 	}
 	switch user := ps[0].User; {
 	case user == "":
-		return translated{local.ErrBadRequest, fmt.Errorf("agent %q belongs to no user: name one with user in its profile", agent)}
+		return translated{apitypes.ErrBadRequest, fmt.Errorf("agent %q belongs to no user: name one with user in its profile", agent)}
 	case user != a.owners[key]:
-		return translated{local.ErrBadRequest, fmt.Errorf("channel %q is %s's and agent %q is %s's: a channel's agent belongs to its owner", a.chanOf[key], a.owners[key], agent, user)}
+		return translated{apitypes.ErrBadRequest, fmt.Errorf("channel %q is %s's and agent %q is %s's: a channel's agent belongs to its owner", a.chanOf[key], a.owners[key], agent, user)}
 	}
 	return nil
 }
@@ -93,17 +93,17 @@ func (a defaultsAPI) Get(key string) (string, bool) {
 	return agent, true
 }
 
-func (a defaultsAPI) Defaults(context.Context) (local.DefaultsJSON, error) {
+func (a defaultsAPI) Defaults(context.Context) (apitypes.DefaultsJSON, error) {
 	d := a.store.Document()
-	out := local.DefaultsJSON{Version: d.Version, Defaults: make([]local.DefaultJSON, 0, len(d.Defaults))}
+	out := apitypes.DefaultsJSON{Version: d.Version, Defaults: make([]apitypes.DefaultJSON, 0, len(d.Defaults))}
 	for ch, agent := range d.Defaults {
-		out.Defaults = append(out.Defaults, local.DefaultJSON{Channel: ch, Agent: agent, Mirror: d.Mirrors[ch] == agent})
+		out.Defaults = append(out.Defaults, apitypes.DefaultJSON{Channel: ch, Agent: agent, Mirror: d.Mirrors[ch] == agent})
 	}
 	sort.Slice(out.Defaults, func(i, j int) bool { return out.Defaults[i].Channel < out.Defaults[j].Channel })
 	return out, nil
 }
 
-func (a defaultsAPI) SetDefault(ctx context.Context, channel, agent string) (local.DefaultChangeJSON, error) {
+func (a defaultsAPI) SetDefault(ctx context.Context, channel, agent string) (apitypes.DefaultChangeJSON, error) {
 	return a.Assign(ctx, channel, agent, false)
 }
 
@@ -117,42 +117,42 @@ func (a defaultsAPI) Mirror(agent string) (string, bool) {
 	return a.chanOf[key], true
 }
 
-func (a defaultsAPI) Assign(_ context.Context, channel, agent string, mirror bool) (local.DefaultChangeJSON, error) {
+func (a defaultsAPI) Assign(_ context.Context, channel, agent string, mirror bool) (apitypes.DefaultChangeJSON, error) {
 	if err := a.chatChannel(channel); err != nil {
-		return local.DefaultChangeJSON{}, err
+		return apitypes.DefaultChangeJSON{}, err
 	}
 	if err := a.steers(channel); err != nil {
-		return local.DefaultChangeJSON{}, err
+		return apitypes.DefaultChangeJSON{}, err
 	}
 	ps, err := a.resolve(core.Target{Kind: core.ByName, Value: agent})
 	if err != nil || len(ps) != 1 || !access.Allowed(a.auth, subjectOf(a.by), access.Route, access.AgentResource(ps[0].Name, ps[0].Tags)) {
-		return local.DefaultChangeJSON{}, translated{local.ErrNotFound, fmt.Errorf("no agent %q", agent)}
+		return apitypes.DefaultChangeJSON{}, translated{apitypes.ErrNotFound, fmt.Errorf("no agent %q", agent)}
 	}
 	if err := a.notOwners(channel, agent); err != nil {
-		return local.DefaultChangeJSON{}, err
+		return apitypes.DefaultChangeJSON{}, err
 	}
 	if mirror && !access.Allowed(a.auth, subjectOf(a.by), access.Watch, access.AgentResource(agent, ps[0].Tags)) {
-		return local.DefaultChangeJSON{}, translated{local.ErrNotFound, fmt.Errorf("no agent %q", agent)}
+		return apitypes.DefaultChangeJSON{}, translated{apitypes.ErrNotFound, fmt.Errorf("no agent %q", agent)}
 	}
 	c, err := a.store.Assign(channel, agent, mirror)
 	if err != nil {
-		return local.DefaultChangeJSON{}, err
+		return apitypes.DefaultChangeJSON{}, err
 	}
-	return local.DefaultChangeJSON{Channel: channel, Agent: agent, Previous: c.Previous, Left: c.Left}, nil
+	return apitypes.DefaultChangeJSON{Channel: channel, Agent: agent, Previous: c.Previous, Left: c.Left}, nil
 }
 
-func (a defaultsAPI) ClearDefault(_ context.Context, channel string) (local.DefaultChangeJSON, error) {
+func (a defaultsAPI) ClearDefault(_ context.Context, channel string) (apitypes.DefaultChangeJSON, error) {
 	if err := a.chatChannel(channel); err != nil {
-		return local.DefaultChangeJSON{}, err
+		return apitypes.DefaultChangeJSON{}, err
 	}
 	if err := a.steers(channel); err != nil {
-		return local.DefaultChangeJSON{}, err
+		return apitypes.DefaultChangeJSON{}, err
 	}
 	c, err := a.store.Clear(channel)
 	if err != nil {
-		return local.DefaultChangeJSON{}, err
+		return apitypes.DefaultChangeJSON{}, err
 	}
-	return local.DefaultChangeJSON{Channel: channel, Previous: c.Previous}, nil
+	return apitypes.DefaultChangeJSON{Channel: channel, Previous: c.Previous}, nil
 }
 
 // steers checks that the caller owns the channel the default at key is set on;
@@ -169,7 +169,7 @@ func (a defaultsAPI) chatChannel(channel string) error {
 }
 
 func noChatChannel(channel string) error {
-	return translated{local.ErrNotFound, fmt.Errorf("no chat channel or group %q: a default agent is set on a configured channel, or on an admitted group or named topic as group:<name>", channel)}
+	return translated{apitypes.ErrNotFound, fmt.Errorf("no chat channel or group %q: a default agent is set on a configured channel, or on an admitted group or named topic as group:<name>", channel)}
 }
 
 // MayAnswer reports whether an agent of user the operator launches onto channel

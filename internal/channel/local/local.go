@@ -18,13 +18,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
-
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 )
 
 const (
@@ -70,15 +70,15 @@ type Server struct {
 	rejected   RejectedAPI
 	notices    NoticesAPI
 	identity   IdentityAPI
-	budget     func() []BudgetJSON
+	budget     func() []apitypes.BudgetJSON
 	// metrics are the event counters served at GET /metrics (ADR-0156).
 	metrics  func() []metrics.Family
 	tasks    TasksAPI
 	mounts   []mount
 	sessions *webui.Sessions
 	profiles ProfilesAPI
-	node     func() NodeJSON
-	caveats  func() CaveatsJSON
+	node     func() apitypes.NodeJSON
+	caveats  func() apitypes.CaveatsJSON
 	restart  func()
 	updates  NodeUpdates
 	// restartCheck, when set, must pass before a restart is asked.
@@ -91,16 +91,16 @@ type Server struct {
 	fences       FenceRules
 	// triggers is the operator's control of triggers (ADR-0060).
 	triggers              TriggersAPI
-	questions             func() []QuestionJSON
+	questions             func() []apitypes.QuestionJSON
 	prompts               PromptsAPI
-	launchProfiles        func() ([]LaunchProfileJSON, error)
-	launchProfileFailures func() ([]LaunchProfileFailureJSON, error)
-	launchProfile         func(name string) (LaunchProfileDetailJSON, error)
-	tags                  func() ([]TagJSON, error)
-	bundles               func(ctx context.Context) ([]BundleJSON, error)
-	skills                func(ctx context.Context) (SkillsJSON, error)
-	backends              func() ([]BackendJSON, error)
-	channels              []ChannelJSON
+	launchProfiles        func() ([]apitypes.LaunchProfileJSON, error)
+	launchProfileFailures func() ([]apitypes.LaunchProfileFailureJSON, error)
+	launchProfile         func(name string) (apitypes.LaunchProfileDetailJSON, error)
+	tags                  func() ([]apitypes.TagJSON, error)
+	bundles               func(ctx context.Context) ([]apitypes.BundleJSON, error)
+	skills                func(ctx context.Context) (apitypes.SkillsJSON, error)
+	backends              func() ([]apitypes.BackendJSON, error)
+	channels              []apitypes.ChannelJSON
 	// channelConfig is the channel configuration's view and change.
 	channelConfig ChannelConfigAPI
 	token         []byte
@@ -138,7 +138,7 @@ func WithSessions(s *webui.Sessions) Option {
 }
 
 // WithNode serves what the node is and the agents it holds at GET /v1/node.
-func WithNode(f func() NodeJSON) Option {
+func WithNode(f func() apitypes.NodeJSON) Option {
 	return func(s *Server) { s.node = f }
 }
 
@@ -425,42 +425,13 @@ func (s *Server) postDecision(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"id": req.ID, "decision": req.Decision})
 }
 
-// MessageJSON is a message as it appears on the stream.
-type MessageJSON struct {
-	ID     string    `json:"id"`
-	Time   time.Time `json:"time"`
-	Sender string    `json:"sender"`
-	Kind   string    `json:"kind"`
-	Text   string    `json:"text"`
-	Reply  string    `json:"reply,omitempty"`
-	// Label, when set, is shown before the text in place of the sender's name.
-	Label string `json:"label,omitempty"`
-	// Notice, on pao's own notice, is its level by name: info, warn or error.
-	// It is absent on every other message, so an info notice is told apart
-	// from a message that is no notice (#1052).
-	Notice string `json:"notice,omitempty"`
-}
-
 // messageJSON is m as it appears on the stream.
-func messageJSON(m core.Message) MessageJSON {
-	j := MessageJSON{ID: m.ID, Time: m.Time, Sender: m.Sender, Kind: string(m.Kind), Text: m.Text, Reply: m.Reply, Label: m.Label}
+func messageJSON(m core.Message) apitypes.MessageJSON {
+	j := apitypes.MessageJSON{ID: m.ID, Time: m.Time, Sender: m.Sender, Kind: string(m.Kind), Text: m.Text, Reply: m.Reply, Label: m.Label}
 	if m.Notice != nil {
 		j.Notice = m.Notice.Level.String()
 	}
 	return j
-}
-
-// Message is the message j carries, as a client shows it: its sender, text
-// and label, and for a notice its level. A level this build does not know
-// leaves the message no notice.
-func (j MessageJSON) Message() core.Message {
-	m := core.Message{ID: j.ID, Time: j.Time, Sender: j.Sender, Kind: core.MessageKind(j.Kind), Text: j.Text, Reply: j.Reply, Label: j.Label}
-	if j.Notice != "" {
-		if l, err := core.ParseNoticeLevel(j.Notice); err == nil {
-			m.Notice = &core.Notice{Level: l}
-		}
-	}
-	return m
 }
 
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {

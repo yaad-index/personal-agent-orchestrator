@@ -15,16 +15,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 )
 
 type fakeTemp struct {
 	spawnName string
 	spawnErr  error
-	killRes   KillJSON
+	killRes   apitypes.KillJSON
 	killErr   error
-	agents    []AgentJSON
-	left      []LeftJSON
+	agents    []apitypes.AgentJSON
+	left      []apitypes.LeftJSON
 	harvests  []harvest.Manifest
 	harvest   harvest.Manifest
 	file      []byte
@@ -42,14 +43,14 @@ type fakeTemp struct {
 	gotPath          string
 }
 
-func (f *fakeTemp) Spawn(_ context.Context, req SpawnRequestJSON) (string, error) {
+func (f *fakeTemp) Spawn(_ context.Context, req apitypes.SpawnRequestJSON) (string, error) {
 	f.gotSpawn = [3]string{req.Profile, req.Name, req.Channel}
 	f.gotTags = req.Tags
 	f.gotUser = req.User
 	f.gotSeed = req.Seed
 	return f.spawnName, f.spawnErr
 }
-func (f *fakeTemp) Kill(_ context.Context, name string, noCollect bool) (KillJSON, error) {
+func (f *fakeTemp) Kill(_ context.Context, name string, noCollect bool) (apitypes.KillJSON, error) {
 	f.gotKill = name
 	f.gotNoCollect = noCollect
 	return f.killRes, f.killErr
@@ -58,8 +59,8 @@ func (f *fakeTemp) Collect(_ context.Context, name string) (harvest.Manifest, er
 	f.gotCollect = name
 	return f.harvest, f.err
 }
-func (f *fakeTemp) Agents() []AgentJSON { return f.agents }
-func (f *fakeTemp) Left(context.Context) ([]LeftJSON, error) {
+func (f *fakeTemp) Agents() []apitypes.AgentJSON { return f.agents }
+func (f *fakeTemp) Left(context.Context) ([]apitypes.LeftJSON, error) {
 	return f.left, f.err
 }
 func (f *fakeTemp) Harvests(_ context.Context) ([]harvest.Manifest, error) {
@@ -130,9 +131,9 @@ func TestErrorsBecomeStatusCodes(t *testing.T) {
 		err  error
 		code int
 	}{
-		{ErrNotFound, 404}, {ErrConflict, 409}, {ErrBadRequest, 400}, {ErrForbidden, 403}, {ErrNotReady, 502},
+		{apitypes.ErrNotFound, 404}, {apitypes.ErrConflict, 409}, {apitypes.ErrBadRequest, 400}, {apitypes.ErrForbidden, 403}, {apitypes.ErrNotReady, 502},
 		{errors.New("disk on fire"), 500},
-		{fmt.Errorf("wrapped: %w", ErrNotFound), 404},
+		{fmt.Errorf("wrapped: %w", apitypes.ErrNotFound), 404},
 	}
 	for _, c := range cases {
 		f := &fakeTemp{spawnErr: c.err, killErr: c.err, err: c.err}
@@ -155,7 +156,7 @@ func TestErrorsBecomeStatusCodes(t *testing.T) {
 }
 
 func TestAnAgentThatIsNotReadyStillReturnsItsName(t *testing.T) {
-	f := &fakeTemp{spawnName: "tmp-a", spawnErr: fmt.Errorf("%w: pane text", ErrNotReady)}
+	f := &fakeTemp{spawnName: "tmp-a", spawnErr: fmt.Errorf("%w: pane text", apitypes.ErrNotReady)}
 	c, _ := tempServer(t, f)
 	name, err := c.Spawn(context.Background(), "r", "tmp-a", "")
 	require.Error(t, err)
@@ -167,8 +168,8 @@ func TestAnAgentThatIsNotReadyStillReturnsItsName(t *testing.T) {
 func TestKillAndListAndHarvestRoundTrip(t *testing.T) {
 	when := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 	f := &fakeTemp{
-		killRes:  KillJSON{Harvest: harvest.Manifest{ID: "a-1", Agent: "a", Complete: true}, WorkdirKept: true},
-		agents:   []AgentJSON{{Name: "a", Profile: "r", Channel: "local", State: "running", Flag: "idle", Created: when, LastActivity: when}},
+		killRes:  apitypes.KillJSON{Harvest: harvest.Manifest{ID: "a-1", Agent: "a", Complete: true}, WorkdirKept: true},
+		agents:   []apitypes.AgentJSON{{Name: "a", Profile: "r", Channel: "local", State: "running", Flag: "idle", Created: when, LastActivity: when}},
 		harvests: []harvest.Manifest{{ID: "a-1", Agent: "a"}},
 		harvest:  harvest.Manifest{ID: "a-1", Agent: "a", Files: []harvest.File{{Path: "x", Size: 3}}},
 		file:     []byte("raw\x00bytes"),
@@ -259,7 +260,7 @@ func TestSpawnPassesExtraTags(t *testing.T) {
 func TestSpawnPassesTheSeedAndALineageIsListedByLaunchProfile(t *testing.T) {
 	f := &fakeTemp{spawnName: "tmp-a", harvests: []harvest.Manifest{{ID: "w-1", Profile: "writer"}}}
 	c, _ := tempServer(t, f)
-	_, err := c.SpawnAs(context.Background(), SpawnRequestJSON{Profile: "writer", Seed: "latest"})
+	_, err := c.SpawnAs(context.Background(), apitypes.SpawnRequestJSON{Profile: "writer", Seed: "latest"})
 	require.NoError(t, err)
 	assert.Equal(t, "latest", f.gotSeed)
 
@@ -281,22 +282,22 @@ func TestTheAgentsARestartLeftAreListed(t *testing.T) {
 	_, url := tempServer(t, f)
 	resp := send(t, "GET", url+"/v1/temp/left", "", map[string]string{"Authorization": "Bearer " + token}, nil)
 	assert.Equal(t, http.StatusOK, resp)
-	f.left = []LeftJSON{{Name: "test", Running: true}}
+	f.left = []apitypes.LeftJSON{{Name: "test", Running: true}}
 	r, err := http.NewRequest("GET", url+"/v1/temp/left", nil)
 	require.NoError(t, err)
 	r.Header.Set("Authorization", "Bearer "+token)
 	res, err := http.DefaultClient.Do(r)
 	require.NoError(t, err)
 	defer func() { _ = res.Body.Close() }()
-	var got []LeftJSON
+	var got []apitypes.LeftJSON
 	require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
-	assert.Equal(t, []LeftJSON{{Name: "test", Running: true}}, got)
+	assert.Equal(t, []apitypes.LeftJSON{{Name: "test", Running: true}}, got)
 }
 
 // An end without collecting is asked with collect=false and reported as such
 // (ADR-0092); any other value of collect is a 400 and ends nothing.
 func TestAKillCanBeAskedNotToCollect(t *testing.T) {
-	f := &fakeTemp{killRes: KillJSON{NotCollected: true}}
+	f := &fakeTemp{killRes: apitypes.KillJSON{NotCollected: true}}
 	c, url := tempServer(t, f)
 	ctx := context.Background()
 
@@ -334,7 +335,7 @@ func TestCollectRoundTripsAndCarriesItsRefusal(t *testing.T) {
 	assert.Equal(t, "a", f.gotCollect)
 	assert.Equal(t, "a-1", m.ID)
 
-	f.err = fmt.Errorf("%w: a is running: stop it first", ErrBadRequest)
+	f.err = fmt.Errorf("%w: a is running: stop it first", apitypes.ErrBadRequest)
 	_, err = c.Collect(ctx, "a")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "400")

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -30,19 +30,19 @@ type caveatSource struct {
 }
 
 // caveats lists node-wide caveats followed by agent caveats in name order.
-func (c caveatSource) caveats() local.CaveatsJSON {
-	out := local.CaveatsJSON{Node: c.nodeCaveats(), Agents: []local.AgentCaveatsJSON{}}
+func (c caveatSource) caveats() apitypes.CaveatsJSON {
+	out := apitypes.CaveatsJSON{Node: c.nodeCaveats(), Agents: []apitypes.AgentCaveatsJSON{}}
 	for _, a := range c.reg.All() {
 		if cs := c.agentCaveats(a); len(cs) > 0 {
-			out.Agents = append(out.Agents, local.AgentCaveatsJSON{Agent: a.Profile.Name, Caveats: cs})
+			out.Agents = append(out.Agents, apitypes.AgentCaveatsJSON{Agent: a.Profile.Name, Caveats: cs})
 		}
 	}
-	slices.SortFunc(out.Agents, func(x, y local.AgentCaveatsJSON) int { return strings.Compare(x.Agent, y.Agent) })
+	slices.SortFunc(out.Agents, func(x, y apitypes.AgentCaveatsJSON) int { return strings.Compare(x.Agent, y.Agent) })
 	return out
 }
 
-func (c caveatSource) nodeCaveats() []local.CaveatJSON {
-	out := []local.CaveatJSON{{
+func (c caveatSource) nodeCaveats() []apitypes.CaveatJSON {
+	out := []apitypes.CaveatJSON{{
 		Key:    "shared-user",
 		Title:  "Agents run as the node's user",
 		Means:  "Anything the node's user can read, an agent allowed to run a command or open a file can read too, the node's environment, configuration and state, other agents' directories and environments and the local sockets included, so isolation between agents is cooperative.",
@@ -50,7 +50,7 @@ func (c caveatSource) nodeCaveats() []local.CaveatJSON {
 	}}
 	auto := c.settings().AutoAllow
 	if auto[gate.RiskRead] {
-		out = append(out, local.CaveatJSON{
+		out = append(out, apitypes.CaveatJSON{
 			Key:    "reads-unasked",
 			Title:  "Reads are not asked",
 			Means:  "gate.auto_allow includes read, so a tool call that only reads runs without a question, including a read of any file the node's user can read, pao's own state and, on Linux, a process's environment under /proc.",
@@ -64,7 +64,7 @@ func (c caveatSource) nodeCaveats() []local.CaveatJSON {
 		}
 	}
 	if len(more) > 0 {
-		out = append(out, local.CaveatJSON{
+		out = append(out, apitypes.CaveatJSON{
 			Key:    "risks-unasked",
 			Title:  "More than reads run unasked",
 			Means:  fmt.Sprintf("gate.auto_allow includes %s, so a call a policy rule rates at that risk runs without a question.", strings.Join(more, ", ")),
@@ -72,7 +72,7 @@ func (c caveatSource) nodeCaveats() []local.CaveatJSON {
 		})
 	}
 	if c.cannotConfine != nil {
-		out = append(out, local.CaveatJSON{
+		out = append(out, apitypes.CaveatJSON{
 			Key:    "cannot-confine",
 			Title:  "This node cannot sandbox agents",
 			Means:  fmt.Sprintf("This node cannot sandbox (%v), so it starts no agent.", c.cannotConfine),
@@ -82,10 +82,10 @@ func (c caveatSource) nodeCaveats() []local.CaveatJSON {
 	return out
 }
 
-func (c caveatSource) agentCaveats(a registry.AgentView) []local.CaveatJSON {
-	var out []local.CaveatJSON
+func (c caveatSource) agentCaveats(a registry.AgentView) []apitypes.CaveatJSON {
+	var out []apitypes.CaveatJSON
 	if len(a.Profile.Inherit) > 0 {
-		out = append(out, local.CaveatJSON{
+		out = append(out, apitypes.CaveatJSON{
 			Key:    "inherits",
 			Title:  "Loads part of the node user's environment",
 			Means:  fmt.Sprintf("Its profile inherits %s from the node's user (ADR-0025), and pao does not control what they carry: the instructions, tool endpoints and connected accounts in them reach this agent.", strings.Join(a.Profile.Inherit, ", ")),
@@ -93,7 +93,7 @@ func (c caveatSource) agentCaveats(a registry.AgentView) []local.CaveatJSON {
 		})
 	}
 	if a.State == core.Running && !c.confined(a.Profile.Name) {
-		out = append(out, local.CaveatJSON{
+		out = append(out, apitypes.CaveatJSON{
 			Key:    "unconfined",
 			Title:  "Runs unconfined",
 			Means:  "Its session was not started in the sandbox, so it sees every file the node's user sees, pao's state included, and nothing holds its network traffic to its own proxy.",
@@ -102,14 +102,14 @@ func (c caveatSource) agentCaveats(a registry.AgentView) []local.CaveatJSON {
 	}
 	switch c.mode(a.Profile.Name) {
 	case core.ModeAuto:
-		out = append(out, local.CaveatJSON{
+		out = append(out, apitypes.CaveatJSON{
 			Key:    "mode-unasked",
 			Title:  "Auto mode runs green actions unasked",
 			Means:  "It is in auto mode, so an action no deny or ask rule catches runs without a question when its level is green, which is read from the call's text and is a seatbelt, not a fence.",
 			Remedy: "Set it to ask mode, or name what you want asked in a yellow or red group of gate.groups.",
 		})
 	case core.ModeSkip:
-		out = append(out, local.CaveatJSON{
+		out = append(out, apitypes.CaveatJSON{
 			Key:    "mode-unasked",
 			Title:  "Skip mode runs green and yellow actions unasked",
 			Means:  "It is in skip mode, so an action no deny or ask rule catches runs without a question when its level is green or yellow, which is read from the call's text and is a seatbelt, not a fence.",

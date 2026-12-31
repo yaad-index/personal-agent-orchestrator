@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -81,22 +81,22 @@ func TestOnlyADestinationsOwnerBindsTheirOwnAgentToIt(t *testing.T) {
 	o := newOwnedBindings(t)
 	ctx := context.Background()
 	bind := func(by command.By, agent, to string) error {
-		_, err := o.api.bindBy(ctx, by, local.StandingJSON{Agent: agent, To: to})
+		_, err := o.api.bindBy(ctx, by, apitypes.StandingJSON{Agent: agent, To: to})
 		return err
 	}
 
 	err := bind(aliceOperator, "wasp", "group:crew")
-	assert.ErrorIs(t, err, local.ErrNotFound, "alice, the operator, binding bob's agent to bob's channel")
+	assert.ErrorIs(t, err, apitypes.ErrNotFound, "alice, the operator, binding bob's agent to bob's channel")
 	assert.Equal(t, `no destination "group:crew" that you may bind to`, err.Error())
 	assert.Equal(t, err.Error(), strings.ReplaceAll(bind(aliceOperator, "wasp", "group:nope").Error(), "nope", "crew"), "answered as one that does not exist")
 	err = bind(aliceOperator, "wasp", "group:team")
-	assert.ErrorIs(t, err, local.ErrBadRequest, "another user's agent, on her own channel")
+	assert.ErrorIs(t, err, apitypes.ErrBadRequest, "another user's agent, on her own channel")
 	assert.ErrorContains(t, err, `group:team is alice's and agent "wasp" is bob's`)
 	err = bind(aliceOperator, "hive", "group:team")
-	assert.ErrorIs(t, err, local.ErrNotFound, "her own user's agent she does not reach is unknown")
+	assert.ErrorIs(t, err, apitypes.ErrNotFound, "her own user's agent she does not reach is unknown")
 	assert.Equal(t, `no agent "hive"`, err.Error())
 	assert.ErrorIs(t, bind(command.By{Operator: true}, "bee", "group:team"), errNoPerson, "a caller with no identity")
-	assert.ErrorIs(t, bind(bobPerson, "bee", "group:crew"), local.ErrNotFound, "an agent out of bob's reach")
+	assert.ErrorIs(t, bind(bobPerson, "bee", "group:crew"), apitypes.ErrNotFound, "an agent out of bob's reach")
 	assert.Empty(t, o.api.set.list(""), "nothing is bound")
 
 	require.NoError(t, bind(aliceOperator, "bee", "group:team"))
@@ -104,10 +104,10 @@ func TestOnlyADestinationsOwnerBindsTheirOwnAgentToIt(t *testing.T) {
 	require.NoError(t, bind(aliceOperator, "bee", "channel:local"), "the node's own channel is its owner's")
 	require.NoError(t, bind(bobPerson, "wasp", "group:crew"), "bob, who is not the operator, binds his own agent to his own channel")
 
-	_, err = o.api.unbindBy(ctx, aliceOperator, local.StandingJSON{Agent: "wasp", To: "group:crew"})
-	assert.ErrorIs(t, err, local.ErrNotFound, "nor does the operator remove what is bound to bob's")
-	_, err = o.api.unbindBy(ctx, bobPerson, local.StandingJSON{Agent: "bee", To: "group:team"})
-	assert.ErrorIs(t, err, local.ErrNotFound, "nor bob what is bound to alice's")
+	_, err = o.api.unbindBy(ctx, aliceOperator, apitypes.StandingJSON{Agent: "wasp", To: "group:crew"})
+	assert.ErrorIs(t, err, apitypes.ErrNotFound, "nor does the operator remove what is bound to bob's")
+	_, err = o.api.unbindBy(ctx, bobPerson, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
+	assert.ErrorIs(t, err, apitypes.ErrNotFound, "nor bob what is bound to alice's")
 
 	list, err := o.api.bindingsBy(ctx, bobPerson, "")
 	require.NoError(t, err)
@@ -117,7 +117,7 @@ func TestOnlyADestinationsOwnerBindsTheirOwnAgentToIt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, list.Bindings, 4, "the operator, every binding of an agent she reaches")
 
-	_, err = o.api.unbindBy(ctx, bobPerson, local.StandingJSON{Agent: "wasp", To: "group:crew"})
+	_, err = o.api.unbindBy(ctx, bobPerson, apitypes.StandingJSON{Agent: "wasp", To: "group:crew"})
 	require.NoError(t, err)
 }
 
@@ -125,15 +125,15 @@ func TestOnlyADestinationsOwnerBindsTheirOwnAgentToIt(t *testing.T) {
 func TestTheOperatorSurfaceBindsAsTheNodesOwner(t *testing.T) {
 	o := newOwnedBindings(t)
 	ctx := context.Background()
-	_, err := o.api.Bind(ctx, local.StandingJSON{Agent: "wasp", To: "group:crew"})
-	assert.ErrorIs(t, err, local.ErrNotFound)
-	_, err = o.api.Bind(ctx, local.StandingJSON{Agent: "bee", To: "group:team"})
+	_, err := o.api.Bind(ctx, apitypes.StandingJSON{Agent: "wasp", To: "group:crew"})
+	assert.ErrorIs(t, err, apitypes.ErrNotFound)
+	_, err = o.api.Bind(ctx, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
 	require.NoError(t, err)
-	_, err = o.api.Unbind(ctx, local.StandingJSON{Agent: "bee", To: "group:team"})
+	_, err = o.api.Unbind(ctx, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
 	require.NoError(t, err)
 
 	o.api.owners.node = ""
-	_, err = o.api.Bind(ctx, local.StandingJSON{Agent: "bee", To: "group:team"})
+	_, err = o.api.Bind(ctx, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
 	assert.ErrorIs(t, err, errNoPerson, "a node with no owner binds nothing from its operator surface")
 }
 

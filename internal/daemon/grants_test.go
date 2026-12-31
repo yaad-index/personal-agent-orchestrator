@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
@@ -36,7 +36,7 @@ func TestAGrantMadeAtRuntimeBoundsWhatAnAgentReachesAndARevocationTakesItBack(t 
 
 	assert.Empty(t, agentNames(mcpCall[listed](t, a, "list_agents", nil)), "no grant, nothing reached")
 
-	ch, err := n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "agent", Name: "tmp-b"})
+	ch, err := n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "agent:tmp-a", Kind: "agent", Name: "tmp-b"})
 	require.NoError(t, err)
 	assert.True(t, ch.Changed)
 	assert.Equal(t, []string{"tmp-b"}, agentNames(mcpCall[listed](t, a, "list_agents", nil)), "a cell reaches one agent")
@@ -48,15 +48,15 @@ func TestAGrantMadeAtRuntimeBoundsWhatAnAgentReachesAndARevocationTakesItBack(t 
 	require.NoError(t, err)
 	assert.True(t, res.IsError, "boss is not granted")
 
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "agent", Tag: "team"})
+	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "agent:tmp-a", Kind: "agent", Tag: "team"})
 	require.NoError(t, err)
 	assert.Contains(t, agentNames(mcpCall[listed](t, a, "list_agents", nil)), "boss", "a tag scope reaches every agent carrying the tag")
 
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-b", Kind: "agent", Name: "boss"})
+	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "agent:tmp-b", Kind: "agent", Name: "boss"})
 	require.NoError(t, err)
 	gs, err := n.client.Grants(ctx, "agent:tmp-a")
 	require.NoError(t, err)
-	assert.Equal(t, local.GrantsJSON{Version: 4, Grants: []local.GrantJSON{
+	assert.Equal(t, apitypes.GrantsJSON{Version: 4, Grants: []apitypes.GrantJSON{
 		{Subject: "agent:tmp-a", Kind: "agent", Tag: "team"},
 		{Subject: "agent:tmp-a", Kind: "agent", Name: "tmp-b"},
 	}}, gs)
@@ -67,19 +67,19 @@ func TestAGrantMadeAtRuntimeBoundsWhatAnAgentReachesAndARevocationTakesItBack(t 
 		assert.True(t, ch.Changed)
 	}
 	assert.Empty(t, agentNames(mcpCall[listed](t, a, "list_agents", nil)), "revoked at once")
-	ch, err = n.client.RemoveGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "agent", Name: "tmp-b"})
+	ch, err = n.client.RemoveGrant(ctx, apitypes.GrantJSON{Subject: "agent:tmp-a", Kind: "agent", Name: "tmp-b"})
 	require.NoError(t, err)
 	assert.False(t, ch.Changed)
 
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "tmp-a", Kind: "agent", Name: "tmp-b"})
+	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "tmp-a", Kind: "agent", Name: "tmp-b"})
 	assert.ErrorContains(t, err, "400")
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "channel", Name: "x"})
+	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "agent:tmp-a", Kind: "channel", Name: "x"})
 	assert.ErrorContains(t, err, "400", "only agents and tools are enforced so far")
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "tool", Name: "search__query"})
+	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "agent:tmp-a", Kind: "tool", Name: "search__query"})
 	assert.ErrorContains(t, err, "an agent reaches a tool by a tag it carries", "never by a grant (ADR-0065)")
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:tmp-a", Kind: "tool", Tag: "research"})
+	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "agent:tmp-a", Kind: "tool", Tag: "research"})
 	assert.ErrorContains(t, err, "put tag research on agent tmp-a")
-	ch, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "tool", Name: "search__query"})
+	ch, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "operator", Kind: "tool", Name: "search__query"})
 	require.NoError(t, err)
 	assert.True(t, ch.Changed, "a person's tool grant stays, and can be made before anything offers the tool")
 }
@@ -92,7 +92,7 @@ func TestGrantsAreReloadedAtStart(t *testing.T) {
 	})
 	gs, err := n.client.Grants(context.Background(), "")
 	require.NoError(t, err)
-	assert.Equal(t, local.GrantsJSON{Version: 4, Grants: []local.GrantJSON{{Subject: "agent:boss", Kind: "agent", Tag: "team"}}}, gs)
+	assert.Equal(t, apitypes.GrantsJSON{Version: 4, Grants: []apitypes.GrantJSON{{Subject: "agent:boss", Kind: "agent", Tag: "team"}}}, gs)
 }
 
 func TestABadGrantsFileStopsTheNode(t *testing.T) {

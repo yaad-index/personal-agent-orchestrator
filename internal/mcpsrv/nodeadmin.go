@@ -7,6 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -26,17 +27,17 @@ type cleanMountsInput struct{}
 
 func (s *Server) addMountTools(o *offer) {
 	mcp.AddTool(o.srv, &mcp.Tool{Name: nodeadmin.KindListMounts, Description: "List the folders tags mount into running agents, each with its agent, tags, folder, at path and mode; the changes to an agent's mounts that wait for its next restart, as a running agent's mounts never change while it runs; and the leftovers no live agent owns, which clean_mounts removes. Reads through the node administration gate.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
-		func(ctx context.Context, req *mcp.CallToolRequest, in listMountsInput) (*mcp.CallToolResult, local.MountsJSON, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in listMountsInput) (*mcp.CallToolResult, apitypes.MountsJSON, error) {
 			out, err := s.admin.ReadMounts(ctx, subject(req), in.Agent)
 			if err != nil {
-				return nil, local.MountsJSON{}, err
+				return nil, apitypes.MountsJSON{}, err
 			}
 			m := s.mounts.Mounts(in.Agent)
 			s.admin.Finish(ctx, subject(req), out, nil)
 			return nil, m, nil
 		})
 	mcp.AddTool(o.srv, &mcp.Tool{Name: nodeadmin.KindCleanMounts, Description: "Remove the leftovers mounts left behind that no live agent owns: empty mount points pao made, records of what was mounted in an agent that no longer runs, and holds on a folder for one. It never touches what is in a folder. The node administration gate is shown everything it will remove and asked first."},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ cleanMountsInput) (*mcp.CallToolResult, local.MountCleanJSON, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, _ cleanMountsInput) (*mcp.CallToolResult, apitypes.MountCleanJSON, error) {
 			approved := s.mounts.Mounts("").Leftovers
 			var shown []string
 			for _, l := range approved {
@@ -48,7 +49,7 @@ func (s *Server) addMountTools(o *offer) {
 			}
 			out, err := s.admin.CleanMounts(ctx, subject(req), shown)
 			if err != nil {
-				return nil, local.MountCleanJSON{}, err
+				return nil, apitypes.MountCleanJSON{}, err
 			}
 			res, err := s.mounts.CleanMounts(approved)
 			if err == nil && len(res.Errors) > 0 {

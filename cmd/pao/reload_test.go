@@ -8,12 +8,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 func TestReloadPrintsWhatItAppliedAndItsNotes(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, local.ReloadJSON{Applied: []string{"Gate", "Tags"}, Notes: []string{"a note"}})
+		writeJSON(w, http.StatusOK, apitypes.ReloadJSON{Applied: []string{"Gate", "Tags"}, Notes: []string{"a note"}})
 	})
 	var out bytes.Buffer
 	require.NoError(t, ReloadCmd{NodeFlags: s.flags(t)}.run(&out))
@@ -23,7 +23,7 @@ func TestReloadPrintsWhatItAppliedAndItsNotes(t *testing.T) {
 
 func TestReloadThatChangesNothingSaysSo(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, local.ReloadJSON{Applied: []string{}, Notes: []string{}})
+		writeJSON(w, http.StatusOK, apitypes.ReloadJSON{Applied: []string{}, Notes: []string{}})
 	})
 	var out bytes.Buffer
 	require.NoError(t, ReloadCmd{NodeFlags: s.flags(t)}.run(&out))

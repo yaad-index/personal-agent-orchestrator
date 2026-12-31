@@ -5,37 +5,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
-
-// DefaultJSON is one channel's default agent (ADR-0023 point 5).
-type DefaultJSON struct {
-	Channel string `json:"channel,omitempty"`
-	Agent   string `json:"agent"`
-	Mirror  bool   `json:"mirror,omitempty"`
-}
-
-// DefaultsJSON is every channel's default agent, and the version of the stored
-// document they come from.
-type DefaultsJSON struct {
-	Version  uint64        `json:"version"`
-	Defaults []DefaultJSON `json:"defaults"`
-}
-
-// DefaultChangeJSON is what setting or clearing a default did: the agent the
-// channel had before, and the channel the agent stopped being the default of.
-type DefaultChangeJSON struct {
-	Channel  string `json:"channel"`
-	Agent    string `json:"agent,omitempty"`
-	Previous string `json:"previous,omitempty"`
-	Left     string `json:"left,omitempty"`
-}
 
 // DefaultsAPI is the operator's control of the channels' default agents, changed
 // while the node runs.
 type DefaultsAPI interface {
-	Defaults(ctx context.Context) (DefaultsJSON, error)
-	Assign(ctx context.Context, channel, agent string, mirror bool) (DefaultChangeJSON, error)
-	ClearDefault(ctx context.Context, channel string) (DefaultChangeJSON, error)
+	Defaults(ctx context.Context) (apitypes.DefaultsJSON, error)
+	Assign(ctx context.Context, channel, agent string, mirror bool) (apitypes.DefaultChangeJSON, error)
+	ClearDefault(ctx context.Context, channel string) (apitypes.DefaultChangeJSON, error)
 }
 
 // WithDefaults serves the default-agent routes.
@@ -57,13 +36,13 @@ func (s *Server) listDefaults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if out.Defaults == nil {
-		out.Defaults = []DefaultJSON{}
+		out.Defaults = []apitypes.DefaultJSON{}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) setDefault(w http.ResponseWriter, r *http.Request) {
-	var req DefaultJSON
+	var req apitypes.DefaultJSON
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil || req.Agent == "" {
 		writeError(w, http.StatusBadRequest, "a default request names an agent")
 		return
@@ -86,22 +65,22 @@ func (s *Server) clearDefault(w http.ResponseWriter, r *http.Request) {
 }
 
 // Defaults lists every channel's default agent.
-func (c *Client) Defaults(ctx context.Context) (DefaultsJSON, error) {
-	var out DefaultsJSON
+func (c *Client) Defaults(ctx context.Context) (apitypes.DefaultsJSON, error) {
+	var out apitypes.DefaultsJSON
 	err := c.do(ctx, http.MethodGet, "/v1/channels/defaults", nil, http.StatusOK, &out)
 	return out, err
 }
 
 // SetDefault makes agent the channel's default agent.
-func (c *Client) SetDefault(ctx context.Context, channel, agent string) (DefaultChangeJSON, error) {
-	var out DefaultChangeJSON
-	err := c.do(ctx, http.MethodPut, "/v1/channels/"+url.PathEscape(channel)+"/default", DefaultJSON{Agent: agent}, http.StatusOK, &out)
+func (c *Client) SetDefault(ctx context.Context, channel, agent string) (apitypes.DefaultChangeJSON, error) {
+	var out apitypes.DefaultChangeJSON
+	err := c.do(ctx, http.MethodPut, "/v1/channels/"+url.PathEscape(channel)+"/default", apitypes.DefaultJSON{Agent: agent}, http.StatusOK, &out)
 	return out, err
 }
 
 // ClearDefault removes the channel's default agent.
-func (c *Client) ClearDefault(ctx context.Context, channel string) (DefaultChangeJSON, error) {
-	var out DefaultChangeJSON
+func (c *Client) ClearDefault(ctx context.Context, channel string) (apitypes.DefaultChangeJSON, error) {
+	var out apitypes.DefaultChangeJSON
 	err := c.do(ctx, http.MethodDelete, "/v1/channels/"+url.PathEscape(channel)+"/default", nil, http.StatusOK, &out)
 	return out, err
 }

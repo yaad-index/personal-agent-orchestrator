@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
@@ -73,11 +73,11 @@ func TestLaunchProfileShowsRuntimeAndWorkdirSettings(t *testing.T) {
 
 	got, err := get("researcher")
 	require.NoError(t, err)
-	assert.Equal(t, local.LaunchProfileDetailJSON{
+	assert.Equal(t, apitypes.LaunchProfileDetailJSON{
 		Name: "researcher", Description: "reads and reports", File: "researcher.yaml",
 		Backend: "claude-code", Account: "team", Model: "small", Instructions: "GUIDE.md", Command: "run --allow {tools} --in {workdir}", Format: "claude-code",
 		Tools:   []string{"Read", "Grep"},
-		Workdir: local.LaunchProfileWorkdirJSON{Git: &local.LaunchProfileGitJSON{URL: "https://xxxxx@example.org/r.git", Ref: "main"}, Files: []string{}},
+		Workdir: apitypes.LaunchProfileWorkdirJSON{Git: &apitypes.LaunchProfileGitJSON{URL: "https://xxxxx@example.org/r.git", Ref: "main"}, Files: []string{}},
 		Agents:  []string{"r-1", "r-2"},
 	}, got, "a credential in the clone URL is not shown")
 
@@ -92,12 +92,12 @@ func TestLaunchProfileShowsRuntimeAndWorkdirSettings(t *testing.T) {
 	assert.Equal(t, []string{"s-1"}, got.Agents)
 
 	_, err = get("nope")
-	assert.ErrorIs(t, err, local.ErrNotFound)
+	assert.ErrorIs(t, err, apitypes.ErrNotFound)
 	_, err = launchProfileOf(fixed(o), reg, nil)("researcher")
-	assert.ErrorIs(t, err, local.ErrNotFound, "a node without profiles has none")
+	assert.ErrorIs(t, err, apitypes.ErrNotFound, "a node without profiles has none")
 	_, err = launchProfileOf(fixed(o), reg, &temp.Manager{LaunchProfiles: func() (*launch.Set, error) { return nil, errors.New("bad profile") }})("researcher")
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, local.ErrNotFound, "profiles that do not load are not a missing profile")
+	assert.NotErrorIs(t, err, apitypes.ErrNotFound, "profiles that do not load are not a missing profile")
 }
 
 func TestAClonesURLKeepsNoCredential(t *testing.T) {

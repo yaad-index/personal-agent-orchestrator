@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
@@ -20,32 +20,32 @@ type agentModer struct {
 	// applies; nil keeps none.
 	remode func(name string, mode core.Mode) error
 	// view is the agent's mode as the operator is shown it.
-	view func(agent string) (local.AgentModeJSON, bool)
+	view func(agent string) (apitypes.AgentModeJSON, bool)
 }
 
-func (a agentModer) AgentMode(_ context.Context, name string) (local.AgentModeJSON, error) {
+func (a agentModer) AgentMode(_ context.Context, name string) (apitypes.AgentModeJSON, error) {
 	if _, _, ok := a.reg.Lookup(name); !ok {
-		return local.AgentModeJSON{}, translated{local.ErrNotFound, fmt.Errorf("no agent %q", name)}
+		return apitypes.AgentModeJSON{}, translated{apitypes.ErrNotFound, fmt.Errorf("no agent %q", name)}
 	}
 	v, _ := a.view(name)
 	return v, nil
 }
 
-func (a agentModer) SetAgentMode(ctx context.Context, name, mode string) (local.AgentModeJSON, error) {
+func (a agentModer) SetAgentMode(ctx context.Context, name, mode string) (apitypes.AgentModeJSON, error) {
 	m := core.Mode(mode)
 	if err := core.CheckMode(m); err != nil || m == "" {
-		return local.AgentModeJSON{}, translated{local.ErrBadRequest, fmt.Errorf("mode %q is not one of %s", mode, core.ModeNames)}
+		return apitypes.AgentModeJSON{}, translated{apitypes.ErrBadRequest, fmt.Errorf("mode %q is not one of %s", mode, core.ModeNames)}
 	}
 	if _, _, ok := a.reg.Lookup(name); !ok {
-		return local.AgentModeJSON{}, translated{local.ErrNotFound, fmt.Errorf("no agent %q", name)}
+		return apitypes.AgentModeJSON{}, translated{apitypes.ErrNotFound, fmt.Errorf("no agent %q", name)}
 	}
 	if a.remode != nil {
 		if err := a.remode(name, m); err != nil {
-			return local.AgentModeJSON{}, err
+			return apitypes.AgentModeJSON{}, err
 		}
 	}
 	if err := a.reg.SetMode(name, m); err != nil {
-		return local.AgentModeJSON{}, translated{local.ErrNotFound, err}
+		return apitypes.AgentModeJSON{}, translated{apitypes.ErrNotFound, err}
 	}
 	return a.AgentMode(ctx, name)
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -120,7 +121,7 @@ func TestLiveClientUsesConfiguredListener(t *testing.T) {
 	}
 }
 
-func authorizedProfile(name string, profiles []core.Profile, backends []local.BackendJSON) (core.Profile, bool) {
+func authorizedProfile(name string, profiles []core.Profile, backends []apitypes.BackendJSON) (core.Profile, bool) {
 	for _, p := range profiles {
 		if p.Name != name || p.Backend != codex.Name || p.WorkspaceID == "" || p.Account == "" {
 			continue
@@ -172,16 +173,16 @@ func TestSubscriptionReplyIsolation(t *testing.T) {
 
 func TestLiveProfileSelection(t *testing.T) {
 	profiles := []core.Profile{{Name: "one", Backend: codex.Name, Account: "work", WorkspaceID: "workspace"}}
-	agent := local.BackendAgentJSON{Name: "one", State: "running", Account: "work"}
-	matches := func(a local.BackendAgentJSON) bool {
-		_, ok := authorizedProfile("one", profiles, []local.BackendJSON{{Name: codex.Name, Agents: []local.BackendAgentJSON{a}}})
+	agent := apitypes.BackendAgentJSON{Name: "one", State: "running", Account: "work"}
+	matches := func(a apitypes.BackendAgentJSON) bool {
+		_, ok := authorizedProfile("one", profiles, []apitypes.BackendJSON{{Name: codex.Name, Agents: []apitypes.BackendAgentJSON{a}}})
 		return ok
 	}
 	require.True(t, matches(agent))
-	for _, change := range []func(*local.BackendAgentJSON){
-		func(a *local.BackendAgentJSON) { a.Account = "other" },
-		func(a *local.BackendAgentJSON) { a.Temporary = true },
-		func(a *local.BackendAgentJSON) { a.State = "stopped" },
+	for _, change := range []func(*apitypes.BackendAgentJSON){
+		func(a *apitypes.BackendAgentJSON) { a.Account = "other" },
+		func(a *apitypes.BackendAgentJSON) { a.Temporary = true },
+		func(a *apitypes.BackendAgentJSON) { a.State = "stopped" },
 	} {
 		other := agent
 		change(&other)

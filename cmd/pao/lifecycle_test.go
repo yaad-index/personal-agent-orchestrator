@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 func TestAgentCommandsPostTheirAction(t *testing.T) {
@@ -38,7 +38,7 @@ func TestAnAgentActionThatIsRefusedIsReportedWithItsStatus(t *testing.T) {
 
 func TestAgentTagsChangesAnAgentsTagsInOneCall(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.TagsJSON{Tags: []string{"team", "night"}})
+		writeJSON(w, 200, apitypes.TagsJSON{Tags: []string{"team", "night"}})
 	})
 	var out bytes.Buffer
 	require.NoError(t, AgentTagsCmd{NodeFlags: s.flags(t), Name: "b", Add: []string{"night"}, Remove: []string{"old"}}.run(&out))
@@ -50,7 +50,7 @@ func TestAgentTagsChangesAnAgentsTagsInOneCall(t *testing.T) {
 
 func TestAgentModeShowsOrSetsAnAgentsMode(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.AgentModeJSON{Set: "auto", Mode: "ask", From: []string{"careful"}})
+		writeJSON(w, 200, apitypes.AgentModeJSON{Set: "auto", Mode: "ask", From: []string{"careful"}})
 	})
 	var out bytes.Buffer
 	require.NoError(t, AgentModeCmd{NodeFlags: s.flags(t), Name: "b", Mode: "auto"}.run(&out))
@@ -66,7 +66,7 @@ func TestAgentModeShowsOrSetsAnAgentsMode(t *testing.T) {
 
 func TestAgentWorkdir(t *testing.T) {
 	s := newStubNode(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, local.NodeJSON{Agents: []local.NodeAgentJSON{
+		writeJSON(w, 200, apitypes.NodeJSON{Agents: []apitypes.NodeAgentJSON{
 			{Name: "other", Workdir: "/tmp/other"},
 			{Name: "notes", Workdir: "/tmp/name with spaces"},
 			{Name: "legacy"},

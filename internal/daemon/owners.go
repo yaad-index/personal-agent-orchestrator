@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -64,7 +64,7 @@ func (o owners) operatorSurface() command.By {
 
 // errNoPerson refuses what only a known person may do to a caller who is none
 // (ADR-0128 point 3).
-var errNoPerson = translated{local.ErrForbidden, errors.New("pao does not know who is asking, and only a channel's owner binds to it or sets its agent: at the node, set owner in the config")}
+var errNoPerson = translated{apitypes.ErrForbidden, errors.New("pao does not know who is asking, and only a channel's owner binds to it or sets its agent: at the node, set owner in the config")}
 
 // subjectOf is who the access matrix judges a caller as: the operator, or the
 // person they are.
@@ -92,7 +92,7 @@ func steers(by command.By, owner string, ok bool, unknown error) error {
 // owner: only the owner's own agents (ADR-0128 point 3, ADR-0058 point 9).
 func ownAgent(agent, user, what, owner string) error {
 	if user != owner {
-		return translated{local.ErrBadRequest, fmt.Errorf("%s is %s's and agent %q is %s's: it follows only its owner's own agents", what, owner, agent, user)}
+		return translated{apitypes.ErrBadRequest, fmt.Errorf("%s is %s's and agent %q is %s's: it follows only its owner's own agents", what, owner, agent, user)}
 	}
 	return nil
 }

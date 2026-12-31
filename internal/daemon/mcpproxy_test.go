@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
@@ -91,7 +91,7 @@ func TestAnAgentReachesAnUpstreamToolOnlyThroughATagItCarriesAndPaoCallsItWithIt
 	_, err := other.CallTool(ctx, &mcp.CallToolParams{Name: "search__query", Arguments: map[string]any{"q": "x"}})
 	require.Error(t, err, "and not callable: it is not there")
 	assert.Zero(t, calls.Load())
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "agent:other", Kind: "tool", Tag: "research"})
+	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "agent:other", Kind: "tool", Tag: "research"})
 	require.Error(t, err, "and no grant gives it to an agent")
 
 	boss := mcpSession(t, n, agentToken(t, n, "boss"))
@@ -132,7 +132,7 @@ func TestAnOperatorWhoseSessionIsOpenIsToldOfAToolGrantAddedToIt(t *testing.T) {
 	t.Cleanup(func() { _ = op.Close() })
 	assert.NotContains(t, toolNames(t, op), "search__query")
 
-	_, err = n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "tool", Tag: "research"})
+	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "operator", Kind: "tool", Tag: "research"})
 	require.NoError(t, err)
 	select {
 	case <-changed:

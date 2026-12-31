@@ -11,109 +11,24 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 )
-
-// Errors a TempAPI returns, which the server turns into status codes. The
-// implementation wraps its own errors in these.
-var (
-	// ErrNotFound is a 404: no such agent, profile or harvest.
-	ErrNotFound = errors.New("not found")
-	// ErrConflict is a 409: the name is taken, or its files are still there.
-	ErrConflict = errors.New("conflict")
-	// ErrBadRequest is a 400.
-	ErrBadRequest = errors.New("bad request")
-	// ErrNotReady is a 502: the agent was created but did not become ready.
-	ErrNotReady = errors.New("agent not ready")
-	// ErrForbidden is a 403.
-	ErrForbidden = errors.New("forbidden")
-	// ErrBusy is a 429: the node is doing as much of this as it allows.
-	ErrBusy = errors.New("busy")
-)
-
-// AgentJSON is one agent as listed.
-type AgentJSON struct {
-	Name         string    `json:"name"`
-	Profile      string    `json:"profile"`
-	Channel      string    `json:"channel"`
-	State        string    `json:"state"`
-	Flag         string    `json:"flag"`
-	Created      time.Time `json:"created"`
-	LastActivity time.Time `json:"last_activity"`
-	// Stale says the agent was taken back after a restart of pao and has not
-	// reached pao on a new link since; it is apart from Flag.
-	Stale bool `json:"stale,omitempty"`
-}
-
-// KillJSON is what a kill reports.
-type KillJSON struct {
-	Harvest     harvest.Manifest `json:"harvest"`
-	WorkdirKept bool             `json:"workdir_kept"`
-	// NotCollected is an end without a harvest, as asked (ADR-0092): Harvest
-	// is then empty.
-	NotCollected bool `json:"not_collected,omitempty"`
-}
-
-// SpawnRequestJSON asks for an agent started from a profile.
-type SpawnRequestJSON struct {
-	Profile string `json:"profile"`
-	Name    string `json:"name"`
-	Channel string `json:"channel"`
-	// Tags are the full tag set for this launch, including when seeded.
-	Tags []string `json:"tags,omitempty"`
-	// User is the person the agent belongs to; empty is the node's owner,
-	// whom the operator acts for (ADR-0078).
-	User string `json:"user,omitempty"`
-	// TakeOver lets the agent take a channel that has an agent, until it ends,
-	// when the channel's agent is put back; without it such a spawn is refused
-	// (ADR-0079).
-	TakeOver bool `json:"take_over,omitempty"`
-	// Mode is the agent's own permission mode, ask, auto, skip or plan (ADR-0094);
-	// empty sets none, which is ask unless a tag it carries sets one.
-	Mode string `json:"mode,omitempty"`
-	// Checkout is a ref its workdir checks out in place of its profile's: a
-	// pull request's head (pull/<n>/head), a branch, a tag or a commit.
-	Checkout string `json:"checkout,omitempty"`
-	// Seed makes its workdir from a harvest, in place of the profile's source:
-	// the id of any harvest the operator may read (ADR-0096), or "latest", the
-	// newest of the profile's lineage. Empty starts it fresh (ADR-0089).
-	Seed string `json:"seed,omitempty"`
-}
-
-// LeftJSON is an agent a restart left behind (ADR-0084): pao has no
-// record of it, but its workdir is there, and its session may still run. The
-// operator's kill ends it and harvests its workdir.
-//
-// It is also a session of any agent that a restart could not take back: one
-// pao has no record of, or one it could not verify. Reason says which.
-type LeftJSON struct {
-	Name    string `json:"name"`
-	Running bool   `json:"running"`
-	// Reason is "no-record" or "not-verified" for a session still running,
-	// empty for a workdir whose session is gone.
-	Reason string `json:"reason,omitempty"`
-}
-
-// SpawnJSON is the answer to a spawn.
-type SpawnJSON struct {
-	Name string `json:"name"`
-}
 
 // TempAPI is the operator's surface for starting and ending agents. The server calls it on
 // behalf of the operator, the only caller the bearer token identifies.
 type TempAPI interface {
 	// Spawn returns the agent's name; on ErrNotReady it still returns the name.
-	Spawn(ctx context.Context, req SpawnRequestJSON) (string, error)
+	Spawn(ctx context.Context, req apitypes.SpawnRequestJSON) (string, error)
 	// Kill ends an agent, harvesting it first unless noCollect.
-	Kill(ctx context.Context, name string, noCollect bool) (KillJSON, error)
+	Kill(ctx context.Context, name string, noCollect bool) (apitypes.KillJSON, error)
 	// Collect harvests a stopped agent the operator launched without ending
 	// it (ADR-0121 point 3).
 	Collect(ctx context.Context, name string) (harvest.Manifest, error)
-	Agents() []AgentJSON
+	Agents() []apitypes.AgentJSON
 	// Left lists the agents a restart left behind on this node.
-	Left(ctx context.Context) ([]LeftJSON, error)
+	Left(ctx context.Context) ([]apitypes.LeftJSON, error)
 	Harvests(ctx context.Context) ([]harvest.Manifest, error)
 	// Lineage lists this node's harvests of agents spawned from profile,
 	// newest first: what a launch from it may be seeded from (ADR-0089).
@@ -144,17 +59,17 @@ func (s *Server) registerTemp(mux *http.ServeMux) {
 
 func tempStatus(err error) int {
 	switch {
-	case errors.Is(err, ErrNotFound):
+	case errors.Is(err, apitypes.ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, ErrConflict):
+	case errors.Is(err, apitypes.ErrConflict):
 		return http.StatusConflict
-	case errors.Is(err, ErrBadRequest):
+	case errors.Is(err, apitypes.ErrBadRequest):
 		return http.StatusBadRequest
-	case errors.Is(err, ErrForbidden):
+	case errors.Is(err, apitypes.ErrForbidden):
 		return http.StatusForbidden
-	case errors.Is(err, ErrNotReady):
+	case errors.Is(err, apitypes.ErrNotReady):
 		return http.StatusBadGateway
-	case errors.Is(err, ErrBusy):
+	case errors.Is(err, apitypes.ErrBusy):
 		return http.StatusTooManyRequests
 	default:
 		return http.StatusInternalServerError
@@ -162,7 +77,7 @@ func tempStatus(err error) int {
 }
 
 func (s *Server) spawn(w http.ResponseWriter, r *http.Request) {
-	var req SpawnRequestJSON
+	var req apitypes.SpawnRequestJSON
 	// An old client naming a destination node must never start the agent here.
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	dec.DisallowUnknownFields()
@@ -184,13 +99,13 @@ func (s *Server) spawn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, tempStatus(err), err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, SpawnJSON{Name: name})
+	writeJSON(w, http.StatusCreated, apitypes.SpawnJSON{Name: name})
 }
 
 func (s *Server) listTemp(w http.ResponseWriter, _ *http.Request) {
 	agents := s.temp.Agents()
 	if agents == nil {
-		agents = []AgentJSON{}
+		agents = []apitypes.AgentJSON{}
 	}
 	writeJSON(w, http.StatusOK, agents)
 }
@@ -202,7 +117,7 @@ func (s *Server) listLeft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if left == nil {
-		left = []LeftJSON{}
+		left = []apitypes.LeftJSON{}
 	}
 	writeJSON(w, http.StatusOK, left)
 }
@@ -333,11 +248,11 @@ func (c *Client) do(ctx context.Context, method, path string, body any, want int
 // agent was created but did not become ready, the name comes back with the
 // error, so it can be inspected or killed.
 func (c *Client) Spawn(ctx context.Context, profile, name, channel string, tags ...string) (string, error) {
-	return c.SpawnAs(ctx, SpawnRequestJSON{Profile: profile, Name: name, Channel: channel, Tags: tags})
+	return c.SpawnAs(ctx, apitypes.SpawnRequestJSON{Profile: profile, Name: name, Channel: channel, Tags: tags})
 }
 
 // SpawnAs is Spawn with every part of the request given, the user included.
-func (c *Client) SpawnAs(ctx context.Context, sr SpawnRequestJSON) (string, error) {
+func (c *Client) SpawnAs(ctx context.Context, sr apitypes.SpawnRequestJSON) (string, error) {
 	b, err := json.Marshal(sr)
 	if err != nil {
 		return "", err
@@ -368,8 +283,8 @@ func (c *Client) SpawnAs(ctx context.Context, sr SpawnRequestJSON) (string, erro
 
 // Kill tears an agent down and returns what was harvested, or, with
 // noCollect, ends it with nothing kept (ADR-0092).
-func (c *Client) Kill(ctx context.Context, name string, noCollect bool) (KillJSON, error) {
-	var out KillJSON
+func (c *Client) Kill(ctx context.Context, name string, noCollect bool) (apitypes.KillJSON, error) {
+	var out apitypes.KillJSON
 	path := "/v1/temp/" + url.PathEscape(name)
 	if noCollect {
 		path += "?collect=false"
@@ -387,8 +302,8 @@ func (c *Client) Collect(ctx context.Context, name string) (harvest.Manifest, er
 }
 
 // Agents lists the agents.
-func (c *Client) Agents(ctx context.Context) ([]AgentJSON, error) {
-	var out []AgentJSON
+func (c *Client) Agents(ctx context.Context) ([]apitypes.AgentJSON, error) {
+	var out []apitypes.AgentJSON
 	err := c.do(ctx, http.MethodGet, "/v1/temp", nil, http.StatusOK, &out)
 	return out, err
 }

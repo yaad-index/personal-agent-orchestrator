@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -37,16 +37,16 @@ func TestTheNodePageGroupsTemplatesAgentsAndLaunchProfilesByBackend(t *testing.T
 	got, err := backendsOf(reg, profilesOnBackends(t, map[string]string{"researcher": "claude-code"}))()
 	require.NoError(t, err)
 	require.Len(t, got, 2, "a template that would not load is left out, not listed under an empty backend")
-	assert.Equal(t, local.BackendJSON{Name: "claude-code",
-		Templates: []local.BackendTemplateJSON{{Name: "researcher"}},
-		Agents: []local.BackendAgentJSON{
+	assert.Equal(t, apitypes.BackendJSON{Name: "claude-code",
+		Templates: []apitypes.BackendTemplateJSON{{Name: "researcher"}},
+		Agents: []apitypes.BackendAgentJSON{
 			{Name: "notes", Profile: "sonnet", Account: "team", State: "running"},
 			{Name: "tmp-1", Profile: "researcher", State: "stopped"},
 		},
 		LaunchProfiles: []string{"researcher"}}, got[0], "in order of name")
-	assert.Equal(t, local.BackendJSON{Name: "other-cli",
-		Templates:      []local.BackendTemplateJSON{},
-		Agents:         []local.BackendAgentJSON{{Name: "coder", Profile: "oc", State: "stopped"}},
+	assert.Equal(t, apitypes.BackendJSON{Name: "other-cli",
+		Templates:      []apitypes.BackendTemplateJSON{},
+		Agents:         []apitypes.BackendAgentJSON{{Name: "coder", Profile: "oc", State: "stopped"}},
 		LaunchProfiles: []string{}}, got[1])
 }
 
@@ -56,8 +56,8 @@ func TestTheNodePageShowsBackendsWithoutTemplatesOrLaunchProfiles(t *testing.T) 
 
 	got, err := backendsOf(reg, nil)()
 	require.NoError(t, err)
-	assert.Equal(t, []local.BackendJSON{{Name: "claude-code", Templates: []local.BackendTemplateJSON{},
-		Agents: []local.BackendAgentJSON{{Name: "a", State: "stopped"}}, LaunchProfiles: []string{}}}, got)
+	assert.Equal(t, []apitypes.BackendJSON{{Name: "claude-code", Templates: []apitypes.BackendTemplateJSON{},
+		Agents: []apitypes.BackendAgentJSON{{Name: "a", State: "stopped"}}, LaunchProfiles: []string{}}}, got)
 
 	m := &temp.Manager{LaunchProfiles: func() (*launch.Set, error) { return nil, errors.New("bad profile") }}
 	got, err = backendsOf(reg, m)()

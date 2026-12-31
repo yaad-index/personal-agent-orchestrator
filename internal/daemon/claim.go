@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
@@ -48,7 +48,7 @@ func whereOf(c config.Channel) where { return where{c.Provider, c.Target, c.Owne
 // pendingClaim is a token issued for a channel and not yet posted.
 type pendingClaim struct {
 	at      where
-	def     local.ChannelConfigJSON
+	def     apitypes.ChannelConfigJSON
 	hash    [32]byte
 	expires time.Time
 }
@@ -68,7 +68,7 @@ func newClaimTokens(now func() time.Time) *claimTokens {
 // issue makes a new token for the channel def defines, at at, replacing any
 // before it for that channel or that conversation, and returns it with its
 // expiry.
-func (c *claimTokens) issue(def local.ChannelConfigJSON, at where) (string, time.Time, error) {
+func (c *claimTokens) issue(def apitypes.ChannelConfigJSON, at where) (string, time.Time, error) {
 	b := make([]byte, tokenGroups*tokenGroup)
 	if _, err := rand.Read(b); err != nil {
 		return "", time.Time{}, err

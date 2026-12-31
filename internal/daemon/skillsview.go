@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -18,10 +18,10 @@ import (
 // afresh: its own source and each person's, with the tags carrying each
 // skill, and what each local agent resolves to, last had delivered, and the
 // operator was last told of.
-func skillsView(orch orchestrator, reg *registry.Registry, ids subjectLister, ref *skillRefresher) func(context.Context) (local.SkillsJSON, error) {
-	return func(context.Context) (local.SkillsJSON, error) {
+func skillsView(orch orchestrator, reg *registry.Registry, ids subjectLister, ref *skillRefresher) func(context.Context) (apitypes.SkillsJSON, error) {
+	return func(context.Context) (apitypes.SkillsJSON, error) {
 		o := orch()
-		out := local.SkillsJSON{Node: sourceView("", o.Skills, o), Users: []local.SkillSourceJSON{}, Agents: []local.AgentSkillsJSON{}}
+		out := apitypes.SkillsJSON{Node: sourceView("", o.Skills, o), Users: []apitypes.SkillSourceJSON{}, Agents: []apitypes.AgentSkillsJSON{}}
 		if ids != nil {
 			subs, err := ids.Subjects()
 			if err != nil {
@@ -32,7 +32,7 @@ func skillsView(orch orchestrator, reg *registry.Registry, ids subjectLister, re
 					out.Users = append(out.Users, sourceView(sub.Name, sub.Skills, o))
 				}
 			}
-			slices.SortFunc(out.Users, func(a, b local.SkillSourceJSON) int { return strings.Compare(a.Owner, b.Owner) })
+			slices.SortFunc(out.Users, func(a, b apitypes.SkillSourceJSON) int { return strings.Compare(a.Owner, b.Owner) })
 		}
 		// reg.All is in order of name
 		for _, a := range reg.All() {
@@ -43,8 +43,8 @@ func skillsView(orch orchestrator, reg *registry.Registry, ids subjectLister, re
 }
 
 // sourceView is the skills source at dir, kept by owner ("" for the node).
-func sourceView(owner, dir string, o config.Orchestrator) local.SkillSourceJSON {
-	v := local.SkillSourceJSON{Owner: owner, Dir: dir, Skills: []local.SkillJSON{}}
+func sourceView(owner, dir string, o config.Orchestrator) apitypes.SkillSourceJSON {
+	v := apitypes.SkillSourceJSON{Owner: owner, Dir: dir, Skills: []apitypes.SkillJSON{}}
 	if dir == "" {
 		return v
 	}
@@ -61,16 +61,16 @@ func sourceView(owner, dir string, o config.Orchestrator) local.SkillSourceJSON 
 			}
 		}
 		slices.Sort(tags)
-		v.Skills = append(v.Skills, local.SkillJSON{Name: s.Name, File: s.File, Description: s.Description, Tags: tags})
+		v.Skills = append(v.Skills, apitypes.SkillJSON{Name: s.Name, File: s.File, Description: s.Description, Tags: tags})
 	}
 	return v
 }
 
 // agentSkillsView is what p resolves to, and what was last delivered to it
 // and told of it.
-func agentSkillsView(p core.Profile, running bool, ref *skillRefresher) local.AgentSkillsJSON {
-	v := local.AgentSkillsJSON{Agent: p.Name, User: p.User, Instructions: p.Instructions, Running: running,
-		Skills: []local.ResolvedSkillJSON{}, Missing: []string{}, Problems: []string{}}
+func agentSkillsView(p core.Profile, running bool, ref *skillRefresher) apitypes.AgentSkillsJSON {
+	v := apitypes.AgentSkillsJSON{Agent: p.Name, User: p.User, Instructions: p.Instructions, Running: running,
+		Skills: []apitypes.ResolvedSkillJSON{}, Missing: []string{}, Problems: []string{}}
 	r := ref.d.resolve(p)
 	if r.problem != "" {
 		v.Error = r.problem
@@ -80,7 +80,7 @@ func agentSkillsView(p core.Profile, running bool, ref *skillRefresher) local.Ag
 			if r.user[d.Skill.Name] {
 				from = "user"
 			}
-			v.Skills = append(v.Skills, local.ResolvedSkillJSON{Name: d.Skill.Name, Description: d.Skill.Description, From: from})
+			v.Skills = append(v.Skills, apitypes.ResolvedSkillJSON{Name: d.Skill.Name, Description: d.Skill.Description, From: from})
 		}
 		v.Missing = append(v.Missing, r.missing...)
 	}

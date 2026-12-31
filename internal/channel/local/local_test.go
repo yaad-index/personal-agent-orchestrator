@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -376,7 +377,7 @@ func TestSendReachesEveryStream(t *testing.T) {
 		e := next(t, ch)
 		assert.Equal(t, "m5", e.id)
 		assert.Equal(t, "message", e.name)
-		var m MessageJSON
+		var m apitypes.MessageJSON
 		require.NoError(t, json.Unmarshal([]byte(e.data), &m))
 		assert.Equal(t, "a", m.Sender)
 		assert.Equal(t, "line one\nline two", m.Text, "newlines survive inside the JSON data line")
@@ -390,7 +391,7 @@ func TestAStreamedMessageCarriesItsLabel(t *testing.T) {
 	defer stop()
 	waitSubscribers(t, s, 1)
 	require.NoError(t, s.Send(context.Background(), core.Message{ID: "m6", Sender: "a", Kind: core.MessageContent, Text: "hi", Label: "TA:"}))
-	var m MessageJSON
+	var m apitypes.MessageJSON
 	require.NoError(t, json.Unmarshal([]byte(next(t, one).data), &m))
 	assert.Equal(t, "TA:", m.Label)
 }
@@ -413,7 +414,7 @@ func TestAStreamedNoticeCarriesItsLevel(t *testing.T) {
 	for _, c := range cases {
 		require.NoError(t, s.Send(context.Background(), core.Message{ID: "n-" + c.want, Sender: core.Pao, Kind: core.MessageSystemEvent, Text: "hi", Notice: c.notice}))
 		data := next(t, one).data
-		var m MessageJSON
+		var m apitypes.MessageJSON
 		require.NoError(t, json.Unmarshal([]byte(data), &m), c.name)
 		assert.Equal(t, c.want, m.Notice, c.name)
 		if c.notice == nil {
@@ -427,7 +428,7 @@ func TestAStreamedNoticeCarriesItsLevel(t *testing.T) {
 }
 
 func TestAnUnknownStreamedLevelIsNoNotice(t *testing.T) {
-	assert.Nil(t, MessageJSON{Sender: core.Pao, Text: "hi", Notice: "loud"}.Message().Notice)
+	assert.Nil(t, apitypes.MessageJSON{Sender: core.Pao, Text: "hi", Notice: "loud"}.Message().Notice)
 }
 
 func TestStreamIsRemovedWhenTheClientLeaves(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/daemon"
@@ -180,7 +181,7 @@ func isTerminal(f *os.File) bool {
 // chatLine is the line chat prints for a streamed message: as it is shown on
 // every channel, `(pao)(level): text` for pao's notice (#1052). With bold,
 // the notice's mark is bold, so it stands apart as it does on other channels.
-func chatLine(j local.MessageJSON, bold bool) string {
+func chatLine(j apitypes.MessageJSON, bold bool) string {
 	m := j.Message()
 	line := m.Shown()
 	if mark := m.BoldMark(); bold && mark != "" {
@@ -210,7 +211,7 @@ func (c ChatCmd) run(ctx context.Context, in io.Reader, out, errw io.Writer, bol
 
 	streamDone := make(chan error, 1)
 	go func() {
-		streamDone <- client.Stream(ctx, func(m local.MessageJSON) {
+		streamDone <- client.Stream(ctx, func(m apitypes.MessageJSON) {
 			_, _ = fmt.Fprintln(out, chatLine(m, bold))
 		})
 	}()

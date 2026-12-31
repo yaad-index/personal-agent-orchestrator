@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -62,9 +63,9 @@ func (a triggersAPI) Get(_ context.Context, name string) (trigger.Trigger, error
 	return shown(t), err
 }
 
-func (a triggersAPI) Set(_ context.Context, t trigger.Trigger) (local.SetTriggerJSON, error) {
+func (a triggersAPI) Set(_ context.Context, t trigger.Trigger) (apitypes.SetTriggerJSON, error) {
 	got, key, err := a.e.Set(access.Operator, t)
-	return local.SetTriggerJSON{Trigger: shown(got), Key: key}, err
+	return apitypes.SetTriggerJSON{Trigger: shown(got), Key: key}, err
 }
 
 func (a triggersAPI) RotateKey(_ context.Context, name string) (string, error) {

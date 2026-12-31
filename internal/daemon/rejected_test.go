@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/rejected"
 )
 
@@ -33,7 +33,7 @@ func TestTheRejectedAPIPassesEveryFieldOfAnEntry(t *testing.T) {
 	got, err := rejectedAPI{s}.Rejected(context.Background())
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	byS := map[string]local.RejectedJSON{got[0].Sender: got[0], got[1].Sender: got[1]}
+	byS := map[string]apitypes.RejectedJSON{got[0].Sender: got[0], got[1].Sender: got[1]}
 	nine := byS["9"]
 	assert.Equal(t, [5]any{"chat", "message", "no subject", 2, "hello again"}, [5]any{nine.Channel, nine.Kind, nine.Reason, nine.Count, nine.Payload})
 	assert.True(t, nine.First.Before(nine.Last), "first seen is the first record, last seen the second")

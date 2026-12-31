@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/migrate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
@@ -206,7 +206,7 @@ func installOperations(s *nodeadmin.Service, h http.Handler, token, path string,
 			op.tier = config.NodeRoot
 		}
 		if in.Operation == "spawn" {
-			var sr local.SpawnRequestJSON
+			var sr apitypes.SpawnRequestJSON
 			if err := json.Unmarshal(body, &sr); err != nil {
 				return nil, err
 			}
@@ -231,7 +231,7 @@ func installOperations(s *nodeadmin.Service, h http.Handler, token, path string,
 			return nil, nodeadmin.ErrForbidden
 		}
 		if in.Operation == "spawn" && op.tier != config.NodeRoot {
-			var sr local.SpawnRequestJSON
+			var sr apitypes.SpawnRequestJSON
 			if err := json.Unmarshal(body, &sr); err != nil {
 				return nil, err
 			}
@@ -239,7 +239,7 @@ func installOperations(s *nodeadmin.Service, h http.Handler, token, path string,
 				return nil, nodeadmin.ErrForbidden
 			}
 			p, err := env.ops.mgr.Spawn(ctx, temp.SpawnRequest{Profile: sr.Profile, Name: sr.Name, Channel: sr.Channel, Tags: sr.Tags, Seed: sr.Seed, Requester: who})
-			return local.SpawnJSON{Name: p.Name}, err
+			return apitypes.SpawnJSON{Name: p.Name}, err
 		}
 		if in.Operation == "config_sync" && in.Query["branch"] != "" {
 			return ConfigFolder(path).Sync(ctx, "", in.Query["branch"])

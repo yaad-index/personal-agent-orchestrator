@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -41,7 +41,7 @@ func TestATempAgentKeepsAChangedModeOverARestart(t *testing.T) {
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"careful": {Mode: core.ModeAsk}}
 	}, confine)
 	ctx := context.Background()
-	_, err := n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "fake", Name: "tmp-a", Mode: "auto"})
+	_, err := n.client.SpawnAs(ctx, apitypes.SpawnRequestJSON{Profile: "fake", Name: "tmp-a", Mode: "auto"})
 	require.NoError(t, err)
 	a, ok := nodeAgent(t, n, "tmp-a")
 	require.True(t, ok)
@@ -56,7 +56,7 @@ func TestATempAgentKeepsAChangedModeOverARestart(t *testing.T) {
 
 	m, err := n.client.SetAgentMode(ctx, "tmp-a", "plan")
 	require.NoError(t, err)
-	assert.Equal(t, local.AgentModeJSON{Set: "plan", Mode: "plan"}, m)
+	assert.Equal(t, apitypes.AgentModeJSON{Set: "plan", Mode: "plan"}, m)
 	d := writeElsewhere(t, n, "tmp-a")
 	assert.False(t, d.Allow, "plan from its next call")
 	assert.Equal(t, gate.ViaMode, d.Via)
@@ -76,16 +76,16 @@ func TestATempAgentKeepsAChangedModeOverARestart(t *testing.T) {
 
 	_, err = n.client.SetAgentMode(ctx, "tmp-a", "auto")
 	require.NoError(t, err)
-	_, err = n.client.ChangeAgentTags(ctx, "tmp-a", local.TagChangeJSON{Add: []string{"careful"}})
+	_, err = n.client.ChangeAgentTags(ctx, "tmp-a", apitypes.TagChangeJSON{Add: []string{"careful"}})
 	require.NoError(t, err)
 	m, err = n.client.AgentMode(ctx, "tmp-a")
 	require.NoError(t, err)
-	assert.Equal(t, local.AgentModeJSON{Set: "auto", Mode: "ask", From: []string{"careful"}}, m, "a tag that narrows it is named")
+	assert.Equal(t, apitypes.AgentModeJSON{Set: "auto", Mode: "ask", From: []string{"careful"}}, m, "a tag that narrows it is named")
 	a, _ = nodeAgent(t, n, "tmp-a")
 	assert.Equal(t, []string{"ask", "auto"}, []string{a.Mode, a.ModeSet})
 	assert.Equal(t, []string{"careful"}, a.ModeFrom)
 
-	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "fake", Name: "tmp-b", Mode: "yolo"})
+	_, err = n.client.SpawnAs(ctx, apitypes.SpawnRequestJSON{Profile: "fake", Name: "tmp-b", Mode: "yolo"})
 	assert.ErrorContains(t, err, "400")
 	_, err = n.client.SetAgentMode(ctx, "tmp-a", "yolo")
 	assert.ErrorContains(t, err, "400")

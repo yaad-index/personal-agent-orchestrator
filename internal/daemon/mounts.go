@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"slices"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -47,7 +47,7 @@ func (v mountView) announce() []string {
 
 // ofAgent are the folders mounted in a running agent and the lines of the
 // changes waiting in it.
-func (v mountView) ofAgent(agent string) ([]local.HeldMountJSON, []string) {
+func (v mountView) ofAgent(agent string) ([]apitypes.HeldMountJSON, []string) {
 	m := v.held(agent)
 	var lines []string
 	for _, p := range m.Pending {
@@ -67,7 +67,7 @@ func (v mountView) leftovers() []egress.Leftover {
 
 // Mounts lists every mount, the changes waiting and the leftovers; agent,
 // when set, keeps to that agent's.
-func (v mountView) Mounts(agent string) local.MountsJSON {
+func (v mountView) Mounts(agent string) apitypes.MountsJSON {
 	out := v.held(agent)
 	for _, l := range v.leftovers() {
 		if agent != "" && l.Agent != agent {
@@ -79,8 +79,8 @@ func (v mountView) Mounts(agent string) local.MountsJSON {
 }
 
 // held is what is mounted and what waits, without the leftovers.
-func (v mountView) held(agent string) local.MountsJSON {
-	out := local.MountsJSON{Mounts: []local.HeldMountJSON{}, Pending: []local.PendingMountJSON{}, Leftovers: []local.LeftoverJSON{}}
+func (v mountView) held(agent string) apitypes.MountsJSON {
+	out := apitypes.MountsJSON{Mounts: []apitypes.HeldMountJSON{}, Pending: []apitypes.PendingMountJSON{}, Leftovers: []apitypes.LeftoverJSON{}}
 	for _, m := range v.plane.Mounted() {
 		if agent != "" && m.Agent != agent {
 			continue
@@ -89,14 +89,14 @@ func (v mountView) held(agent string) local.MountsJSON {
 		if m.Write {
 			mode = "rw"
 		}
-		out.Mounts = append(out.Mounts, local.HeldMountJSON{Agent: m.Agent, Tags: m.Tags, Folder: m.Folder, At: m.At, Path: m.Path, Mode: mode})
+		out.Mounts = append(out.Mounts, apitypes.HeldMountJSON{Agent: m.Agent, Tags: m.Tags, Folder: m.Folder, At: m.At, Path: m.Path, Mode: mode})
 	}
 	for _, a := range v.reg.All() {
 		if a.State != core.Running || (agent != "" && a.Profile.Name != agent) {
 			continue
 		}
 		for _, c := range v.plane.PendingMounts(a.Profile.Name, a.Profile.Tags) {
-			out.Pending = append(out.Pending, local.PendingMountJSON{Agent: a.Profile.Name, Kind: c.Kind, Tags: c.Tags, Folder: c.Folder, At: c.At, Message: c.Message(a.Profile.Name)})
+			out.Pending = append(out.Pending, apitypes.PendingMountJSON{Agent: a.Profile.Name, Kind: c.Kind, Tags: c.Tags, Folder: c.Folder, At: c.At, Message: c.Message(a.Profile.Name)})
 		}
 	}
 	return out
@@ -106,8 +106,8 @@ func (v mountView) held(agent string) local.MountsJSON {
 // shown, that are leftovers still, and returns what it removed and why any
 // could not be. One that is no longer a leftover is left alone and said; one
 // that became a leftover since is not approved, so it is not removed.
-func (v mountView) CleanMounts(approved []local.LeftoverJSON) (local.MountCleanJSON, error) {
-	out := local.MountCleanJSON{Removed: []local.LeftoverJSON{}}
+func (v mountView) CleanMounts(approved []apitypes.LeftoverJSON) (apitypes.MountCleanJSON, error) {
+	out := apitypes.MountCleanJSON{Removed: []apitypes.LeftoverJSON{}}
 	now := v.leftovers()
 	var ls []egress.Leftover
 	for _, a := range approved {
@@ -132,8 +132,8 @@ func (v mountView) CleanMounts(approved []local.LeftoverJSON) (local.MountCleanJ
 	return out, nil
 }
 
-func leftoverJSON(l egress.Leftover) local.LeftoverJSON {
-	return local.LeftoverJSON{Kind: l.Kind, Agent: l.Agent, Folder: l.Folder, Path: l.Path}
+func leftoverJSON(l egress.Leftover) apitypes.LeftoverJSON {
+	return apitypes.LeftoverJSON{Kind: l.Kind, Agent: l.Agent, Folder: l.Folder, Path: l.Path}
 }
 
 // startupLeftovers reports what mounts left behind when pao starts.

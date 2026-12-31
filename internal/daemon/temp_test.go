@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
@@ -64,7 +64,7 @@ func tmuxHasSession(t *testing.T, n *node, name string) bool {
 	return osexec.Command("tmux", "-L", n.sock, "has-session", "-t", "=pao-"+name).Run() == nil
 }
 
-func agentByName(t *testing.T, n *node, name string) (local.AgentJSON, bool) {
+func agentByName(t *testing.T, n *node, name string) (apitypes.AgentJSON, bool) {
 	t.Helper()
 	agents, err := n.client.Agents(context.Background())
 	require.NoError(t, err)
@@ -73,7 +73,7 @@ func agentByName(t *testing.T, n *node, name string) (local.AgentJSON, bool) {
 			return a, true
 		}
 	}
-	return local.AgentJSON{}, false
+	return apitypes.AgentJSON{}, false
 }
 
 func TestATemporaryAgentIsSpawnedUsedAndKilledWithItsOutputHarvested(t *testing.T) {
@@ -393,7 +393,7 @@ func TestATemporaryAgentsBackendIsCheckedWithTheNodesDefaults(t *testing.T) {
 }
 
 // nodeAgent is the node's own view of an agent, as /v1/node gives it.
-func nodeAgent(t *testing.T, n *node, name string) (local.NodeAgentJSON, bool) {
+func nodeAgent(t *testing.T, n *node, name string) (apitypes.NodeAgentJSON, bool) {
 	t.Helper()
 	info, err := n.client.Node(context.Background())
 	require.NoError(t, err)
@@ -402,7 +402,7 @@ func nodeAgent(t *testing.T, n *node, name string) (local.NodeAgentJSON, bool) {
 			return a, true
 		}
 	}
-	return local.NodeAgentJSON{}, false
+	return apitypes.NodeAgentJSON{}, false
 }
 
 // A launch seeded from the latest harvest of its profile continues it, through
@@ -432,7 +432,7 @@ func TestASeededLaunchContinuesTheLatestHarvestOfItsProfile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, none)
 
-	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "writer", Name: "tmp-b", Tags: []string{"team"}, Seed: "latest"})
+	_, err = n.client.SpawnAs(ctx, apitypes.SpawnRequestJSON{Profile: "writer", Name: "tmp-b", Tags: []string{"team"}, Seed: "latest"})
 	require.NoError(t, err)
 	wd := filepath.Join(n.stateDir, "temp", "tmp-b")
 	b, err := os.ReadFile(filepath.Join(wd, "notes.md"))
@@ -460,9 +460,9 @@ func TestASeededLaunchContinuesTheLatestHarvestOfItsProfile(t *testing.T) {
 	assert.Equal(t, res.Harvest.ID, got.Seed)
 	assert.Empty(t, got.Changes)
 
-	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "fake", Name: "tmp-c", Seed: "latest"})
+	_, err = n.client.SpawnAs(ctx, apitypes.SpawnRequestJSON{Profile: "fake", Name: "tmp-c", Seed: "latest"})
 	assert.ErrorContains(t, err, "400", "a profile with no harvest, and no instructions file, is refused")
-	_, err = n.client.SpawnAs(ctx, local.SpawnRequestJSON{Profile: "writer", Name: "tmp-c", Seed: "writer-20261209t120000z-abcdef"})
+	_, err = n.client.SpawnAs(ctx, apitypes.SpawnRequestJSON{Profile: "writer", Name: "tmp-c", Seed: "writer-20261209t120000z-abcdef"})
 	assert.ErrorContains(t, err, "404")
 }
 

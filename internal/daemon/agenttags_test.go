@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
@@ -49,7 +49,7 @@ func TestATemporaryAgentReachesWhatItsNewTagCarriesFromItsNextCall(t *testing.T)
 	t.Cleanup(func() { _ = open.Close() })
 	assert.NotContains(t, toolNames(t, open), "search__query")
 
-	out, err := n.client.ChangeAgentTags(ctx, "tmp-a", local.TagChangeJSON{Add: []string{"ha"}})
+	out, err := n.client.ChangeAgentTags(ctx, "tmp-a", apitypes.TagChangeJSON{Add: []string{"ha"}})
 	tags := out.Tags
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"fake", "ha"}, tags)
@@ -60,7 +60,7 @@ func TestATemporaryAgentReachesWhatItsNewTagCarriesFromItsNextCall(t *testing.T)
 	}
 	assert.Contains(t, toolNames(t, open), "search__query", "it now carries ha")
 
-	_, err = n.client.ChangeAgentTags(ctx, "tmp-a", local.TagChangeJSON{Remove: []string{"ha"}})
+	_, err = n.client.ChangeAgentTags(ctx, "tmp-a", apitypes.TagChangeJSON{Remove: []string{"ha"}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		return !strings.Contains(strings.Join(toolNames(t, mcpSession(t, n, agentToken(t, n, "tmp-a"))), ","), "search__query")

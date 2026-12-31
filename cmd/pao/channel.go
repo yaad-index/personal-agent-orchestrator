@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 // ChannelCmd groups the commands about the node's chat channels.
@@ -36,7 +36,7 @@ func (c ChannelDefaultCmd) run(w io.Writer) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	var ch local.DefaultChangeJSON
+	var ch apitypes.DefaultChangeJSON
 	if c.Clear {
 		ch, err = cl.ClearDefault(ctx, c.Channel)
 	} else {
@@ -49,7 +49,7 @@ func (c ChannelDefaultCmd) run(w io.Writer) error {
 	return err
 }
 
-func describeDefaultChange(ch local.DefaultChangeJSON) string {
+func describeDefaultChange(ch apitypes.DefaultChangeJSON) string {
 	var b strings.Builder
 	if ch.Agent == "" {
 		fmt.Fprintf(&b, "%s: no default agent", ch.Channel)

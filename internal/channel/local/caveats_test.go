@@ -8,15 +8,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 func TestTheCaveatsAreReadByTheOperator(t *testing.T) {
-	want := CaveatsJSON{
-		Node:   []CaveatJSON{{Key: "shared-user", Title: "Agents run as the node's user", Means: "means", Remedy: "remedy"}},
-		Agents: []AgentCaveatsJSON{{Agent: "bee", Caveats: []CaveatJSON{{Key: "unconfined", Title: "Runs unconfined", Means: "means", Remedy: "remedy"}}}},
+	want := apitypes.CaveatsJSON{
+		Node:   []apitypes.CaveatJSON{{Key: "shared-user", Title: "Agents run as the node's user", Means: "means", Remedy: "remedy"}},
+		Agents: []apitypes.AgentCaveatsJSON{{Agent: "bee", Caveats: []apitypes.CaveatJSON{{Key: "unconfined", Title: "Runs unconfined", Means: "means", Remedy: "remedy"}}}},
 	}
 	calls := 0
-	_, ts := newServer(t, &fakeLayer{}, WithCaveats(func() CaveatsJSON { calls++; return want }))
+	_, ts := newServer(t, &fakeLayer{}, WithCaveats(func() apitypes.CaveatsJSON { calls++; return want }))
 	c := &Client{URL: ts.URL, Token: token}
 	got, err := c.Caveats(context.Background())
 	require.NoError(t, err)
@@ -32,7 +34,7 @@ func TestTheCaveatsAreReadByTheOperator(t *testing.T) {
 }
 
 func TestNoCaveatsAreServedAsEmptyLists(t *testing.T) {
-	_, ts := newServer(t, &fakeLayer{}, WithCaveats(func() CaveatsJSON { return CaveatsJSON{} }))
+	_, ts := newServer(t, &fakeLayer{}, WithCaveats(func() apitypes.CaveatsJSON { return apitypes.CaveatsJSON{} }))
 	res := do(t, ts, "GET", "/v1/caveats", "", bearer())
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	body, err := io.ReadAll(res.Body)

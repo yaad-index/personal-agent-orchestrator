@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
@@ -17,7 +17,7 @@ import (
 func TestTheOperatorDraftsAndPromotesATaskOnTheNode(t *testing.T) {
 	n := startNode(t, map[string]string{"a": ""})
 	ctx := context.Background()
-	made, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: "writer", Description: "Look into the flaky backup.", Draft: true})
+	made, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: "writer", Description: "Look into the flaky backup.", Draft: true})
 	require.NoError(t, err)
 	assert.Equal(t, task.Draft, made.Status)
 	assert.Equal(t, "Look into the flaky backup.", made.Title)
@@ -30,7 +30,7 @@ func TestTheOperatorDraftsAndPromotesATaskOnTheNode(t *testing.T) {
 	assert.Equal(t, task.Draft, got.Status)
 
 	done := "The cause is found."
-	_, err = n.client.EditTask(ctx, made.ID, local.EditTaskJSON{Done: &done, Tags: &[]string{"team"}})
+	_, err = n.client.EditTask(ctx, made.ID, apitypes.EditTaskJSON{Done: &done, Tags: &[]string{"team"}})
 	require.NoError(t, err)
 	promoted, err := n.client.PromoteTask(ctx, made.ID)
 	require.NoError(t, err)

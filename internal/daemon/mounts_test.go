@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
@@ -27,10 +27,10 @@ func TestATagChangeSaysWhatWaitsForTheRestart(t *testing.T) {
 		asked = append(asked, tags)
 		return []string{"line for " + strings.Join(tags, ",")}
 	}}
-	out, err := a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Add: []string{"books"}})
+	out, err := a.ChangeAgentTags(context.Background(), "t", apitypes.TagChangeJSON{Add: []string{"books"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"line for data-rw,docs,books"}, out.Mounts)
-	out, err = a.ChangeAgentTags(context.Background(), "t", local.TagChangeJSON{Remove: []string{"docs"}})
+	out, err = a.ChangeAgentTags(context.Background(), "t", apitypes.TagChangeJSON{Remove: []string{"docs"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"data-rw", "books"}, out.Tags)
 	assert.Equal(t, []string{"line for data-rw,books"}, out.Mounts)
@@ -112,10 +112,10 @@ func TestTheMountsViewListsAndCleans(t *testing.T) {
 	assert.Empty(t, v.announce(), "each said once")
 
 	m := v.Mounts("")
-	assert.Equal(t, []local.HeldMountJSON{{Agent: "a", Tags: []string{"docs"}, Folder: "/srv/docs", At: "docs", Path: "/w/a/docs", Mode: "ro"}}, m.Mounts)
+	assert.Equal(t, []apitypes.HeldMountJSON{{Agent: "a", Tags: []string{"docs"}, Folder: "/srv/docs", At: "docs", Path: "/w/a/docs", Mode: "ro"}}, m.Mounts)
 	require.Len(t, m.Pending, 1)
 	assert.Equal(t, line, m.Pending[0].Message)
-	assert.Equal(t, []local.LeftoverJSON{{Kind: "mount point", Agent: "b", Path: "/w/b/docs"}}, m.Leftovers)
+	assert.Equal(t, []apitypes.LeftoverJSON{{Kind: "mount point", Agent: "b", Path: "/w/b/docs"}}, m.Leftovers)
 	assert.Equal(t, []string{"b"}, f.idle, "only agents not running are looked in")
 	assert.Empty(t, v.Mounts("b").Mounts)
 
@@ -139,10 +139,10 @@ func TestTheMountsViewCleansOnlyTheApprovedLeftovers(t *testing.T) {
 	f := &fakeMountPlane{leftovers: []egress.Leftover{a, b}}
 	v := mountView{reg: reg, plane: f}
 
-	out, err := v.CleanMounts([]local.LeftoverJSON{leftoverJSON(a), leftoverJSON(gone)})
+	out, err := v.CleanMounts([]apitypes.LeftoverJSON{leftoverJSON(a), leftoverJSON(gone)})
 	require.NoError(t, err)
 	assert.Equal(t, []egress.Leftover{a}, f.cleaned, "b was not approved")
-	assert.Equal(t, []local.LeftoverJSON{leftoverJSON(a)}, out.Removed)
+	assert.Equal(t, []apitypes.LeftoverJSON{leftoverJSON(a)}, out.Removed)
 	assert.Equal(t, []string{"record of c is no longer a leftover, so it is left alone"}, out.Errors)
 
 	f.cleaned = nil

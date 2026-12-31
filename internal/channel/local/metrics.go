@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
@@ -108,7 +109,7 @@ func (c counts) samples() []metrics.Sample {
 	return out
 }
 
-func agentGauges(agents []NodeAgentJSON) metrics.Family {
+func agentGauges(agents []apitypes.NodeAgentJSON) metrics.Family {
 	c := counts{}
 	for _, a := range agents {
 		c.add(a.Profile, a.Backend, a.Flag)
@@ -117,7 +118,7 @@ func agentGauges(agents []NodeAgentJSON) metrics.Family {
 		Type: metrics.Gauge, Labels: []string{"profile", "backend", "activity"}, Samples: c.samples()}
 }
 
-func taskGauges(ts []TaskJSON) []metrics.Family {
+func taskGauges(ts []apitypes.TaskJSON) []metrics.Family {
 	byStatus, waiting, stalled := counts{}, counts{}, 0.0
 	for _, t := range ts {
 		byStatus.add(t.Folder, string(t.Status))
@@ -138,7 +139,7 @@ func taskGauges(ts []TaskJSON) []metrics.Family {
 	}
 }
 
-func budgetGauges(bs []BudgetJSON) []metrics.Family {
+func budgetGauges(bs []apitypes.BudgetJSON) []metrics.Family {
 	state := metrics.Family{Name: "pao_budget_state", Help: "Each account's budget state: 1 for the state it is in, 0 for the others.",
 		Type: metrics.Gauge, Labels: []string{"account", "state"}}
 	headroom := metrics.Family{Name: "pao_budget_headroom", Help: "Whether work may be dispatched to an agent on the account: 1 or 0.",

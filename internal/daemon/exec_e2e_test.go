@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
@@ -158,7 +158,7 @@ func TestKillingAOneOffEndsItsRunAndHarvestsWhatTheRunMade(t *testing.T) {
 	}, func(o *Options) { o.ExecSSH = ssh })
 	ctx := context.Background()
 	// the operator may add only a tag it holds to a spawn
-	_, err := n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "lab"})
+	_, err := n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "operator", Kind: "agent", Tag: "lab"})
 	require.NoError(t, err)
 	_, err = n.client.Spawn(ctx, "fake", "tmp-a", "", "lab")
 	require.NoError(t, err)

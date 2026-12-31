@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -41,67 +42,67 @@ type taskAPI struct {
 
 // view is a task as the channel serves it, marked stalled while its assignee
 // is working it and has gone quiet.
-func (a taskAPI) view(t task.Task, folder string) local.TaskJSON {
-	j := local.TaskJSON{Task: t, Folder: folder}
+func (a taskAPI) view(t task.Task, folder string) apitypes.TaskJSON {
+	j := apitypes.TaskJSON{Task: t, Folder: folder}
 	j.Task, j.Stalled = t.WithLiveness(a.live)
 	return j
 }
 
 var _ local.TasksAPI = taskAPI{}
 
-func (a taskAPI) Create(ctx context.Context, n local.NewTaskJSON) (local.TaskJSON, error) {
+func (a taskAPI) Create(ctx context.Context, n apitypes.NewTaskJSON) (apitypes.TaskJSON, error) {
 	t, err := a.svc.Create(ctx, access.Operator, task.New{OutputChannel: n.OutputChannel, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Profile: n.Profile, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk, Priority: n.Priority, Draft: n.Draft})
 	if err != nil {
-		return local.TaskJSON{}, err
+		return apitypes.TaskJSON{}, err
 	}
-	return local.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
+	return apitypes.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
 }
 
-func (a taskAPI) List(ctx context.Context) ([]local.TaskJSON, error) {
+func (a taskAPI) List(ctx context.Context) ([]apitypes.TaskJSON, error) {
 	es, err := a.svc.List(ctx, access.Operator)
-	var out []local.TaskJSON
+	var out []apitypes.TaskJSON
 	for _, e := range es {
 		out = append(out, a.view(e.Task, e.Folder))
 	}
 	return out, err
 }
 
-func (a taskAPI) Get(ctx context.Context, id string) (local.TaskJSON, error) {
+func (a taskAPI) Get(ctx context.Context, id string) (apitypes.TaskJSON, error) {
 	e, err := a.svc.Get(ctx, access.Operator, id)
 	if err != nil {
-		return local.TaskJSON{}, err
+		return apitypes.TaskJSON{}, err
 	}
 	return a.view(e.Task, e.Folder), nil
 }
 
-func (a taskAPI) Cancel(ctx context.Context, id, reason string) (local.TaskJSON, error) {
+func (a taskAPI) Cancel(ctx context.Context, id, reason string) (apitypes.TaskJSON, error) {
 	t, err := a.svc.Cancel(ctx, access.Operator, id, reason)
 	if err != nil {
-		return local.TaskJSON{}, err
+		return apitypes.TaskJSON{}, err
 	}
-	return local.TaskJSON{Task: t, Folder: task.FolderArchive}, nil
+	return apitypes.TaskJSON{Task: t, Folder: task.FolderArchive}, nil
 }
 
-func (a taskAPI) Resume(ctx context.Context, id string) (local.TaskJSON, error) {
+func (a taskAPI) Resume(ctx context.Context, id string) (apitypes.TaskJSON, error) {
 	t, err := a.svc.Resume(ctx, access.Operator, id)
 	if err != nil {
-		return local.TaskJSON{}, err
+		return apitypes.TaskJSON{}, err
 	}
-	return local.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
+	return apitypes.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
 }
 
-func (a taskAPI) Retry(ctx context.Context, id string) (local.TaskJSON, error) {
+func (a taskAPI) Retry(ctx context.Context, id string) (apitypes.TaskJSON, error) {
 	t, err := a.svc.Retry(ctx, access.Operator, id)
 	if err != nil {
-		return local.TaskJSON{}, err
+		return apitypes.TaskJSON{}, err
 	}
-	return local.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
+	return apitypes.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
 }
 
-func (a taskAPI) Dismiss(ctx context.Context, id string) (local.TaskJSON, error) {
+func (a taskAPI) Dismiss(ctx context.Context, id string) (apitypes.TaskJSON, error) {
 	t, err := a.svc.Dismiss(ctx, access.Operator, id, a.live)
 	if err != nil {
-		return local.TaskJSON{}, err
+		return apitypes.TaskJSON{}, err
 	}
 	folder := task.FolderOpen
 	if t.Status.Terminal() {
@@ -110,44 +111,44 @@ func (a taskAPI) Dismiss(ctx context.Context, id string) (local.TaskJSON, error)
 	return a.view(t, folder), nil
 }
 
-func (a taskAPI) Comment(ctx context.Context, id, text string) (local.TaskJSON, error) {
+func (a taskAPI) Comment(ctx context.Context, id, text string) (apitypes.TaskJSON, error) {
 	return entry(a.svc.Comment(ctx, access.Operator, id, text))
 }
 
-func (a taskAPI) Edit(ctx context.Context, id string, e local.EditTaskJSON) (local.TaskJSON, error) {
+func (a taskAPI) Edit(ctx context.Context, id string, e apitypes.EditTaskJSON) (apitypes.TaskJSON, error) {
 	return entry(a.svc.EditTask(ctx, access.Operator, id, task.Edit{Title: e.Title, Description: e.Description, Done: e.Done, How: e.How, Profile: e.Profile, Tags: e.Tags}))
 }
 
-func (a taskAPI) Release(ctx context.Context, id, reason string) (local.TaskJSON, error) {
+func (a taskAPI) Release(ctx context.Context, id, reason string) (apitypes.TaskJSON, error) {
 	return entry(a.svc.Release(ctx, access.Operator, id, reason))
 }
 
-func (a taskAPI) Accept(ctx context.Context, id string) (local.TaskJSON, error) {
+func (a taskAPI) Accept(ctx context.Context, id string) (apitypes.TaskJSON, error) {
 	return entry(a.svc.Accept(ctx, access.Operator, id))
 }
 
-func (a taskAPI) Reject(ctx context.Context, id, reason string) (local.TaskJSON, error) {
+func (a taskAPI) Reject(ctx context.Context, id, reason string) (apitypes.TaskJSON, error) {
 	t, err := a.svc.Reject(ctx, access.Operator, id, reason)
 	if err != nil {
-		return local.TaskJSON{}, err
+		return apitypes.TaskJSON{}, err
 	}
-	return local.TaskJSON{Task: t, Folder: task.FolderArchive}, nil
+	return apitypes.TaskJSON{Task: t, Folder: task.FolderArchive}, nil
 }
 
-func (a taskAPI) SetPriority(ctx context.Context, id, priority string) (local.TaskJSON, error) {
+func (a taskAPI) SetPriority(ctx context.Context, id, priority string) (apitypes.TaskJSON, error) {
 	return entry(a.svc.SetPriority(ctx, access.Operator, id, priority))
 }
 
-func (a taskAPI) Promote(ctx context.Context, id string) (local.TaskJSON, error) {
+func (a taskAPI) Promote(ctx context.Context, id string) (apitypes.TaskJSON, error) {
 	return entry(a.svc.Promote(ctx, access.Operator, id))
 }
 
 // entry is a task that is not over, as the local channel serves it.
-func entry(t task.Task, err error) (local.TaskJSON, error) {
+func entry(t task.Task, err error) (apitypes.TaskJSON, error) {
 	if err != nil {
-		return local.TaskJSON{}, err
+		return apitypes.TaskJSON{}, err
 	}
-	return local.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
+	return apitypes.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
 }
 
 // taskSessions runs only on the dispatch loop. A sibling window can keep

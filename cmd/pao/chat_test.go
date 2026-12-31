@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -196,11 +197,11 @@ func TestChatLineMarksEachNoticeLevel(t *testing.T) {
 		{"", "(pao): hi", "(pao): hi"},
 	}
 	for _, c := range cases {
-		j := local.MessageJSON{Sender: core.Pao, Text: "hi", Notice: c.notice}
+		j := apitypes.MessageJSON{Sender: core.Pao, Text: "hi", Notice: c.notice}
 		assert.Equal(t, c.plain, chatLine(j, false), "plain %q", c.notice)
 		assert.Equal(t, c.bold, chatLine(j, true), "bold %q: only a notice's mark is bold", c.notice)
 	}
-	assert.Equal(t, "[a]: hi", chatLine(local.MessageJSON{Sender: "a", Text: "hi"}, true), "another sender's line is never bold")
+	assert.Equal(t, "[a]: hi", chatLine(apitypes.MessageJSON{Sender: "a", Text: "hi"}, true), "another sender's line is never bold")
 }
 
 func TestNodeLogWorksWithAnUnknownSkill(t *testing.T) {

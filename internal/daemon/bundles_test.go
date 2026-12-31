@@ -14,7 +14,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -30,11 +30,11 @@ type people struct {
 
 func (p people) Subjects() ([]identity.Subject, error) { return p.subs, p.err }
 
-func bundlesByName(t *testing.T, o config.Orchestrator, gs *grants.Store, ids subjectLister) map[string]local.BundleJSON {
+func bundlesByName(t *testing.T, o config.Orchestrator, gs *grants.Store, ids subjectLister) map[string]apitypes.BundleJSON {
 	t.Helper()
 	list, err := compiledBackends().bundlesOf(fixed(o), registry.New(), nil, gs, ids, nil)(context.Background())
 	require.NoError(t, err)
-	by := map[string]local.BundleJSON{}
+	by := map[string]apitypes.BundleJSON{}
 	for _, b := range list {
 		by[b.Name] = b
 	}
@@ -54,12 +54,12 @@ func TestATagSaysWhereEachOfItsToolsComesFromAndHowItIsRead(t *testing.T) {
 		},
 	}
 	by := bundlesByName(t, o, nil, nil)
-	assert.Equal(t, []local.ToolInfoJSON{
+	assert.Equal(t, []apitypes.ToolInfoJSON{
 		{Name: "books__search", Server: "books", Risk: "read"},
 		{Name: "books__mark", Server: "books"},
 	}, by["books"].ToolInfo, "in the order of its tools; unclassified has no risk")
-	assert.Equal(t, []local.ToolInfoJSON{{Name: action.ExecTool, Command: true}}, by["ops"].ToolInfo)
-	assert.Equal(t, []local.ToolInfoJSON{{Name: action.ExecTool, Command: true}}, by["lab"].ToolInfo, "a tag with an exec block carries the exec tool")
+	assert.Equal(t, []apitypes.ToolInfoJSON{{Name: action.ExecTool, Command: true}}, by["ops"].ToolInfo)
+	assert.Equal(t, []apitypes.ToolInfoJSON{{Name: action.ExecTool, Command: true}}, by["lab"].ToolInfo, "a tag with an exec block carries the exec tool")
 }
 
 func TestATagListsItsSkillsAsTheNodesSourceDescribesThem(t *testing.T) {
@@ -68,21 +68,21 @@ func TestATagListsItsSkillsAsTheNodesSourceDescribesThem(t *testing.T) {
 		Tags:   map[string]config.Bundle{"books": {Skills: []string{"shelve", "lights"}}, "plain": {}},
 	}
 	by := bundlesByName(t, o, nil, nil)
-	assert.Equal(t, []local.SkillRefJSON{{Name: "shelve", Description: "about shelve"}, {Name: "lights", Missing: true}}, by["books"].Skills)
+	assert.Equal(t, []apitypes.SkillRefJSON{{Name: "shelve", Description: "about shelve"}, {Name: "lights", Missing: true}}, by["books"].Skills)
 	assert.Empty(t, by["books"].SkillsError)
-	assert.Equal(t, []local.SkillRefJSON{}, by["plain"].Skills)
+	assert.Equal(t, []apitypes.SkillRefJSON{}, by["plain"].Skills)
 	assert.Empty(t, by["plain"].SkillsError, "a tag with no skills is not told the source's state")
 
 	broken := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(broken, "index.yaml"), []byte("skills: [{name: Bad}]\n"), 0o600))
 	o.Skills = broken
 	by = bundlesByName(t, o, nil, nil)
-	assert.Equal(t, []local.SkillRefJSON{{Name: "shelve"}, {Name: "lights"}}, by["books"].Skills, "with the index unread, no name is called missing")
+	assert.Equal(t, []apitypes.SkillRefJSON{{Name: "shelve"}, {Name: "lights"}}, by["books"].Skills, "with the index unread, no name is called missing")
 	assert.Contains(t, by["books"].SkillsError, broken)
 
 	o.Skills = ""
 	by = bundlesByName(t, o, nil, nil)
-	assert.Equal(t, []local.SkillRefJSON{{Name: "shelve", Missing: true}, {Name: "lights", Missing: true}}, by["books"].Skills)
+	assert.Equal(t, []apitypes.SkillRefJSON{{Name: "shelve", Missing: true}, {Name: "lights", Missing: true}}, by["books"].Skills)
 	assert.Contains(t, by["books"].SkillsError, "keeps no skills source")
 }
 
@@ -96,13 +96,13 @@ func TestATagListsTheFoldersItMountsAndTheirModes(t *testing.T) {
 		"plain": {},
 	}}
 	by := bundlesByName(t, o, nil, nil)
-	assert.Equal(t, []local.MountJSON{
+	assert.Equal(t, []apitypes.MountJSON{
 		{Folder: "/srv/books", Mode: "rw", At: "books", Memory: "books/memory"},
 		{Folder: "/srv/maps", Mode: "ro", At: "maps"},
 		{Folder: "/srv/notes", Mode: "rw", Concurrent: true, At: "notes"},
 	}, by["shelf"].Mounts, "a tag whose only grant is mounts still shows them, in the configuration's order")
 	assert.Empty(t, by["shelf"].Tools)
-	assert.Equal(t, []local.MountJSON{}, by["plain"].Mounts, "no mounts is an empty list, not null")
+	assert.Equal(t, []apitypes.MountJSON{}, by["plain"].Mounts, "no mounts is an empty list, not null")
 
 	raw, err := json.Marshal(by["plain"])
 	require.NoError(t, err)
@@ -129,12 +129,12 @@ func TestATagSaysWhoReachesItWhoCarriesItAndWhetherItRunsUnattended(t *testing.T
 	o := config.Orchestrator{UnattendedTags: []string{"books"}, Tags: map[string]config.Bundle{"books": {}, "home": {}}}
 
 	by := bundlesByName(t, o, gs, ids)
-	assert.Equal(t, []local.TagGrantJSON{{Subject: "agent:bot", Kind: "agent"}, {Subject: "agent:scout", Kind: "agent"}}, by["books"].Granted, "by subject; the operator's own grants are not listed: it holds every tag")
+	assert.Equal(t, []apitypes.TagGrantJSON{{Subject: "agent:bot", Kind: "agent"}, {Subject: "agent:scout", Kind: "agent"}}, by["books"].Granted, "by subject; the operator's own grants are not listed: it holds every tag")
 	assert.Equal(t, []string{"alice", "bob"}, by["books"].Users)
 	assert.Equal(t, []string{"alice"}, by["home"].Users)
 	assert.True(t, by["books"].Unattended)
 	assert.False(t, by["home"].Unattended)
-	assert.Equal(t, []local.TagGrantJSON{}, by["home"].Granted)
+	assert.Equal(t, []apitypes.TagGrantJSON{}, by["home"].Granted)
 
 	by = bundlesByName(t, o, gs, people{err: errors.New("no store")})
 	assert.Equal(t, []string{}, by["books"].Users, "people that cannot be read leave the rest shown")
@@ -148,8 +148,8 @@ func TestATagWithAnExecBlockShowsItsHostsAndRules(t *testing.T) {
 		"ops":  {Tools: []string{action.ExecTool}},
 	}}
 	by := bundlesByName(t, o, nil, nil)
-	assert.Equal(t, &local.ExecJSON{Hosts: []string{"deploy@web1", "deploy@web2"}, Allow: []action.Allow{{Binary: "uptime"}}, Deny: []action.Deny{{Binary: "reboot"}}}, by["lab"].Exec)
-	assert.Equal(t, &local.ExecJSON{Hosts: []string{"deploy@web1"}, Allow: []action.Allow{}, Deny: []action.Deny{}}, by["bare"].Exec, "empty lists, never null")
+	assert.Equal(t, &apitypes.ExecJSON{Hosts: []string{"deploy@web1", "deploy@web2"}, Allow: []action.Allow{{Binary: "uptime"}}, Deny: []action.Deny{{Binary: "reboot"}}}, by["lab"].Exec)
+	assert.Equal(t, &apitypes.ExecJSON{Hosts: []string{"deploy@web1"}, Allow: []action.Allow{}, Deny: []action.Deny{}}, by["bare"].Exec, "empty lists, never null")
 	assert.Nil(t, by["ops"].Exec, "listing the tool names no host")
 	b, err := json.Marshal(by["lab"].Exec)
 	require.NoError(t, err)
@@ -166,10 +166,10 @@ func TestATagsGroupsAreListedWithTheirLevelDescriptionAndMembers(t *testing.T) {
 		"plain": {},
 	}}
 	by := bundlesByName(t, o, nil, nil)
-	assert.Equal(t, []local.TagGroupJSON{
+	assert.Equal(t, []apitypes.TagGroupJSON{
 		{Name: "fridge", Level: "red", Description: "Turns the fridge off.", Tools: []string{},
-			Matches: []local.ToolMatchJSON{{Tool: "ha__TurnOff", Match: "fridge"}}, Commands: []string{"reboot", "rm -r -f"}},
-		{Name: "lights", Level: "yellow", Tools: []string{"ha__TurnOn"}, Matches: []local.ToolMatchJSON{}, Commands: []string{}},
+			Matches: []apitypes.ToolMatchJSON{{Tool: "ha__TurnOff", Match: "fridge"}}, Commands: []string{"reboot", "rm -r -f"}},
+		{Name: "lights", Level: "yellow", Tools: []string{"ha__TurnOn"}, Matches: []apitypes.ToolMatchJSON{}, Commands: []string{}},
 	}, by["ha"].Groups, "by name; a flagged program spelled with its options")
 	b, err := json.Marshal(by["plain"])
 	require.NoError(t, err)
@@ -247,7 +247,7 @@ func TestATagShowsItsNonToolGrants(t *testing.T) {
 	assert.True(t, f.Loopback)
 	assert.True(t, f.TaskAdmin)
 	assert.Equal(t, config.NodeAdminTag, f.Node)
-	assert.Equal(t, []local.SecretGrantJSON{{Name: "key"}, {Name: "token", InjectHosts: []string{"api.example"}, InjectEnv: "API_TOKEN"}}, f.Secrets,
+	assert.Equal(t, []apitypes.SecretGrantJSON{{Name: "key"}, {Name: "token", InjectHosts: []string{"api.example"}, InjectEnv: "API_TOKEN"}}, f.Secrets,
 		"by name, once each, with where an injected one goes")
 
 	raw, err := json.Marshal(by["plain"])

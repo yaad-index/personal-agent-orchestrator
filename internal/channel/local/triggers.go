@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
@@ -20,7 +21,7 @@ type TriggersAPI interface {
 	List(ctx context.Context) ([]trigger.Trigger, error)
 	Get(ctx context.Context, name string) (trigger.Trigger, error)
 	// Set writes the operator template. Only RotateKey issues a key.
-	Set(ctx context.Context, t trigger.Trigger) (SetTriggerJSON, error)
+	Set(ctx context.Context, t trigger.Trigger) (apitypes.SetTriggerJSON, error)
 	// RotateKey gives a call trigger a new key, the one time it is shown.
 	RotateKey(ctx context.Context, name string) (string, error)
 	// Call fires a call trigger whose key the caller holds.
@@ -37,25 +38,6 @@ type TriggersAPI interface {
 	// as accepted, or not, as it was.
 	Unschedule(ctx context.Context, name string) (trigger.Trigger, error)
 }
-
-// SetTriggerJSON retains Key to decode replies from older nodes.
-type SetTriggerJSON struct {
-	Trigger trigger.Trigger `json:"trigger"`
-	Key     string          `json:"key,omitempty"`
-}
-
-// KeyJSON is a call trigger's new key, shown once.
-type KeyJSON struct {
-	Key string `json:"key"`
-}
-
-// CalledJSON answers a call that fired a trigger: the task it made.
-type CalledJSON struct {
-	Task string `json:"task"`
-}
-
-// FireJSON is a request to fire a trigger by hand.
-type FireJSON = trigger.FireInput
 
 // WithTriggers serves the trigger routes.
 func WithTriggers(a TriggersAPI) Option { return func(s *Server) { s.triggers = a } }
@@ -108,7 +90,7 @@ func (s *Server) registerTriggers(mux *http.ServeMux) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	mux.HandleFunc("POST /v1/triggers/{name}/fire", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		var req FireJSON
+		var req apitypes.FireJSON
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "a fire request is a JSON object")
 			return
@@ -126,7 +108,7 @@ func (s *Server) registerTriggers(mux *http.ServeMux) {
 			writeError(w, triggerStatus(err), err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, KeyJSON{Key: key})
+		writeJSON(w, http.StatusOK, apitypes.KeyJSON{Key: key})
 	}))
 	// A call trigger's own key, not the operator's token, lets an outside
 	// system fire it, and that one trigger alone (ADR-0060 point 2). The body
@@ -153,7 +135,7 @@ func (s *Server) registerTriggers(mux *http.ServeMux) {
 			writeError(w, triggerStatus(err), err.Error())
 			return
 		}
-		writeJSON(w, http.StatusAccepted, CalledJSON{Task: t.ID})
+		writeJSON(w, http.StatusAccepted, apitypes.CalledJSON{Task: t.ID})
 	})
 	mux.HandleFunc("POST /v1/triggers/{name}/resume", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		t, err := s.triggers.Resume(r.Context(), r.PathValue("name"))
@@ -187,7 +169,7 @@ func triggerStatus(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, trigger.ErrPaused), errors.Is(err, trigger.ErrUnauthorized):
 		return http.StatusConflict
-	case errors.Is(err, ErrBadRequest), errors.Is(err, trigger.ErrInvalid), errors.Is(err, trigger.ErrForbidden), errors.Is(err, task.ErrBadRequest):
+	case errors.Is(err, apitypes.ErrBadRequest), errors.Is(err, trigger.ErrInvalid), errors.Is(err, trigger.ErrForbidden), errors.Is(err, task.ErrBadRequest):
 		return http.StatusBadRequest
 	default:
 		return tempStatus(err)
@@ -210,15 +192,15 @@ func (c *Client) Trigger(ctx context.Context, name string) (trigger.Trigger, err
 
 // SetTrigger makes or replaces a trigger, and returns the key a new call
 // trigger was given.
-func (c *Client) SetTrigger(ctx context.Context, t trigger.Trigger) (SetTriggerJSON, error) {
-	var out SetTriggerJSON
+func (c *Client) SetTrigger(ctx context.Context, t trigger.Trigger) (apitypes.SetTriggerJSON, error) {
+	var out apitypes.SetTriggerJSON
 	err := c.do(ctx, http.MethodPut, "/v1/triggers/"+url.PathEscape(t.Name), t, http.StatusOK, &out)
 	return out, err
 }
 
 // RotateTriggerKey gives a call trigger a new key.
 func (c *Client) RotateTriggerKey(ctx context.Context, name string) (string, error) {
-	var out KeyJSON
+	var out apitypes.KeyJSON
 	err := c.do(ctx, http.MethodPost, "/v1/triggers/"+url.PathEscape(name)+"/key", nil, http.StatusOK, &out)
 	return out.Key, err
 }

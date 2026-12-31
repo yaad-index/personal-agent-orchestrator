@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -112,13 +112,13 @@ func TestAOneOffReachesOnlyWhatItsTasksTagsCarry(t *testing.T) {
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"ha": {Tools: []string{"search__query"}}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
 	ctx := context.Background()
-	_, err := n.client.AddGrant(ctx, local.GrantJSON{Subject: "operator", Kind: "agent", Tag: "ha"})
+	_, err := n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "operator", Kind: "agent", Tag: "ha"})
 	require.NoError(t, err)
 
 	oneOffFor := func(profile string, tags ...string) string {
-		created, err := n.client.CreateTask(ctx, local.NewTaskJSON{Profile: profile, Title: "Look", Description: "Look it up.", Done: "Looked.", Tags: tags})
+		created, err := n.client.CreateTask(ctx, apitypes.NewTaskJSON{Profile: profile, Title: "Look", Description: "Look it up.", Done: "Looked.", Tags: tags})
 		require.NoError(t, err)
-		var got local.TaskJSON
+		var got apitypes.TaskJSON
 		require.Eventually(t, func() bool {
 			got, err = n.client.Task(ctx, created.ID)
 			return err == nil && got.Assignee != ""

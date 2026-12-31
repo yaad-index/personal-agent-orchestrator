@@ -6,7 +6,7 @@ import (
 	"strconv"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -34,23 +34,23 @@ func (a standingAPI) reach(by command.By, agent string) error {
 // steers checks that by owns the destination to.
 func (a standingAPI) steers(by command.By, to string) error {
 	owner, ok := a.owners.destination(to)
-	return steers(by, owner, ok, translated{local.ErrNotFound, fmt.Errorf("no destination %q that you may bind to", to)})
+	return steers(by, owner, ok, translated{apitypes.ErrNotFound, fmt.Errorf("no destination %q that you may bind to", to)})
 }
 
 // Bindings lists the bindings at the operator surface.
-func (a standingAPI) Bindings(ctx context.Context, agent string) (local.StandingListJSON, error) {
+func (a standingAPI) Bindings(ctx context.Context, agent string) (apitypes.StandingListJSON, error) {
 	return a.bindingsBy(ctx, a.owners.operatorSurface(), agent)
 }
 
 // bindingsBy lists the bindings of the agents by reaches: every one of them
 // for the operator, and for anyone else those to destinations they own.
-func (a standingAPI) bindingsBy(_ context.Context, by command.By, agent string) (local.StandingListJSON, error) {
+func (a standingAPI) bindingsBy(_ context.Context, by command.By, agent string) (apitypes.StandingListJSON, error) {
 	if agent != "" {
 		if err := a.reach(by, agent); err != nil {
-			return local.StandingListJSON{}, err
+			return apitypes.StandingListJSON{}, err
 		}
 	}
-	var out local.StandingListJSON
+	var out apitypes.StandingListJSON
 	for _, b := range a.set.list(agent) {
 		if agent == "" && a.reach(by, b.Agent) != nil {
 			continue
@@ -66,52 +66,52 @@ func (a standingAPI) bindingsBy(_ context.Context, by command.By, agent string) 
 }
 
 // Bind sets a binding at the operator surface.
-func (a standingAPI) Bind(ctx context.Context, in local.StandingJSON) (local.StandingJSON, error) {
+func (a standingAPI) Bind(ctx context.Context, in apitypes.StandingJSON) (apitypes.StandingJSON, error) {
 	return a.bindBy(ctx, a.owners.operatorSurface(), in)
 }
 
 // bindBy sets a binding by: of an agent they reach, to a destination they own.
-func (a standingAPI) bindBy(_ context.Context, by command.By, in local.StandingJSON) (local.StandingJSON, error) {
+func (a standingAPI) bindBy(_ context.Context, by command.By, in apitypes.StandingJSON) (apitypes.StandingJSON, error) {
 	if by.Person == "" {
-		return local.StandingJSON{}, errNoPerson
+		return apitypes.StandingJSON{}, errNoPerson
 	}
 	if err := a.reach(by, in.Agent); err != nil {
-		return local.StandingJSON{}, err
+		return apitypes.StandingJSON{}, err
 	}
 	if err := a.steers(by, in.To); err != nil {
-		return local.StandingJSON{}, err
+		return apitypes.StandingJSON{}, err
 	}
 	level, err := parseLevel(in.Level)
 	if err != nil {
-		return local.StandingJSON{}, translated{local.ErrBadRequest, err}
+		return apitypes.StandingJSON{}, translated{apitypes.ErrBadRequest, err}
 	}
 	b, err := a.set.add(config.Binding{Agent: in.Agent, Stream: in.Stream, To: in.To, Level: level, Prefix: in.Prefix})
 	if err != nil {
-		return local.StandingJSON{}, translate(err)
+		return apitypes.StandingJSON{}, translate(err)
 	}
 	return standingJSON(b, bindingFromRuntime), nil
 }
 
 // Unbind removes a binding at the operator surface.
-func (a standingAPI) Unbind(ctx context.Context, in local.StandingJSON) (local.StandingJSON, error) {
+func (a standingAPI) Unbind(ctx context.Context, in apitypes.StandingJSON) (apitypes.StandingJSON, error) {
 	return a.unbindBy(ctx, a.owners.operatorSurface(), in)
 }
 
 // unbindBy removes a binding by: of an agent they reach, to a destination they
 // own.
-func (a standingAPI) unbindBy(_ context.Context, by command.By, in local.StandingJSON) (local.StandingJSON, error) {
+func (a standingAPI) unbindBy(_ context.Context, by command.By, in apitypes.StandingJSON) (apitypes.StandingJSON, error) {
 	if by.Person == "" {
-		return local.StandingJSON{}, errNoPerson
+		return apitypes.StandingJSON{}, errNoPerson
 	}
 	if err := a.reach(by, in.Agent); err != nil {
-		return local.StandingJSON{}, err
+		return apitypes.StandingJSON{}, err
 	}
 	if err := a.steers(by, in.To); err != nil {
-		return local.StandingJSON{}, err
+		return apitypes.StandingJSON{}, err
 	}
 	b, err := a.set.remove(in.Agent, in.Stream, in.To)
 	if err != nil {
-		return local.StandingJSON{}, translate(err)
+		return apitypes.StandingJSON{}, translate(err)
 	}
 	return standingJSON(b, bindingFromRuntime), nil
 }
@@ -143,6 +143,6 @@ func levelText(l config.BindingLevel) string {
 	return strconv.Itoa(int(l))
 }
 
-func standingJSON(b config.Binding, from string) local.StandingJSON {
-	return local.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To, Level: levelText(b.Level), Prefix: b.Prefix, From: from}
+func standingJSON(b config.Binding, from string) apitypes.StandingJSON {
+	return apitypes.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To, Level: levelText(b.Level), Prefix: b.Prefix, From: from}
 }

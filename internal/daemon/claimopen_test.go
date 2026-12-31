@@ -10,17 +10,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
-func teamGroup(name, id string) local.ChannelConfigJSON {
-	return local.ChannelConfigJSON{Name: name, Provider: "free1", Target: id,
-		Groups: []local.GroupConfigJSON{{ID: id, Name: name, Members: config.MembersOperators}}}
+func teamGroup(name, id string) apitypes.ChannelConfigJSON {
+	return apitypes.ChannelConfigJSON{Name: name, Provider: "free1", Target: id,
+		Groups: []apitypes.GroupConfigJSON{{ID: id, Name: name, Members: config.MembersOperators}}}
 }
 
-func channelNamed(t *testing.T, a *channelConfigAPI, name string) (local.ChannelConfigEntryJSON, bool) {
+func channelNamed(t *testing.T, a *channelConfigAPI, name string) (apitypes.ChannelConfigEntryJSON, bool) {
 	t.Helper()
 	l, err := a.List(context.Background())
 	require.NoError(t, err)
@@ -29,7 +29,7 @@ func channelNamed(t *testing.T, a *channelConfigAPI, name string) (local.Channel
 			return c, true
 		}
 	}
-	return local.ChannelConfigEntryJSON{}, false
+	return apitypes.ChannelConfigEntryJSON{}, false
 }
 
 func TestAnOpenTokenIsTakenByTheFirstPersonWhoPostsItInItsConversation(t *testing.T) {
@@ -89,14 +89,14 @@ func TestAnOpenTokenIsIssuedOnlyForAConversationThatIsNoChannel(t *testing.T) {
 	require.NoError(t, putIdentified(ctx, a, owned))
 
 	_, err := a.IssueClaim(ctx, teamGroup("again", "-5"))
-	assert.ErrorIs(t, err, local.ErrBadRequest, "the conversation is channel team")
+	assert.ErrorIs(t, err, apitypes.ErrBadRequest, "the conversation is channel team")
 	assert.Contains(t, err.Error(), `already channel "team"`)
 	_, err = a.IssueClaim(ctx, teamGroup("team", "-9"))
-	assert.ErrorIs(t, err, local.ErrConflict, "the name is a channel's")
+	assert.ErrorIs(t, err, apitypes.ErrConflict, "the name is a channel's")
 	_, err = a.IssueClaim(ctx, teamGroup("mine", "-9"))
-	assert.ErrorIs(t, err, local.ErrConflict, "the name is pao.yaml's channel's")
-	_, err = a.IssueClaim(ctx, local.ChannelConfigJSON{Name: "dm", Provider: "free1", Target: config.TargetPrivate})
-	assert.ErrorIs(t, err, local.ErrBadRequest, "a private conversation is one person's")
+	assert.ErrorIs(t, err, apitypes.ErrConflict, "the name is pao.yaml's channel's")
+	_, err = a.IssueClaim(ctx, apitypes.ChannelConfigJSON{Name: "dm", Provider: "free1", Target: config.TargetPrivate})
+	assert.ErrorIs(t, err, apitypes.ErrBadRequest, "a private conversation is one person's")
 	assert.Empty(t, a.claims.by, "no token was issued")
 }
 
