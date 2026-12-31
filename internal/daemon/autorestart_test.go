@@ -50,7 +50,11 @@ func TestAutomaticResume(t *testing.T) {
 	cfg := config.Orchestrator{}
 	idle := true
 	var notices []string
-	gates := gate.NewPending(gate.NotifyFunc(func(context.Context, string) error { return nil }))
+	announced := make(chan struct{})
+	gates := gate.NewPending(gate.NotifyFunc(func(context.Context, string) error {
+		close(announced)
+		return nil
+	}))
 	a := autoRestart{execs: &execer{}, life: lifecycle{reg: reg, plane: probe, router: route.New(reg, probe, nil)},
 		env:   compactEnv{reg: reg, gates: gates, menus: prompt.NewPending(nil), work: &sync.Map{}},
 		tasks: &task.Service{Store: &task.Store{Root: t.TempDir()}},
@@ -84,11 +88,19 @@ func TestAutomaticResume(t *testing.T) {
 	cmd.RUnlock()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go func() { _, _ = gates.Ask(ctx, gate.Request{Agent: "agent", Tool: "tool"}, "{}") }()
-	require.Eventually(t, func() bool { return gates.Waiting() == 1 }, time.Second, time.Millisecond)
+	settled := make(chan struct{})
+	go func() {
+		defer close(settled)
+		_, _ = gates.Ask(ctx, gate.Request{Agent: "agent", Tool: "tool"}, "{}")
+	}()
+	// Ask increments Waiting before publishing the question to List, which
+	// GateAsked reads. Announcement happens after publication.
+	<-announced
+	require.Equal(t, 1, gates.Waiting())
 	pass()
 	cancel()
-	require.Eventually(t, func() bool { return gates.Waiting() == 0 }, time.Second, time.Millisecond)
+	<-settled
+	require.Zero(t, gates.Waiting())
 	id, err := task.NewID(time.Now())
 	require.NoError(t, err)
 	tk := task.Task{Tags: []string{"team"}, ID: id, Title: "test", Description: "test", Done: "test", Owner: "operator", Assignee: "agent"}
