@@ -145,13 +145,14 @@ An agent carrying `ops-review` reads `~/operational/notices.jsonl` and the rotat
 
 ## Limiting chat notices
 
-In pao.yaml, set `notice_quiet_hours: "22:00-07:00"` for silence from
+In pao.yaml, set `notice_quiet_hours: "22:00-07:00"` to suppress info from
 22:00 inclusive until 07:00 exclusive in node local time. Set
-`notice_per_minute: 10` to show each person up to ten distinct notices
+`notice_per_minute: 10` to show each person up to ten distinct info notices
 per clock minute. Within that minute identical text and notice metadata
 count once. Omit either setting to disable that control. Restart to apply.
 
-These controls cover all levels after filing and level selection. Suppressed
+After level selection, warn and error bypass both controls and never count
+toward the cap. Zero disables the cap and deduplication. Suppressed
 copies stay in the folder without a later chat replay. A folder failure
 still sends everything. Permission asks, replies and requested streams
 are outside this policy.
@@ -162,4 +163,5 @@ Set `max_agents` on an account to limit launches across its profiles.
 Zero or omitted leaves capacity unlimited. Each registered agent reserves
 one slot until removed, including a stopped agent that can restart. Recovery
 keeps existing reservations even above a lowered limit. A full account
-refuses new launches. Priority and budget still govern task dispatch.
+refuses new launches without using a task retry. The task-waiting reason
+names the account and any stopped agents holding slots. Priority and budget still govern task dispatch.

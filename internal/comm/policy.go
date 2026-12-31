@@ -36,6 +36,9 @@ func (l *Layer) SetNoticePolicy(hours string, limit uint) error {
 }
 
 func (p *noticePolicy) allow(person string, m core.Message, now time.Time) bool {
+	if m.Notice.Level >= core.NoticeWarn {
+		return true
+	}
 	t := now.Hour()*60 + now.Minute()
 	if p.start < p.end && t >= p.start && t < p.end || p.start > p.end && (t >= p.start || t < p.end) {
 		return false

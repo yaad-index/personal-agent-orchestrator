@@ -967,14 +967,24 @@ func (m *Manager) registerLaunch(p core.Profile, info registry.TempInfo) error {
 	m.admission.Lock()
 	defer m.admission.Unlock()
 	if m.MaxAgents != nil {
-		if left := m.MaxAgents(p.Account); left > 0 {
+		if limit := m.MaxAgents(p.Account); limit > 0 {
+			var used uint
+			var stopped []string
 			for _, v := range m.Registry.All() {
-				if v.Profile.Account == p.Account {
-					left--
-					if left == 0 {
-						return fmt.Errorf("account %q is at its agent limit", p.Account)
-					}
+				if v.Profile.Account != p.Account {
+					continue
 				}
+				used++
+				if v.State == core.Stopped {
+					stopped = append(stopped, v.Profile.Name)
+				}
+			}
+			if used >= limit {
+				detail := ""
+				if len(stopped) > 0 {
+					detail = " (stopped agents: " + strings.Join(stopped, ", ") + ")"
+				}
+				return fmt.Errorf("%w: account %q is at its agent limit%s", core.ErrUnavailable, p.Account, detail)
 			}
 		}
 	}
