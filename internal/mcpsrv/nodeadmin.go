@@ -8,16 +8,21 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
 )
 
+// Mounts provides the mount operations exposed by the administration tools.
+type Mounts interface {
+	Mounts(agent string) apitypes.MountsJSON
+	CleanMounts(approved []apitypes.LeftoverJSON) (apitypes.MountCleanJSON, error)
+}
+
 // WithMounts offers list_mounts and clean_mounts to an agent carrying a
 // management tag, through the node administration gate (ADR-0144).
-func WithMounts(m local.Mounts) Option { return func(s *Server) { s.mounts = m } }
+func WithMounts(m Mounts) Option { return func(s *Server) { s.mounts = m } }
 
 type listMountsInput struct {
 	Agent string `json:"agent,omitempty" jsonschema:"Only this agent's mounts. Omit for every agent's."`

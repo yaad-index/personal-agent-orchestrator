@@ -1,27 +1,9 @@
 package apitypes
 
 import (
-	"errors"
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
-)
-
-// Errors a TempAPI returns, which the server turns into status codes. The
-// implementation wraps its own errors in these.
-var (
-	// ErrNotFound is a 404: no such agent, profile or harvest.
-	ErrNotFound = errors.New("not found")
-	// ErrConflict is a 409: the name is taken, or its files are still there.
-	ErrConflict = errors.New("conflict")
-	// ErrBadRequest is a 400.
-	ErrBadRequest = errors.New("bad request")
-	// ErrNotReady is a 502: the agent was created but did not become ready.
-	ErrNotReady = errors.New("agent not ready")
-	// ErrForbidden is a 403.
-	ErrForbidden = errors.New("forbidden")
-	// ErrBusy is a 429: the node is doing as much of this as it allows.
-	ErrBusy = errors.New("busy")
 )
 
 // AgentJSON is one agent as listed.
