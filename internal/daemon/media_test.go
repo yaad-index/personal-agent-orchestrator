@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/upload"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
@@ -106,7 +107,7 @@ func TestASentNameIsMadeSafeToKeep(t *testing.T) {
 		"..":                             "file",
 		strings.Repeat("x", 90) + ".txt": strings.Repeat("x", 76) + ".txt",
 	} {
-		assert.Equal(t, want, keptName(name), name)
+		assert.Equal(t, want, upload.KeptName(name), name)
 	}
 }
 

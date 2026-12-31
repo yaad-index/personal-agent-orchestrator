@@ -64,6 +64,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/upload"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webauth"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
@@ -1274,6 +1275,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 		}()
 	}
+	uploads := upload.New(cfg.Orchestrator.StateDir, int64(cfg.Orchestrator.UIUploadMaxMB)<<20, reg, rejects, layer.ReceiveAsOperator)
+	go uploads.Clean(ctx)
+	localOpts = append(localOpts, local.WithUploads(uploads.Handler(upload.Operator)))
+
 	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), tagged: taggedBy(reg, mgr), reaches: layer.Reaches, folders: &folders}),
 		local.WithDefaults(defaultsCtl), local.WithGrants(grantsAPI{store: grantStore, removed: func(subject, removedTag string) error {
 			return ownership.apply(ctx, func(a task.Authority, tags []string) string {

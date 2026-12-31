@@ -14,7 +14,7 @@ import (
 // placed in a tier on purpose.
 var adminSettings = []string{
 	"auto_restart", "budget", "inbox_days", "inbox_max_mb", "level", "message_prefix",
-	"message_window", "notice_per_minute", "notice_quiet_hours", "notify_label", "outbound_files", "priorities", "tasks", "temp",
+	"message_window", "notice_per_minute", "notice_quiet_hours", "notify_label", "outbound_files", "priorities", "tasks", "temp", "ui_upload_max_mb",
 }
 
 func TestEverySettingIsPlacedInATierAndTheOperatorsKeysAreLeftOut(t *testing.T) {

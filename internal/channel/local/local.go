@@ -55,6 +55,7 @@ type Decider interface {
 // Server is the local channel. It implements comm.Channel for the outbound
 // direction and serves the inbound HTTP API.
 type Server struct {
+	uploads   http.HandlerFunc
 	layer     Layer
 	decider   Decider
 	temp      TempAPI
@@ -190,6 +191,9 @@ func (s *Server) Send(_ context.Context, m core.Message) error {
 // Handler returns the HTTP API.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	if s.uploads != nil {
+		mux.HandleFunc("/v1/uploads/", s.auth(s.uploads))
+	}
 	mux.HandleFunc("POST /v1/messages", s.auth(s.postMessage))
 	mux.HandleFunc("POST /v1/reactions", s.auth(s.postReaction))
 	mux.HandleFunc("POST /v1/decisions", s.auth(s.postDecision))
@@ -540,4 +544,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// WithUploads protects every tus request with the local operator check.
+func WithUploads(h http.HandlerFunc) Option {
+	return func(s *Server) { s.uploads = h }
 }

@@ -89,6 +89,7 @@ var orchestratorReach = map[string]Reach{
 	"Speech":           RestartOnly, // the inbox's speech client is made at start
 	"InboxDays":        RestartOnly, // the inbox sweep runs on the schedule it starts with
 	"InboxMaxMB":       RestartOnly, // the inbox is made with it
+	"UIUploadMaxMB":    RestartOnly, // The upload handler captures the limit at startup.
 	"OutboundFiles":    RestartOnly, // given to the channel layer once, at start
 	"AutoRestart":      Reloadable,
 	"Tasks":            RestartOnly, // the dispatcher is given the silence threshold once, at start

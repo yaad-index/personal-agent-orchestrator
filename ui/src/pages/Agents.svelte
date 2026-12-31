@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SendFiles from "../components/SendFiles.svelte";
   import ProfileLabel from "../components/ProfileLabel.svelte";
   import { onMount } from "svelte";
   import TagPicker from "../components/TagPicker.svelte";
@@ -425,6 +426,7 @@
                   <button class="d-btn d-btn-xs d-btn-ghost" disabled={!!busy} onclick={() => collectHome(a)}>Collect</button>
                 {/if}
               {/if}
+              <SendFiles agent={a.name} />
               <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => end(a)}>End</button>
               <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => end(a, false)}>End without collect</button>
               <button class="d-btn d-btn-xs d-btn-ghost ms-auto" disabled={!!busy} aria-expanded={tagging === a.name} onclick={() => editTags(a)}>

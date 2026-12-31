@@ -36,8 +36,9 @@ const DefaultInboxDays = 30
 // megabytes; MaxInboxMaxMB is the most it may be set to. A file is read whole
 // into memory before it is kept, so the cap bounds that too.
 const (
-	DefaultInboxMaxMB = 20
-	MaxInboxMaxMB     = 2000
+	DefaultInboxMaxMB    = 20
+	DefaultUIUploadMaxMB = 4096
+	MaxInboxMaxMB        = 2000
 )
 
 // checkSpeech checks the transcription endpoint, and fills in its defaults.

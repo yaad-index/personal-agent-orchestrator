@@ -193,6 +193,9 @@ type Orchestrator struct {
 	// hands a bot less refuses past its own limit. Default 20, at most
 	// MaxInboxMaxMB.
 	InboxMaxMB int `yaml:"inbox_max_mb"`
+	// UIUploadMaxMB limits each browser upload in MiB. Default 4096, maximum
+	// 1 << 30. Changes require a restart.
+	UIUploadMaxMB int `yaml:"ui_upload_max_mb"`
 	// OutboundFiles is what an agent may send its user and how large, per
 	// platform and per kind (ADR-0118 point 7); the sizes are also the
 	// command path's.
@@ -1625,6 +1628,11 @@ func (schema Schema) loadFolder(path string, override *Managed) (*Config, error)
 		errs.report("%s: inbox_days must be positive", path)
 	case o.InboxDays == 0:
 		o.InboxDays = DefaultInboxDays
+	}
+	if o.UIUploadMaxMB < 0 || o.UIUploadMaxMB > 1<<30 {
+		errs.report("%s: ui_upload_max_mb must be 1 to 1073741824", path)
+	} else if o.UIUploadMaxMB == 0 {
+		o.UIUploadMaxMB = DefaultUIUploadMaxMB
 	}
 	switch {
 	case o.InboxMaxMB < 0 || o.InboxMaxMB > MaxInboxMaxMB:
