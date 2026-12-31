@@ -5,6 +5,30 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.48.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.47.0...pao-v0.48.0) (2026-12-31)
+
+
+### Features
+
+* **config:** report configuration failures across the whole folder ([#1087](https://github.com/yaad-index/personal-agent-orchestrator/issues/1087)) ([5aeec60](https://github.com/yaad-index/personal-agent-orchestrator/commit/5aeec606fc94caa0bfb8ca4d4e26fa20242e581a))
+* **dispatch:** match task workers to the owning user ([#1099](https://github.com/yaad-index/personal-agent-orchestrator/issues/1099)) ([59f8019](https://github.com/yaad-index/personal-agent-orchestrator/commit/59f80190f82d6791cee3b09f887d0a9d62c97ba0))
+* let agents fetch, quote and react to scoped messages ([#1091](https://github.com/yaad-index/personal-agent-orchestrator/issues/1091)) ([e754c76](https://github.com/yaad-index/personal-agent-orchestrator/commit/e754c769dab78a70a79e90639d82b5c95833d5e6))
+* limit notice traffic and agent launches per account ([#1090](https://github.com/yaad-index/personal-agent-orchestrator/issues/1090)) ([84a33ab](https://github.com/yaad-index/personal-agent-orchestrator/commit/84a33ab2a66e0f8382297d70b42362c07bf228ac))
+* **metrics:** serve pao's operational metrics at GET /metrics ([#1089](https://github.com/yaad-index/personal-agent-orchestrator/issues/1089)) ([2ee8246](https://github.com/yaad-index/personal-agent-orchestrator/commit/2ee8246159905a7d67348afeb8d935a8d235bd1a))
+* **tags:** a tag may require other tags ([#1093](https://github.com/yaad-index/personal-agent-orchestrator/issues/1093)) ([0cedf93](https://github.com/yaad-index/personal-agent-orchestrator/commit/0cedf9312e0ce5ad2235cdf6d80eb536829f933d))
+* **tags:** resolve mount paths in environment values and skill files ([#1107](https://github.com/yaad-index/personal-agent-orchestrator/issues/1107)) ([cb4079c](https://github.com/yaad-index/personal-agent-orchestrator/commit/cb4079ce4668f4d5fb4e4b79c5c41b8a80c0600c))
+* **task:** migrate user ownership and revoke recorded grants before dispatch ([#1101](https://github.com/yaad-index/personal-agent-orchestrator/issues/1101)) ([4a1175a](https://github.com/yaad-index/personal-agent-orchestrator/commit/4a1175a3272d6cd1b1a2c2f7519ca524e05d77ac))
+* **task:** record the requesting agent on tasks and triggers ([#1097](https://github.com/yaad-index/personal-agent-orchestrator/issues/1097)) ([408f63e](https://github.com/yaad-index/personal-agent-orchestrator/commit/408f63e916f1464e65d59d1c5a69b4ebb1badf28))
+* **task:** route owner notices to the owning user ([#1098](https://github.com/yaad-index/personal-agent-orchestrator/issues/1098)) ([2047ee0](https://github.com/yaad-index/personal-agent-orchestrator/commit/2047ee09735ea5015d707fe7302a3d71411585d6))
+* **task:** scope administration to the owning user ([#1100](https://github.com/yaad-index/personal-agent-orchestrator/issues/1100)) ([709d680](https://github.com/yaad-index/personal-agent-orchestrator/commit/709d68067ecc3d3e5645721b7d4f067540f18455))
+* **ui:** compact, filterable tag rows with details on demand ([#1094](https://github.com/yaad-index/personal-agent-orchestrator/issues/1094)) ([57036e2](https://github.com/yaad-index/personal-agent-orchestrator/commit/57036e277557f280b5b48b80e663a06760e0c953))
+* **ui:** guide setup until the operator has a reachable channel ([#1088](https://github.com/yaad-index/personal-agent-orchestrator/issues/1088)) ([4098555](https://github.com/yaad-index/personal-agent-orchestrator/commit/4098555339bf96b32f2b986aaa8027e7657f0a72))
+
+
+### Bug Fixes
+
+* **configsync:** commit pao's own writes and rebase a diverged branch on sync ([#1103](https://github.com/yaad-index/personal-agent-orchestrator/issues/1103)) ([9f24cbc](https://github.com/yaad-index/personal-agent-orchestrator/commit/9f24cbc4fcbd72d4d90fd3bb867151967decc992))
+
 ## [0.47.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.46.0...pao-v0.47.0) (2026-12-31)
 
 
