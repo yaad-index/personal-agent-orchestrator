@@ -5,6 +5,27 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.47.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.46.0...pao-v0.47.0) (2026-12-31)
+
+
+### Features
+
+* **dispatch:** warn owners once when tasks wait too long ([#1080](https://github.com/yaad-index/personal-agent-orchestrator/issues/1080)) ([e913dbe](https://github.com/yaad-index/personal-agent-orchestrator/commit/e913dbea4dc3a496608ae8b67f29bbfcbda67593))
+* **nodeadmin:** node-root grants, remembered allows, gate policy and pao.yaml settings ([#1082](https://github.com/yaad-index/personal-agent-orchestrator/issues/1082)) ([31d3e3a](https://github.com/yaad-index/personal-agent-orchestrator/commit/31d3e3ac32b0649ff8a6acf0d546a64d6dcc32d8))
+* **nodeadmin:** node-root secret entries and a secret check ([#1083](https://github.com/yaad-index/personal-agent-orchestrator/issues/1083)) ([839e8b2](https://github.com/yaad-index/personal-agent-orchestrator/commit/839e8b28017b3582c99da1ae2c67a00c701983f7))
+
+
+### Bug Fixes
+
+* **budget:** keep dispatching on old figures with room and retry failed bootstraps ([#1079](https://github.com/yaad-index/personal-agent-orchestrator/issues/1079)) ([53704f4](https://github.com/yaad-index/personal-agent-orchestrator/commit/53704f48ca58f514db7fa78d805b9edff5a277e5))
+* **command:** describe current permission modes in /pao help ([#1068](https://github.com/yaad-index/personal-agent-orchestrator/issues/1068)) ([100aea3](https://github.com/yaad-index/personal-agent-orchestrator/commit/100aea363c7a6f9dfad82d357bfb287f5eb28fa1))
+* **dispatch:** never offer a finished or starting one-off as a candidate ([#1073](https://github.com/yaad-index/personal-agent-orchestrator/issues/1073)) ([5b31fe9](https://github.com/yaad-index/personal-agent-orchestrator/commit/5b31fe981936cbaf093427ac6e4ef0718b6726d9))
+* **gate:** drop a remembered approval with an unknown scope instead of refusing the policy ([#1069](https://github.com/yaad-index/personal-agent-orchestrator/issues/1069)) ([7a62745](https://github.com/yaad-index/personal-agent-orchestrator/commit/7a627453fa61ac4130e186f69a06a2fae318b1ae))
+* **gate:** refuse duplicate keys in tool arguments ([#1078](https://github.com/yaad-index/personal-agent-orchestrator/issues/1078)) ([b8f8745](https://github.com/yaad-index/personal-agent-orchestrator/commit/b8f8745870eb7c63cc1e703053d052632f970dd1))
+* **nodeadmin:** include local API refusal reasons in node act errors ([#1066](https://github.com/yaad-index/personal-agent-orchestrator/issues/1066)) ([806ba0c](https://github.com/yaad-index/personal-agent-orchestrator/commit/806ba0c98f2df8835f58ba4c9bcabd86f7fc7ba7))
+* **notices:** report successful reloads at info and classify operator notices ([#1064](https://github.com/yaad-index/personal-agent-orchestrator/issues/1064)) ([72adfc8](https://github.com/yaad-index/personal-agent-orchestrator/commit/72adfc832c798787503147600f86a5fdf0b22df9))
+* **task:** free agents while blocked tasks wait for an answer ([#1081](https://github.com/yaad-index/personal-agent-orchestrator/issues/1081)) ([17804d7](https://github.com/yaad-index/personal-agent-orchestrator/commit/17804d754e4074e4694f5fb2ad2003624f288c8e))
+
 ## [0.46.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.45.0...pao-v0.46.0) (2026-12-30)
 
 
