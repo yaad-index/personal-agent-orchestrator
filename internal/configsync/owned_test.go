@@ -136,6 +136,32 @@ func TestAWriteThatFailsAfterReplacingTheFileIsStillCommittedBySync(t *testing.T
 	assert.Empty(t, run(t, clone, "status", "--porcelain", "--untracked-files=no"))
 }
 
+func TestSyncRefusesAHandEditStagedUnderAFilePaoWrote(t *testing.T) {
+	_, clone, f := setup(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "managed.yaml"), []byte("{}\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	run(t, clone, "commit", "-q", "-m", "managed")
+	before := run(t, clone, "rev-parse", "HEAD")
+
+	restore := failCommits(t, clone)
+	_, commitErr := own(t, clone, "routes: {}\n")
+	require.Error(t, commitErr)
+	restore()
+	// A different version is staged by hand, then only the working file is
+	// put back as pao wrote it: committing would replace the staged one.
+	path := filepath.Join(clone, "managed.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("routes: {}\n# mine\n"), 0o600))
+	run(t, clone, "add", "managed.yaml")
+	blob := run(t, clone, "rev-parse", ":managed.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("routes: {}\n"), 0o600))
+
+	_, err := f.Sync(context.Background(), "", "")
+	require.ErrorContains(t, err, "uncommitted changes")
+	require.ErrorContains(t, err, "managed.yaml")
+	assert.Equal(t, before, run(t, clone, "rev-parse", "HEAD"), "nothing was committed for pao")
+	assert.Equal(t, blob, run(t, clone, "rev-parse", ":managed.yaml"), "the staged version is kept")
+}
+
 func TestSyncCommitsANewFilePaoWroteWhoseCommitFailedBeforeStaging(t *testing.T) {
 	origin, clone, f := setup(t)
 	run(t, origin, "config", "receive.denyCurrentBranch", "ignore")

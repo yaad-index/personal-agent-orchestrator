@@ -27,6 +27,15 @@ const ownedName = "pao-owned.json"
 type ownedEntry struct {
 	Sum     string `json:"sum"`     // sha256 of the content pao wrote
 	Message string `json:"message"` // the commit message for it
+	// Earlier are the sums of pao's earlier writes of the file, made since
+	// its last commit and possibly staged by a commit that then failed: the
+	// index may hold one of them, and that is still pao's.
+	Earlier []string `json:"earlier,omitempty"`
+}
+
+// knows reports whether s is the sum of this write or an earlier one.
+func (e ownedEntry) knows(s string) bool {
+	return s == e.Sum || slices.Contains(e.Earlier, s)
 }
 
 // Own writes a file pao writes on its own, such as the managed file
@@ -62,6 +71,13 @@ func (w Writes) Own(ctx context.Context, file string, content []byte, message st
 	var hadPrev bool
 	if err := w.record(ctx, t.top, func(m map[string]ownedEntry) {
 		prev, hadPrev = m[path]
+		if hadPrev {
+			for _, s := range append(slices.Clone(prev.Earlier), prev.Sum) {
+				if s != entry.Sum && !slices.Contains(entry.Earlier, s) {
+					entry.Earlier = append(entry.Earlier, s)
+				}
+			}
+		}
 		m[path] = entry
 	}); err != nil {
 		return nil, fmt.Errorf("record pao's write of %s: %w", path, err), write()
@@ -191,11 +207,17 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 		return "", err
 	}
 	dirty := map[string]bool{}
+	staged := map[string]bool{}
 	for _, e := range strings.Split(out, "\x00") {
 		// "XY path"; a rename's source follows as its own entry and is
-		// never a file pao wrote.
+		// never a file pao wrote. X is the index against HEAD: a space
+		// when nothing is staged, "?" when the file is untracked.
 		if len(e) > 3 {
-			dirty[filepath.Join(top, filepath.FromSlash(e[3:]))] = true
+			p := filepath.Join(top, filepath.FromSlash(e[3:]))
+			dirty[p] = true
+			if e[0] != ' ' && e[0] != '?' {
+				staged[p] = true
+			}
 		}
 	}
 	t := tree{top: top}
@@ -216,6 +238,11 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 		}
 		rel, err := filepath.Rel(top, path)
 		if err != nil {
+			continue
+		}
+		// Committing stages the file over the index, so a version staged
+		// by hand would be lost: what is staged must be one pao wrote.
+		if staged[path] && !w.stagedIsOwn(ctx, top, filepath.ToSlash(rel), m[path]) {
 			continue
 		}
 		t.rels = append(t.rels, filepath.ToSlash(rel))
@@ -244,6 +271,30 @@ func (w Writes) commitOwned(ctx context.Context, top string) (string, error) {
 		}
 	}
 	return commit, nil
+}
+
+// stagedIsOwn reports whether the index holds, for rel, a regular file
+// with the content of one of pao's writes of it.
+func (w Writes) stagedIsOwn(ctx context.Context, top, rel string, e ownedEntry) bool {
+	out, err := w.run(ctx, top, nil, "ls-files", "--stage", "-z", "--", rel)
+	if err != nil {
+		return false
+	}
+	// "mode blob stage\tpath"; none for a deletion staged by hand, more
+	// than one for a conflict.
+	entries := strings.Split(strings.TrimRight(out, "\x00"), "\x00")
+	if len(entries) != 1 {
+		return false
+	}
+	f := strings.Fields(entries[0])
+	if len(f) < 3 || (f[0] != "100644" && f[0] != "100755") || f[2] != "0" {
+		return false
+	}
+	b, err := w.runRaw(ctx, top, nil, "cat-file", "blob", f[1])
+	if err != nil {
+		return false
+	}
+	return e.knows(sum([]byte(b)))
 }
 
 // ownMessage is one commit message for several of pao's writes: the one
