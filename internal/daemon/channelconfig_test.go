@@ -46,7 +46,7 @@ func channelNode(t *testing.T, managed bool) (pao, mf string) {
 	for i := 1; i <= 9; i++ {
 		provs += provider(fmt.Sprintf("free%d", i), fmt.Sprintf("credential_env: FREE%d_VAR", i))
 	}
-	require.NoError(t, os.WriteFile(pao, []byte("node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+m+
+	require.NoError(t, os.WriteFile(pao, []byte("node: n1\nowner: admin\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"+m+
 		"secrets:\n  - name: in-file\n    file: secret.txt\n  - name: in-var\n    env: S_VAR\n  - name: blank\n    file: empty.txt\n"+
 		"providers:\n"+provs+"channels:\n  - id: 1\n    name: mine\n    provider: mine\n    owner: alice\n    target: private\n"), 0o600))
 	return pao, mf
@@ -90,6 +90,7 @@ func TestTheChannelsAndProvidersAreListedAsTheNextStartWouldHaveThem(t *testing.
 	l, err := a.List(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(filepath.Dir(pao), "managed.yaml"), l.ManagedFile)
+	assert.Equal(t, "admin", l.Owner)
 	require.Len(t, l.Channels, 1)
 	assert.Equal(t, "mine", l.Channels[0].Provider)
 	assert.False(t, l.Channels[0].Managed)

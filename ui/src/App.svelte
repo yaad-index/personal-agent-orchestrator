@@ -26,7 +26,8 @@
   import Updates from "./pages/Updates.svelte";
   import Caveats from "./pages/Caveats.svelte";
   import { route } from "./lib/route";
-  import { node, questions, notices, dismissNotice, type Notice } from "./lib/api";
+  import { setupSteps } from "./lib/setup";
+  import { channelConfig, people, senderBindings, node, questions, notices, dismissNotice, type Notice } from "./lib/api";
   import { current, toggle, type Theme } from "./lib/theme";
   import { main, advanced, section } from "./lib/nav";
 
@@ -67,7 +68,15 @@
   // banners are the node's notices: each stays until dismissed here.
   let banners: Notice[] = $state([]);
   let dismissError = $state("");
+  let setup = $state<string[]>([]);
+  let refresh = 0;
   function refreshShell() {
+    const current = ++refresh;
+    Promise.all([channelConfig(), people(), senderBindings()])
+      .then(([config, persons, accounts]) => {
+        if (current === refresh) setup = setupSteps(config, persons, accounts);
+      })
+      .catch(lost);
     node()
       .then((n) => (nodeName = n.node))
       .catch(lost);
@@ -181,8 +190,19 @@
       </nav>
     {/if}
   </header>
-  {#if banners.length > 0 || dismissError}
+  {#if setup.length || banners.length > 0 || dismissError}
     <section class="mx-auto flex max-w-6xl flex-col gap-2 px-3 pt-3 sm:px-4" aria-label="Notices">
+      {#if setup.length}
+        <div class="d-alert d-alert-warning d-alert-soft" role="status">
+          <div class="min-w-0 wrap-any">
+            <strong>Finish setting up the operator’s channel</strong>
+            <ul class="list-disc pl-5">
+              {#each setup as step}<li>{step}</li>{/each}
+            </ul>
+            <a class="d-link" href="#/access">People</a> · <a class="d-link" href="#/conversations">Conversations</a>
+          </div>
+        </div>
+      {/if}
       {#each banners as b (b.key)}
         <div class="d-alert d-alert-warning d-alert-soft items-start" role="alert">
           <div class="min-w-0 flex-1">
