@@ -150,9 +150,17 @@ export function tagWarnings(b: Bundle): string[] {
   return [b.skills_error ? "skills unreadable" : "", !b.skills_error && missing ? plural(missing, "skill") + " not found" : ""].filter(Boolean);
 }
 
+// rowCounts are the Tags page's counts of what a tag gives. Unlike
+// grantCounts, the exec tool counts as a tool even under an exec block, and
+// its hosts are not counted: the page lists exec among the tag's tools and
+// lists no hosts, so the row matches what opening the tag shows.
+export function rowCounts(b: Bundle): string[] {
+  return grantCounts({ ...b, exec: undefined });
+}
+
 // summaryText is a tag's compact row: what it gives, counted, or that it
 // gives nothing.
 export function summaryText(b: Bundle): string {
-  const counts = grantCounts(b);
+  const counts = rowCounts(b);
   return counts.length ? counts.join(" · ") : "gives nothing";
 }

@@ -5,7 +5,7 @@
   import TagNames from "./TagNames.svelte";
   import { SvelteSet } from "svelte/reactivity";
   import type { Bundle, TagGroup, ToolInfo, TagGrant } from "../lib/api";
-  import { atText, grantCounts, groupMembers, injectText, levelText, matchesName, memoryText, mountText, nodeText, summaryText, tagWarnings } from "../lib/capabilities";
+  import { atText, groupMembers, injectText, levelText, matchesName, memoryText, mountText, nodeText, rowCounts, summaryText, tagWarnings } from "../lib/capabilities";
 
   let { list, filter = $bindable(""), opened = [] }: { list: Bundle[]; filter?: string; opened?: string[] } = $props();
   // open are the tags whose details are shown; opened seeds it.
@@ -49,21 +49,21 @@
     <p class="muted">No tag's name contains “{filter.trim()}”.</p>
   {/if}
   {#each shown as b (b.name)}
-    {@const opened = open.has(b.name)}
+    {@const isOpen = open.has(b.name)}
     <article class="card" id={"tag-" + b.name}>
       <div class="heading">
         <h2>
-          <button type="button" class="toggle" aria-expanded={opened} aria-controls={opened ? "tag-details-" + b.name : undefined} onclick={() => toggle(b.name)}>
-            <span class="caret" aria-hidden="true">{opened ? "▾" : "▸"}</span>
+          <button type="button" class="toggle" aria-expanded={isOpen} aria-controls={isOpen ? "tag-details-" + b.name : undefined} onclick={() => toggle(b.name)}>
+            <span class="caret" aria-hidden="true">{isOpen ? "▾" : "▸"}</span>
             <span class="name">{b.name}</span>
-            <span class="summary" class:muted={!grantCounts(b).length}>{summaryText(b)}</span>
+            <span class="summary" class:muted={!rowCounts(b).length}>{summaryText(b)}</span>
           </button>
         </h2>
         {#if !b.declared && !b.secret_names?.length}<span class="badge">empty</span>{/if}
         {#if b.unattended}<span class="badge" title="A task carrying only such tags may run under standing authorization">unattended</span>{/if}
         {#each tagWarnings(b) as w (w)}<span class="badge warn">{w}</span>{/each}
       </div>
-      {#if opened}
+      {#if isOpen}
         <div class="details" id={"tag-details-" + b.name}>
           {#if b.secrets?.length}
             <h3>Secrets</h3>
@@ -100,7 +100,7 @@
                 </li>
               {/each}
             </ul>
-          {:else if !grantCounts(b).length}
+          {:else if !rowCounts(b).length}
             <p class="muted">Gives nothing.</p>
           {/if}
           {#if b.ssh?.length}

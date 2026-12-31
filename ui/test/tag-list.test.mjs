@@ -18,6 +18,15 @@ const big = {
   groups: [{ name: "writes", level: "red", tools: ["books__tool_1"], matches: [], commands: [] }, { name: "reads", level: "yellow", tools: [], matches: [], commands: [] }],
 };
 const empty = { ...bare, name: "plain", declared: false };
+// execOnly is an exec-only tag as the daemon sends it: exec in its tools and
+// tool_info, and two hosts in its exec block.
+const execOnly = {
+  ...bare,
+  name: "shell",
+  tools: ["exec"],
+  tool_info: [{ name: "exec", command: true }],
+  exec: { hosts: ["ops@10.0.0.1", "ops@10.0.0.2"], allow: [], deny: [] },
+};
 const broken = { ...bare, name: "ops", skills: [{ name: "deploy", missing: true }, { name: "roll", missing: true }] };
 
 async function withServer(fn) {
@@ -35,6 +44,7 @@ test("a tag's compact row counts what it gives, and warns of what its details wo
     assert.equal(summaryText(big), "40 tools · 1 skill · 1 folder · 2 danger groups");
     assert.equal(summaryText({ ...bare, tools: ["a__b"], skills: [{ name: "s" }] }), "1 tool · 1 skill", "singular, and no zero counts");
     assert.equal(summaryText(empty), "gives nothing");
+    assert.equal(summaryText(execOnly), "1 tool", "exec counts as the tool the details list, with no host count");
     assert.deepEqual(tagWarnings(broken), ["2 skills not found"]);
     assert.deepEqual(tagWarnings({ ...broken, skills: [{ name: "deploy", missing: true }] }), ["1 skill not found"]);
     assert.deepEqual(tagWarnings({ ...broken, skills_error: "no index.yaml" }), ["skills unreadable"], "an unreadable source, not every skill missing");
@@ -51,15 +61,17 @@ test("the Tags list shows each tag collapsed, and an opened one in full", async 
     const { render } = await server.ssrLoadModule("svelte/server");
     const { default: TagList } = await server.ssrLoadModule("/src/components/TagList.svelte");
     const html = (props) => render(TagList, { props }).body;
-    const list = [big, empty, broken];
+    const list = [big, empty, broken, execOnly];
 
     const closed = html({ list });
-    assert.equal(closed.match(/aria-expanded="false"/g)?.length, 3, "every tag starts closed");
+    assert.equal(closed.match(/aria-expanded="false"/g)?.length, 4, "every tag starts closed");
     assert.doesNotMatch(closed, /aria-expanded="true"|aria-controls|books__tool_0|\/vault\/books|How to shelve/, "no long list before a tag is opened");
     assert.match(closed, /<span class="name[^"]*">Books<\/span> <span class="summary[^"]*">40 tools · 1 skill · 1 folder · 2 danger groups<\/span>/);
     assert.match(closed, /gives nothing<\/span>.*>empty<\/span>/s, "an empty tag is easy to tell");
     assert.match(closed, />2 skills not found<\/span>/);
-    assert.match(closed, />3 tags<\/span>/);
+    assert.match(closed, />4 tags<\/span>/);
+    assert.match(closed, /<span class="name[^"]*">shell<\/span> <span class="summary[^"]*">1 tool<\/span>/, "an exec-only tag's row counts its one tool");
+    assert.doesNotMatch(closed, /hosts?</);
     assert.doesNotMatch(closed, /Show all|Close all/);
 
     const opened = html({ list, opened: ["Books"] });
@@ -68,10 +80,12 @@ test("the Tags list shows each tag collapsed, and an opened one in full", async 
     for (const detail of ["books__tool_0", "books__tool_39", "from books", "/vault/books", "How to shelve", "writes", "Close all"]) {
       assert.ok(opened.includes(detail), `an opened tag shows ${detail}`);
     }
-    assert.equal(opened.match(/aria-expanded="false"/g)?.length, 2, "the others stay closed");
+    assert.equal(opened.match(/aria-expanded="false"/g)?.length, 3, "the others stay closed");
+    const shell = html({ list, opened: ["shell"] });
+    assert.equal(shell.match(/<li[^>]*><code[^>]*>exec<\/code>/g)?.length, 1, "the opened exec-only tag lists the one tool its row counts");
 
     const filtered = html({ list, filter: "OPS" });
-    assert.match(filtered, />1 of 3 tags<\/span>/);
+    assert.match(filtered, />1 of 4 tags<\/span>/);
     assert.match(filtered, /Show all/);
     assert.doesNotMatch(filtered, />Books</);
     assert.match(filtered, />ops<\/span>/);
