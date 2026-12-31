@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -325,4 +326,24 @@ func TestTaskAcceptanceFilesTheWaitAndAnswerAndOnlyChatsTheAsk(t *testing.T) {
 	_, err = l.NotifyOperators(ctx, noticeOf(core.NoticeTaskWaiting, "no agent"))
 	require.NoError(t, err)
 	assert.Contains(t, taken(chs)["chat"]["op"], "no agent")
+}
+
+func TestNoticePolicy(t *testing.T) {
+	l, n, _ := operationalSetup(t)
+	require.Error(t, l.SetNoticePolicy("bad", 2))
+	require.NoError(t, l.SetNoticePolicy("", 2))
+	for i, text := range []string{"a", "a", "b", "c"} {
+		m := noticeOf(core.NoticeTaskFailed, text)
+		assert.Equal(t, i == 0 || i == 2, l.chatWants("one", m))
+	}
+	assert.Len(t, filed(t, n.Folders, "one"), 4)
+	require.NoError(t, l.SetNoticePolicy("22:00-07:00", 1))
+	m := noticeOf(core.NoticeTaskFailed, "a")
+	at := time.Date(2026, 1, 1, 7, 0, 0, 0, time.UTC)
+	assert.False(t, l.policy.allow("one", m, at.Add(-time.Minute)))
+	assert.False(t, l.policy.allow("one", m, at.Add(15*time.Hour)))
+	assert.True(t, l.policy.allow("one", m, at))
+	assert.True(t, l.policy.allow("two", m, at))
+	assert.True(t, l.policy.allow("one", m, at.Add(time.Minute)))
+	assert.True(t, l.chatWants("one", core.Message{}))
 }
