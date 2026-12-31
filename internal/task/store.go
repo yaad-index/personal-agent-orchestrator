@@ -104,7 +104,7 @@ func (s *Store) putLocked(folder string, t Task) error {
 	}
 	before, known := s.statuses[t.ID]
 	if !known && prev != "" {
-		if old, err := readTask(prev); err == nil {
+		if old, err := s.readTask(prev); err == nil {
 			before, known = old.Status, true
 		}
 	}
