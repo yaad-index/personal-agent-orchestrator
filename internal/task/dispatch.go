@@ -633,9 +633,15 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	switch owner.Kind {
 	case access.KindOperator:
 		user = d.NodeOwner
+		if user == "" && d.UserOf != nil {
+			return "", "operator dispatch requires orchestrator.owner"
+		}
 	case access.KindAgent:
 		if d.UserOf != nil {
 			user = d.UserOf(owner.Name)
+			if user == "" {
+				return "", fmt.Sprintf("dispatch requires a user configured for %s", t.Owner)
+			}
 		}
 	}
 	for _, c := range candidates {
@@ -654,7 +660,8 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		if !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) {
 			continue
 		}
-		if (d.NodeOwner != "" || owner.Kind == access.KindPerson || (owner.Kind == access.KindAgent && d.UserOf != nil)) && (user == "" || d.UserOf == nil || d.UserOf(c.Name) != user) {
+		if d.UserOf != nil && d.UserOf(c.Name) != user ||
+			d.UserOf == nil && (d.NodeOwner != "" || owner.Kind == access.KindPerson) {
 			otherUser = true
 			continue
 		}

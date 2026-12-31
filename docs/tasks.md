@@ -173,6 +173,8 @@ A gate rule that allows these acts without asking lets the agent create tasks an
 
 Select a runtime with `--profile` when creating a task. Drafts may defer this choice until `pao tasks edit <id> --profile researcher --tag reports` before promotion. Set `task.profile` and `task.tags` together on task triggers. Each firing copies those fields unchanged. Signal data only supplies job input.
 
+Operator dispatch requires `orchestrator.owner`. Legacy agent-owned tasks require both a configured user on the owning agent and a route grant to the worker. If the owning user cannot be resolved, the task waits with a configuration message. Person-owned tasks can use workers of that person without a separate route grant, even when the node owner is unset.
+
 An available agent must use the selected profile, carry all requested tags, belong to the owning user (the node owner for operator tasks), have the required tools and secret access, and pass the existing assignment and budget checks. Otherwise pao tries a private one-off using that profile and exactly the task's tags. A checkout or dedicated output channel always needs a one-off. `--how` describes the job without changing startup or instructions.
 
 A task waits with a reason when the selected profile is unavailable or lacks headroom. The dispatcher never substitutes another profile. Check the profile name and account, the owner's grants, and whether the requested tags reach the attached tools and secret.
