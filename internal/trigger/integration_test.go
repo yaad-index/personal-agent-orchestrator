@@ -60,3 +60,18 @@ func TestAnAgentSetTriggerFiresTheOperatorsTasksThroughTheTaskService(t *testing
 	_, err = e.SetForOperator(ctx, notAdmin, report("other", Signal{Kind: SignalManual}))
 	assert.ErrorIs(t, err, ErrForbidden)
 }
+
+func TestFiringKeepsTheEndedGrantorsAuthority(t *testing.T) {
+	grants := grantsOf{"agent:bee": {{Subject: access.Agent("bee"), Kind: access.ResourceAgent, Tag: "reports"}}}
+	svc := &task.Service{Store: &task.Store{Root: t.TempDir()}, Auth: access.Matrix{Grants: grants}, Carries: func(string) []string { return []string{"reports"} }, Gate: &serviceGate{fakeGate{d: byRule}}}
+	svc.Resolve = func(string) (string, string, string) { return "person:pat", "writer", "pat" }
+	e := &Engine{Store: &Store{Dir: t.TempDir()}, Tasks: svc, Resolve: svc.Resolve}
+	tr, _, err := e.Set(access.Agent("bee"), report("daily", Signal{Kind: SignalManual}))
+	require.NoError(t, err)
+	delete(grants, "agent:bee")
+	svc.Resolve = func(string) (string, string, string) { return "", "", "" }
+	got, err := e.Fire(t.Context(), tr.Name, FireInput{})
+	require.NoError(t, err)
+	require.Equal(t, tr.authority(), got.Authority())
+	require.Equal(t, "agent:bee", got.Maker)
+}

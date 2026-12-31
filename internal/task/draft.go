@@ -147,11 +147,11 @@ func (s *Service) promotable(who access.Subject, t Task) error {
 // ownerHolds checks that t's owner holds every tag t carries now, read afresh
 // (ADR-0060 point 3), and that none is a task-admin tag (ADR-0071 point 5).
 func (s *Service) ownerHolds(t Task) error {
-	owner, err := access.ParseSubject(t.Owner)
+	_, err := access.ParseSubject(t.Owner)
 	if err != nil {
 		return fmt.Errorf("%w: its owner %q is not a subject", ErrBadRequest, t.Owner)
 	}
-	if tag, ok := s.unheld(owner, t.Tags); ok {
+	if tag, ok := s.Unauthorized(t); ok {
 		return fmt.Errorf("%w: its owner %s does not hold tag %q", ErrBadRequest, t.Owner, tag)
 	}
 	if tag, ok := s.AdminTag(t.Tags); ok {

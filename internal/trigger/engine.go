@@ -53,8 +53,9 @@ type Tasks interface {
 // Dispatch runs distinct tasks one at a time, in the order made
 // (ADR-0126 point 5).
 type Engine struct {
-	Store *Store
-	Tasks Tasks
+	Resolve task.ResolveAgent
+	Store   *Store
+	Tasks   Tasks
 	// Warn tells the operator of a trigger pao paused (ADR-0060 point 4).
 	Warn func(text string)
 	// Tell sends a reminder's message to its owner (ADR-0060 point 6), as the
@@ -210,7 +211,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 	if t.Notify != "" {
 		return task.Task{}, e.remind(ctx, t, owner, f, now)
 	}
-	if f.maker != "" || (t.Owner == access.Operator.String() && t.Maker != "" && t.rootApproval != approvalDigest(t)) {
+	if f.maker != "" || (cmp.Or(t.Grantor, t.Owner) == access.Operator.String() && t.Maker != "" && t.rootApproval != approvalDigest(t)) {
 		if err := e.checkAgentTrigger(t); err != nil {
 			return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
 		}
@@ -219,7 +220,7 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 		err := fmt.Errorf("%w: undefined tag %q in node configuration. Choose a defined tag or correct its spelling", ErrInvalid, tag)
 		return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
 	}
-	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Profile: t.Task.Profile, Tags: t.Task.Tags}); missing {
+	if tag, missing := e.Tasks.Unauthorized(task.Task{Grantor: t.Grantor, Owner: t.Owner, Profile: t.Task.Profile, Tags: t.Task.Tags}); missing {
 		t.State = Paused
 		msg := fmt.Sprintf("paused at a %s firing: its owner %s no longer holds tag %q", kind, t.Owner, tag)
 		if err := e.skip(t, now, ErrUnauthorized, msg); !errors.Is(err, ErrUnauthorized) {
@@ -242,7 +243,12 @@ func (e *Engine) fireLocked(ctx context.Context, t Trigger, f firing) (task.Task
 	}
 	n.TriggerTarget = f.targetDigest()
 	n.AllowDuplicates = t.Task.AllowDuplicates
-	made, err := e.Tasks.Create(ctx, owner, n)
+	var made task.Task
+	if svc, ok := e.Tasks.(*task.Service); ok && t.Grantor != "" {
+		made, err = svc.Fire(ctx, t.authority(), n)
+	} else {
+		made, err = e.Tasks.Create(ctx, owner, n)
+	}
 	if err != nil {
 		return task.Task{}, e.skip(t, now, err, fmt.Sprintf("a %s firing made no task: %v", kind, err))
 	}
@@ -362,7 +368,7 @@ func (e *Engine) resume(name string) (Trigger, error) {
 	if t.State != Paused {
 		return Trigger{}, fmt.Errorf("%w: trigger %q is %s, not paused", ErrInvalid, name, t.State)
 	}
-	if tag, missing := e.Tasks.Unauthorized(task.Task{Owner: t.Owner, Profile: t.Task.Profile, Tags: t.Task.Tags}); missing {
+	if tag, missing := e.Tasks.Unauthorized(task.Task{Grantor: t.Grantor, Owner: t.Owner, Profile: t.Task.Profile, Tags: t.Task.Tags}); missing {
 		return Trigger{}, fmt.Errorf("%w: its owner %s still does not hold tag %q; grant it first, or remove the trigger", ErrInvalid, t.Owner, tag)
 	}
 	now := e.now()
@@ -390,7 +396,7 @@ func (e *Engine) Unschedule(name string) (Trigger, error) {
 	if t.Signal.Kind == SignalTime {
 		t.Signal.Kind = SignalManual
 	}
-	if err := t.Validate(); err != nil {
+	if err := t.validateDefinition(); err != nil {
 		return Trigger{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	if err := e.edit(name, &t, ""); err != nil {
@@ -407,7 +413,12 @@ func (e *Engine) Unschedule(name string) (Trigger, error) {
 func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if who.Kind != access.KindOperator && who.Kind != access.KindAgent {
+		return Trigger{}, "", ErrForbidden
+	}
+	requested := t.Owner
 	t.Owner = who.String()
+	t.Grantor, t.GrantorProfile, t.GrantorUser = "", "", ""
 	if err := e.checkTags(t); err != nil {
 		return Trigger{}, "", err
 	}
@@ -418,6 +429,16 @@ func (e *Engine) Set(who access.Subject, t Trigger) (Trigger, string, error) {
 	t.Maker, t.Unaccepted = "", false
 	if who.Kind == access.KindAgent {
 		t.Maker = who.String()
+	}
+	if e.Resolve != nil {
+		a := task.ResolveAuthority(who, e.Resolve)
+		if who.Kind == access.KindOperator && requested != "" {
+			a.Owner = requested
+		}
+		if err := a.Validate(); err != nil {
+			return Trigger{}, "", err
+		}
+		t.setAuthority(a)
 	}
 	return e.write(t, old, found, "changed", "made", "")
 }
@@ -472,6 +493,17 @@ func (e *Engine) current(name string) (Trigger, bool, error) {
 // new one logs made. It returns a new call trigger's key, the one time it is
 // shown.
 func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made, approvedWriter string) (Trigger, string, error) {
+	if e.Resolve != nil {
+		if t.Grantor == "" {
+			t.Grantor = "operator"
+		}
+		if found && (t.Owner != old.Owner || t.Grantor != old.Grantor) {
+			return Trigger{}, "", fmt.Errorf("%w: owner and grantor cannot change", ErrForbidden)
+		}
+		if found {
+			t.setAuthority(old.authority())
+		}
+	}
 	now := e.now()
 	// A key's hash is pao's alone to set: never one the request carries.
 	t.KeyHash = ""
@@ -498,7 +530,7 @@ func (e *Engine) write(t Trigger, old Trigger, found bool, changed, made, approv
 		}
 		t.add(Entry{At: now, Text: made})
 	}
-	if err := t.Validate(); err != nil {
+	if err := t.validateDefinition(); err != nil {
 		return Trigger{}, "", fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	if err := e.edit(t.Name, &t, approvedWriter); err != nil {

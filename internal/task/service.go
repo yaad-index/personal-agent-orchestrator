@@ -42,6 +42,7 @@ type Gate interface {
 // the access matrix decides who may create a task for which tags and who may
 // see one, and the gate judges an agent's request (ADR-0016 point 4).
 type Service struct {
+	Resolve ResolveAgent
 	// AgentOwner resolves an agent to its user subject, or empty if unknown.
 	AgentOwner func(string) string
 	// Acceptance tracks decisions on agent-made tasks. Calls are serialized
@@ -131,11 +132,25 @@ type New struct {
 	Draft bool
 }
 
-// Create makes an open task owned by who, or a draft where n asks for one
+// Create makes work for the requesting subject’s user, optionally as a draft
 // (ADR-0115). Each of its tags must be one who may send work to, so a task
 // never reaches an agent its creator could not (ADR-0036 point 2).
 // The creator must be able to see the parent.
 func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, error) {
+	return s.create(ctx, who, n, nil)
+}
+
+// Fire creates work under the authority already established at trigger set time.
+func (s *Service) Fire(ctx context.Context, a Authority, n New) (Task, error) {
+	if err := a.Validate(); err != nil {
+		return Task{}, err
+	}
+	if n.Trigger == "" {
+		return Task{}, ErrBadRequest
+	}
+	return s.create(ctx, access.Operator, n, &a)
+}
+func (s *Service) create(ctx context.Context, who access.Subject, n New, fired *Authority) (Task, error) {
 	if who.Kind == access.KindAgent {
 		n.Maker = who.String()
 	}
@@ -157,6 +172,15 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 		Unaccepted: n.Unaccepted && who.Kind == access.KindOperator, AwaitsAcceptance: n.Unaccepted && who.Kind == access.KindOperator,
 		Status: n.status(), Created: at, Updated: at,
 		Priority: n.Priority, OutputChannel: n.OutputChannel,
+	}
+	if fired != nil {
+		t.setAuthority(*fired)
+	} else if s.Resolve != nil || who.Kind == access.KindOperator {
+		a := ResolveAuthority(who, s.Resolve)
+		if err := a.Validate(); err != nil {
+			return Task{}, err
+		}
+		t.setAuthority(a)
 	}
 	if n.OutputChannel != "" {
 		if who.Kind != access.KindOperator || n.Maker != "" {
@@ -208,6 +232,18 @@ func (s *Service) Create(ctx context.Context, who access.Subject, n New) (Task, 
 	}
 	if t.Unaccepted {
 		t.add(LogEntry{At: at, By: Pao, Kind: EntryLog, Text: fmt.Sprintf("standing authorization off: trigger %s, which fired it, is not accepted; it is not dispatched until the operator accepts the task as it stands, or rejects it", t.Trigger)})
+	}
+	// Serialize final authorization and insertion with revocation. A gate
+	// question can stay open while a tag is removed.
+	if who.Kind == access.KindAgent && s.Resolve != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := s.checkCreationTags(who, t.Tags); err != nil {
+			return Task{}, err
+		}
+		if ResolveAuthority(who, s.Resolve) != t.Authority() {
+			return Task{}, ErrDenied
+		}
 	}
 	existing, err := s.Store.create(t, n.AllowDuplicates)
 	if err != nil {
@@ -598,6 +634,9 @@ func (s *Service) unheld(who access.Subject, tags []string) (string, bool) {
 // whether there is one: a task is no stronger than its owner at dispatch, as
 // at creation (ADR-0060 point 3). An owner that is not a subject holds none.
 func (s *Service) Unauthorized(t Task) (string, bool) {
+	if t.Grantor != "" {
+		return "", false
+	}
 	owner, err := access.ParseSubject(t.Owner)
 	if err != nil {
 		return "", true
@@ -1074,7 +1113,7 @@ func (s *Service) NoteInterruption(agent, key string) error {
 // ValidateSubmission leaves incomplete drafts editable and checks the selected
 // runtime before a task enters the queue. Stored history remains readable.
 func (s *Service) ValidateSubmission(t Task) error {
-	if err := t.Validate(); err != nil {
+	if err := t.ValidateForMigration(); err != nil {
 		return err
 	}
 	if t.Status == Draft {

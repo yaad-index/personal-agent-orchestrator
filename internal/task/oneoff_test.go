@@ -643,6 +643,7 @@ func TestInvalidOneOffOwnerPausesWithReason(t *testing.T) {
 	d, s := dispatcher(t, opGrants("work"), &fakeFleet{}, headroomOf{})
 	job := create(t, s, access.Operator, "work")
 	job.Owner = "malformed"
+	job.Grantor = "" // legacy record
 	job.Status, job.Assignee, job.OneOff = Assigned, "worker", true
 	require.NoError(t, s.Store.Put(FolderOpen, job))
 	s.Carries = func(string) []string { return []string{"work"} }

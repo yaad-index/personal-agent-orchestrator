@@ -281,9 +281,14 @@ func TestATaskNoAgentCanRunGetsAOneOffWhichIsKilledWhenTheTaskIsOver(t *testing.
 	}
 }
 
-func TestATaskWhoseOwnerHoldsNoneOfItsTagsIsPausedAndNoOneOffIsSpawned(t *testing.T) {
+func TestUpgradePausesMissingGrantor(t *testing.T) {
+	id, err := task.NewID(time.Now())
+	require.NoError(t, err)
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, script string, cfg *testConfig) {
+		st := &task.Store{Root: filepath.Join(cfg.Orchestrator.StateDir, "tasks")}
+		now := time.Now().UTC().Truncate(time.Second)
+		require.NoError(t, st.Put(task.FolderOpen, task.Task{ID: id, Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}, Owner: "agent:nobody", Status: task.Open, Created: now, Updated: now}))
 		rdir := filepath.Join(dir, "profiles")
 		require.NoError(t, os.MkdirAll(rdir, 0o700))
 		body := strings.Replace(goodProfileYAML("fake"), "backend: claude-code\n", "backend: claude-code\naccount: local\n", 1)
@@ -291,14 +296,6 @@ func TestATaskWhoseOwnerHoldsNoneOfItsTagsIsPausedAndNoOneOffIsSpawned(t *testin
 		cfg.Orchestrator.ProfilesDir = rdir
 		cfg.Orchestrator.Accounts = []config.Account{{Name: "local", Metered: &no}}
 	}, func(o *Options) { o.DispatchEvery = 50 * time.Millisecond })
-	// A task owned by an agent with no grants: before a one-off would be spawned
-	// for it, as that agent, the owner's hold on its tags is checked, and it
-	// holds none (ADR-0060 point 3).
-	id, err := task.NewID(time.Now())
-	require.NoError(t, err)
-	st := &task.Store{Root: filepath.Join(n.stateDir, "tasks")}
-	now := time.Now().UTC().Truncate(time.Second)
-	require.NoError(t, st.Put(task.FolderOpen, task.Task{ID: id, Title: "x", Description: "y", Done: "z", Tags: []string{"temp"}, Owner: "agent:nobody", Status: task.Open, Created: now, Updated: now}))
 	require.Eventually(t, func() bool {
 		got, err := n.client.Task(context.Background(), id)
 		return err == nil && got.Status == task.Paused
@@ -306,7 +303,9 @@ func TestATaskWhoseOwnerHoldsNoneOfItsTagsIsPausedAndNoOneOffIsSpawned(t *testin
 	got, err := n.client.Task(context.Background(), id)
 	require.NoError(t, err)
 	assert.Empty(t, got.Assignee)
-	assert.Contains(t, got.Log[len(got.Log)-1].Text, `its owner agent:nobody no longer holds tag "temp"`)
+	assert.Equal(t, "operator", got.Owner)
+	assert.Equal(t, "agent:nobody", got.Grantor)
+	assert.Contains(t, got.Log[len(got.Log)-1].Text, `cannot authorize tag "temp"`)
 	agents, err := n.client.Agents(context.Background())
 	require.NoError(t, err)
 	for _, a := range agents {
@@ -791,15 +790,7 @@ func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 	id, err := task.NewID(now)
 	require.NoError(t, err)
 	st := &task.Store{Root: filepath.Join(n.stateDir, "tasks")}
-	require.NoError(t, st.Put(task.FolderOpen, task.Task{ID: id, Profile: "fake", Title: "Build", Description: "Build it.", Done: "Built.", Tags: []string{"temp"}, Owner: "agent:boss", Status: task.Open, Created: now, Updated: now}))
-	var questions []local.QuestionJSON
-	require.Eventually(t, func() bool {
-		questions, err = n.client.Questions(ctx)
-		return err == nil && len(questions) > 0
-	}, 5*time.Second, 50*time.Millisecond)
-	require.Len(t, questions, 1)
-	require.Equal(t, "pao.spawn", questions[0].Tool)
-	require.NoError(t, n.client.Decide(ctx, questions[0].ID, "allow", ""))
+	require.NoError(t, st.Put(task.FolderOpen, task.Task{ID: id, Profile: "fake", Title: "Build", Description: "Build it.", Done: "Built.", Tags: []string{"temp"}, Owner: "operator", Maker: "agent:boss", Grantor: "agent:boss", GrantorProfile: "fake", GrantorUser: "alice", Status: task.Open, Created: now, Updated: now}))
 	var got local.TaskJSON
 	require.Eventually(t, func() bool {
 		got, err = n.client.Task(ctx, id)
@@ -814,7 +805,7 @@ func TestOneOffInheritsUserWithoutSpawnGrant(t *testing.T) {
 		got, err = n.client.Task(ctx, id)
 		return err == nil && got.Status == task.Paused
 	}, 5*time.Second, 50*time.Millisecond)
-	require.Contains(t, fmt.Sprint(got.Log), `no longer holds tag "temp"`)
+	require.Contains(t, fmt.Sprint(got.Log), `cannot authorize tag "temp"`)
 }
 
 func TestDispatchOffersTheLaunchProfilesThatLoadWhenAnotherFileIsBroken(t *testing.T) {

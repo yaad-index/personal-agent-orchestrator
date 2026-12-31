@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/statefile"
@@ -24,9 +25,10 @@ var ErrNotFound = errors.New("no such trigger")
 // own (ADR-0060 point 7). The caller serializes access, including Get, which
 // may initialize runtime state or update the schedule clock.
 type Store struct {
-	Dir  string
-	Live *config.Live
-	mu   sync.Mutex
+	migrated atomic.Bool
+	Dir      string
+	Live     *config.Live
+	mu       sync.Mutex
 }
 
 func (s *Store) path(name string) (string, error) {
@@ -38,6 +40,13 @@ func (s *Store) path(name string) (string, error) {
 
 // Get reads one trigger.
 func (s *Store) Get(name string) (Trigger, error) {
+	t, err := s.read(name)
+	if err == nil && s.migrated.Load() {
+		err = t.Validate()
+	}
+	return t, err
+}
+func (s *Store) read(name string) (Trigger, error) {
 	p, err := s.path(name)
 	if err != nil {
 		return Trigger{}, err
@@ -111,7 +120,12 @@ func (s *Store) List() ([]Trigger, error) {
 
 // Put writes t whole, after checking it is a whole trigger.
 func (s *Store) Put(t Trigger) error {
-	if err := t.Validate(); err != nil {
+	if s.migrated.Load() {
+		if err := t.authority().Validate(); err != nil {
+			return err
+		}
+	}
+	if err := t.validateDefinition(); err != nil {
 		return err
 	}
 	p, err := s.path(t.Name)

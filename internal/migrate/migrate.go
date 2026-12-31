@@ -426,7 +426,7 @@ func (p *plan) rewriteTriggers() error {
 				continue
 			}
 			t.Task.Profile = dest
-			if err := t.Validate(); err != nil {
+			if err := t.ValidateForMigration(); err != nil {
 				p.problem("%s: would not be valid: %v", key, err)
 				continue
 			}
@@ -445,7 +445,7 @@ func (p *plan) rewriteTriggers() error {
 			continue
 		}
 		t.Task.Profile = rw.Profile
-		if err := t.Validate(); err != nil {
+		if err := t.ValidateForMigration(); err != nil {
 			p.problem("%s: would not be valid: %v", key, err)
 			continue
 		}
@@ -500,7 +500,7 @@ func (p *plan) rewriteTasks() error {
 		p.checkTags(key, t.Tags, !draft)
 		t.Profile = rw.Profile
 		t.Log = append(t.Log, task.LogEntry{At: p.opts.Now().UTC(), By: "pao", Kind: task.EntryEdit, Field: task.FieldProfile, Text: rw.Profile})
-		if err := t.Validate(); err != nil {
+		if err := t.ValidateForMigration(); err != nil {
 			p.problem("%s: would not be valid: %v", key, err)
 			continue
 		}

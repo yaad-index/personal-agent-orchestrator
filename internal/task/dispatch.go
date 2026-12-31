@@ -79,6 +79,8 @@ type Dispatcher struct {
 	OneOffs OneOffs
 	// UserOf identifies the owner tag passed from launcher to one-off (ADR-0078).
 	UserOf func(agent string) string
+	// NodeOwner names the user represented by the operator.
+	NodeOwner string
 	// Liveness, when set, says whether an assignee has gone quiet.
 	Liveness Liveness
 	// Responsive, when set, says whether an assignee waits on the
@@ -435,6 +437,9 @@ func holdTrigger(running map[string]string, t Task) {
 // and on later passes. The owner must still hold the tags the worker
 // currently carries (ADRs 0060 and 0068).
 func (d *Dispatcher) unheldOneOff(t Task, carried []string) (string, bool) {
+	if t.Grantor != "" {
+		return "", false
+	}
 	owner, err := access.ParseSubject(t.Owner)
 	if err != nil {
 		return "", true
@@ -622,6 +627,16 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 	carriers, unheld := 0, 0
 	var blockedTool string
 	var routeBlocked bool
+	var otherUser bool
+	user := owner.Name
+	switch owner.Kind {
+	case access.KindOperator:
+		user = d.NodeOwner
+	case access.KindAgent:
+		if d.UserOf != nil {
+			user = d.UserOf(owner.Name)
+		}
+	}
 	for _, c := range candidates {
 		// A one-off runs only the task it was started for. Its registration,
 		// not the tasks the pass read, says so: a start that ends during the
@@ -638,7 +653,12 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		if !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) {
 			continue
 		}
-		if !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) {
+		if (d.NodeOwner != "" || owner.Kind == access.KindPerson || d.UserOf != nil) && (user == "" || d.UserOf == nil || d.UserOf(c.Name) != user) {
+			otherUser = true
+			continue
+		}
+		// Legacy agent-owned records still require their original route grant.
+		if owner.Kind == access.KindAgent && !access.Allowed(d.Svc.Auth, owner, access.Route, access.AgentResource(c.Name, c.Tags)) {
 			routeBlocked = true
 			continue
 		}
@@ -668,6 +688,8 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		return "", fmt.Sprintf("no reachable matching agent can use all attached tools. Check access to tool %q or remove it", blockedTool)
 	case carriers == 0 && routeBlocked:
 		return "", fmt.Sprintf("owner %s cannot route to a matching agent. Check route grants for tags %s", t.Owner, strings.Join(t.Tags, ", "))
+	case carriers == 0 && otherUser:
+		return "", fmt.Sprintf("no matching agent belongs to the user of %s", t.Owner)
 	case carriers == 0 && t.Attachments.Secret != "" && len(d.secretTags(t)) == 0:
 		return "", fmt.Sprintf("its secret %s lists no tags, so no agent is given it: give the secret a tag its agents carry", t.Attachments.Secret)
 	case carriers == 0 && len(d.secretTags(t)) > 0:

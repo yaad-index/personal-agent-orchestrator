@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -40,7 +41,8 @@ func ValidFolder(name string) bool { return folderPattern.MatchString(name) }
 // Store keeps task files under Root, one folder per kind of task, one file per
 // task named by its id.
 type Store struct {
-	Root string
+	migrated atomic.Bool
+	Root     string
 
 	mu sync.Mutex
 }
@@ -51,7 +53,7 @@ func (s *Store) Put(folder string, t Task) error {
 	if !ValidFolder(folder) {
 		return fmt.Errorf("folder %q must be one lowercase word", folder)
 	}
-	if err := t.Validate(); err != nil {
+	if err := s.validate(t); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -65,7 +67,7 @@ func (s *Store) create(t Task, allowDuplicates bool) (string, error) {
 	if allowDuplicates || t.Trigger == "" || t.TriggerTarget == "" {
 		return "", s.Put(FolderOpen, t)
 	}
-	if err := t.Validate(); err != nil {
+	if err := s.validate(t); err != nil {
 		return "", err
 	}
 	s.mu.Lock()
@@ -112,7 +114,7 @@ func (s *Store) Get(id string) (Task, string, error) {
 	if err != nil {
 		return Task{}, "", err
 	}
-	t, err := readTask(path)
+	t, err := s.readTask(path)
 	return t, folder, err
 }
 
@@ -176,7 +178,7 @@ func (s *Store) readFolder(folder string) ([]Entry, error) {
 	var out []Entry
 	var errs []error
 	for _, p := range files {
-		t, err := readTask(p)
+		t, err := s.readTask(p)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -208,7 +210,7 @@ func (s *Store) find(id string) (string, string, error) {
 	}
 }
 
-func readTask(path string) (Task, error) {
+func (s *Store) readTask(path string) (Task, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return Task{}, err
@@ -219,7 +221,7 @@ func readTask(path string) (Task, error) {
 	if err := dec.Decode(&t); err != nil {
 		return Task{}, fmt.Errorf("%s: %s", path, strings.TrimSpace(err.Error()))
 	}
-	if err := t.Validate(); err != nil {
+	if err := s.validate(t); err != nil {
 		return Task{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if want := strings.TrimSuffix(filepath.Base(path), ".yaml"); t.ID != want {
@@ -256,4 +258,11 @@ func writeYAML(path string, v any) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+func (s *Store) validate(t Task) error {
+	if s.migrated.Load() {
+		return t.Validate()
+	}
+	return t.ValidateForMigration()
 }

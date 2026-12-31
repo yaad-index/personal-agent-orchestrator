@@ -349,7 +349,9 @@ func TestAnAgentGivesATaskOnlyTagsItCarries(t *testing.T) {
 	list, err := n.client.Tasks(context.Background())
 	require.NoError(t, err)
 	require.Len(t, list, 1)
-	assert.Equal(t, "agent:tmp-a", list[0].Owner)
+	assert.Equal(t, "operator", list[0].Owner)
+	assert.Equal(t, "agent:tmp-a", list[0].Grantor)
+	assert.Equal(t, "agent:tmp-a", list[0].Maker)
 	assert.Equal(t, []string{"temp"}, list[0].Tags)
 
 	// A spawn is pao's control plane, red, so asked despite the allow rule

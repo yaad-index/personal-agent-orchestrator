@@ -57,7 +57,7 @@ func (e *Engine) SetForOperator(ctx context.Context, who access.Subject, t Trigg
 	}
 	probe := t
 	probe.State = Active
-	if err := probe.Validate(); err != nil {
+	if err := probe.validateDefinition(); err != nil {
 		return Trigger{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	old, found, err := e.read(t.Name)

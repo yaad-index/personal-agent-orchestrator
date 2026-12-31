@@ -303,6 +303,9 @@ func (o taskOneOffs) Spawn(ctx context.Context, owner access.Subject, profile, s
 		channel = "local"
 	}
 	req := temp.SpawnRequest{Profile: profile, Requester: owner, Channel: channel, OneOff: true, Tags: tags, Checkout: checkout}
+	if owner.Kind == access.KindPerson {
+		req.Requester, req.User = access.Operator, owner.Name
+	}
 	// The agent's name is chosen first, so its egress and its secret are in
 	// place before it starts: its environment is made once, at launch.
 	name, err := oneOffName(profile)
@@ -444,6 +447,9 @@ func oneOffName(profile string) (string, error) {
 
 func (o taskOneOffs) Kill(ctx context.Context, owner access.Subject, agent, transcript string) (string, bool, error, error) {
 	// The harvest goes in the task's log, so no one else is told of it.
+	if owner.Kind == access.KindPerson {
+		owner = access.Operator
+	}
 	res, err := o.mgr.Kill(ctx, temp.KillRequest{Name: agent, Requester: owner, NoReport: true, Transcript: transcript})
 	if errors.Is(err, temp.ErrNotFound) {
 		if _, ok := o.mgr.Registry.TempOf(agent); !ok {

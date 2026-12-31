@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"io"
 	"maps"
 	"os"
@@ -55,7 +56,7 @@ func decodeTemplate(name string, b []byte) (Trigger, error) {
 		return Trigger{}, err
 	}
 	t := Trigger{Name: name, Owner: d.Owner, Task: d.Task, Signal: d.Signal, Notify: d.Notify, Level: d.Level, State: Active}
-	return t, t.Validate()
+	return t, t.validateDefinition()
 }
 
 // CheckTemplates validates the same snapshot used for firing.
@@ -83,17 +84,18 @@ func CheckTemplates(cfg *config.Config, known func(string) bool) error {
 // runtimeState never supplies the definition. The schedule fingerprint lets
 // a changed schedule start from its application time even across a restart.
 type runtimeState struct {
-	RootApproval string    `json:"root_approval,omitempty"`
-	State        string    `json:"state"`
-	Created      time.Time `json:"created"`
-	Fired        time.Time `json:"fired,omitzero"`
-	LastTask     string    `json:"last_task,omitempty"`
-	Checked      time.Time `json:"checked,omitzero"`
-	Log          []Entry   `json:"log,omitempty"`
-	KeyHash      string    `json:"key_hash,omitempty"`
-	Maker        string    `json:"maker,omitempty"`
-	Unaccepted   bool      `json:"unaccepted,omitempty"`
-	Schedule     string    `json:"schedule_digest"`
+	Authority    task.Authority `json:"authority,omitzero"`
+	RootApproval string         `json:"root_approval,omitempty"`
+	State        string         `json:"state"`
+	Created      time.Time      `json:"created"`
+	Fired        time.Time      `json:"fired,omitzero"`
+	LastTask     string         `json:"last_task,omitempty"`
+	Checked      time.Time      `json:"checked,omitzero"`
+	Log          []Entry        `json:"log,omitempty"`
+	KeyHash      string         `json:"key_hash,omitempty"`
+	Maker        string         `json:"maker,omitempty"`
+	Unaccepted   bool           `json:"unaccepted,omitempty"`
+	Schedule     string         `json:"schedule_digest"`
 }
 
 func scheduleDigest(s Signal) string {
@@ -112,6 +114,9 @@ func (s *Store) configured(name, path string) (Trigger, error) {
 	var r runtimeState
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
+		if owner, err := access.ParseSubject(t.Owner); err == nil && owner.Kind != access.KindAgent {
+			t.Grantor = "operator"
+		}
 		t.Created = time.Now()
 		t.add(Entry{At: t.Created, Text: "loaded from configuration"})
 		return t, s.save(path, t)
@@ -123,6 +128,9 @@ func (s *Store) configured(name, path string) (Trigger, error) {
 		return Trigger{}, err
 	}
 	t.rootApproval = r.RootApproval
+	if r.Authority.Grantor != "" {
+		t.setAuthority(r.Authority)
+	}
 	t.State, t.Created, t.Fired, t.LastTask, t.Checked, t.Log, t.KeyHash, t.Maker, t.Unaccepted = r.State, r.Created, r.Fired, r.LastTask, r.Checked, r.Log, r.KeyHash, r.Maker, r.Unaccepted
 	if r.Schedule != scheduleDigest(t.Signal) {
 		if r.Schedule != "" {
@@ -137,7 +145,7 @@ func (s *Store) save(path string, t Trigger) error {
 	if err := os.MkdirAll(s.Dir, 0700); err != nil {
 		return err
 	}
-	return statefile.Write(path, runtimeState{t.rootApproval, t.State, t.Created, t.Fired, t.LastTask, t.Checked, t.Log, t.KeyHash, t.Maker, t.Unaccepted, scheduleDigest(t.Signal)})
+	return statefile.Write(path, runtimeState{t.authority(), t.rootApproval, t.State, t.Created, t.Fired, t.LastTask, t.Checked, t.Log, t.KeyHash, t.Maker, t.Unaccepted, scheduleDigest(t.Signal)})
 }
 
 // Reconcile starts new schedule clocks and retires only runtime records
@@ -334,7 +342,7 @@ func (e *Engine) ManageTriggers(ctx context.Context, who access.Subject, op, nam
 		return nil, err
 	}
 	if op == "rename" {
-		fresh := Trigger{Name: to, Owner: t.Owner, Signal: t.Signal, Task: t.Task, Notify: t.Notify, Level: t.Level, State: t.State, Created: e.now(), Maker: who.String(), Unaccepted: t.Unaccepted || !out.Answered}
+		fresh := Trigger{Grantor: t.Grantor, GrantorProfile: t.GrantorProfile, GrantorUser: t.GrantorUser, Name: to, Owner: t.Owner, Signal: t.Signal, Task: t.Task, Notify: t.Notify, Level: t.Level, State: t.State, Created: e.now(), Maker: who.String(), Unaccepted: t.Unaccepted || !out.Answered}
 		if tier == config.NodeRoot {
 			fresh.rootApproval = approvalDigest(fresh)
 		}
