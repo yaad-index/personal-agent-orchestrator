@@ -280,3 +280,15 @@ func TestUserAndGrantorAccess(t *testing.T) {
 	item.Owner = "operator"
 	assert.True(t, s.steward(access.Agent("boss"), item))
 }
+
+func TestPersonAccessFollowsAssignmentEvenAcrossUsers(t *testing.T) {
+	s, _ := adminService(t)
+	who := access.Person("other")
+	s.Auth = access.Matrix{Grants: grants{"person:other": {tagGrant("person:other", "r")}}}
+	item := Task{Owner: "person:pat", Grantor: "agent:bee", Tags: []string{"r"}}
+	assert.False(t, s.readable(who, item))
+	assert.False(t, s.steward(who, item))
+	item.Assignee = "wasp"
+	assert.True(t, s.readable(who, item))
+	assert.True(t, s.steward(who, item))
+}

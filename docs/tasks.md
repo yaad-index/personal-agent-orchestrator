@@ -115,6 +115,8 @@ tags:
     task_admin: true
 ```
 
+A person sees and acts on tasks they own and tasks assigned to their agents. A tag list grant alone does not give a person access. The operator sees and acts on all tasks (ADR-0155 point 9).
+
 An agent carrying it:
 - sees and may comment on, edit, release and cancel tasks of its own user through the gate. Only agents of the node owner gain this access to operator tasks. A list grant alone allows reading. The agent named as grantor keeps owner actions. Maker alone grants no access.
 - may ask to create your tasks and drafts, promote your drafts, and set and fire your triggers, as below;
