@@ -33,6 +33,11 @@ the changelog. The scope is the package or area the change is about (`comm`,
 `!` after the type or scope (`feat(config)!: …`). While the version is below 1.0.0
 it bumps the minor version, not the major.
 
+The `pr-title` check (`.github/workflows/pr-title.yml`) fails a pull request
+whose title is not of this form, or, for a pull request with one commit, whose
+commit subject is not. Its list of types is a copy of the one in
+`release-please-config.json`; change both together.
+
 A squash merge leaves the commit body empty (`--body ""`), so footers such as
 `BREAKING CHANGE:` or `Release-As:` in a pull request's description never reach
 `main`; put what release-please must see in the title.
