@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "./";
 
 /* daisyUI's classes carry a d- prefix, so they never meet the class names the
    pages written before it use (.card, .badge, .stack, .link). */

@@ -1,52 +1,9 @@
-// The node's management API, called from the page pao serves. The session
-// cookie pao sets at login carries the identity; every call also sends the
-// header that marks it as the UI's own, which a page on another site cannot
-// add, so a mutating call cannot be forged from elsewhere.
+// Admin endpoints. The operator session lives outside the versioned API.
+import { APIError, client, mustBeOK } from "./client";
+export { APIError, Unauthorized } from "./client";
 
-export class Unauthorized extends Error {
-  constructor() {
-    super("not signed in");
-  }
-}
-
-export class APIError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-// mustBeOK throws for an answer that is not a success, with the node's reason
-// when it gave one.
-async function mustBeOK(res: Response): Promise<void> {
-  if (res.status === 401) throw new Unauthorized();
-  if (res.ok) return;
-  let msg = res.statusText;
-  try {
-    const j = await res.json();
-    if (j && typeof j.error === "string") msg = j.error;
-  } catch {
-    // not JSON: keep the status text
-  }
-  throw new APIError(res.status, msg);
-}
-
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "X-Pao-UI": "1" };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  await mustBeOK(res);
-  // An answer with no body, such as 204 or 202, has nothing to read.
-  const text = await res.text();
-  return (text ? JSON.parse(text) : undefined) as T;
-}
+const call = client("/v1");
+const auth = client("/ui/api");
 
 // HeldMount is a folder mounted in a running agent.
 export interface HeldMount {
@@ -176,10 +133,10 @@ export interface ProfileFile {
 }
 
 
-export const login = (token: string) => call<void>("POST", "/ui/api/login", { token });
-export const logout = () => call<void>("POST", "/ui/api/logout");
-export const session = () => call<void>("GET", "/ui/api/session");
-export const node = () => call<NodeInfo>("GET", "/v1/node");
+export const login = (token: string) => auth<void>("POST", "/login", { token });
+export const logout = () => auth<void>("POST", "/logout");
+export const session = () => auth<void>("GET", "/session");
+export const node = () => call<NodeInfo>("GET", "/node");
 
 // Caveat is one thing pao does not enforce: a short title, what it means in a
 // sentence, and what the operator can do about it.
@@ -197,15 +154,15 @@ export interface Caveats {
   agents: { agent: string; caveats: Caveat[] }[];
 }
 
-export const caveats = () => call<Caveats>("GET", "/v1/caveats");
+export const caveats = () => call<Caveats>("GET", "/caveats");
 
-export const budget = () => call<Budget[]>("GET", "/v1/budget");
-export const profiles = () => call<ProfileFile[]>("GET", "/v1/profile-files");
-export const bundles = () => call<Bundle[]>("GET", "/v1/bundles");
-export const fences = () => call<{ rules: Fence[] }>("GET", "/v1/policy/rules").then((r) => r.rules);
-export const skillsView = () => call<Skills>("GET", "/v1/skills");
-export const backends = () => call<Backend[]>("GET", "/v1/backends");
-export const restartNode = () => call<void>("POST", "/v1/node/restart");
+export const budget = () => call<Budget[]>("GET", "/budget");
+export const profiles = () => call<ProfileFile[]>("GET", "/profile-files");
+export const bundles = () => call<Bundle[]>("GET", "/bundles");
+export const fences = () => call<{ rules: Fence[] }>("GET", "/policy/rules").then((r) => r.rules);
+export const skillsView = () => call<Skills>("GET", "/skills");
+export const backends = () => call<Backend[]>("GET", "/backends");
+export const restartNode = () => call<void>("POST", "/node/restart");
 
 // ConfigSyncState says whether the node's configuration folder is a git
 // working tree it can sync (ADR-0135), and where it stands.
@@ -237,11 +194,11 @@ export interface ConfigSync {
 // configSyncState is null on a node that serves no sync, as one started
 // without a configuration file does.
 export const configSyncState = () =>
-  call<ConfigSyncState>("GET", "/v1/config/sync").catch((err) => {
+  call<ConfigSyncState>("GET", "/config/sync").catch((err) => {
     if (err instanceof APIError && err.status === 404) return null;
     throw err;
   });
-export const syncConfig = () => call<ConfigSync>("POST", "/v1/config/sync");
+export const syncConfig = () => call<ConfigSync>("POST", "/config/sync");
 
 export interface Question {
   id: string;
@@ -459,17 +416,17 @@ export interface KillResult {
   not_collected?: boolean;
 }
 
-export const questions = () => call<Question[]>("GET", "/v1/questions");
+export const questions = () => call<Question[]>("GET", "/questions");
 export const decide = (id: string, decision: "allow" | "always" | "deny", reason = "", scope: Scope = "") =>
-  call<void>("POST", "/v1/decisions", { id, decision, reason, scope });
-export const launchProfiles = () => call<LaunchProfile[]>("GET", "/v1/launch-profiles");
+  call<void>("POST", "/decisions", { id, decision, reason, scope });
+export const launchProfiles = () => call<LaunchProfile[]>("GET", "/launch-profiles");
 // LaunchProfileFailure is a profile file the node left out, and why: the other profiles
 // still load.
 export interface LaunchProfileFailure {
   file: string;
   error: string;
 }
-export const launchProfileFailures = () => call<LaunchProfileFailure[]>("GET", "/v1/launch-profile-failures");
+export const launchProfileFailures = () => call<LaunchProfileFailure[]>("GET", "/launch-profile-failures");
 // Notice is a condition the operator must know of, shown as a banner until
 // dismissed: what failed and why, and since when it has read so.
 export interface Notice {
@@ -478,21 +435,21 @@ export interface Notice {
   since: string;
   rev: number;
 }
-export const notices = () => call<Notice[]>("GET", "/v1/notices");
+export const notices = () => call<Notice[]>("GET", "/notices");
 // dismissNotice hides a notice, as it read at rev, until its condition
 // changes or clears and comes back.
-export const dismissNotice = (key: string, rev: number) => call<void>("POST", "/v1/notices/dismiss", { key, rev });
-export const launchProfile = (name: string) => call<LaunchProfileDetail>("GET", `/v1/launch-profiles/${encodeURIComponent(name)}`);
-export const tags = () => call<Tag[]>("GET", "/v1/tags");
+export const dismissNotice = (key: string, rev: number) => call<void>("POST", "/notices/dismiss", { key, rev });
+export const launchProfile = (name: string) => call<LaunchProfileDetail>("GET", `/launch-profiles/${encodeURIComponent(name)}`);
+export const tags = () => call<Tag[]>("GET", "/tags");
 export const agentAction = (name: string, action: "start" | "stop" | "restart" | "resume") =>
-  call<void>("POST", `/v1/agents/${encodeURIComponent(name)}/${action}${action === "start" ? "?wait=false" : ""}`);
+  call<void>("POST", `/agents/${encodeURIComponent(name)}/${action}${action === "start" ? "?wait=false" : ""}`);
 // An empty channel leaves it to pao, which picks the node's only channel.
 // spawn starts an agent from a profile; an empty user is the node's owner, whom the
 // operator acts for (ADR-0078). A seed, a harvest's id, makes its working
 // directory from that harvest; empty starts it fresh (ADR-0089). A mode is
 // the agent's own permission mode; empty sets none (ADR-0094).
 export const spawn = (launchProfile: string, name: string, channel = "", user = "", takeOver = false, seed = "", mode = "", tags: string[] = []) =>
-  call<Spawned>("POST", "/v1/temp", {
+  call<Spawned>("POST", "/temp", {
     profile: launchProfile,
     tags,
     name,
@@ -505,11 +462,11 @@ export const spawn = (launchProfile: string, name: string, channel = "", user = 
 // kill ends an agent, harvesting it first; with collect false it is
 // ended with nothing kept (ADR-0092).
 export const kill = (name: string, collect = true) =>
-  call<KillResult>("DELETE", `/v1/temp/${encodeURIComponent(name)}${collect ? "" : "?collect=false"}`);
+  call<KillResult>("DELETE", `/temp/${encodeURIComponent(name)}${collect ? "" : "?collect=false"}`);
 
 // collect harvests a stopped agent without ending it:
 // its home is copied and it stays as it is (ADR-0121 point 3).
-export const collect = (name: string) => call<Harvest>("POST", `/v1/temp/${encodeURIComponent(name)}/collect`);
+export const collect = (name: string) => call<Harvest>("POST", `/temp/${encodeURIComponent(name)}/collect`);
 
 // An agent a restart left behind (ADR-0084): pao has no record of it,
 // but its working directory is there, and its session may still run.
@@ -520,7 +477,7 @@ export interface Left {
   // agent's profile changed since it began.
   reason?: "no-record" | "not-verified";
 }
-export const leftAgents = () => call<Left[]>("GET", "/v1/temp/left");
+export const leftAgents = () => call<Left[]>("GET", "/temp/left");
 
 export type TaskStatus = "draft" | "open" | "paused" | "assigned" | "running" | "blocked" | "done" | "failed" | "canceled";
 
@@ -593,18 +550,18 @@ export interface NewTask {
   draft?: boolean;
 }
 
-export const tasks = () => call<Task[]>("GET", "/v1/tasks");
-export const getTask = (id: string) => call<Task>("GET", `/v1/tasks/${encodeURIComponent(id)}`);
-export const createTask = (t: NewTask) => call<Task>("POST", "/v1/tasks", t);
-export const resumeTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/resume`);
-export const dismissTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/dismiss`);
-export const retryTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/retry`);
-export const acceptTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/accept`);
+export const tasks = () => call<Task[]>("GET", "/tasks");
+export const getTask = (id: string) => call<Task>("GET", `/tasks/${encodeURIComponent(id)}`);
+export const createTask = (t: NewTask) => call<Task>("POST", "/tasks", t);
+export const resumeTask = (id: string) => call<Task>("POST", `/tasks/${encodeURIComponent(id)}/resume`);
+export const dismissTask = (id: string) => call<Task>("POST", `/tasks/${encodeURIComponent(id)}/dismiss`);
+export const retryTask = (id: string) => call<Task>("POST", `/tasks/${encodeURIComponent(id)}/retry`);
+export const acceptTask = (id: string) => call<Task>("POST", `/tasks/${encodeURIComponent(id)}/accept`);
 export const rejectTask = (id: string, reason: string) =>
-  call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/reject`, { reason });
-export const promoteTask = (id: string) => call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/promote`);
+  call<Task>("POST", `/tasks/${encodeURIComponent(id)}/reject`, { reason });
+export const promoteTask = (id: string) => call<Task>("POST", `/tasks/${encodeURIComponent(id)}/promote`);
 export const cancelTask = (id: string, reason: string) =>
-  call<Task>("POST", `/v1/tasks/${encodeURIComponent(id)}/cancel`, { reason });
+  call<Task>("POST", `/tasks/${encodeURIComponent(id)}/cancel`, { reason });
 
 // A trigger fires a task, or reminds its owner, on a schedule, by hand, or by a call (ADR-0060).
 export type SignalKind = "time" | "manual" | "call";
@@ -660,16 +617,16 @@ export interface SetTrigger {
   key?: string;
 }
 
-export const triggers = () => call<Trigger[]>("GET", "/v1/triggers");
-export const getTrigger = (name: string) => call<Trigger>("GET", `/v1/triggers/${encodeURIComponent(name)}`);
-export const setTrigger = (t: Trigger) => call<SetTrigger>("PUT", `/v1/triggers/${encodeURIComponent(t.name)}`, t);
-export const removeTrigger = (name: string) => call<void>("DELETE", `/v1/triggers/${encodeURIComponent(name)}`);
+export const triggers = () => call<Trigger[]>("GET", "/triggers");
+export const getTrigger = (name: string) => call<Trigger>("GET", `/triggers/${encodeURIComponent(name)}`);
+export const setTrigger = (t: Trigger) => call<SetTrigger>("PUT", `/triggers/${encodeURIComponent(t.name)}`, t);
+export const removeTrigger = (name: string) => call<void>("DELETE", `/triggers/${encodeURIComponent(name)}`);
 export const fireTrigger = (name: string, payload: string) =>
-  call<Task & { duplicate?: boolean }>("POST", `/v1/triggers/${encodeURIComponent(name)}/fire`, { payload });
-export const resumeTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/resume`);
-export const acceptTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/accept`);
-export const unscheduleTrigger = (name: string) => call<Trigger>("POST", `/v1/triggers/${encodeURIComponent(name)}/unschedule`);
-export const rotateTriggerKey = (name: string) => call<{ key: string }>("POST", `/v1/triggers/${encodeURIComponent(name)}/key`);
+  call<Task & { duplicate?: boolean }>("POST", `/triggers/${encodeURIComponent(name)}/fire`, { payload });
+export const resumeTrigger = (name: string) => call<Trigger>("POST", `/triggers/${encodeURIComponent(name)}/resume`);
+export const acceptTrigger = (name: string) => call<Trigger>("POST", `/triggers/${encodeURIComponent(name)}/accept`);
+export const unscheduleTrigger = (name: string) => call<Trigger>("POST", `/triggers/${encodeURIComponent(name)}/unschedule`);
+export const rotateTriggerKey = (name: string) => call<{ key: string }>("POST", `/triggers/${encodeURIComponent(name)}/key`);
 
 export interface Channel {
   name: string;
@@ -711,19 +668,19 @@ export interface DefaultChange {
   left?: string;
 }
 
-export const channels = () => call<Channel[]>("GET", "/v1/channels");
-export const bindings = () => call<BindingList>("GET", "/v1/bindings");
-export const bind = (b: Binding) => call<Binding>("POST", "/v1/bindings", b);
+export const channels = () => call<Channel[]>("GET", "/channels");
+export const bindings = () => call<BindingList>("GET", "/bindings");
+export const bind = (b: Binding) => call<Binding>("POST", "/bindings", b);
 export const unbind = (b: Binding) => {
   const q = new URLSearchParams({ agent: b.agent, to: b.to });
   if (b.stream) q.set("stream", b.stream);
-  return call<Binding>("DELETE", `/v1/bindings?${q}`);
+  return call<Binding>("DELETE", `/bindings?${q}`);
 };
-export const channelDefaults = () => call<ChannelDefaults>("GET", "/v1/channels/defaults");
+export const channelDefaults = () => call<ChannelDefaults>("GET", "/channels/defaults");
 export const setDefault = (channel: string, agent: string, mirror = false) =>
-  call<DefaultChange>("PUT", `/v1/channels/${encodeURIComponent(channel)}/default`, { agent, mirror });
+  call<DefaultChange>("PUT", `/channels/${encodeURIComponent(channel)}/default`, { agent, mirror });
 export const clearDefault = (channel: string) =>
-  call<DefaultChange>("DELETE", `/v1/channels/${encodeURIComponent(channel)}/default`);
+  call<DefaultChange>("DELETE", `/channels/${encodeURIComponent(channel)}/default`);
 
 export interface HarvestFile {
   path: string;
@@ -784,12 +741,12 @@ export interface Rejected {
   payload: string;
 }
 
-export const harvests = () => call<Harvest[]>("GET", "/v1/harvests");
+export const harvests = () => call<Harvest[]>("GET", "/harvests");
 // lineage lists the harvests of agents spawned from a profile, newest first:
 // what a launch from it may start from (ADR-0089).
-export const lineage = (launchProfile: string) => call<Harvest[]>("GET", `/v1/launch-profiles/${encodeURIComponent(launchProfile)}/harvests`);
-export const harvest = (id: string) => call<Harvest>("GET", `/v1/harvests/${encodeURIComponent(id)}`);
-export const deleteHarvest = (id: string) => call<void>("DELETE", `/v1/harvests/${encodeURIComponent(id)}`);
+export const lineage = (launchProfile: string) => call<Harvest[]>("GET", `/launch-profiles/${encodeURIComponent(launchProfile)}/harvests`);
+export const harvest = (id: string) => call<Harvest>("GET", `/harvests/${encodeURIComponent(id)}`);
+export const deleteHarvest = (id: string) => call<void>("DELETE", `/harvests/${encodeURIComponent(id)}`);
 // A harvested file downloads; the node serves it as an attachment, never as a page.
 export const harvestFileURL = (id: string, path: string) =>
   `/v1/harvests/${encodeURIComponent(id)}/file?${new URLSearchParams({ path })}`;
@@ -800,7 +757,7 @@ export async function harvestFileBytes(id: string, path: string): Promise<ArrayB
   await mustBeOK(res);
   return res.arrayBuffer();
 }
-export const rejected = () => call<Rejected[]>("GET", "/v1/inbound/rejected");
+export const rejected = () => call<Rejected[]>("GET", "/inbound/rejected");
 
 export interface WatchLine {
   // RFC 3339, empty when the entry has none
@@ -870,11 +827,11 @@ export interface ChannelConfigList {
   providers: Provider[];
 }
 
-export const channelConfig = () => call<ChannelConfigList>("GET", "/v1/config/channels");
-export const putChannel = (c: ChannelConfig) => call<void>("PUT", `/v1/config/channels/${encodeURIComponent(c.name)}`, c);
+export const channelConfig = () => call<ChannelConfigList>("GET", "/config/channels");
+export const putChannel = (c: ChannelConfig) => call<void>("PUT", `/config/channels/${encodeURIComponent(c.name)}`, c);
 export const claimChannel = (c: ChannelConfig) =>
-  call<ClaimToken>("POST", `/v1/config/channels/${encodeURIComponent(c.name)}/claim`, c);
-export const deleteChannel = (name: string) => call<void>("DELETE", `/v1/config/channels/${encodeURIComponent(name)}`);
+  call<ClaimToken>("POST", `/config/channels/${encodeURIComponent(c.name)}/claim`, c);
+export const deleteChannel = (name: string) => call<void>("DELETE", `/config/channels/${encodeURIComponent(name)}`);
 
 // Skills is the node's skills (ADR-0070): its own source, each person's, and
 // what each local agent resolves to.
@@ -995,10 +952,10 @@ export interface GrantList {
   grants: Grant[];
 }
 
-const person = (name: string) => `/v1/identity/subjects/${encodeURIComponent(name)}`;
+const person = (name: string) => `/identity/subjects/${encodeURIComponent(name)}`;
 
-export const people = () => call<Person[]>("GET", "/v1/identity/subjects");
-export const addPerson = (name: string) => call<void>("POST", "/v1/identity/subjects", { name });
+export const people = () => call<Person[]>("GET", "/identity/subjects");
+export const addPerson = (name: string) => call<void>("POST", "/identity/subjects", { name });
 export const removePerson = (name: string) => call<void>("DELETE", person(name));
 export const setOperator = (name: string, operator: boolean) => call<void>("PUT", `${person(name)}/operator`, { operator });
 export const setDeliveryChannel = (name: string, purpose: "notification" | "permission-ask", channel: string) =>
@@ -1008,21 +965,21 @@ export const setPermission = (name: string, channel: string) => call<void>("PUT"
 export const changePersonTags = (name: string, add: string[], remove: string[]) =>
   call<{ tags: string[] }>("PATCH", `${person(name)}/tags`, { add, remove });
 export const setPersonSkills = (name: string, skills: string) => call<void>("PUT", `${person(name)}/skills`, { skills });
-export const senderBindings = () => call<SenderBinding[]>("GET", "/v1/identity/bindings");
-export const bindSender = (b: SenderBinding) => call<void>("POST", "/v1/identity/bindings", b);
+export const senderBindings = () => call<SenderBinding[]>("GET", "/identity/bindings");
+export const bindSender = (b: SenderBinding) => call<void>("POST", "/identity/bindings", b);
 export const revokeSender = (b: SenderBinding) =>
-  call<void>("DELETE", `/v1/identity/bindings?${new URLSearchParams({ channel: b.channel, sender: b.sender })}`);
-export const invitations = () => call<Invitation[]>("GET", "/v1/identity/invitations");
+  call<void>("DELETE", `/identity/bindings?${new URLSearchParams({ channel: b.channel, sender: b.sender })}`);
+export const invitations = () => call<Invitation[]>("GET", "/identity/invitations");
 export const invite = (subject: string, ttlSeconds = 0) =>
-  call<Invitation>("POST", "/v1/identity/invitations", ttlSeconds ? { subject, ttl_seconds: ttlSeconds } : { subject });
-export const revokeInvitation = (id: string) => call<void>("DELETE", `/v1/identity/invitations/${encodeURIComponent(id)}`);
-export const grants = () => call<GrantList>("GET", "/v1/access/grants");
-export const addGrant = (g: Grant) => call<{ changed: boolean }>("POST", "/v1/access/grants", g);
+  call<Invitation>("POST", "/identity/invitations", ttlSeconds ? { subject, ttl_seconds: ttlSeconds } : { subject });
+export const revokeInvitation = (id: string) => call<void>("DELETE", `/identity/invitations/${encodeURIComponent(id)}`);
+export const grants = () => call<GrantList>("GET", "/access/grants");
+export const addGrant = (g: Grant) => call<{ changed: boolean }>("POST", "/access/grants", g);
 export const revokeGrant = (g: Grant) => {
   const q = new URLSearchParams({ subject: g.subject, kind: g.kind });
   if (g.name) q.set("name", g.name);
   if (g.tag) q.set("tag", g.tag);
-  return call<{ changed: boolean }>("DELETE", `/v1/access/grants?${q}`);
+  return call<{ changed: boolean }>("DELETE", `/access/grants?${q}`);
 };
 
 // The text of a task an edit may change (ADR-0072 point 3): each field given
@@ -1036,14 +993,14 @@ export interface TaskEdit {
   tags?: string[];
 }
 
-const taskPath = (id: string) => `/v1/tasks/${encodeURIComponent(id)}`;
+const taskPath = (id: string) => `/tasks/${encodeURIComponent(id)}`;
 
 export const changeAgentTags = (name: string, add: string[], remove: string[]) =>
-  call<{ tags: string[]; mounts?: string[] }>("PATCH", `/v1/agents/${encodeURIComponent(name)}/tags`, { add, remove });
+  call<{ tags: string[]; mounts?: string[] }>("PATCH", `/agents/${encodeURIComponent(name)}/tags`, { add, remove });
 // setAgentMode sets an agent's own permission mode, from its next call
 // (ADR-0094 point 6).
 export const setAgentMode = (name: string, mode: string) =>
-  call<AgentMode>("PUT", `/v1/agents/${encodeURIComponent(name)}/mode`, { mode });
+  call<AgentMode>("PUT", `/agents/${encodeURIComponent(name)}/mode`, { mode });
 export const commentTask = (id: string, comment: string) => call<Task>("POST", `${taskPath(id)}/comment`, { comment });
 export const editTask = (id: string, edit: TaskEdit) => call<Task>("PATCH", taskPath(id), edit);
 export const releaseTask = (id: string, reason: string) => call<Task>("POST", `${taskPath(id)}/release`, { reason });
@@ -1074,14 +1031,14 @@ export interface Remembered {
   scope?: Scope;
 }
 
-export const remembered = () => call<{ rules: Remembered[] }>("GET", "/v1/policy/remembered");
+export const remembered = () => call<{ rules: Remembered[] }>("GET", "/policy/remembered");
 export const forget = (r: Remembered) => {
   const q = new URLSearchParams({ tool: r.tool });
   if (r.command) {
     q.set("command", JSON.stringify(r.command));
     if (r.scope) q.set("scope", r.scope);
   } else q.set("match", r.match ?? "");
-  return call<{ changed: boolean }>("DELETE", `/v1/policy/remembered?${q}`);
+  return call<{ changed: boolean }>("DELETE", `/policy/remembered?${q}`);
 };
 
 export interface UpdateStatus {
@@ -1093,9 +1050,9 @@ export interface UpdateStatus {
   newer: boolean;
 }
 
-export const updateStatus = () => call<UpdateStatus>("GET", "/v1/node/update");
-export const checkUpdate = () => call<UpdateStatus>("POST", "/v1/node/update/check");
-export const installUpdate = (tag: string) => call<void>("POST", "/v1/node/update/install", { tag });
+export const updateStatus = () => call<UpdateStatus>("GET", "/node/update");
+export const checkUpdate = () => call<UpdateStatus>("POST", "/node/update/check");
+export const installUpdate = (tag: string) => call<void>("POST", "/node/update/install", { tag });
 
 export const nodeLog = (last: number, since: string, until: string, level: string, text: string) =>
-  call<{ lines: string[] }>("POST", "/v1/node/log", { last, since, until, level, text });
+  call<{ lines: string[] }>("POST", "/node/log", { last, since, until, level, text });

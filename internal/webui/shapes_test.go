@@ -41,7 +41,7 @@ func jsonFields(t reflect.Type) map[string]bool {
 func tsFields(t *testing.T, src, name string) []string {
 	t.Helper()
 	m := regexp.MustCompile(`(?s)export interface ` + name + `(?: extends \w+)? \{(.*?)\n\}`).FindStringSubmatch(src)
-	require.NotNil(t, m, "interface %s in api.ts", name)
+	require.NotNil(t, m, "interface %s", name)
 	var out []string
 	for _, line := range strings.Split(m[1], "\n") {
 		line = strings.TrimSpace(line)
@@ -59,10 +59,32 @@ func tsFields(t *testing.T, src, name string) []string {
 // the node does not send reads as undefined in the page and shows wrongly
 // (the budget once showed "NaN%" this way).
 func TestTheUIReadsOnlyFieldsTheNodeSends(t *testing.T) {
-	b, err := os.ReadFile("../../ui/src/lib/api.ts")
+	checkFields(t, "api.ts", adminShapes())
+	// The shell consumes no JSON yet. Register its response types here
+	// when adding endpoints, even if they also exist in the admin API.
+	checkFields(t, "userApi.ts", map[string]reflect.Type{})
+}
+
+func checkFields(t *testing.T, file string, shapes map[string]reflect.Type) {
+	t.Helper()
+	b, err := os.ReadFile("../../ui/src/lib/" + file)
 	require.NoError(t, err)
 	src := string(b)
-	for ts, goType := range map[string]reflect.Type{
+	if file == "userApi.ts" {
+		for _, match := range regexp.MustCompile(`export interface (\w+)`).FindAllStringSubmatch(src, -1) {
+			assert.Contains(t, shapes, match[1], "register the user response shape")
+		}
+	}
+	for ts, goType := range shapes {
+		sent := jsonFields(goType)
+		for _, f := range tsFields(t, src, ts) {
+			assert.True(t, sent[f], "%s %s.%s is not a field %s sends", file, ts, f, goType.Name())
+		}
+	}
+}
+
+func adminShapes() map[string]reflect.Type {
+	return map[string]reflect.Type{
 		"BudgetWindow":       reflect.TypeFor[local.BudgetWindowJSON](),
 		"Budget":             reflect.TypeFor[local.BudgetJSON](),
 		"NodeInfo":           reflect.TypeFor[local.NodeJSON](),
@@ -102,11 +124,6 @@ func TestTheUIReadsOnlyFieldsTheNodeSends(t *testing.T) {
 		"CredentialStatus":   reflect.TypeFor[local.CredentialStatusJSON](),
 		"ChannelConfigEntry": reflect.TypeFor[local.ChannelConfigEntryJSON](),
 		"ChannelConfigList":  reflect.TypeFor[local.ChannelConfigListJSON](),
-	} {
-		sent := jsonFields(goType)
-		for _, f := range tsFields(t, src, ts) {
-			assert.True(t, sent[f], "api.ts %s.%s is not a field %s sends", ts, f, goType.Name())
-		}
 	}
 }
 

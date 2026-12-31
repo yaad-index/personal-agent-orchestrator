@@ -4,7 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && vite build --mode me",
+    "postbuild": "node check-me-build.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && node --test test/*.test.mjs",
     "dev": "vite"
   },
