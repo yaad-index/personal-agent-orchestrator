@@ -61,6 +61,7 @@ func (nb nodeBackends) configNotes(cfg *config.Config) (*config.Config, []string
 
 	notes = append(notes, cfg.Orchestrator.Priorities.Notes()...)
 	notes = append(notes, cfg.Orchestrator.UntaggedSecretNotes()...)
+	notes = append(notes, trigger.TemplateNotes(cfg)...)
 	return cfg, notes, nil
 }
 

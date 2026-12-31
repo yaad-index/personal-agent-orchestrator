@@ -79,6 +79,14 @@ type Bundle struct {
 	// tag, where its backend has one (#914). When several tags set one, the
 	// least permissive wins. Empty sets none.
 	Sandbox string `yaml:"sandbox"`
+	// Requires are the tags an agent carrying this one must carry too, for
+	// it to be whole (#613): a tag whose skill needs a credential, a mount
+	// or a base skill another tag gives. Each is a defined tag, and no tag
+	// requires itself, directly or through others. An agent that carries
+	// the tag without one of them is refused at spawn, and a trigger whose
+	// task would start one is noted at config check. It is a declaration and
+	// a check: a required tag is never added for the agent.
+	Requires []string `yaml:"requires"`
 }
 
 // EnvOf returns one literal assignment per name. The lexicographically
@@ -168,6 +176,78 @@ func (ld Loader) checkLaunchTags(path string, o Orchestrator) error {
 		if b.Sandbox != "" && !known[b.Sandbox] {
 			return fmt.Errorf("%s: tags.%s.sandbox: %q is not a sandbox mode of any backend (modes: %s)", path, name, b.Sandbox, strings.Join(slices.Sorted(maps.Keys(known)), ", "))
 		}
+	}
+	return nil
+}
+
+// checkTagRequires refuses a tag that requires an empty or undefined tag,
+// one tag twice, or itself, directly or through the tags it requires (#613).
+func checkTagRequires(path string, o Orchestrator) error {
+	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
+		seen := map[string]bool{}
+		for i, r := range o.Tags[name].Requires {
+			switch {
+			case r == "":
+				return fmt.Errorf("%s: tags.%s.requires[%d]: a required tag must be named", path, name, i)
+			case r == name:
+				return fmt.Errorf("%s: tags.%s.requires: a tag cannot require itself", path, name)
+			case seen[r]:
+				return fmt.Errorf("%s: tags.%s.requires: tag %q is named twice", path, name, r)
+			}
+			if _, ok := o.Tags[r]; !ok {
+				return fmt.Errorf("%s: tags.%s.requires: undefined tag %q in node configuration", path, name, r)
+			}
+			seen[r] = true
+		}
+	}
+	// a cycle: depth-first, each tag's state 1 while on the path, 2 when done
+	state := map[string]int{}
+	var visit func(name string, path []string) []string
+	visit = func(name string, at []string) []string {
+		switch state[name] {
+		case 1:
+			return append(at[slices.Index(at, name):], name)
+		case 2:
+			return nil
+		}
+		state[name] = 1
+		for _, r := range o.Tags[name].Requires {
+			if c := visit(r, append(at, name)); c != nil {
+				return c
+			}
+		}
+		state[name] = 2
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
+		if c := visit(name, nil); c != nil {
+			return fmt.Errorf("%s: tags.%s.requires: the tags require each other in a cycle (%s)", path, c[0], strings.Join(c, " requires "))
+		}
+	}
+	return nil
+}
+
+// MissingRequired says, a line each, which tag among tags requires a tag
+// not among them (#613), sorted; none when every requirement is met. Only
+// the tags themselves count: a required tag is never added.
+func (o Orchestrator) MissingRequired(tags []string) []string {
+	var out []string
+	for _, t := range slices.Compact(slices.Sorted(slices.Values(tags))) {
+		for _, r := range o.Tags[t].Requires {
+			if !slices.Contains(tags, r) {
+				out = append(out, fmt.Sprintf("tag %q requires tag %q", t, r))
+			}
+		}
+	}
+	return out
+}
+
+// CheckTagsRequired refuses tags among which one requires a tag that is not
+// there (#613): an agent carrying them would come up without what the tag
+// needs. It is the check of an agent being spawned.
+func (o Orchestrator) CheckTagsRequired(tags []string) error {
+	if missing := o.MissingRequired(tags); len(missing) > 0 {
+		return fmt.Errorf("its tags are incomplete: %s; add the required tags", strings.Join(missing, ", "))
 	}
 	return nil
 }

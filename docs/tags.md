@@ -311,6 +311,26 @@ Both apply from an agent's next launch.
 
 Every tag a launch names must be in this registry, as before. A launch also carries a tag of its profile's name, which names the model it runs on, so a task can ask for that model by tag. It needs no entry: a tag the registry lacks is empty and grants nothing. Define one under that name to give every launch of the profile something, and ask for it in a task, which is checked against the registry. The caller must hold it, as for any tag the registry defines. Routing matches a running agent by tags alone, never by its profile.
 
+## Tags that require other tags
+
+Some tags are only whole alongside another: a tag whose skill needs a credential, a base skill or a mount that a second tag gives. Such a tag names the tags it requires (#613):
+
+```yaml
+# pao.yaml
+tags:
+  forge:
+    mounts: [{folder: /vault/forge, mode: rw}]
+  github:
+    skills: [github]
+    requires: [forge]   # its skill works in forge's mount
+```
+
+- Each required tag must be defined in the registry. A tag may not require itself, name one tag twice, or require itself through others (`a` requires `b` requires `a`). pao refuses such a configuration at load, so `remove_tag` refuses to remove a tag another one requires.
+- An agent whose tags include one that requires a tag it does not carry is refused at spawn, with the missing pairs named, so no incomplete agent starts. The profile's own tag counts among an agent's tags.
+- `pao config check` notes a trigger whose task would start such an agent, as `trigger "<name>" (triggers/<name>.yaml): its task's agent would be refused at spawn: tag "github" requires tag "forge"`. It is a note, not a refusal, while the configuration is edited.
+- It is a declaration and a check: pao never adds a required tag for you, and requirements are not followed further. A tag that `github` requires and that itself requires a third tag is checked on its own when it is carried.
+- The Tags page and the tag dialog show each tag's requirements and the tags that require it (`requires` and `required_by` in `GET /v1/bundles`).
+
 ## Skills
 
 A tag can carry skills: instruction files written for the tools it carries, which its agents read when the work calls for them (ADR-0070). Skills live in a source, a directory on the node with an `index.yaml` at its root:

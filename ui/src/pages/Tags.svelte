@@ -95,6 +95,11 @@
           <h3>SSH</h3>
           <p><span class="muted">Eligible for signing with the node key:</span> {b.ssh.join(", ")}</p>
         {/if}
+        {#if b.requires?.length || b.required_by?.length}
+          <h3>Requires</h3>
+          {#if b.requires?.length}<p><span class="muted">An agent carrying it must also carry:</span> {b.requires.join(", ")}</p>{/if}
+          {#if b.required_by?.length}<p><span class="muted">Required by:</span> {b.required_by.join(", ")}</p>{/if}
+        {/if}
         {#if b.launch_tools?.length}
           <h3>Launch tools</h3>
           <p><span class="muted">Added at launch:</span> {b.launch_tools.join(", ")}</p>

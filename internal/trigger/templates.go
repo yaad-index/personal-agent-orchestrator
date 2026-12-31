@@ -80,6 +80,28 @@ func CheckTemplates(cfg *config.Config, known func(string) bool) error {
 	return nil
 }
 
+// TemplateNotes are what config check says of the configuration's triggers
+// beside refusing them: a line for each whose task would start an agent that
+// lacks a tag one of its tags requires (#613), so the spawn would be refused.
+// Its agent carries the task's tags and its profile's tag.
+func TemplateNotes(cfg *config.Config) []string {
+	var notes []string
+	for _, name := range slices.Sorted(maps.Keys(cfg.TriggerFiles)) {
+		t, err := decodeTemplate(name, cfg.TriggerFiles[name])
+		if err != nil || t.Notify != "" {
+			continue
+		}
+		tags := slices.Clone(t.Task.Tags)
+		if !slices.Contains(tags, t.Task.Profile) {
+			tags = append(tags, t.Task.Profile)
+		}
+		if missing := cfg.Orchestrator.MissingRequired(tags); len(missing) > 0 {
+			notes = append(notes, fmt.Sprintf("trigger %q (triggers/%s.yaml): its task's agent would be refused at spawn: %s", name, name, strings.Join(missing, ", ")))
+		}
+	}
+	return notes
+}
+
 // runtimeState never supplies the definition. The schedule fingerprint lets
 // a changed schedule start from its application time even across a restart.
 type runtimeState struct {

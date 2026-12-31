@@ -265,7 +265,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			if !ok {
 				b = &local.BundleJSON{Name: name, Tools: []string{}, Groups: []local.TagGroupJSON{}, Agents: []string{}, Tasks: []local.TaskRefJSON{},
 					ToolInfo: []local.ToolInfoJSON{}, Skills: []local.SkillRefJSON{}, Granted: []local.TagGrantJSON{}, Users: []string{}, Mounts: []local.MountJSON{},
-					Secrets: []local.SecretGrantJSON{}, SSH: []string{}, LaunchTools: []string{}, Unattended: slices.Contains(o.UnattendedTags, name)}
+					Secrets: []local.SecretGrantJSON{}, SSH: []string{}, LaunchTools: []string{}, Requires: []string{}, RequiredBy: []string{}, Unattended: slices.Contains(o.UnattendedTags, name)}
 				by[name] = b
 			}
 			return b
@@ -296,6 +296,12 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			b.EnvNames = slices.Sorted(maps.Keys(def.Env))
 			b.SSH = append(b.SSH, def.SSH...)
 			b.LaunchTools = append(b.LaunchTools, def.LaunchTools...)
+			b.Requires = append(b.Requires, def.Requires...)
+			for _, r := range def.Requires {
+				// a required tag is defined, or the configuration is refused
+				rb := get(r)
+				rb.RequiredBy = append(rb.RequiredBy, name)
+			}
 			b.Mode = string(def.Mode)
 			b.Sandbox = def.Sandbox
 			b.Loopback = def.Loopback
@@ -387,6 +393,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			b.SecretNames = slices.Compact(b.SecretNames)
 			slices.SortFunc(b.Secrets, func(x, y local.SecretGrantJSON) int { return strings.Compare(x.Name, y.Name) })
 			sort.Strings(b.Agents)
+			sort.Strings(b.RequiredBy)
 			sort.Strings(b.Users)
 			slices.SortFunc(b.Granted, func(x, y local.TagGrantJSON) int {
 				return cmp.Or(strings.Compare(x.Subject, y.Subject), strings.Compare(x.Kind, y.Kind))
