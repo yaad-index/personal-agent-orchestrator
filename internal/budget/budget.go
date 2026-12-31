@@ -17,6 +17,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 )
 
 // State is what is known of an account's budget.
@@ -261,7 +262,13 @@ func (b *Book) record(name string, f Figure, err error) {
 	}
 	rechecking := err != nil && b.failedReads[name] < b.notifyAfter
 	var transient *TransientError
-	if errors.As(err, &transient) {
+	switch {
+	case errors.As(err, &transient):
+		metrics.BudgetEvents.Inc(name, EventReadRetrying)
+	case err != nil:
+		metrics.BudgetEvents.Inc(name, EventReadFailed)
+	}
+	if transient != nil {
 		b.failures[name]++
 		wait := max(b.recheck, transient.RetryAfter)
 		if !rechecking {

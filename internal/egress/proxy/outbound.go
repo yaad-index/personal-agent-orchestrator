@@ -10,9 +10,18 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 )
 
 var errBlocked = errors.New("egress: destination blocked")
+
+// The reasons a refusal is counted under (ADR-0156).
+const (
+	refusedHost        = "host"
+	refusedPlaceholder = "placeholder"
+)
+
 var (
 	shared       = netip.MustParsePrefix("100.64.0.0/10")
 	benchmarking = netip.MustParsePrefix("198.18.0.0/15")
@@ -139,6 +148,7 @@ func (d *Driver) handle(r *run, c net.Conn) {
 		ErrorLog:  discardLog,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			if errors.Is(err, errBlocked) {
+				metrics.EgressRefused.Inc(refusedHost)
 				http.Error(w, "destination blocked", http.StatusForbidden)
 				return
 			}
@@ -147,6 +157,7 @@ func (d *Driver) handle(r *run, c net.Conn) {
 	}
 	srv := http.Server{ReadHeaderTimeout: 30 * time.Second, ErrorLog: discardLog}
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		metrics.EgressRequests.Inc()
 		if req.Method != http.MethodConnect {
 			if req.URL.Scheme != "http" || req.URL.Hostname() == "" || req.URL.User != nil {
 				http.Error(w, "absolute HTTP URL required", http.StatusForbidden)
@@ -174,6 +185,7 @@ func (d *Driver) handle(r *run, c net.Conn) {
 			// The upstream transport checks again at each actual dial.
 			if _, err := d.destinations(req.Context(), host, false); err != nil {
 				if errors.Is(err, errBlocked) {
+					metrics.EgressRefused.Inc(refusedHost)
 					refuse(tunnel, "destination blocked")
 				} else {
 					badGateway(tunnel)

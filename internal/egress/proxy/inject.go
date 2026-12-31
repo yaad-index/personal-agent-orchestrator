@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 )
 
 // injector proxies the agent's requests for host on to the real host, with
@@ -33,6 +35,7 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if foreign(req, r, host) {
+			metrics.EgressRefused.Inc(refusedPlaceholder)
 			d.log().Warn("egress: refused another host's placeholder", "agent", r.agent, "host", host)
 			http.Error(w, "this placeholder is not for this host", http.StatusForbidden)
 			return
@@ -46,6 +49,7 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 			done[held.placeholder] = true
 			ru, why := d.pick(r, host, held.placeholder)
 			if ru == nil {
+				metrics.EgressRefused.Inc(refusedPlaceholder)
 				d.log().Warn("egress: refused a placeholder", "agent", r.agent, "run", r.id, "host", host, "why", why)
 				http.Error(w, why, http.StatusForbidden)
 				clearPairs(pairs)
@@ -64,6 +68,7 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 			pairs = append(pairs, pair{value: value, placeholder: []byte(ru.placeholder), secret: ru.secret})
 		}
 		defer clearPairs(pairs)
+		metrics.EgressSubstitutions.Add(float64(len(pairs)))
 		// Only path substitutions add a second possible spelling of an echo.
 		// Account for each secret once, even when both placements are used.
 		var pathPairs []pathPair
@@ -108,6 +113,7 @@ func (d *Driver) injector(r *run, host string) (http.Handler, *http.Transport) {
 			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 				if errors.Is(err, errBlocked) {
+					metrics.EgressRefused.Inc(refusedHost)
 					w.WriteHeader(http.StatusForbidden)
 					return
 				}

@@ -48,6 +48,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 	launchcfg "github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
@@ -1110,7 +1111,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	tasks.Deliver = func(ctx context.Context, agent, owner, text string) error {
 		return fleet.Deliver(ctx, agent, owner, notifyLabel()+" "+text)
 	}
-	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)))
+	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)), local.WithMetrics(metrics.Events))
 	ownerChangesAt := &ownerChanges{path: filepath.Join(cfg.Orchestrator.StateDir, ownerChangesFile)}
 	var channelConfig *channelConfigAPI
 	if opts.ConfigPath != "" {

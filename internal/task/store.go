@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 )
 
 // ErrNotFound is a task id the store does not hold.
@@ -43,8 +45,14 @@ func ValidFolder(name string) bool { return folderPattern.MatchString(name) }
 type Store struct {
 	migrated atomic.Bool
 	Root     string
+	// Transitions counts tasks entering a status; nil is
+	// metrics.TaskTransitions (ADR-0156).
+	Transitions *metrics.CounterVec
 
 	mu sync.Mutex
+	// statuses is each task's status as this run last wrote or found it, so
+	// a write that changes it is counted once (ADR-0156).
+	statuses map[string]Status
 }
 
 // Put writes t into folder, replacing any file of the same id in any folder,
@@ -94,13 +102,41 @@ func (s *Store) putLocked(folder string, t Task) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	before, known := s.statuses[t.ID]
+	if !known && prev != "" {
+		if old, err := readTask(prev); err == nil {
+			before, known = old.Status, true
+		}
+	}
 	if err := writeYAML(filepath.Join(dir, t.ID+".yaml"), t); err != nil {
 		return err
 	}
+	s.counted(folder, t, before, known)
 	if prev != "" && filepath.Dir(prev) != dir {
 		return os.Remove(prev)
 	}
 	return nil
+}
+
+// counted counts t entering its status, if it was not in it before: a new
+// task in the open folder or the archive counts as entering its first status.
+// Templates and recurring tasks are not work, and are not counted.
+func (s *Store) counted(folder string, t Task, before Status, known bool) {
+	if folder != FolderOpen && folder != FolderArchive {
+		return
+	}
+	if s.statuses == nil {
+		s.statuses = map[string]Status{}
+	}
+	s.statuses[t.ID] = t.Status
+	if known && before == t.Status {
+		return
+	}
+	c := s.Transitions
+	if c == nil {
+		c = metrics.TaskTransitions
+	}
+	c.Inc(string(t.Status))
 }
 
 // Get returns the task of that id and the folder it is in.

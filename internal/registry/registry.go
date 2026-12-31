@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 )
 
 // ErrDuplicate is returned when a name is already registered.
@@ -143,21 +144,29 @@ func (r *Registry) ByTag(tag string) []core.Profile {
 // or stops has no link left from an earlier run of pao, so its stale mark is
 // cleared.
 func (r *Registry) SetState(name string, s core.State) error {
-	return r.setState(name, s)
+	return r.setState(name, s, false)
 }
 
 // Adopt takes back an existing session. The agent keeps its own activity
 // record.
 func (r *Registry) Adopt(name string) error {
-	return r.setState(name, core.Running)
+	return r.setState(name, core.Running, true)
 }
 
-func (r *Registry) setState(name string, s core.State) error {
+func (r *Registry) setState(name string, s core.State, adopted bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.agents[name]
 	if !ok {
 		return fmt.Errorf("agent %q not registered", name)
+	}
+	switch {
+	case adopted:
+		e.count(EventAdopted)
+	case s == core.Running && e.state != core.Running:
+		e.count(EventStarted)
+	case s != core.Running && e.state == core.Running:
+		e.count(EventStopped)
 	}
 	e.state = s
 	e.stale = false
@@ -205,7 +214,9 @@ func (r *Registry) AddTemp(p core.Profile, info TempInfo) error {
 		return fmt.Errorf("%w: %q", ErrDuplicate, p.Name)
 	}
 	p.Tags = slices.Clone(p.Tags)
-	r.agents[p.Name] = &entry{profile: p, info: info, lastActive: info.Created}
+	e := &entry{profile: p, info: info, lastActive: info.Created}
+	r.agents[p.Name] = e
+	e.count(EventSpawned)
 	return nil
 }
 
@@ -214,11 +225,36 @@ func (r *Registry) AddTemp(p core.Profile, info TempInfo) error {
 func (r *Registry) Remove(name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.agents[name]; !ok {
+	e, ok := r.agents[name]
+	if !ok {
 		return fmt.Errorf("agent %q not registered", name)
 	}
+	if e.state == core.Running {
+		e.count(EventStopped)
+	}
+	e.count(EventRemoved)
 	delete(r.agents, name)
 	return nil
+}
+
+// The agent lifecycle events the metrics count (ADR-0156).
+const (
+	// EventSpawned is an agent registered from a profile.
+	EventSpawned = "spawned"
+	// EventStarted is an agent's session started.
+	EventStarted = "started"
+	// EventAdopted is a running session taken back after a restart of pao.
+	EventAdopted = "adopted"
+	// EventStopped is an agent's session stopped.
+	EventStopped = "stopped"
+	// EventRemoved is an agent torn down and unregistered.
+	EventRemoved = "removed"
+)
+
+// count counts a lifecycle event of e's agent, by its profile, account and
+// backend: never by its name, which a one-off makes new each time.
+func (e *entry) count(event string) {
+	metrics.AgentLifecycle.Inc(event, e.info.Profile, e.profile.Account, e.profile.Backend)
 }
 
 // LastActive is the latest activity on the named agent: a message delivered to

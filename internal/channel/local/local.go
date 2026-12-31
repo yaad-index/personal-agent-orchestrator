@@ -23,6 +23,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
 )
 
@@ -70,14 +71,16 @@ type Server struct {
 	notices    NoticesAPI
 	identity   IdentityAPI
 	budget     func() []BudgetJSON
-	tasks      TasksAPI
-	mounts     []mount
-	sessions   *webui.Sessions
-	profiles   ProfilesAPI
-	node       func() NodeJSON
-	caveats    func() CaveatsJSON
-	restart    func()
-	updates    NodeUpdates
+	// metrics are the event counters served at GET /metrics (ADR-0156).
+	metrics  func() []metrics.Family
+	tasks    TasksAPI
+	mounts   []mount
+	sessions *webui.Sessions
+	profiles ProfilesAPI
+	node     func() NodeJSON
+	caveats  func() CaveatsJSON
+	restart  func()
+	updates  NodeUpdates
 	// restartCheck, when set, must pass before a restart is asked.
 	restartCheck func() error
 	agentTags    AgentTagger
@@ -217,6 +220,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerFences(mux)
 	s.registerTriggers(mux)
 	s.registerCaveats(mux)
+	s.registerMetrics(mux)
 	if s.node != nil {
 		mux.HandleFunc("GET /v1/node", s.auth(func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.node()) }))
 	}

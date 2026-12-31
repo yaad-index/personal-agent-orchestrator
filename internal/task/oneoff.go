@@ -13,6 +13,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 )
 
 // Profile is a profile a one-off agent could be spawned from for a task.
@@ -231,16 +232,17 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, own
 			err = held
 			holder = held.Holder
 		}
-		d.noteWait(id, fmt.Sprintf("a one-off from profile %s cannot start yet: %v", profile, err), holder, false)
+		d.noteWait(id, WaitOneOffUnavailable, fmt.Sprintf("a one-off from profile %s cannot start yet: %v", profile, err), holder, false)
 		return
 	}
 	if err != nil {
 		why := fmt.Sprintf("a one-off from profile %s could not be started: %v", profile, err)
+		metrics.DispatchOutcomes.Inc(DispatchOneOffFailed)
 		if n, failed := d.attemptFailed(ctx, id, "", why, nil); !failed {
 			d.mu.Lock()
 			d.spawnAt[id] = d.Svc.now().Add(retrySpawn)
 			d.mu.Unlock()
-			d.wait(id, fmt.Sprintf("%s (attempt %d of %d)", why, n, d.MaxAttempts))
+			d.wait(id, WaitOneOffRetry, fmt.Sprintf("%s (attempt %d of %d)", why, n, d.MaxAttempts))
 		}
 		return
 	}
@@ -288,6 +290,7 @@ func (d *Dispatcher) spawnFor(ctx context.Context, job Task, profile string, own
 	}
 	release = nil
 	logBudgetNote(id, name, budgetNote)
+	metrics.DispatchOutcomes.Inc(DispatchOneOff)
 	d.pickedUp(ctx, t)
 }
 

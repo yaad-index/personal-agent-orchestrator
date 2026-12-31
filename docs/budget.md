@@ -190,7 +190,7 @@ An operator can choose a [budget-exempt priority](tasks.md#priority) for a task.
 pao budget
 ```
 
-lists each account with its state, the share left of each window and when it was read, and whether it has headroom by the default rule. An agent's own rule may be stricter. An unknown account says why, shows the last figure if there was one, and when a dispatch last went ahead with the figure unknown. The same is served at `GET /v1/budget` on the local channel.
+lists each account with its state, the share left of each window and when it was read, and whether it has headroom by the default rule. An agent's own rule may be stricter. An unknown account says why, shows the last figure if there was one, and when a dispatch last went ahead with the figure unknown. The same is served at `GET /v1/budget` on the local channel. Each account's state, headroom and failed reads are also [metrics](metrics.md).
 
 The budget view and task log name the decision. The view previews the
 next dispatch under the default rule. The log uses the selected profile's
