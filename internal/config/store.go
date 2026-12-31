@@ -76,6 +76,8 @@ type model struct {
 	pao []byte
 	// paoBefore is pao.yaml as it is.
 	paoBefore []byte
+	// root is the configuration folder, the directory of pao.yaml.
+	root string
 }
 
 func (m *model) person(name string) (*Person, error) {
@@ -122,7 +124,7 @@ func (s *Store) prepare(fn func(*model) error) (*Proposal, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &model{people: map[string]*Person{}, grants: after.grants, paoBefore: pao}
+	m := &model{people: map[string]*Person{}, grants: after.grants, paoBefore: pao, root: src.root}
 	for i := range after.people {
 		m.people[after.people[i].Name] = &after.people[i]
 	}

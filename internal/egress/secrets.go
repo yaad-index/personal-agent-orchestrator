@@ -2,7 +2,6 @@ package egress
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
@@ -52,7 +51,7 @@ func ReadSecret(o config.Orchestrator, fromEnv map[string]string) func(name stri
 			}
 			return []byte(v), nil
 		default:
-			b, err := os.ReadFile(s.File)
+			b, err := s.ReadFile()
 			if err != nil {
 				return nil, fmt.Errorf("secret %q: %w", name, err)
 			}

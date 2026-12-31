@@ -499,3 +499,35 @@ func TestNodeSettingsAreTieredByWhatTheyHold(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(body), "budget:", "no value removes the setting")
 }
+
+func TestSecretToolsAreOfferedOnlyAtNodeRootAndSayWhereTheValueGoes(t *testing.T) {
+	url, dir, _, g := nodeToolServer(t)
+	for _, token := range []string{"a", "b", "o"} {
+		names := listed(t, connect(t, url, token))
+		for _, tool := range append(secretTools, nodeTool{name: ToolCheckSecret}) {
+			assert.NotContains(t, names, tool.name, token)
+		}
+	}
+	root := connect(t, url, "r")
+	names := listed(t, root)
+	for _, tool := range append(secretTools, nodeTool{name: ToolCheckSecret}) {
+		assert.Contains(t, names, tool.name)
+	}
+	out := structured[secretOutput](t, root, nodeadmin.KindCreateSecret, map[string]any{"name": "gh", "yaml": "file: secrets/gh\n"})
+	assert.Equal(t, config.NoteRestart, out.Note)
+	assert.Contains(t, out.Fill, filepath.Join(dir, "secrets", "gh"))
+	failed, msg := toolText(t, root, nodeadmin.KindCreateSecret, map[string]any{"name": "other", "yaml": "file: /etc/passwd\n"})
+	require.True(t, failed)
+	assert.Contains(t, msg, "outside the node's secrets directory")
+
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "secrets"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "secrets", "gh"), []byte("v4lue"), 0o600))
+	res := structured[nodeadmin.SecretCheck](t, root, ToolCheckSecret, map[string]any{"name": "gh"})
+	assert.True(t, res.OK, res.Problems)
+	qs := g.questions()
+	assert.Equal(t, "pao.node_root.create_secret", qs[0].Tool)
+	assert.Equal(t, "pao.node_root.check_secret", qs[len(qs)-1].Tool)
+
+	removed := structured[secretOutput](t, root, nodeadmin.KindRemoveSecret, map[string]any{"name": "gh"})
+	assert.Empty(t, removed.Fill)
+}

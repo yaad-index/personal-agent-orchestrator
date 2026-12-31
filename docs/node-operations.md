@@ -47,13 +47,14 @@ Names without a tool prefix in this table are operations of `operate_node`.
 | Agents, Watch, Conversations | chat, message, kill, collect, agents, stream, watch, attach, view | node, agents, message, kill, collect, stream, watch, session, view, channel_config, defaults, bindings |
 | Harvests, HarvestView, Rejected | harvests, inbound | harvests, lineage, harvest, harvest_file, delete_harvest, rejected |
 | Tasks, NewTask, TaskView | tasks | tasks, task, create_task, edit_task, priority and the task actions below |
-| Advanced, Skills, Approvals, Login, Caveats | config, budget, upstream | config_check, config_sync, config_rollback, upgrade, migrate_profiles, migrate_workflows, budget, skills, questions, decide, remembered, remember, forget, rules, caveats, backends. `set_danger_group`, `remove_danger_group`, `set_gate_setting`, `set_node_setting`, `create_account`, `edit_account`, `remove_account`, `create_mcp_upstream`, `edit_mcp_upstream`, `remove_mcp_upstream`. Interactive login and upstream authorization require a human. |
+| Advanced, Skills, Approvals, Login, Caveats | config, budget, upstream | config_check, config_sync, config_rollback, upgrade, migrate_profiles, migrate_workflows, budget, skills, questions, decide, remembered, remember, forget, rules, caveats, backends. `set_danger_group`, `remove_danger_group`, `set_gate_setting`, `set_node_setting`, `create_secret`, `edit_secret`, `remove_secret`, `check_secret`, `create_account`, `edit_account`, `remove_account`, `create_mcp_upstream`, `edit_mcp_upstream`, `remove_mcp_upstream`. Interactive login and upstream authorization require a human. |
 | Diagnostics | hook, egress-exec, egress-connect, statusline | diagnose_hook, diagnose_egress, diagnose_statusline |
 
 Secret values, including one-time identity invitation and channel claim
 tokens, stay with the operator, as do the `hosts:`, `listen:` and
-`mcp_bindable:` keys of `pao.yaml`, which no tool writes. Secret entries are
-tracked in #926.
+`mcp_bindable:` keys of `pao.yaml`, which no tool writes. A node-root agent
+manages secret entries and checks a value with `check_secret`, which never
+returns it ([tags.md](tags.md#managing-secret-entries-from-an-agent)).
 
 ## Inputs and results
 

@@ -128,6 +128,10 @@ func GateRules(server string, proxied ...upstream.Tool) []gate.Rule {
 	for _, tool := range rootNodeTools {
 		names = append(names, tool.name)
 	}
+	for _, tool := range secretTools {
+		names = append(names, tool.name)
+	}
+	names = append(names, ToolCheckSecret)
 	for _, tool := range mcpUpstreamTools {
 		names = append(names, tool.name)
 	}

@@ -930,3 +930,20 @@ func (e *Plane) ShellAccess(p core.Profile) ([]string, []string) {
 	}
 	return e.drv.ShellAccess(p.Name, e.rulesFor(p))
 }
+
+// ProbeSecret sends a secret check's test request for secret to host through
+// the egress proxy (ADR-0137 point 6): see proxy.Driver.Probe.
+func (e *Plane) ProbeSecret(ctx context.Context, secret, host string) (int, bool, error) {
+	return e.drv.Probe(ctx, secret, host)
+}
+
+// RunningSecret is the secret entry name as the plane took it at start, the
+// one the egress proxy fills in, and whether it took one by that name.
+func (e *Plane) RunningSecret(name string) (config.Secret, bool) {
+	for _, s := range e.secrets {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return config.Secret{}, false
+}

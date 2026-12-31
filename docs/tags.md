@@ -465,7 +465,7 @@ On a configuration folder inside a git working tree (a [git-sourced folder](runn
 These are refused outright:
 
 - an agent change on a git-sourced folder that could not be committed for it: one pinned to a commit by `pao config rollback` (return it to a branch with `pao config sync --branch <name>` first), or one whose files the change writes already hold uncommitted changes, which the agent's commit would take in. It is refused too when git cannot read the working tree (git missing, or refusing a folder owned by another user; add it to `safe.directory`). It is refused before the gate, with nothing written.
-- an agent setting a secret's value or an attachment's token. An agent may add an attachment's entry with no value, or remove one. You set the value yourself.
+- an agent setting a secret's value or an attachment's token. An agent may manage a secret's entry, and add an attachment's entry with no value or remove one. You set the value yourself.
 
 pao logs each act with the agent that made it and whether you answered or a rule, a remembered allow, the agent's mode or the judge let it through. The log keeps the earlier values. If no one answered for an act, pao tells you what changed.
 
@@ -522,6 +522,22 @@ The danger group and gate setting tools are offered only to a node-root agent. A
 `set_node_setting` sets any key of `pao.yaml` that has no tool of its own. `hosts:` and `listen:` are not among them: a wrong value there can cut the node off, so they stay yours. Nor is `mcp_bindable:`, nor a key with its own tools (`accounts:`, `tags:`, `gate:`, `secrets:`, `mcp_upstreams:`). A setting that holds a credential, a path pao trusts, the network fence or what runs without the gate needs `node: root`: `bindings`, `channels`, `egress_lan`, `logs`, `managed`, `node`, `owner`, `profile_defaults`, `profiles_dir`, `providers`, `self_update`, `skills`, `speech`, `ssh`, `state_dir`, `tmux_socket`, `token_env` and `unattended_tags`. The rest, such as `budget`, `priorities`, `tasks` and `temp`, needs `node: admin`. For example, `{"name":"budget","yaml":"poll: 10m"}`. Most of these settings are taken at start, so the result says `written, takes effect at next restart`.
 
 Access grants and remembered allows are `operate_node` operations, all `node: root`: `grant` takes the grant as `body` (`subject`, `kind`, and `name` or `tag`), `revoke_grant` takes the same fields as `query`, and `remember` adds an allow as an "always" answer would, with `body` naming the `tool` and either the exact `input` or a `command` with its `scope`. `forget` takes one back ([node-operations.md](node-operations.md)).
+
+### Managing secret entries from an agent
+
+An agent carrying a `node: root` tag can ask to create, edit and remove a secret entry under `secrets:`, and to check the value you set for one. The tools are offered only to a node-root agent.
+
+| Tool | Gate action | Takes |
+|---|---|---|
+| `create_secret` | `pao.node_root.create_secret` | `name` and the entry as `yaml`: `env` or `file`, and optionally `inject` and `tags` |
+| `edit_secret` | `pao.node_root.edit_secret` | `name` and the whole entry as `yaml` |
+| `remove_secret` | `pao.node_root.remove_secret` | `name` only |
+| `check_secret` | `pao.node_root.check_secret` | `name` only |
+
+- **An entry never holds a value, and no agent sets one.** After a create or an edit, the result's `fill` says the exact file to write the value to, or the variable to set, and pao tells you the same. Write a file with `printf '%s' "$VALUE" > <file>` and `chmod 600` it. A variable is read once, at start, so set it and restart the node.
+- **A `file` must lie under `secrets/` beside `pao.yaml`.** An entry with `inject` sends what it reads to its hosts, so an agent's entry cannot name any other file the node reads. An `env` may not name a variable that already holds another of the node's credentials (`token_env`, a provider's or an MCP server's `credential_env`, another secret's `env`). pao reads a file under `secrets/` within that directory, so a link there that leads out of it is refused, not followed. An entry you write by hand may still name any file outside it.
+- **`check_secret` checks the value without returning it.** It reports whether the file exists, is a regular file pao can read, is not empty, and has no whitespace or newline before or after the value (for a variable: whether pao read it at start, non-empty and clean). For an entry with `inject` hosts it also sends one test request to each host through the egress proxy: a `GET /` carrying the value as a Bearer token. A 401 or 403 is reported as a refusal, unless the host's challenge offers no Bearer, which says only that the form was refused. It goes to the gate because it sends the value to those hosts. The proxy holds the entries the node started with: while the saved entry's source or hosts differ from those, the check sends no test request and says to restart the node first. It sends the value to whatever hosts the entry names, so an agent that edits a host in can have it sent there; that is no more than a node-root agent can already do by editing the entry and restarting the node.
+- A secret you marked bindable to MCP servers stays yours, and an entry's changes take effect at the next restart (`restart_node`).
 
 ### Managing proxied MCP servers from an agent
 
