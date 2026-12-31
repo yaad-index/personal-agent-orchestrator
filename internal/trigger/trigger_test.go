@@ -148,6 +148,7 @@ func TestAScheduleIsDueOnceForTheLatestTimeItMissed(t *testing.T) {
 func TestATriggerIsWhole(t *testing.T) {
 	good := report("weekly", Signal{Kind: SignalTime, Every: "24h"})
 	good.State, good.Owner = Active, "operator"
+	good.Grantor = "operator"
 	require.NoError(t, good.Validate())
 	for want, edit := range map[string]func(*Trigger){
 		"name":                          func(t *Trigger) { t.Name = "Not Valid" },
@@ -505,6 +506,7 @@ func TestAReminderHasNoTaskAndIsShort(t *testing.T) {
 	both.Notify, both.State, both.Owner = "hi", Active, "operator"
 	assert.ErrorContains(t, both.Validate(), "a task or a notify, not both")
 	long := Trigger{Name: "x", Signal: Signal{Kind: SignalManual}, State: Active, Owner: "operator", Notify: strings.Repeat("x", MaxNotify+1)}
+	long.Grantor = "operator"
 	assert.ErrorContains(t, long.Validate(), "notify is at most")
 	long.Notify = "ok"
 	assert.NoError(t, long.Validate())
@@ -774,4 +776,11 @@ func TestUnschedulingKeepsHowItStartsOtherwise(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalid, "nothing left to remove")
 	_, err = e.Unschedule("none")
 	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestRejectAgentTemplateOwner(t *testing.T) {
+	_, err := decodeTemplate("watch", []byte("name: watch\nowner: agent:bee\n"))
+	if err == nil || err.Error() != "template owner must be operator or a person" {
+		t.Fatalf("unexpected template error: %v", err)
+	}
 }

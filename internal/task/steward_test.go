@@ -462,7 +462,7 @@ func TestAnAgentsTaskHasNoStandingAuthorizationToTurnOff(t *testing.T) {
 }
 
 func TestAnEditEntryIsValidated(t *testing.T) {
-	tk := Task{ID: "t-20261121-183000-abcdef", Title: "x", Description: "y", Done: "z", Tags: []string{"r"}, Owner: "operator", Status: Open}
+	tk := Task{ID: "t-20261121-183000-abcdef", Title: "x", Description: "y", Done: "z", Tags: []string{"r"}, Owner: "operator", Grantor: "operator", Status: Open}
 	for name, c := range map[string]struct {
 		e  LogEntry
 		ok bool

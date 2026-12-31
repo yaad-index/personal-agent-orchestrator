@@ -241,10 +241,23 @@ func (s *Service) edit(ctx context.Context, who access.Subject, id string, e Edi
 	if len(changed) == 0 {
 		return Task{}, nil, fmt.Errorf("%w: an edit changes the title, description, done or how, or a draft's tags", ErrBadRequest)
 	}
-	if err := next.Validate(); err != nil {
+	if err := next.ValidateForMigration(); err != nil {
 		return Task{}, nil, fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
 	if _, ok := set[FieldTags]; ok {
+		if next.Grantor != "" {
+			grantor, err := access.ParseSubject(next.Grantor)
+			if err != nil {
+				return Task{}, nil, err
+			}
+			for _, tag := range next.Tags {
+				if !slices.Contains(t.Tags, tag) {
+					if err := s.checkCreationTags(grantor, []string{tag}); err != nil {
+						return Task{}, nil, err
+					}
+				}
+			}
+		}
 		if err := s.ownerHolds(next); err != nil {
 			return Task{}, nil, err
 		}

@@ -102,8 +102,11 @@ type Entry struct {
 
 // Trigger is one trigger.
 type Trigger struct {
-	rootApproval string
-	Name         string `yaml:"name" json:"name"`
+	Grantor        string `yaml:"grantor,omitempty" json:"grantor,omitempty"`
+	GrantorProfile string `yaml:"grantor_profile,omitempty" json:"grantor_profile,omitempty"`
+	GrantorUser    string `yaml:"grantor_user,omitempty" json:"grantor_user,omitempty"`
+	rootApproval   string
+	Name           string `yaml:"name" json:"name"`
 	// Owner is the subject its tasks belong to, as grants name it.
 	Owner  string `yaml:"owner" json:"owner"`
 	Signal Signal `yaml:"signal" json:"signal"`
@@ -165,6 +168,9 @@ func (t Trigger) Notice() core.Notice {
 
 // Validate reports whether t is a whole trigger.
 func (t Trigger) Validate() error {
+	return errors.Join(t.validateDefinition(), t.authority().Validate())
+}
+func (t Trigger) validateDefinition() error {
 	var errs []error
 	if !namePattern.MatchString(t.Name) {
 		errs = append(errs, fmt.Errorf("name %q must be lowercase letters, digits, '-' or '_', at most 64", t.Name))
@@ -201,7 +207,7 @@ func (t Trigger) Validate() error {
 	if t.Task.Profile == "" {
 		errs = append(errs, errors.New("task.profile is required"))
 	}
-	probe := task.Task{ID: "t-20000101-000000-000000", Title: t.Task.Title, Description: t.Task.Description, Done: t.Task.Done, How: t.Task.How, Profile: t.Task.Profile, Tags: t.Task.Tags, Attachments: t.Task.Attachments, Owner: t.Owner, Status: task.Open}
+	probe := task.Task{ID: "t-20000101-000000-000000", Title: t.Task.Title, Description: t.Task.Description, Done: t.Task.Done, How: t.Task.How, Profile: t.Task.Profile, Tags: t.Task.Tags, Attachments: t.Task.Attachments, Owner: "operator", Grantor: "operator", Status: task.Open}
 	if err := probe.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("task: %w", err))
 	}
@@ -350,4 +356,13 @@ func (t *Trigger) add(e Entry) {
 	if over := len(t.Log) - MaxLog; over > 0 {
 		t.Log = append([]Entry(nil), t.Log[over:]...)
 	}
+}
+
+// ValidateForMigration permits an earlier format migration to preserve a
+// legacy owner until startup can resolve its launch record.
+func (t Trigger) ValidateForMigration() error {
+	if t.Grantor == "" {
+		return t.validateDefinition()
+	}
+	return t.Validate()
 }

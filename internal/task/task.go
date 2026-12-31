@@ -67,6 +67,8 @@ type Attachments struct {
 
 // Task is one task file.
 type Task struct {
+	GrantorProfile string `yaml:"grantor_profile,omitempty" json:"grantor_profile,omitempty"`
+	GrantorUser    string `yaml:"grantor_user,omitempty" json:"grantor_user,omitempty"`
 	// Grantor is optional while legacy owners still carry authorization.
 	Grantor      string        `yaml:"grantor,omitempty" json:"grantor,omitempty"`
 	DispatchWait *dispatchWait `yaml:"dispatch_wait,omitempty" json:"-"`
@@ -91,7 +93,7 @@ type Task struct {
 	Profile string   `yaml:"profile,omitempty" json:"profile,omitempty"`
 	Tags    []string `yaml:"tags" json:"tags"`
 	// Owner is the subject the task belongs to, as grants name it: "operator"
-	// or "agent:<name>".
+	// or "person:<name>".
 	Owner string `yaml:"owner" json:"owner"`
 	// Maker records the requesting agent and confers no access (ADR-0155).
 	Maker string `yaml:"maker,omitempty" json:"maker,omitempty"`
@@ -246,6 +248,20 @@ func ValidID(id string) bool { return idPattern.MatchString(id) }
 // shape is checked when it is promoted, by Validate on it as open. Nor need a
 // canceled task, which may be a draft canceled: it runs nothing either.
 func (t Task) Validate() error {
+	if err := t.validateFields(); err != nil {
+		return err
+	}
+	return t.Authority().Validate()
+}
+
+// ValidateForMigration also recognizes pre-upgrade files during the rewrite.
+func (t Task) ValidateForMigration() error {
+	if t.Grantor == "" {
+		return t.validateFields()
+	}
+	return t.Validate()
+}
+func (t Task) validateFields() error {
 	draft := t.Status == Draft || t.Status == Canceled
 	if !ValidID(t.ID) {
 		return fmt.Errorf("id %q is not a task id", t.ID)

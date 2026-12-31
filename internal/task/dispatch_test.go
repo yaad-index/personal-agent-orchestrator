@@ -215,6 +215,7 @@ func TestAnAgentMustCarryEveryTagAndBeReachableByTheOwner(t *testing.T) {
 	tk, err := s.Create(context.Background(), access.Operator, newTask("r"))
 	require.NoError(t, err)
 	tk.Owner = "agent:boss"
+	tk.Grantor = "" // legacy record
 	require.NoError(t, s.Store.Put(FolderOpen, tk))
 	d.Pass(context.Background())
 	got := get(t, s, tk.ID)
@@ -275,11 +276,14 @@ func TestAPausedTaskCanBeCanceled(t *testing.T) {
 
 // TestATaskTheOperatorOwnsIsNeverPausedForATag pins ADR-0068 point 4: the
 // operator holds every tag, so its task is never paused for one, granted or
-// not; whether it runs is still a matter of which agents the operator reaches.
+// not. The worker must belong to the node owner.
 func TestATaskTheOperatorOwnsIsNeverPausedForATag(t *testing.T) {
 	fleet := &fakeFleet{candidates: []Candidate{{Profile: "writer", Name: "bee", Tags: []string{"r", "x"}, Account: "sub", Running: true}}}
 	g := opGrants("r")
 	d, s := dispatcher(t, g, fleet, headroomOf{"sub": true})
+	d.NodeOwner = "root"
+	user := "other"
+	d.UserOf = func(string) string { return user }
 	var warned []string
 	d.Warn = func(text string) { warned = append(warned, text) }
 	tk := create(t, s, access.Operator, "r", "x")
@@ -288,13 +292,11 @@ func TestATaskTheOperatorOwnsIsNeverPausedForATag(t *testing.T) {
 	got := get(t, s, tk.ID)
 	assert.Equal(t, Open, got.Status, "not paused")
 	assert.Empty(t, warned)
-	assert.Empty(t, got.Assignee, "and not run on an agent it no longer reaches")
-	assert.Contains(t, last(got).Text, "cannot route to a matching agent")
-	assert.Contains(t, last(got).Text, "route grants for tags r, x")
-
-	g["operator"] = []access.Grant{tagGrant("operator", "x")}
+	assert.Empty(t, got.Assignee)
+	assert.Contains(t, last(got).Text, "no matching agent belongs")
+	user = "root"
 	d.Pass(context.Background())
-	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "runs once it reaches an agent carrying its tags")
+	assert.Equal(t, "bee", get(t, s, tk.ID).Assignee, "runs with the node owner")
 }
 
 func TestAnAgentHoldsOneTaskAtATime(t *testing.T) {
@@ -703,4 +705,29 @@ func TestFailedDeliveryImmediatelyReturnsBootstrap(t *testing.T) {
 	d.Pass(t.Context())
 	require.Contains(t, last(get(t, s, job.ID)).Text, "bootstrap")
 	require.NotZero(t, book.Status("sub").Bootstrap)
+}
+
+func TestDispatchMatchesTheOwningUser(t *testing.T) {
+	d := Dispatcher{Budget: headroomOf{"": true}, Svc: &Service{}, NodeOwner: "root", UserOf: func(name string) string { return map[string]string{"bee": "pat", "ant": "root"}[name] }}
+	candidates := []Candidate{{Name: "bee", Tags: []string{"r"}}, {Name: "ant", Tags: []string{"r"}}}
+	for owner, want := range map[string]string{"operator": "ant", "person:pat": "bee", "person:other": ""} {
+		got, why := d.pick(Task{Owner: owner, Tags: []string{"r"}}, candidates, nil)
+		assert.Equal(t, want, got)
+		if want == "" {
+			assert.Contains(t, why, "no matching agent belongs")
+		}
+	}
+}
+
+func TestPersonDispatchWithoutNodeOwner(t *testing.T) {
+	d := Dispatcher{UserOf: func(string) string { return "other" }}
+	got, why := d.pick(Task{Owner: "person:pat", Tags: []string{"r"}}, []Candidate{{Name: "bee", Tags: []string{"r"}}}, nil)
+	assert.Empty(t, got)
+	assert.Contains(t, why, "no matching agent belongs")
+}
+
+func TestOperatorDispatchWithoutNodeOwner(t *testing.T) {
+	d := Dispatcher{Svc: &Service{}, Budget: headroomOf{"": true}, UserOf: func(string) string { return "root" }}
+	got, why := d.pick(Task{Owner: "operator", Tags: []string{"r"}}, []Candidate{{Name: "bee", Tags: []string{"r"}}}, nil)
+	assert.Equal(t, "bee", got, why)
 }

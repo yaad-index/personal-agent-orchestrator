@@ -206,7 +206,7 @@ func TestTheNodeRunsAnOptedInRunsDeclaredCallUnasked(t *testing.T) {
 	_, err := n.client.Spawn(context.Background(), "fake", "writer-a", "")
 	require.NoError(t, err)
 	run := task.Task{ID: "t-20261128-120000-000001", Title: "Lights", Description: "Turn the lights off.", Done: "They are off.",
-		Tags: []string{"ha"}, Owner: "operator", Status: task.Running, Assignee: "writer-a", OneOff: true,
+		Tags: []string{"ha"}, Owner: "operator", Grantor: "operator", Status: task.Running, Assignee: "writer-a", OneOff: true,
 		Attachments: task.Attachments{Tools: []string{"Write"}}, Created: time.Now(), Updated: time.Now()}
 	require.NoError(t, (&task.Store{Root: filepath.Join(n.stateDir, "tasks")}).Put(task.FolderOpen, run))
 	d, err := gate.Ask(context.Background(), n.gateSock, gate.Call{Token: n.agentToken("writer-a"), Tool: "Write", Input: json.RawMessage(`{"file_path":"/tmp/x"}`)})
@@ -231,4 +231,13 @@ func TestAnOperatorsRunCarryingATagWithAnExecBlockIsCoveredForTheExecTool(t *tes
 	s = standingFor(o, &fakeRuns{run: run, has: true}, p.pause)
 	got, _ = s.Covers(context.Background(), "writer-a", action.ExecAction)
 	assert.Equal(t, gate.NotCovered, got, "a run whose tags carry no exec block")
+}
+
+func TestAgentGrantorDoesNotBorrowStandingOperatorAccess(t *testing.T) {
+	run := haRun()
+	run.Grantor = "agent:bee"
+	var p pauses
+	s := newStanding(&fakeRuns{run: run, has: true}, p.pause, []string{"ha"}, haTools)
+	got, _ := s.Covers(t.Context(), "writer-a", "Write")
+	require.Equal(t, gate.NotCovered, got)
 }

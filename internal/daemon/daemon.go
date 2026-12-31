@@ -959,14 +959,25 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return ""
 		}}
 	// Its Warn and Tell are set below, before any surface serves.
-	triggers := &trigger.Engine{Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Gate: gt}
+	tasks.Resolve = func(name string) (string, string, string) {
+		record, ok := reg.TempOf(name)
+		if !ok {
+			return "", "", ""
+		}
+		return tasks.AgentOwner(name), record.Info.Profile, record.Profile.User
+	}
+	triggers := &trigger.Engine{Resolve: tasks.Resolve, Store: &trigger.Store{Dir: filepath.Join(cfg.Orchestrator.StateDir, "triggers")}, Tasks: tasks, Gate: gt}
 	if opts.ConfigPath != "" {
 		triggers.Store.Live = live
 		if err := triggers.Reconcile(); err != nil {
 			return err
 		}
 	}
+	ownership := taskGrants{tasks: tasks, triggers: triggers, previous: cfg}
 	applied := func(next *config.Config) {
+		if err := ownership.update(ctx, next); err != nil {
+			slog.Error("task grant revocation", "error", err)
+		}
 		if err := triggers.Reconcile(); err != nil {
 			slog.Error("reload triggers", "error", err)
 		}
@@ -1068,6 +1079,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	warnOperators := warnAs(core.NoticeTaskWaiting)
 	dispatcher.OneOffs = taskOneOffs{nb: nb, mgr: mgr, egress: egressPl, orch: cfg.Orchestrator, warn: warnOperators}
+	dispatcher.NodeOwner = cfg.Orchestrator.Owner
 	dispatcher.UserOf = func(agent string) string {
 		p, _, _ := reg.Lookup(agent)
 		return p.User
@@ -1179,7 +1191,22 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	localOpts = append(localOpts, local.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
 	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, remode: mgr.Remode, view: modes}))
 	localOpts = append(localOpts, local.WithMounts(mounts), local.WithNodeLog(cfg.Orchestrator.StateDir))
-	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, retag: mgr.Retag, pause: dispatcher.PauseRunsOn, changed: mcpServer.Refresh, skills: skillsRef.refresh,
+	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, retag: mgr.Retag, pause: func(ctx context.Context, agent string, lost []string) {
+		err := ownership.apply(ctx, func(a task.Authority, tags []string) string {
+			if a.Grantor == access.Agent(agent).String() {
+				for _, tag := range tags {
+					if slices.Contains(lost, tag) {
+						return tag
+					}
+				}
+			}
+			return ""
+		})
+		if err != nil {
+			slog.Error("pause tasks on agent tag removal", "error", err)
+		}
+		dispatcher.PauseRunsOn(ctx, agent, lost)
+	}, changed: mcpServer.Refresh, skills: skillsRef.refresh,
 		announceMounts: egressPl.AnnounceMounts,
 		drivers:        nb.Drivers(),
 		memory:         memoryIn(orch),
@@ -1233,7 +1260,24 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}()
 	}
 	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), tagged: taggedBy(reg, mgr), reaches: layer.Reaches, folders: &folders}),
-		local.WithDefaults(defaultsCtl), local.WithGrants(grantsAPI{store: grantStore, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy),
+		local.WithDefaults(defaultsCtl), local.WithGrants(grantsAPI{store: grantStore, removed: func(subject, removedTag string) error {
+			return ownership.apply(ctx, func(a task.Authority, tags []string) string {
+				if a.Grantor != subject {
+					return ""
+				}
+				who, err := access.ParseSubject(subject)
+				if err != nil || who.Kind != access.KindAgent {
+					return ""
+				}
+				holder := access.Holder{Auth: auth, Carries: carried}
+				for _, tag := range tags {
+					if tag == removedTag && !holder.Holds(who, access.Route, tag) {
+						return tag
+					}
+				}
+				return ""
+			})
+		}, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy),
 		local.WithMount("/mcp", mcpHandler),
 		// The management UI (ADR-0047), on this same listener: its session is the
 		// operator's, opened with the operator token.
@@ -1360,6 +1404,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// finished (ADR-0128 point 3).
 	streams.restore()
 	ownerChangesAt.finish(cfg.Orchestrator.Channels, clearFormerOwners(standing, streams, defaults))
+	// Recover live and stopped launch records and bind notice channels
+	// before resolving old owners. Neither scheduler has started yet.
+	if err := ownership.apply(ctx, nil); err != nil {
+		return fmt.Errorf("migrate task ownership: %w", err)
+	}
 	adaptersCtx, stopAdapters := context.WithCancel(ctx)
 	defer stopAdapters()
 	var adaptersWG sync.WaitGroup

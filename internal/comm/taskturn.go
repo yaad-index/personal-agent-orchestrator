@@ -72,6 +72,9 @@ func (l *Layer) peopleFor(owner access.Subject) []string {
 	if l.identity == nil {
 		return nil
 	}
+	if owner.Kind == access.KindPerson {
+		return []string{owner.Name}
+	}
 	if owner.Kind == access.KindAgent {
 		if user := l.userOf(owner.Name); user != "" {
 			return []string{user}

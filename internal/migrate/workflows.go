@@ -409,7 +409,7 @@ func (p *reducePlan) rewrite() error {
 		}
 		t.Task.Profile = red.Basic
 		t.Task.Tags = withTag(t.Task.Tags, red.Tag)
-		if err := t.Validate(); err != nil {
+		if err := t.ValidateForMigration(); err != nil {
 			p.problem("trigger/%s: would not be valid: %v", t.Name, err)
 			continue
 		}
@@ -435,7 +435,7 @@ func (p *reducePlan) rewrite() error {
 		t.Profile = red.Basic
 		t.Tags = withTag(t.Tags, red.Tag)
 		t.Log = append(t.Log, task.LogEntry{At: p.opts.Now().UTC(), By: "pao", Kind: task.EntryEdit, Field: task.FieldProfile, Text: red.Basic})
-		if err := t.Validate(); err != nil {
+		if err := t.ValidateForMigration(); err != nil {
 			p.problem("task/%s: would not be valid: %v", t.ID, err)
 			continue
 		}

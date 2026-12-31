@@ -50,7 +50,7 @@ func (s *Service) CreateForOperator(ctx context.Context, who access.Subject, n N
 	}
 	t := Task{
 		ID: id, Title: n.title(), Description: n.Description, Done: n.Done, How: n.How,
-		Profile: n.Profile, Tags: n.Tags, Owner: access.Operator.String(), Maker: who.String(), Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk,
+		Profile: n.Profile, Tags: n.Tags, Owner: access.Operator.String(), Grantor: "operator", Maker: who.String(), Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk,
 		Status: n.status(), Created: at, Updated: at, Priority: n.Priority,
 	}
 	// A priority the agent names is checked against what it may give: an

@@ -489,6 +489,7 @@ func TestOwnTriggerPersistsMakerInLiveStore(t *testing.T) {
 	require.NoError(t, err)
 	e, ft, _, _ := engine(t)
 	ft.held["agent:bee"] = []string{"reports"}
+	e.Resolve = func(string) (string, string, string) { return "operator", "writer", "op" }
 	e.Store.Live = config.NewLive(cfg)
 	e.NodeAdmin = &nodeadmin.Service{Store: config.NewStore(path, config.Loader{}, e.Store.Live)}
 	_, _, err = e.Set(access.Agent("bee"), report("daily", Signal{Kind: SignalManual}))
