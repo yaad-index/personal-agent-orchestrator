@@ -175,17 +175,19 @@ Any channel owner can send a voice note under the same rules as text. Set `speec
 
 Without `speech`, a voice note or an audio file is refused, and the recording goes nowhere. A recording the endpoint can't transcribe is refused with why, and nothing is kept. Choose the endpoint knowing a person's voice goes there: one on your own network keeps it there.
 
+The operator can also use **Send a file** on the [Agents page](ui.md). Files arrive in the same private inbox with the same file notice and caption. The UI streams chunks to disk under its own limit, `ui_upload_max_mb` (4096 MiB by default).
+
 Kept media lasts `inbox_days`, 30 by default, and is removed at start and daily after that. An agent's empty inbox is removed with it only once the agent is gone. The management UI never serves it.
 
 Media is taken for any agent of this node, and only from someone the channel admits (ADR-0080). A sandboxed agent sees its own inbox and no other agent's. Anything else is refused with a reason and recorded on the Rejected page, never dropped unseen: voice without `speech`, a recording longer than `max_seconds`, a sticker or a location, media for an unknown agent, or one too large.
 
-The largest file taken is `inbox_max_mb`, 20 by default, at most 2000:
+The largest file taken from a channel is `inbox_max_mb`, 20 by default, at most 2000:
 
 ```yaml
 inbox_max_mb: 100   # optional: the largest file taken, in megabytes; 20 by default
 ```
 
-A file is read whole into memory before it is kept, so set it with the node's memory in mind. A channel whose service hands a bot less has the lower limit: Telegram's public Bot API hands a bot files of up to 20 MB, whatever `inbox_max_mb` says. Behind a Bot API server of your own (the provider's `endpoint`), the limit is that server's: one run in its local mode hands over more, and a file it refuses is refused with the reason it gives. Discord hands over whatever its sender could upload, so there `inbox_max_mb` is the limit.
+A channel file is read whole into memory before it is kept, so set it with the node's memory in mind. A channel whose service hands a bot less has the lower limit: Telegram's public Bot API hands a bot files of up to 20 MB, whatever `inbox_max_mb` says. Behind a Bot API server of your own (the provider's `endpoint`), the limit is that server's: one run in its local mode hands over more, and a file it refuses is refused with the reason it gives. Discord hands over whatever its sender could upload, so there `inbox_max_mb` is the limit.
 
 A file refused for its size is told to its sender where they sent it, with its size and the limit, and whose limit it is:
 

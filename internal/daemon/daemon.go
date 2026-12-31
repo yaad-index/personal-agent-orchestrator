@@ -1273,6 +1273,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			}
 		}()
 	}
+	uploads := &uploadServer{root: filepath.Join(cfg.Orchestrator.StateDir, "uploads"), limit: int64(cfg.Orchestrator.UIUploadMaxMB) << 20, reg: reg, rejects: rejects, receive: layer.ReceiveAsOperator}
+	go uploads.clean(ctx)
+	localOpts = append(localOpts, local.WithUploads(uploads.serve))
 	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), tagged: taggedBy(reg, mgr), reaches: layer.Reaches, folders: &folders}),
 		local.WithDefaults(defaultsCtl), local.WithGrants(grantsAPI{store: grantStore, removed: func(subject, removedTag string) error {
 			return ownership.apply(ctx, func(a task.Authority, tags []string) string {

@@ -227,3 +227,15 @@ func TestARestartThatWouldNotStartIsRefused(t *testing.T) {
 	require.NoError(t, (&Client{URL: ts.URL, Token: token}).RestartNode(context.Background()))
 	assert.Equal(t, 1, asked)
 }
+
+func TestUploadsRequireOperatorOnEveryMethod(t *testing.T) {
+	base, cookie := uiServer(t, &fakeLayer{}, WithUploads(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
+	for _, method := range []string{"POST", "HEAD", "PATCH", "DELETE", "OPTIONS"} {
+		url := base + "/v1/uploads/id"
+		require.Equal(t, 401, send(t, method, url, "", nil, nil))
+		if method != "HEAD" {
+			require.Equal(t, 403, send(t, method, url, "", nil, cookie))
+		}
+		require.Equal(t, 204, send(t, method, url, "", map[string]string{webui.Header: "1"}, cookie))
+	}
+}

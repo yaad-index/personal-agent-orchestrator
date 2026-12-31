@@ -19,5 +19,9 @@
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "8.3.8"
+  },
+  "dependencies": {
+    "@noble/hashes": "1.8.0",
+    "tus-js-client": "4.3.1"
   }
 }

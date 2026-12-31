@@ -154,3 +154,4 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0042 — The data source a task runs on, and its versioned, non-destructive round-trip](0042-data-source-and-round-trip.md) → [ADR-0130](0130-pao-is-a-personal-orchestrator.md)
 - [0043 — The memory driver, storing and retrieving what an agent or template remembers](0043-memory-driver.md) → [ADR-0130](0130-pao-is-a-personal-orchestrator.md)
 - [0075 — A task is a container of tags, its capabilities come from them, and its definition may be backed by an external task manager](0075-task-is-a-container-of-tags-and-may-be-externally-backed.md) → [ADR-0130](0130-pao-is-a-personal-orchestrator.md) — Retains the task proposal for Phase 8 with built-ins granted by tags.
+- [0159 — The operator can send files from the Agents page](0159-ui-inbox.md) (proposed)

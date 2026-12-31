@@ -66,3 +66,14 @@ func TestInboxMaxMBDefaultsAndIsBounded(t *testing.T) {
 		assert.ErrorContains(t, err, "inbox_max_mb must be 1 to 2000", bad)
 	}
 }
+
+func TestUIUploadLimit(t *testing.T) {
+	cfg, err := loadNode(t, "")
+	require.NoError(t, err)
+	require.Equal(t, 4096, cfg.Orchestrator.UIUploadMaxMB)
+	cfg, err = loadNode(t, "ui_upload_max_mb: 8192\n")
+	require.NoError(t, err)
+	require.Equal(t, 8192, cfg.Orchestrator.UIUploadMaxMB)
+	_, err = loadNode(t, "ui_upload_max_mb: -1\n")
+	require.ErrorContains(t, err, "ui_upload_max_mb")
+}

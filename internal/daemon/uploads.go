@@ -1,0 +1,331 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha1" // Required by tus checksum.
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"hash"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/rejected"
+)
+
+type uploadServer struct {
+	root    string
+	limit   int64
+	reg     *registry.Registry
+	rejects *rejected.Store
+	receive func(context.Context, comm.Inbound) (comm.Delivery, error)
+	// Serialize changes to each upload without retaining a lock per abandoned ID.
+	locks [256]sync.Mutex
+}
+
+type upload struct {
+	Agent, Name, MIME, Caption, Digest string
+	Metadata                           string
+	Length, Offset                     int64
+	Done                               bool
+}
+
+func (s *uploadServer) refuse(w http.ResponseWriter, u upload, status int, reason string) {
+	if err := s.rejects.Record("ui", "operator", "", rejected.Message, reason, u.Agent+": "+u.Name); err != nil {
+		slog.Error("record upload refusal", "error", err)
+	}
+	http.Error(w, reason, status)
+}
+
+// Only the atomically replaced manifest commits an offset. A crash during
+// PATCH can leave a longer part, which the next PATCH truncates.
+func (u upload) save(dir string) error {
+	data, err := json.Marshal(u)
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(dir, "next")
+	if err = os.WriteFile(tmp, data, 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, "info"))
+}
+
+func (s *uploadServer) serve(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Tus-Resumable", "1.0.0")
+	h.Set("Tus-Version", "1.0.0")
+	h.Set("Cache-Control", "no-store")
+	if r.Method == "OPTIONS" {
+		h.Set("Tus-Extension", "creation,termination,checksum")
+		h.Set("Tus-Checksum-Algorithm", "sha256,sha1")
+		h.Set("Tus-Max-Size", strconv.FormatInt(s.limit, 10))
+		w.WriteHeader(204)
+		return
+	}
+	if r.Header.Get("Tus-Resumable") != "1.0.0" {
+		w.WriteHeader(412)
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/v1/uploads/")
+	if id == "" && r.Method == "POST" {
+		s.create(w, r)
+		return
+	}
+	key, err := hex.DecodeString(id)
+	if err != nil || len(key) != 16 {
+		w.WriteHeader(404)
+		return
+	}
+	mu := &s.locks[key[0]]
+	mu.Lock()
+	defer mu.Unlock()
+	dir := filepath.Join(s.root, id)
+	var u upload
+	data, err := os.ReadFile(filepath.Join(dir, "info"))
+	if err != nil || json.Unmarshal(data, &u) != nil {
+		w.WriteHeader(404)
+		return
+	}
+	switch r.Method {
+	case "DELETE":
+		if u.Done {
+			http.Error(w, "File already delivered", http.StatusConflict)
+			return
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		w.WriteHeader(204)
+	case "HEAD":
+		h.Set("Upload-Metadata", u.Metadata)
+		h.Set("Upload-Length", strconv.FormatInt(u.Length, 10))
+		h.Set("Upload-Offset", strconv.FormatInt(u.Offset, 10))
+		w.WriteHeader(200)
+	case "PATCH":
+		if u.Done || r.Header.Get("Upload-Offset") != strconv.FormatInt(u.Offset, 10) {
+			w.WriteHeader(409)
+			return
+		}
+		if r.Header.Get("Content-Type") != "application/offset+octet-stream" {
+			w.WriteHeader(415)
+			return
+		}
+		if !s.patch(w, r, dir, &u) {
+			return
+		}
+		if u.Offset == u.Length {
+			if !s.finish(w, r, dir, &u) {
+				return
+			}
+		} else if err := u.save(dir); err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		h.Set("Upload-Offset", strconv.FormatInt(u.Offset, 10))
+		w.WriteHeader(204)
+	default:
+		w.WriteHeader(405)
+	}
+}
+
+func (s *uploadServer) create(w http.ResponseWriter, r *http.Request) {
+	m := map[string]string{}
+	for field := range strings.SplitSeq(r.Header.Get("Upload-Metadata"), ",") {
+		k, v, _ := strings.Cut(strings.TrimSpace(field), " ")
+		b, err := base64.StdEncoding.DecodeString(v)
+		if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		m[k] = string(b)
+	}
+	n, err := strconv.ParseInt(r.Header.Get("Upload-Length"), 10, 64)
+	digest, e := hex.DecodeString(m["sha256"])
+	if err != nil || n < 0 || e != nil || len(digest) != 32 {
+		http.Error(w, "Expected Upload-Length and sha256 metadata", 400)
+		return
+	}
+	u := upload{
+		Metadata: r.Header.Get("Upload-Metadata"),
+		Agent:    m["agent"], Name: filepath.Base(m["filename"]), MIME: m["filetype"],
+		Caption: m["caption"], Digest: hex.EncodeToString(digest), Length: n,
+	}
+	if strings.ContainsAny(u.Name+u.MIME, "\r\n\x00") {
+		s.refuse(w, u, 400, "Invalid file metadata")
+		return
+	}
+	if _, _, ok := s.reg.Lookup(u.Agent); !ok {
+		s.refuse(w, u, 404, "Unknown or ended agent")
+		return
+	}
+	if n > s.limit {
+		s.refuse(w, u, 413, fmt.Sprintf("Exceeds ui_upload_max_mb (%d MB)", s.limit>>20))
+		return
+	}
+	var fs syscall.Statfs_t
+	if os.MkdirAll(s.root, 0700) != nil || syscall.Statfs(s.root, &fs) != nil || uint64(n) > uint64(fs.Bavail)*uint64(fs.Bsize) {
+		s.refuse(w, u, 507, "Insufficient staging space")
+		return
+	}
+	var key [16]byte
+	_, _ = rand.Read(key[:])
+	id := hex.EncodeToString(key[:])
+	dir := filepath.Join(s.root, id)
+	if os.Mkdir(dir, 0700) != nil {
+		w.WriteHeader(500)
+		return
+	}
+	if os.WriteFile(filepath.Join(dir, "part"), nil, 0600) != nil || u.save(dir) != nil {
+		_ = os.RemoveAll(dir)
+		w.WriteHeader(500)
+		return
+	}
+	if n == 0 && !s.finish(w, r, dir, &u) {
+		return
+	}
+	w.Header().Set("Location", "/v1/uploads/"+id)
+	w.WriteHeader(201)
+}
+
+func (s *uploadServer) patch(w http.ResponseWriter, r *http.Request, dir string, u *upload) bool {
+	alg, sum, _ := strings.Cut(r.Header.Get("Upload-Checksum"), " ")
+	var h hash.Hash
+	switch alg {
+	case "sha256":
+		h = sha256.New()
+	case "sha1":
+		h = sha1.New()
+	default:
+		http.Error(w, "Expected Upload-Checksum", 400)
+		return false
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "part"), os.O_WRONLY, 0600)
+	if err != nil {
+		w.WriteHeader(500)
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	if err = f.Truncate(u.Offset); err == nil {
+		_, err = f.Seek(u.Offset, 0)
+	}
+	if err != nil {
+		w.WriteHeader(500)
+		return false
+	}
+	n, err := io.Copy(io.MultiWriter(f, h), http.MaxBytesReader(w, r.Body, u.Length-u.Offset))
+	if err != nil || f.Sync() != nil {
+		_ = f.Truncate(u.Offset)
+		s.refuse(w, *u, 400, "Incomplete or oversized chunk, or disk write failed")
+		return false
+	}
+	if base64.StdEncoding.EncodeToString(h.Sum(nil)) != sum {
+		_ = f.Truncate(u.Offset)
+		s.refuse(w, *u, 460, "Chunk checksum mismatch")
+		return false
+	}
+	u.Offset += n
+	return true
+}
+
+func (s *uploadServer) finish(w http.ResponseWriter, r *http.Request, dir string, u *upload) bool {
+	part := filepath.Join(dir, "part")
+	f, err := os.Open(part)
+	if err != nil {
+		w.WriteHeader(500)
+		return false
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	_ = f.Close()
+	if err != nil || n != u.Length || hex.EncodeToString(h.Sum(nil)) != u.Digest {
+		_ = os.RemoveAll(dir)
+		s.refuse(w, *u, 422, "Whole-file checksum mismatch")
+		return false
+	}
+	if _, _, ok := s.reg.Lookup(u.Agent); !ok {
+		_ = os.RemoveAll(dir)
+		s.refuse(w, *u, 404, "Unknown or ended agent")
+		return false
+	}
+	dest := filepath.Join(filepath.Dir(s.root), inboxDir, u.Agent)
+	path := filepath.Join(dest, time.Now().UTC().Format("20060102T150405Z")+"-"+filepath.Base(dir)+"-"+keptName(u.Name))
+	if os.MkdirAll(dest, 0700) != nil || os.Rename(part, path) != nil {
+		s.refuse(w, *u, 500, "Cannot save file to inbox")
+		return false
+	}
+	a := core.Attachment{Name: u.Name, MIME: u.MIME, Ref: path}
+	d, err := s.receive(context.WithoutCancel(r.Context()), comm.Inbound{
+		Source: local.Source, Sender: "operator", Kind: core.MessageContent,
+		Target: core.Target{Kind: core.ByName, Value: u.Agent},
+		Text:   mediaText("file", a, n, u.Caption), Attachments: []core.Attachment{a},
+	})
+	if err == nil {
+		for _, res := range d.Results {
+			if res.Err != nil {
+				err = res.Err
+				break
+			}
+		}
+	}
+	if err != nil {
+		_ = os.Remove(path)
+		_ = os.RemoveAll(dir)
+		s.refuse(w, *u, 409, err.Error())
+		return false
+	}
+	// Keep only a receipt so HEAD after a lost final response sees completion.
+	u.Done = true
+	if err = u.save(dir); err != nil {
+		_ = os.RemoveAll(dir)
+	}
+	return true
+}
+
+func (s *uploadServer) clean(ctx context.Context) {
+	tick := time.NewTicker(time.Hour)
+	defer tick.Stop()
+	for {
+		s.sweep(time.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (s *uploadServer) sweep(now time.Time) {
+	entries, _ := os.ReadDir(s.root)
+	for _, entry := range entries {
+		key, err := hex.DecodeString(entry.Name())
+		if err != nil || len(key) != 16 {
+			continue
+		}
+		mu := &s.locks[key[0]]
+		if !mu.TryLock() {
+			continue
+		}
+		dir := filepath.Join(s.root, entry.Name())
+		if st, err := os.Stat(dir); err == nil && now.Sub(st.ModTime()) >= 24*time.Hour {
+			_ = os.RemoveAll(dir)
+		}
+		mu.Unlock()
+	}
+}
