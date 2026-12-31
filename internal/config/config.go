@@ -59,7 +59,8 @@ func (a AutoRestart) Allows(profile string) bool {
 type UI struct {
 	// OperatorSessionTTL defaults to 12 hours when zero.
 	OperatorSessionTTL time.Duration `yaml:"operator_session_ttl"`
-	SecureCookie       bool          `yaml:"secure_cookie"`
+	// SecureCookie forces the Secure flag on the operator cookie behind a TLS-terminating proxy.
+	SecureCookie bool `yaml:"secure_cookie"`
 }
 
 // Orchestrator is the node-level config. Sources, channels, routing and
