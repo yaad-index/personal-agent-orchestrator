@@ -691,29 +691,25 @@ func (f *noticeFleet) Deliver(_ context.Context, agent, owner, text string) erro
 	return nil
 }
 
-func TestATaskNoticeGoesIntoARunningOwnersSessionElseToTheOperators(t *testing.T) {
-	fleet := &noticeFleet{running: map[string]bool{"boss": true}}
-	inbox := operatorInbox{got: make(chan core.Message, 4)}
-	notify := notifyOwner(fleet, inbox, func() string { return "[auto]" })
-	ctx := context.Background()
+type taskInbox struct {
+	operatorInbox
+	people []string
+}
 
-	notify(ctx, "agent:boss", core.Notice{}, "Task t-1 (x): picked up by agent bee.")
-	assert.Equal(t, []string{"boss: [auto] Task t-1 (x): picked up by agent bee."}, fleet.got, "into the owner agent's own session")
-	assert.Equal(t, []string{"agent:boss"}, fleet.owners, "for the owner: its own task")
-	assert.Empty(t, inbox.got)
+func (i *taskInbox) NotifyPerson(_ context.Context, user string, m core.Message) (core.Message, error) {
+	i.people = append(i.people, user+" "+m.Text)
+	return m, nil
+}
 
-	notify(ctx, "operator", core.Notice{}, "Task t-2 (y): agent:bee reported it done.")
-	m := <-inbox.got
-	assert.Equal(t, task.Pao, m.Sender)
-	assert.Equal(t, "[auto] Task t-2 (y): agent:bee reported it done.", m.Text)
-
-	notify(ctx, "agent:sleepy", core.Notice{}, "Task t-3 (z): agent:bee reported it done.")
-	assert.Equal(t, "[auto] For agent:sleepy, which is not running: Task t-3 (z): agent:bee reported it done.", (<-inbox.got).Text, "a stopped owner is neither woken nor queued for")
-
-	fleet.fail = fmt.Errorf("pane gone")
-	notify(ctx, "agent:boss", core.Notice{}, "Task t-4 (w): agent:bee reported it done.")
-	assert.Equal(t, "[auto] For agent:boss, which could not be told: Task t-4 (w): agent:bee reported it done.", (<-inbox.got).Text)
-	assert.Len(t, fleet.got, 1)
+func TestATaskNoticeGoesToTheOwningUser(t *testing.T) {
+	inbox := &taskInbox{operatorInbox: operatorInbox{got: make(chan core.Message, 4)}}
+	notify := notifyOwner(func(a string) string { return map[string]string{"boss": "pat", "bee": "root"}[a] }, "root", inbox, func() string { return "[auto]" })
+	for _, owner := range []string{"agent:boss", "person:pat", "agent:bee", "operator"} {
+		notify(t.Context(), owner, core.Notice{}, "picked up")
+	}
+	assert.Equal(t, []string{"pat [auto] picked up", "pat [auto] picked up"}, inbox.people)
+	require.Len(t, inbox.got, 2)
+	assert.Equal(t, "[auto] picked up", (<-inbox.got).Text)
 }
 
 func TestAOneOffIsChosenByItsLaunchProfilesOwnAccountAndBudget(t *testing.T) {

@@ -127,7 +127,9 @@ func TestNoOneIsToldOfTheirOwnChange(t *testing.T) {
 	tk := create(t, s, access.Agent("boss"), "r")
 	d.Pass(ctx)
 	require.Equal(t, "boss", get(t, s, tk.ID).Assignee)
-	assert.Empty(t, n.all(), "an owner handed its own task has the brief, not a notice too")
+	assert.Len(t, n.all(), 1, "the user receives pickup even when the maker runs the task")
+	n = &notices{}
+	s.Notify = n.notify
 	_, err := s.Report(ctx, access.Agent("boss"), tk.ID, Report{Status: Blocked, Comment: "waiting on data"})
 	require.NoError(t, err)
 	_, err = s.Cancel(ctx, access.Agent("boss"), tk.ID, "not needed")

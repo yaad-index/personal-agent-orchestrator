@@ -303,7 +303,7 @@ A task's owner is told when someone else changes it, so an owner that is not wat
 
 Creating a task and a log line tell no one, and no one is told of a change they made themselves. An agent owner is told in its own session, as input it acts on, when it is running here; a stopped one is not started for it, and the notice goes to the operators instead, naming the agent. The operator, as owner, is told in each operator's private conversation; for a pause, that notice is the warning, not a second message beside it. A notice that cannot be delivered is written to pao's log.
 
-Each notice has a level, info, warn or error: a pickup, a done and a comment are info, a block, a pause and a retry are warn, and a failure is an error. Every notice is kept in the operational folder of each person it is for, and their chat shows the notices at or above their chat level, warn by default, so a pickup, a done and a comment are in the folder alone unless they choose info. See [Notices and the operational folder](notices.md) for every kind and its level.
+Creating a task and adding a log line send no notice. Pickup and progress notices go to the owning user’s notification channel, even when the agent that requested the task runs it. Operator tasks use the operator notice route. Delivery failures are logged.
 
 Every notice, and every reminder, starts with a label that marks it as automated: `(automated-notification)`, or what `notify_label` sets in `pao.yaml` (one line, at most 64 bytes), kept as written. In chat the label follows pao's mark: `(pao)(warn): (automated-notification) …` (see [Notices](notices.md#how-a-notice-looks-in-chat)).
 
