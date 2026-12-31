@@ -16,6 +16,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 func TestContract(t *testing.T) {
@@ -42,7 +43,7 @@ func TestContract(t *testing.T) {
 }
 
 func TestAnAgentsEgressIsServedAgainInTheDirectoryItWasLeft(t *testing.T) {
-	dir, err := os.MkdirTemp("", "eg")
+	dir, err := testdir.New("eg")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	d := &proxy.Driver{Dir: dir}
@@ -87,7 +88,7 @@ func TestAnAgentsEgressIsServedAgainInTheDirectoryItWasLeft(t *testing.T) {
 // ADR-0109 across a restart: a standing agent's variables and trust were set
 // at its launch, so the run served again keeps them.
 func TestAnEgressThatInjectsIsServedAgainWithItsPlaceholdersAndTrust(t *testing.T) {
-	dir := t.TempDir()
+	dir := testdir.Short(t)
 	pol := core.EgressPolicy{Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}}
 	first, err := (&proxy.Driver{Dir: dir, SystemBundle: os.DevNull}).Open(context.Background(), "a", pol)
 	require.NoError(t, err)
@@ -139,7 +140,7 @@ func TestAnEgressThatCannotBeOpenedSaysWhy(t *testing.T) {
 // restart for an agent that is not confined: its HTTPS_PROXY was set at its
 // launch, so the run served again listens where it points.
 func TestAnOpenEgressIsServedAgainAtTheSameAddress(t *testing.T) {
-	dir := t.TempDir()
+	dir := testdir.Short(t)
 	pol := core.EgressPolicy{Open: true, Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}}
 	first := &proxy.Driver{Dir: dir, SystemBundle: os.DevNull}
 	eg, err := first.Open(context.Background(), "a", pol)
@@ -175,7 +176,7 @@ func TestAnOpenEgressIsServedAgainAtTheSameAddress(t *testing.T) {
 // placeholder the process does hold, and a later restart does not count it
 // as held either.
 func TestAnAgentHoldsOnlyThePlaceholdersItStartedWith(t *testing.T) {
-	dir := t.TempDir()
+	dir := testdir.Short(t)
 	first := &proxy.Driver{Dir: dir, SystemBundle: os.DevNull}
 	_, err := first.Open(context.Background(), "a", core.EgressPolicy{Inject: []core.InjectRule{{Secret: "s", Hosts: []string{"h.example"}, Env: "T"}}})
 	require.NoError(t, err)

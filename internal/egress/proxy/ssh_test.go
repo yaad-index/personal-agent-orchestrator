@@ -27,6 +27,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 // sshFixture is a driver whose every dial reaches one echo server,
@@ -58,7 +59,7 @@ func newSSHFixture(t *testing.T) *sshFixture {
 			go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
 		}
 	}()
-	dir, err := os.MkdirTemp("", "eg")
+	dir, err := testdir.New("eg")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	f := &sshFixture{pub: sshPub}

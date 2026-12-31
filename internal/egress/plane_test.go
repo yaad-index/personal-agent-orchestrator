@@ -22,12 +22,13 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
 func testPlane(t *testing.T) (*Plane, config.Orchestrator) {
 	t.Helper()
-	state := t.TempDir()
+	state := testdir.Short(t)
 	o := config.Orchestrator{StateDir: state, Secrets: []config.Secret{
 		{Name: "token", Env: "X", Tags: []string{"acme"}, Inject: &config.SecretInject{Hosts: []string{"api.acme.example"}, Env: "ACME_TOKEN"}},
 		{Name: "file-key", File: filepath.Join(t.TempDir(), "key")},
@@ -442,7 +443,7 @@ func TestAnAgentInAutoModeIsServedAgainAfterARestart(t *testing.T) {
 }
 
 func TestASocketsFormerPlaceLinksToIt(t *testing.T) {
-	dir := t.TempDir()
+	dir := testdir.Short(t)
 	sock := filepath.Join(dir, SocketsDir, "gate.sock")
 	require.NoError(t, os.MkdirAll(filepath.Dir(sock), 0o700))
 	old := filepath.Join(dir, "gate.sock")

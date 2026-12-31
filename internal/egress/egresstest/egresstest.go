@@ -28,6 +28,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 // Fixture is what the contract hands a driver under test. Every upstream host
@@ -100,7 +101,7 @@ func Run(t *testing.T, newDriver func(t *testing.T, f Fixture) core.Connectivity
 			defer carriedMu.Unlock()
 			return carried[agent]
 		},
-		Dir: t.TempDir(),
+		Dir: testdir.Short(t),
 		Secrets: core.SecretResolverFunc(func(name string) ([]byte, error) {
 			switch name {
 			case "path":

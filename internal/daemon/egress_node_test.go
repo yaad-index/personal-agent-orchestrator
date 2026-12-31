@@ -95,16 +95,14 @@ while IFS= read -r line; do :; done
 `
 
 func TestATaskAgentRunsConfinedBehindTheEgressPlane(t *testing.T) {
-	if why := egresstest.NamespaceRestriction(); why != "" {
-		t.Skipf("unprivileged user namespaces are off here: %s", why)
+	bin, ok := egresstest.SandboxBinary(t)
+	if !ok {
+		t.Skip("this node cannot confine")
 	}
+	egresstest.NeedSystemRoots(t)
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl not installed")
 	}
-	bin := filepath.Join(t.TempDir(), "pao")
-	build := exec.Command("go", "build", "-o", bin, "github.com/yaad-index/personal-agent-orchestrator/cmd/pao")
-	build.Stderr = os.Stderr
-	require.NoError(t, build.Run())
 
 	dir := t.TempDir()
 	script := filepath.Join(dir, "confined.sh")
@@ -248,6 +246,7 @@ func TestAConfinedAutoAgentKeepsItsWayOutOverARestart(t *testing.T) {
 // whose secret is put into calls is not given to a running agent that came to
 // carry the secret's tag after it started, as its process has no placeholder.
 func TestASecretTaskUsesAFreshAgentWhenTheRunningAgentLacksItsPlaceholder(t *testing.T) {
+	egresstest.NeedSystemRoots(t)
 	t.Setenv("PAO_TEST_INJECT_SECRET", injectedValue)
 	no := false
 	n := startNodeWith(t, map[string]string{"a": ""}, func(dir, _ string, cfg *testConfig) {

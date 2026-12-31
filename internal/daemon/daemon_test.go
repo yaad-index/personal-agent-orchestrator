@@ -29,6 +29,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 const token = "test-token"
@@ -195,7 +196,8 @@ func startNodeWith(t *testing.T, agents map[string]string, adjust func(dir, scri
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
-	dir := t.TempDir()
+	// Its state holds the node's sockets, so its path is kept short.
+	dir := testdir.Short(t)
 	scriptPath := filepath.Join(dir, "agent.sh")
 	require.NoError(t, os.WriteFile(scriptPath, []byte(fakeAgent), 0o700))
 	transcripts := filepath.Join(dir, "transcripts")

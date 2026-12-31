@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -367,7 +368,7 @@ func isNoSession(err error) bool {
 func (d *Driver) run(ctx context.Context, stdin *strings.Reader, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, d.bin, append([]string{"-L", d.socket}, args...)...)
 	if d.env != nil {
-		cmd.Env = d.env
+		cmd.Env = clientEnv(d.env)
 	}
 	if stdin != nil {
 		cmd.Stdin = stdin
@@ -378,6 +379,20 @@ func (d *Driver) run(ctx context.Context, stdin *strings.Reader, args ...string)
 		return nil, &runError{args: args, stderr: stderr.String(), err: err}
 	}
 	return stdout.Bytes(), nil
+}
+
+// clientEnv is env, which the driver runs tmux with, and pao's own
+// TMUX_TMPDIR. tmux finds the server's socket directory in its client's
+// TMUX_TMPDIR, so that variable is part of how the driver addresses its
+// server, as the socket name is: without it a driver given an environment
+// would use /tmp whatever pao's environment says, and nothing else of pao
+// would look there. A new pane still holds only what the driver keeps.
+func clientEnv(env []string) []string {
+	dir, ok := os.LookupEnv("TMUX_TMPDIR")
+	if !ok || slices.Contains(names(env), "TMUX_TMPDIR") {
+		return env
+	}
+	return append(slices.Clone(env), "TMUX_TMPDIR="+dir)
 }
 
 // tmuxSets are the variables tmux gives every pane itself.

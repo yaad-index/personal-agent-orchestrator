@@ -22,6 +22,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 func TestBlockedDestinations(t *testing.T) {
@@ -74,7 +75,7 @@ func TestProxyChecksEachDestinationBeforeDial(t *testing.T) {
 	defer upstream.Close()
 	var calls, lookups atomic.Int32
 	var log bytes.Buffer
-	d := Driver{Dir: t.TempDir(), SystemBundle: os.DevNull, Log: slog.New(slog.NewTextHandler(&log, nil)),
+	d := Driver{Dir: testdir.Short(t), SystemBundle: os.DevNull, Log: slog.New(slog.NewTextHandler(&log, nil)),
 		Secrets: core.SecretResolverFunc(func(string) ([]byte, error) { t.Error("resolved a blocked secret"); return nil, nil }),
 		LookupNetIP: func(_ context.Context, _, host string) ([]netip.Addr, error) {
 			ip := "192.168.42.5"

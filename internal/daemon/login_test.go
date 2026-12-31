@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 )
 
 // envAgent records the variables an account login touches, then waits as an
@@ -77,6 +78,7 @@ func agentVarsOn(t *testing.T, deliver string) ([]string, *node) {
 // only a placeholder, with the outranking variables unset (ADR-0111 points 4
 // and 7).
 func TestALoginAtTheProxyLeavesTheAgentAPlaceholder(t *testing.T) {
+	egresstest.NeedSystemRoots(t)
 	v := agentVars(t, config.LoginProxy)
 	assert.True(t, strings.HasPrefix(v[0], "pao-placeholder-"), "the agent holds a placeholder: %q", v[0])
 	assert.NotContains(t, v[0], "sk-real-login-token", "never the token")
