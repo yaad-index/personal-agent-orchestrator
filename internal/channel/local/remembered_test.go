@@ -154,3 +154,38 @@ func TestWithoutAPolicyThereIsNoRulesRoute(t *testing.T) {
 	resp := do(t, ts, http.MethodGet, "/v1/policy/rules", "", "Bearer "+token)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
+
+func TestAnApprovalIsRememberedAsAnAlwaysAnswerWould(t *testing.T) {
+	p, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"))
+	require.NoError(t, err)
+	_, ts := newServer(t, &fakeLayer{}, WithRemembered(p))
+	resp := do(t, ts, http.MethodPost, "/v1/policy/remembered", `{"tool":"pao.books__search","input":{"q":"a.b"}}`, "")
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	require.Empty(t, p.Remembered())
+
+	c := &Client{URL: ts.URL, Token: token}
+	require.NoError(t, c.Remember(context.Background(), RememberJSON{Tool: "pao.books__search", Input: json.RawMessage(`{ "z":1, "q":"a.b" }`)}))
+	require.NoError(t, c.Remember(context.Background(), RememberJSON{Tool: action.ShellTool, Command: &action.Command{Binary: "make"}, Scope: "any"}))
+	list, err := c.Remembered(context.Background())
+	require.NoError(t, err)
+	require.Len(t, list.Rules, 2)
+	assert.Equal(t, `{"q":"a.b","z":1}`, list.Rules[0].Input, "the input is remembered in its canonical form")
+	assert.Equal(t, "any", list.Rules[1].Scope)
+	rule, ok := p.Lookup("pao.books__search", `{"q":"a.b","z":1}`)
+	require.True(t, ok)
+	assert.Equal(t, gate.EffectAllow, rule.Effect)
+
+	for name, body := range map[string]string{
+		"no tool":            `{"input":{}}`,
+		"neither":            `{"tool":"x"}`,
+		"both":               `{"tool":"Bash","input":{},"command":{"binary":"uname"}}`,
+		"scope, no command":  `{"tool":"x","input":{},"scope":"any"}`,
+		"bad scope":          `{"tool":"Bash","command":{"binary":"uname"},"scope":"binary"}`,
+		"not a command tool": `{"tool":"pao.books__search","command":{"binary":"uname"}}`,
+		"a pattern":          `{"tool":"x","match":".*"}`,
+	} {
+		resp := do(t, ts, http.MethodPost, "/v1/policy/remembered", body, "Bearer "+token)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, name)
+	}
+	assert.Len(t, p.Remembered(), 2)
+}

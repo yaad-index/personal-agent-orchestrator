@@ -211,3 +211,64 @@ func TestOperatorConfigRefusals(t *testing.T) {
 	gitIn(t, origin, "commit", "-m", "add unavailable submodule")
 	refused(sync, "git submodule update", "missing.git", "does not exist")
 }
+
+type grantRecorder struct {
+	added, removed []local.GrantJSON
+}
+
+func (g *grantRecorder) Grants(context.Context, string) (local.GrantsJSON, error) {
+	return local.GrantsJSON{}, nil
+}
+
+func (g *grantRecorder) AddGrant(_ context.Context, x local.GrantJSON) (local.GrantChangeJSON, error) {
+	g.added = append(g.added, x)
+	return local.GrantChangeJSON{Changed: true}, nil
+}
+
+func (g *grantRecorder) RemoveGrant(_ context.Context, x local.GrantJSON) (local.GrantChangeJSON, error) {
+	g.removed = append(g.removed, x)
+	return local.GrantChangeJSON{Changed: true}, nil
+}
+
+func TestARootAgentGrantsRevokesAndRemembersThroughTheGate(t *testing.T) {
+	grants := &grantRecorder{}
+	policy, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"))
+	require.NoError(t, err)
+	srv, err := local.New(nil, "private", local.WithGrants(grants), local.WithRemembered(policy))
+	require.NoError(t, err)
+	g := &operationGate{allow: true}
+	tier := config.NodeAdmin
+	s := &nodeadmin.Service{Gate: g, Carries: func(string) []string { return []string{"ops"} },
+		TierOf: func([]string) config.NodeTier { return tier }}
+	installOperations(s, srv.Handler(), "private", "", operatorEnvironment{})
+	run := func(in nodeadmin.OperatorInput) error {
+		_, err := s.Operator(t.Context(), access.Agent("helper"), in)
+		return err
+	}
+	grant := nodeadmin.OperatorInput{Operation: "grant", Body: map[string]any{"subject": "agent:worker", "kind": "tool", "tag": "home"}}
+	revoke := nodeadmin.OperatorInput{Operation: "revoke_grant", Query: map[string]string{"subject": "agent:worker", "kind": "tool", "tag": "home"}}
+	remember := nodeadmin.OperatorInput{Operation: "remember", Body: map[string]any{"tool": "pao.books__search", "input": map[string]any{"q": "x"}}}
+	for _, in := range []nodeadmin.OperatorInput{grant, revoke, remember} {
+		require.ErrorIs(t, run(in), nodeadmin.ErrForbidden, "%s needs node-root", in.Operation)
+	}
+	require.Empty(t, grants.added)
+	require.Empty(t, policy.Remembered())
+
+	tier = config.NodeRoot
+	require.NoError(t, run(grant))
+	require.Equal(t, "pao.node_root.operate_grant", g.req.Tool)
+	require.Contains(t, string(g.req.Input), "agent:worker", "the gate is shown the grant")
+	require.Equal(t, []local.GrantJSON{{Subject: "agent:worker", Kind: "tool", Tag: "home"}}, grants.added)
+	require.NoError(t, run(revoke))
+	require.Equal(t, "pao.node_root.operate_revoke_grant", g.req.Tool)
+	require.Equal(t, grants.added, grants.removed)
+	require.NoError(t, run(remember))
+	require.Equal(t, "pao.node_root.operate_remember", g.req.Tool)
+	rule, ok := policy.Lookup("pao.books__search", `{"q":"x"}`)
+	require.True(t, ok)
+	require.Equal(t, gate.EffectAllow, rule.Effect)
+
+	g.allow = false
+	require.ErrorIs(t, run(nodeadmin.OperatorInput{Operation: "remember", Body: map[string]any{"tool": "other", "input": map[string]any{}}}), nodeadmin.ErrDenied)
+	require.Len(t, policy.Remembered(), 1, "a refused act remembers nothing")
+}

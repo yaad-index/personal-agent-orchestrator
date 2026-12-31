@@ -44,6 +44,20 @@ type ForgetJSON struct {
 type RememberedRules interface {
 	Remembered() []gate.Rule
 	Forget(tool, match string, cmd *action.Command, scope gate.Scope) (bool, error)
+	// Remember adds an approval of exactly this tool with exactly this
+	// canonical input; RememberCommands one of each command with scope.
+	Remember(tool, canonicalInput string) error
+	RememberCommands(tool string, cmds []action.Command, scope gate.Scope) error
+}
+
+// RememberJSON is an approval to remember, as an "always" answer would: a tool
+// with either the exact input it allows or the one command it allows, with
+// that command's scope.
+type RememberJSON struct {
+	Tool    string          `json:"tool"`
+	Input   json.RawMessage `json:"input,omitempty"`
+	Command *action.Command `json:"command,omitempty"`
+	Scope   string          `json:"scope,omitempty"`
 }
 
 // WithRemembered serves the routes that list and take back remembered
@@ -101,6 +115,56 @@ func (s *Server) registerRemembered(mux *http.ServeMux) {
 			out.Rules = append(out.Rules, RememberedJSON{Tool: r.Tool, Match: r.Match, Input: literalInput(r.Match), Command: r.Command, Scope: string(r.Scope)})
 		}
 		writeJSON(w, http.StatusOK, out)
+	}))
+	// An approval is added as an "always" answer adds it: exactly one input,
+	// or one command with its scope, never a pattern.
+	mux.HandleFunc("POST /v1/policy/remembered", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		var in RememberJSON
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			writeError(w, http.StatusBadRequest, "an approval names a tool and an input or a command")
+			return
+		}
+		scope, known := gate.ParseScope(in.Scope)
+		hasInput := len(in.Input) > 0 && string(in.Input) != "null"
+		switch {
+		case in.Tool == "":
+			writeError(w, http.StatusBadRequest, "name the tool to approve")
+			return
+		case !known:
+			writeError(w, http.StatusBadRequest, `scope: "any" or none`)
+			return
+		case hasInput && in.Command != nil:
+			writeError(w, http.StatusBadRequest, "an approval has an input or a command, not both")
+			return
+		case !hasInput && in.Command == nil:
+			writeError(w, http.StatusBadRequest, "name the approval's input or its command")
+			return
+		case in.Command == nil && scope != gate.ScopeExact:
+			writeError(w, http.StatusBadRequest, "only an approval of a command has a scope")
+			return
+		}
+		var err error
+		if in.Command != nil {
+			if err := (gate.Rule{Tool: in.Tool, Command: in.Command, Scope: scope, Effect: gate.EffectAllow}).Check(); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			err = s.remembered.RememberCommands(in.Tool, []action.Command{*in.Command}, scope)
+		} else {
+			var canon string
+			if canon, err = action.Canonical(in.Input); err != nil {
+				writeError(w, http.StatusBadRequest, "input: "+err.Error())
+				return
+			}
+			err = s.remembered.Remember(in.Tool, canon)
+		}
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"remembered": true})
 	}))
 	// A match and a command are long and hold any character, so they travel
 	// in the query, as a sender id does.
@@ -175,6 +239,11 @@ func (c *Client) Remembered(ctx context.Context) (RememberedListJSON, error) {
 	var out RememberedListJSON
 	err := c.do(ctx, http.MethodGet, "/v1/policy/remembered", nil, http.StatusOK, &out)
 	return out, err
+}
+
+// Remember adds a remembered approval, as an "always" answer would.
+func (c *Client) Remember(ctx context.Context, in RememberJSON) error {
+	return c.do(ctx, http.MethodPost, "/v1/policy/remembered", in, http.StatusOK, nil)
 }
 
 // Forget takes a remembered approval back: of tool, the one with match, or with
