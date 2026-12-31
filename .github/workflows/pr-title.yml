@@ -1,0 +1,29 @@
+name: PR title
+
+# A pull request is squash-merged with its title as the commit subject, and
+# release-please reads that subject to build the changelog and pick the next
+# version. A title that is not a conventional commit of a type the release
+# configuration knows is left out of both, so the check refuses it.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the title
+        env:
+          # Passed through the environment, never expanded into the script.
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types='feat|fix|perf|revert|deps|docs|test|refactor|build|ci|chore|style'
+          if [[ "$TITLE" =~ ^($types)(\([^()]+\))?!?:\ [^[:space:]].*$ ]]; then
+            echo "Title follows the release-please syntax: $TITLE"
+            exit 0
+          fi
+          echo "::error title=PR title::'$TITLE' must be '<type>(<optional scope>)!: <description>', with <type> one of: ${types//|/, }. Example: 'fix(tasks): show every task that needs attention'."
+          exit 1
