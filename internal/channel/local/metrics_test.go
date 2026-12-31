@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,6 +14,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/webauth"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 )
 
@@ -94,7 +96,7 @@ func TestMetricsAreReadFromTheStatePaoKeeps(t *testing.T) {
 const metricsToken = "metrics-only"
 
 func TestTheMetricsTokenReadsMetricsAndNothingElse(t *testing.T) {
-	sessions := webui.NewSessions()
+	sessions := webui.NewSessions(12*time.Hour, false)
 	restarts := 0
 	_, ts := newServer(t, &fakeLayer{},
 		WithMetrics(func() []metrics.Family { return nil }),
@@ -111,7 +113,7 @@ func TestTheMetricsTokenReadsMetricsAndNothingElse(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, do(t, ts, "POST", "/v1/node/restart", "", scraper).StatusCode, "a write route refuses it")
 	assert.Zero(t, restarts)
 	assert.Equal(t, http.StatusUnauthorized,
-		send(t, "POST", ts.URL+"/ui/api/login", `{"token":"`+metricsToken+`"}`, map[string]string{webui.Header: "1"}, nil),
+		send(t, "POST", ts.URL+"/ui/api/login", `{"token":"`+metricsToken+`"}`, map[string]string{webauth.Header: "1"}, nil),
 		"nor does it sign in to the UI")
 }
 

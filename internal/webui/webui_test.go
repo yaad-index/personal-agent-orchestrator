@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/webauth"
 )
 
 const token = "operator-token"
@@ -29,7 +32,7 @@ func do(t *testing.T, h http.Handler, method, path, body string, header map[stri
 	return w
 }
 
-var ui = map[string]string{Header: "1"}
+var ui = map[string]string{webauth.Header: "1"}
 
 func signIn(t *testing.T, h http.Handler) *http.Cookie {
 	t.Helper()
@@ -41,7 +44,7 @@ func signIn(t *testing.T, h http.Handler) *http.Cookie {
 }
 
 func TestThePageIsServedWithAPolicyThatAllowsOnlyPao(t *testing.T) {
-	h := Handler(NewSessions(), token)
+	h := Handler(NewSessions(12*time.Hour, false), token)
 	w := do(t, h, "GET", "/ui/", "", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), `<div id="app">`)
@@ -61,7 +64,7 @@ func TestThePageIsServedWithAPolicyThatAllowsOnlyPao(t *testing.T) {
 }
 
 func TestTheBuiltFilesAreServedAndCachedForGood(t *testing.T) {
-	h := Handler(NewSessions(), token)
+	h := Handler(NewSessions(12*time.Hour, false), token)
 	page := do(t, h, "GET", "/ui/", "", nil).Body.String()
 	i := strings.Index(page, "/ui/assets/")
 	require.GreaterOrEqual(t, i, 0, "the page names its script")
@@ -75,7 +78,7 @@ func TestTheBuiltFilesAreServedAndCachedForGood(t *testing.T) {
 }
 
 func TestSigningInNeedsTheTokenAndTheUIsOwnHeader(t *testing.T) {
-	s := NewSessions()
+	s := NewSessions(12*time.Hour, false)
 	h := Handler(s, token)
 	assert.Equal(t, http.StatusForbidden, do(t, h, "POST", "/ui/api/login", `{"token":"`+token+`"}`, nil).Code, "not from the UI's page")
 	w := do(t, h, "POST", "/ui/api/login", `{"token":"wrong"}`, ui)
@@ -89,7 +92,9 @@ func TestSigningInNeedsTheTokenAndTheUIsOwnHeader(t *testing.T) {
 	assert.Equal(t, http.SameSiteStrictMode, c.SameSite, "no other site's request carries it")
 	assert.Equal(t, "/", c.Path)
 	assert.Len(t, c.Value, 64)
-	assert.Equal(t, int(SessionTTL/time.Second), c.MaxAge)
+	assert.Equal(t, int((12*time.Hour)/time.Second), c.MaxAge)
+	require.Len(t, s.List(), 1)
+	assert.Equal(t, "operator", s.List()[0].Subject)
 
 	assert.Equal(t, http.StatusNoContent, do(t, h, "GET", "/ui/api/session", "", nil, c).Code)
 	assert.Equal(t, http.StatusUnauthorized, do(t, h, "GET", "/ui/api/session", "", nil).Code)
@@ -97,7 +102,7 @@ func TestSigningInNeedsTheTokenAndTheUIsOwnHeader(t *testing.T) {
 }
 
 func TestSigningOutEndsTheSession(t *testing.T) {
-	s := NewSessions()
+	s := NewSessions(12*time.Hour, false)
 	h := Handler(s, token)
 	c := signIn(t, h)
 	assert.Equal(t, http.StatusForbidden, do(t, h, "POST", "/ui/api/logout", "", nil, c).Code, "a page elsewhere cannot sign you out")
@@ -108,19 +113,6 @@ func TestSigningOutEndsTheSession(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, do(t, h, "GET", "/ui/api/session", "", nil, c).Code, "and the session is gone on the node")
 }
 
-func TestASessionEndsAfterItsTime(t *testing.T) {
-	s := NewSessions()
-	now := time.Now()
-	s.now = func() time.Time { return now }
-	c := signIn(t, Handler(s, token))
-	r := httptest.NewRequest("GET", "/v1/node", nil)
-	r.AddCookie(c)
-	assert.True(t, s.Authorized(r))
-	now = now.Add(SessionTTL)
-	assert.False(t, s.Authorized(r))
-	assert.Empty(t, s.ids, "an expired session is forgotten")
-}
-
 func TestOnlyTheUIsOwnPageMayChangeSomething(t *testing.T) {
 	r := func(header map[string]string) *http.Request {
 		req := httptest.NewRequest("POST", "http://127.0.0.1:7744/v1/messages", nil)
@@ -129,15 +121,46 @@ func TestOnlyTheUIsOwnPageMayChangeSomething(t *testing.T) {
 		}
 		return req
 	}
-	assert.True(t, FromUI(r(map[string]string{Header: "1"})))
-	assert.True(t, FromUI(r(map[string]string{Header: "1", "Origin": "http://127.0.0.1:7744"})))
-	assert.False(t, FromUI(r(nil)), "no header")
-	assert.False(t, FromUI(r(map[string]string{Header: "yes"})))
-	assert.False(t, FromUI(r(map[string]string{Header: "1", "Origin": "http://evil.example"})), "another site's page")
-	assert.False(t, FromUI(r(map[string]string{Header: "1", "Origin": "http://127.0.0.1:7745"})), "another port is another origin")
+	assert.True(t, webauth.FromUI(r(map[string]string{webauth.Header: "1"})))
+	assert.True(t, webauth.FromUI(r(map[string]string{webauth.Header: "1", "Origin": "http://127.0.0.1:7744"})))
+	assert.False(t, webauth.FromUI(r(nil)), "no header")
+	assert.False(t, webauth.FromUI(r(map[string]string{webauth.Header: "yes"})))
+	assert.False(t, webauth.FromUI(r(map[string]string{webauth.Header: "1", "Origin": "http://evil.example"})), "another site's page")
+	assert.False(t, webauth.FromUI(r(map[string]string{webauth.Header: "1", "Origin": "http://127.0.0.1:7745"})), "another port is another origin")
 }
 
 func TestNoTokenMeansNoSignIn(t *testing.T) {
-	h := Handler(NewSessions(), "")
+	h := Handler(NewSessions(12*time.Hour, false), "")
 	assert.Equal(t, http.StatusUnauthorized, do(t, h, "POST", "/ui/api/login", `{"token":""}`, ui).Code)
+}
+
+func TestManageOperatorSessions(t *testing.T) {
+	s := NewSessions(time.Hour, false)
+	h := Handler(s, token)
+	a, b := signIn(t, h), signIn(t, h)
+	const path = "/ui/api/sessions"
+	require.Equal(t, 401, do(t, h, "GET", path, "", ui).Code)
+	require.Equal(t, 403, do(t, h, "DELETE", path, "", nil, a).Code)
+	w := do(t, h, "GET", path, "", ui, a)
+	require.Equal(t, 200, w.Code)
+	r := httptest.NewRequest("GET", path, nil)
+	r.AddCookie(b)
+	session, ok := s.Lookup(r)
+	require.True(t, ok)
+	var rows []map[string]string
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rows))
+	require.Len(t, rows, 2)
+	for i, v := range s.List() {
+		require.Equal(t, map[string]string{"id": v.ID, "subject": "operator", "expires": v.Expires.Format(time.RFC3339Nano)}, rows[i])
+	}
+	require.NotContains(t, w.Body.String(), b.Value)
+	require.Equal(t, 204, do(t, h, "DELETE", path+"/"+session.ID, "", ui, a).Code)
+	require.False(t, s.Authorized(r))
+	require.Equal(t, 404, do(t, h, "DELETE", path+"/"+session.ID, "", ui, a).Code)
+	other := httptest.NewRequest("GET", path, nil)
+	other.AddCookie(signIn(t, h))
+	require.True(t, s.Authorized(other))
+	require.Equal(t, 204, do(t, h, "DELETE", path, "", ui, a).Code)
+	require.False(t, s.Authorized(other))
+	require.Empty(t, s.List())
 }

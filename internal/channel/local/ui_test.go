@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/webauth"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 )
 
@@ -22,12 +23,12 @@ import (
 // session's cookie. opts are added to the server's.
 func uiServer(t *testing.T, l Layer, opts ...Option) (string, *http.Cookie) {
 	t.Helper()
-	sessions := webui.NewSessions()
+	sessions := webui.NewSessions(12*time.Hour, false)
 	node := apitypes.NodeJSON{Node: "n1", Build: "abc", Agents: []apitypes.NodeAgentJSON{{Name: "a", Tags: []string{"home"}, Backend: "claude-code", State: "running"}}}
 	_, ts := newServer(t, l, append([]Option{WithSessions(sessions), WithMount(webui.Prefix, webui.Handler(sessions, token)), WithNode(func() apitypes.NodeJSON { return node })}, opts...)...)
 	req, err := http.NewRequest("POST", ts.URL+"/ui/api/login", strings.NewReader(`{"token":"`+token+`"}`))
 	require.NoError(t, err)
-	req.Header.Set(webui.Header, "1")
+	req.Header.Set(webauth.Header, "1")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	_ = resp.Body.Close()
@@ -54,14 +55,14 @@ func send(t *testing.T, method, url, body string, header map[string]string, c *h
 func TestAUISessionIsTheOperatorsAndAChangeMustComeFromItsPage(t *testing.T) {
 	l := &fakeLayer{}
 	url, c := uiServer(t, l)
-	ui := map[string]string{webui.Header: "1"}
+	ui := map[string]string{webauth.Header: "1"}
 
 	assert.Equal(t, http.StatusOK, send(t, "GET", url+"/v1/node", "", nil, c), "a read needs only the session")
 	assert.Equal(t, http.StatusUnauthorized, send(t, "GET", url+"/v1/node", "", nil, nil))
 
 	msg := `{"sender":"human","text":"hi","target":{"kind":"name","value":"a"}}`
 	assert.Equal(t, http.StatusForbidden, send(t, "POST", url+"/v1/messages", msg, nil, c), "the cookie alone changes nothing")
-	assert.Equal(t, http.StatusForbidden, send(t, "POST", url+"/v1/messages", msg, map[string]string{webui.Header: "1", "Origin": "http://evil.example"}, c), "nor from another site's page")
+	assert.Equal(t, http.StatusForbidden, send(t, "POST", url+"/v1/messages", msg, map[string]string{webauth.Header: "1", "Origin": "http://evil.example"}, c), "nor from another site's page")
 	assert.Empty(t, l.inbound)
 	assert.Equal(t, http.StatusOK, send(t, "POST", url+"/v1/messages", msg, ui, c), "from the UI's page it does")
 	assert.Len(t, l.inbound, 1)
@@ -72,11 +73,11 @@ func TestAUISessionIsTheOperatorsAndAChangeMustComeFromItsPage(t *testing.T) {
 }
 
 func TestWithoutSessionsACookieIsNothing(t *testing.T) {
-	sessions := webui.NewSessions()
+	sessions := webui.NewSessions(12*time.Hour, false)
 	_, ts := newServer(t, &fakeLayer{}, WithMount(webui.Prefix, webui.Handler(sessions, token)), WithNode(func() apitypes.NodeJSON { return apitypes.NodeJSON{} }))
 	req, err := http.NewRequest("POST", ts.URL+"/ui/api/login", strings.NewReader(`{"token":"`+token+`"}`))
 	require.NoError(t, err)
-	req.Header.Set(webui.Header, "1")
+	req.Header.Set(webauth.Header, "1")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	_ = resp.Body.Close()
@@ -113,7 +114,7 @@ func keys(m map[string]any) []any {
 
 func TestARestartIsAskedOnlyByTheOperator(t *testing.T) {
 	asked := 0
-	sessions := webui.NewSessions()
+	sessions := webui.NewSessions(12*time.Hour, false)
 	_, ts := newServer(t, &fakeLayer{}, WithRestart(func() { asked++ }), WithSessions(sessions), WithMount(webui.Prefix, webui.Handler(sessions, token)))
 	assert.Equal(t, http.StatusUnauthorized, send(t, "POST", ts.URL+"/v1/node/restart", "", nil, nil))
 	assert.Equal(t, 0, asked)
@@ -122,13 +123,13 @@ func TestARestartIsAskedOnlyByTheOperator(t *testing.T) {
 
 	req, err := http.NewRequest("POST", ts.URL+"/ui/api/login", strings.NewReader(`{"token":"`+token+`"}`))
 	require.NoError(t, err)
-	req.Header.Set(webui.Header, "1")
+	req.Header.Set(webauth.Header, "1")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	c := resp.Cookies()[0]
 	assert.Equal(t, http.StatusForbidden, send(t, "POST", ts.URL+"/v1/node/restart", "", nil, c), "a page elsewhere cannot restart pao")
-	assert.Equal(t, http.StatusAccepted, send(t, "POST", ts.URL+"/v1/node/restart", "", map[string]string{webui.Header: "1"}, c))
+	assert.Equal(t, http.StatusAccepted, send(t, "POST", ts.URL+"/v1/node/restart", "", map[string]string{webauth.Header: "1"}, c))
 	assert.Equal(t, 2, asked)
 }
 

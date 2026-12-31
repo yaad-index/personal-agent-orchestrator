@@ -289,6 +289,7 @@ var rootSettings = map[string]string{
 	"state_dir":        "it changes where pao keeps its state",
 	"tmux_socket":      "it changes the tmux server agents run in",
 	"token_env":        "it changes the variable the local channel's token is read from",
+	"ui":               "it changes operator session lifetime or cookie security",
 	"unattended_tags":  "it changes which tasks run without the gate asking",
 }
 

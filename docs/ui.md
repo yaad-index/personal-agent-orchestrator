@@ -1,6 +1,18 @@
 # The management UI
 
-pao serves its management UI at `/ui` on the same address as its API, `listen` in `pao.yaml`, which is on localhost by default: `http://127.0.0.1:7744/ui/` unless you changed it. Sign in with the node's operator token, the one in the variable `token_env` names. The sign-in lasts 12 hours, or until you sign out or pao restarts.
+pao serves its management UI at `/ui` on the same address as its API, `listen` in `pao.yaml`, which is on localhost by default: `http://127.0.0.1:7744/ui/` unless you changed it. Sign in with the node's operator token, the one in the variable `token_env` names. Sign-in lasts 12 hours by default and ends early if you sign out or pao restarts. To change the lifetime, restart pao after setting `ui.operator_session_ttl` in `pao.yaml` to a duration of at least one second. Zero restores the default.
+
+```yaml
+ui:
+  operator_session_ttl: 2h
+  secure_cookie: true
+```
+
+Behind a TLS-terminating proxy, set `ui.secure_cookie: true` in the same block and restart pao. This forces the Secure flag even when the proxy connects over HTTP. By default only direct TLS requests set the flag.
+
+With an operator session cookie and the `X-Pao-UI: 1` header, use `GET /ui/api/sessions` to list sessions. The JSON array contains objects with `id`, `subject` and `expires` (an RFC 3339 timestamp), ordered by expiry and then ID. Each sign-in creates a separate session with no per-subject limit.
+
+Send `DELETE /ui/api/sessions/{id}` with a listed ID to revoke one (204 on success, 404 for an unknown or expired ID), or `DELETE /ui/api/sessions` to sign out every operator session, including your own.
 
 The docs are in the binary too, at `/docs` on the same address (`http://127.0.0.1:7744/docs/`): the pages of the version that is running, readable with no sign-in and no network beyond the node. A link from a page to a file outside the docs, such as an ADR, is shown as its text.
 
