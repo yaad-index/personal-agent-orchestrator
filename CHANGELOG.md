@@ -5,6 +5,19 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.49.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.48.0...pao-v0.49.0) (2026-12-31)
+
+
+### Features
+
+* **comm:** send private text to a single base-channel handle without storing it ([#1126](https://github.com/yaad-index/personal-agent-orchestrator/issues/1126)) ([55a31c6](https://github.com/yaad-index/personal-agent-orchestrator/commit/55a31c661de73bff3c066e5e9cf3005703e0bd34))
+* **ui:** send resumable file uploads to an agent inbox ([#1110](https://github.com/yaad-index/personal-agent-orchestrator/issues/1110)) ([abca7fd](https://github.com/yaad-index/personal-agent-orchestrator/commit/abca7fd948d4e5e4e64df0348c00aca012a5a63c))
+
+
+### Bug Fixes
+
+* **test:** use webauth.Header in the uploads route test ([#1132](https://github.com/yaad-index/personal-agent-orchestrator/issues/1132)) ([84fd3b5](https://github.com/yaad-index/personal-agent-orchestrator/commit/84fd3b5dc20ba441dd83bfd4f7809a46caba6782))
+
 ## [0.48.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.47.0...pao-v0.48.0) (2026-12-31)
 
 
