@@ -27,8 +27,10 @@ const DefaultSkillsEvery = time.Minute
 // source or else the node's (point 2).
 type skillDeliverer struct {
 	// o gives the configuration in effect, read at each delivery.
-	o   orchestrator
-	ids subjectLister
+	o          orchestrator
+	ids        subjectLister
+	unconfined bool
+	direct     *sync.Map // agent name to []config.Mount
 	// held are the folders mounted in a running agent, its session's memory
 	// folder, and whether it is confined here with any (ADR-0121 point 5).
 	held func(agent string) ([]config.Mount, string, bool)
@@ -103,7 +105,7 @@ func bundleMounts(o config.Orchestrator, p core.Profile, r resolution) ([]config
 			warnings = append(warnings, fmt.Sprintf("agent %q: keeping the tag mount at %s/ instead of mounting the skill folder", p.Name, name))
 			continue
 		}
-		m := config.Mount{Folder: dl.Folder, At: name}
+		m := config.Mount{SkillFolder: true, Folder: dl.Folder, At: name}
 		for _, tag := range p.Tags {
 			if slices.Contains(o.Tags[tag].Skills, name) {
 				m.Tags = append(m.Tags, tag)
@@ -115,46 +117,82 @@ func bundleMounts(o config.Orchestrator, p core.Profile, r resolution) ([]config
 	return ms, warnings
 }
 
+// prepare renders the same bytes for delivery and for the pending comparison.
+// A running sandbox keeps its launch mounts across tag and source edits.
+func (d skillDeliverer) prepare(p core.Profile, r resolution, running bool) ([]skills.Delivery, []string, error) {
+	ms, problems := bundleMounts(d.o(), p, r)
+	if d.unconfined && d.direct != nil {
+		// There is no bind ledger outside confinement. Keep the start paths
+		// until restart so an index edit cannot redirect a running skill.
+		if running {
+			held, _ := d.direct.Load(p.Name)
+			ms, _ = held.([]config.Mount)
+		} else {
+			d.direct.Store(p.Name, ms)
+		}
+	} else if running && d.held != nil && !d.unconfined {
+		ms, _, _ = d.held(p.Name)
+	}
+	paths := config.MountPaths(ms, p.Workdir, d.unconfined)
+	var ready []skills.Delivery
+	for _, dl := range r.ds {
+		if paths[dl.Skill.Name] == "" || d.unconfined {
+			dl.Folder = ""
+		}
+		b, err := dl.Read()
+		if err != nil {
+			return nil, problems, fmt.Errorf("skill %q: %w", dl.Skill.Name, err)
+		}
+		text, err := config.ExpandMounts(string(b), paths, nil)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("agent %q: skill %q was not delivered: %v", p.Name, dl.Skill.Name, err))
+			continue
+		}
+		dl.Content = []byte(text)
+		ready = append(ready, dl)
+	}
+	return ready, problems, nil
+}
+
 // deliver delivers p's skills. sums identify what it delivered, by name; nil
 // when nothing was changed, because the skills could not be looked up. The
 // problems are what the operator should hear of, each about p.
-func (d skillDeliverer) deliver(p core.Profile, running bool) (sums map[string]string, problems []string) {
+func (d skillDeliverer) deliver(p core.Profile, running bool) (sums, text map[string]string, problems []string) {
 	if p.Instructions == "" || p.Workdir == "" {
 		// nowhere to list skills; such an agent carrying any was refused
 		// when it was loaded
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err := d.listMounts(p, running); err != nil {
 		problems = append(problems, fmt.Sprintf("agent %q: its mounted folders are not listed in %s: %v", p.Name, p.Instructions, err))
 	}
 	r := d.resolve(p)
 	if r.problem != "" {
-		return nil, append(problems, r.problem)
+		return nil, nil, append(problems, r.problem)
 	}
 	if len(r.missing) > 0 {
 		problems = append(problems, fmt.Sprintf("agent %q: its tags carry skills in no source it looks in, so they were not delivered: %s", p.Name, strings.Join(r.missing, ", ")))
 	}
-	_, warnings := bundleMounts(d.o(), p, r)
+	ds, warnings, err := d.prepare(p, r, running)
 	problems = append(problems, warnings...)
-	if running && d.held != nil {
-		held, _, _ := d.held(p.Name)
-		for i, dl := range r.ds {
-			if !slices.ContainsFunc(held, func(m config.Mount) bool { return m.At == dl.Skill.Name }) {
-				r.ds[i].Folder = ""
-			}
-		}
-	}
-	res, err := skills.Deliver(p.Workdir, p.Instructions, r.ds)
 	if err != nil {
-		return nil, append(problems, fmt.Sprintf("agent %q: its skills could not be delivered: %v", p.Name, err))
+		return nil, nil, append(problems, fmt.Sprintf("agent %q: %v", p.Name, err))
+	}
+	res, err := skills.Deliver(p.Workdir, p.Instructions, ds)
+	if err != nil {
+		return nil, nil, append(problems, fmt.Sprintf("agent %q: its skills could not be delivered: %v", p.Name, err))
+	}
+	text = map[string]string{}
+	for _, dl := range ds {
+		text[dl.Skill.Name] = string(dl.Content)
 	}
 	if res.Block != nil {
 		problems = append(problems, fmt.Sprintf("agent %q: its skills were copied to %s, but %s was left as it was, so they are not listed there: %v", p.Name, skills.Dir, p.Instructions, res.Block))
 	}
 	if res.Changed {
-		slog.Info("skills delivered", "agent", p.Name, "skills", len(r.ds))
+		slog.Info("skills delivered", "agent", p.Name, "skills", len(ds))
 	}
-	return res.Sums, problems
+	return res.Sums, text, problems
 }
 
 // listMounts lists p's mounted folders, and its memory folder, in the mounts
@@ -165,6 +203,9 @@ func (d skillDeliverer) deliver(p core.Profile, running bool) (sums map[string]s
 func (d skillDeliverer) listMounts(p core.Profile, running bool) error {
 	o := d.o()
 	ms := o.Mounts(p.Tags)
+	if d.unconfined {
+		ms = nil
+	}
 	// Tags naming more than one memory folder do not start.
 	memory, _ := o.MemoryFolder(p.Tags)
 	if running && d.held != nil {
@@ -198,12 +239,16 @@ type skillRefresher struct {
 	notices *notice.Store
 
 	mu   sync.Mutex
+	text map[string]map[string]string
 	last map[string]map[string]string
 	told map[string]string
 }
 
 func newSkillRefresher(d skillDeliverer, reg *registry.Registry, every time.Duration, tell func(context.Context, string), notice func(context.Context, string, string) error) *skillRefresher {
-	return &skillRefresher{d: d, reg: reg, tell: tell, notice: notice, every: every, last: map[string]map[string]string{}, told: map[string]string{}}
+	if d.unconfined {
+		d.direct = &sync.Map{}
+	}
+	return &skillRefresher{d: d, reg: reg, tell: tell, notice: notice, every: every, text: map[string]map[string]string{}, last: map[string]map[string]string{}, told: map[string]string{}}
 }
 
 // atStart delivers p's skills as it starts. Its session reads them fresh, so
@@ -234,6 +279,10 @@ func (r *skillRefresher) refresh(ctx context.Context, name string) {
 func (r *skillRefresher) forget(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.d.direct != nil {
+		r.d.direct.Delete(name)
+	}
+	delete(r.text, name)
 	delete(r.last, name)
 	delete(r.told, name)
 	r.notices.Clear(noticeAgentSkills + name)
@@ -256,7 +305,7 @@ func (r *skillRefresher) run(ctx context.Context) {
 }
 
 func (r *skillRefresher) apply(ctx context.Context, p core.Profile, running bool) {
-	sums, problems := r.d.deliver(p, running)
+	sums, text, problems := r.d.deliver(p, running)
 	said := strings.Join(problems, "\n")
 	if said != r.told[p.Name] {
 		if said != "" {
@@ -270,6 +319,7 @@ func (r *skillRefresher) apply(ctx context.Context, p core.Profile, running bool
 		return
 	}
 	before, seen := r.last[p.Name]
+	r.text[p.Name] = text
 	r.last[p.Name] = sums
 	if !running || !seen {
 		return
@@ -315,7 +365,7 @@ func skillChanges(before, after map[string]string, instructions string) string {
 // state is what was last delivered to the agent named, as delivery's sums
 // by name, and what the operator was last told of its skills; delivered is
 // nil when nothing was delivered to it since pao started or it stopped.
-func (r *skillRefresher) state(name string) (delivered map[string]string, told string) {
+func (r *skillRefresher) state(name string) (delivered, text map[string]string, told string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if sums, ok := r.last[name]; ok {
@@ -324,5 +374,5 @@ func (r *skillRefresher) state(name string) (delivered map[string]string, told s
 			delivered = map[string]string{}
 		}
 	}
-	return delivered, r.told[name]
+	return delivered, r.text[name], r.told[name]
 }

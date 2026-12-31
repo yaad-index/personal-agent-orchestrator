@@ -913,6 +913,7 @@ export interface AgentSkills {
   missing: string[];
   error?: string;
   delivered: string[] | null;
+  delivered_text?: Record<string, string>;
   // pending says what it resolves to now differs from what was last
   // delivered: a skill added, removed, or changed in its description or file.
   pending: boolean;

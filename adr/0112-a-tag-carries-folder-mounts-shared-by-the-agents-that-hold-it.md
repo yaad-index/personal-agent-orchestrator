@@ -1,6 +1,6 @@
 # ADR 0112: A tag carries folder mounts, shared by the agents that hold it
 
-**Status:** Implemented, amended by ADR-0116
+**Status:** Implemented, amended by ADR-0116 and ADR-0158
 
 **Builds on:** 0065 (a tag is a named bundle an agent carries to gain a capability), 0068 (users and agents carry tags, a launch bounded by them), 0099 (an agent runs as its own uid in a mount namespace pao controls), 0006 (temporary agents), 0037 (per-agent run places pao sets up). **Relates to:** the planned "named agent" persistent-home work (track 2), whose persistence rationale this reshapes.
 
@@ -18,7 +18,7 @@ The planned "named agent" lifecycle class existed to give an agent a persistent 
 
 4. **The concurrency hazard is stated, not hidden.** Concurrent writers to a shared folder, especially a git working tree, can corrupt it or lose writes. The concurrent-write opt-in moves the no-collision responsibility to the operator and the agents that share the folder; it does not remove the hazard. It fits narrow, non-overlapping work, not two agents editing the same tree.
 
-5. **A mount tag requires a confined agent.** The mount is a bind into the agent's own mount namespace, which only a confined agent has; an unconfined agent runs directly on the node's filesystem with no private namespace, where a bind would touch the host, a read-only grant could not be enforced, and single-writer could not hold. So pao refuses to start an unconfined agent that carries a mount tag, naming the tag, and the operator either confines the agent or drops the tag. (An unconfined agent that needs a folder already sees the node filesystem; a mount tag is for giving a confined agent scoped access.)
+5. **A mount tag requires a confined agent.** The mount is a bind into the agent's own mount namespace, which only a confined agent has; an unconfined agent runs directly on the node's filesystem with no private namespace, where a bind would touch the host, a read-only grant could not be enforced, and single-writer could not hold. Except as amended by ADR-0158, pao refuses to start an unconfined agent that carries a mount tag, naming the tag, and the operator either confines the agent or drops the tag. (An unconfined agent that needs a folder already sees the node filesystem; a mount tag is for giving a confined agent scoped access.) ADR-0158 permits direct access without a bind when every tag mount is referenced in the environment and allows concurrent writes, and the agent has no memory folder.
 
 6. **pao owns the mount lifecycle.** The mount is set up when a confined agent starts carrying the tag and is removed when the agent no longer holds the tag or at teardown, at once, consistent with how a removed tag pauses a run (0068) and how a secret ends (0109); a leftover mount is cleaned up on teardown.
 

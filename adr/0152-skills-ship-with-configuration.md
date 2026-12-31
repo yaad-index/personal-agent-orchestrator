@@ -1,6 +1,6 @@
 # ADR 0152: Skills ship with the configuration folder
 
-**Status:** Proposed
+**Status:** Proposed, amended by ADR-0158
 
 **Amends** ADR-0070 points 1, 3, 4 and 7. Extends ADR-0135 and follows ADR-0144. Refs #1044.
 

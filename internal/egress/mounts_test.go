@@ -3,6 +3,7 @@ package egress
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -418,4 +419,65 @@ func TestAMountSourceCannotBeAFile(t *testing.T) {
 	require.ErrorContains(t, err, source)
 	assert.Empty(t, spec.Places)
 	assert.FileExists(t, source)
+}
+
+func TestMain(m *testing.M) {
+	if confine.IsInner() {
+		os.Exit(confine.Inner())
+	}
+	os.Exit(m.Run())
+}
+
+func TestMountEnv(t *testing.T) {
+	for _, mode := range []string{"confined", "unconfined"} {
+		t.Run(mode, func(t *testing.T) {
+			e, _ := testPlane(t)
+			e.off = mode == "unconfined"
+			folder := t.TempDir()
+			o := config.Orchestrator{Tags: map[string]config.Bundle{
+				"dev":    {Env: map[string]string{"GOCACHE": "${mount:cache}/go"}},
+				"shared": {Mounts: []config.TagMount{{Folder: folder, At: "cache", Mode: "rw", Concurrent: true}}},
+			}}
+			e.mounts = NewTagMounts(fixed(o))
+			p := core.Profile{Name: "a", Workdir: t.TempDir(), Tags: []string{"dev"}}
+			_, _, err := e.wrap(p, "true", nil)
+			require.ErrorContains(t, err, `GOCACHE: unknown mount "cache"`)
+			p.Tags = append(p.Tags, "shared")
+			const script = `mkdir "$GOCACHE" && touch "$GOCACHE/probe"`
+			cmd, env, err := e.wrap(p, script, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = e.Stop(p.Name) })
+			cache := envVars(env)["GOCACHE"]
+			t.Setenv("GOCACHE", cache)
+			if e.off {
+				require.Equal(t, filepath.Join(folder, "go"), cache)
+				require.NoError(t, exec.Command("sh", "-c", cmd).Run())
+			} else {
+				at := filepath.Join(p.Workdir, "cache")
+				require.Equal(t, filepath.Join(at, "go"), cache)
+				require.Contains(t, cmd, "--place-rw '"+folder+"="+at+"'")
+				self, err := os.Executable()
+				require.NoError(t, err)
+				if err := confine.Available(self); err != nil {
+					t.Skip(err)
+				}
+				spec := confine.Spec{Socket: filepath.Join(e.drv.Dir, p.Name, "proxy.sock"), Mask: []string{folder}, Keep: []string{p.Workdir}, Places: []confine.Place{{From: folder, At: at, Write: true}}, Command: []string{"/bin/sh", "-c", script}}
+				code, err := confine.Run(self, spec)
+				require.NoError(t, err)
+				require.Zero(t, code)
+			}
+			assert.FileExists(t, filepath.Join(folder, "go", "probe"))
+		})
+	}
+}
+
+func TestMountEnvDoesNotBypassMountRestrictions(t *testing.T) {
+	o := mountConfig()
+	o.Tags["dev"] = config.Bundle{Env: map[string]string{"CACHE": "${mount:data}"}}
+	tm := NewTagMounts(fixed(o))
+	for _, tag := range []string{"data-ro", "data-rw"} {
+		p := core.Profile{Name: "a", Tags: []string{"dev", tag}}
+		_, err := tm.launchEnv(p, tm.Of(p.Tags), true)
+		require.ErrorContains(t, err, "outside the sandbox")
+	}
 }

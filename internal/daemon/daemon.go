@@ -447,7 +447,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			// relaunch (ADR-0109). One it gains later is named at its next
 			// start.
 			tags := startTags(agent)
-			env = append(env, orch().EnvOf(tags)...)
 			return append(env, secrets.Env(agent, fileSecrets.Granted(tags))...)
 		}),
 		control.WithCommand(func(p core.Profile) (string, []string, error) {
@@ -622,7 +621,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	egressPl.WatchRefusals(nb.Loader, cfg.Orchestrator, notifyOperator)
 	// An agent's skills are delivered as it starts and kept current while it
 	// runs (ADR-0070 points 4 to 7).
-	skillsRef := newSkillRefresher(skillDeliverer{o: orch, ids: ids, held: egressPl.HeldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
+	skillsRef := newSkillRefresher(skillDeliverer{o: orch, ids: ids, unconfined: opts.Unsandboxed, held: egressPl.HeldMounts}, reg, cmp.Or(opts.SkillsEvery, DefaultSkillsEvery),
 		func(ctx context.Context, text string) {
 			if err := tellOperators(ctx, layer, core.NewNotice(core.NoticeConfigRefused), text); err != nil {
 				slog.Warn("could not tell the operator of an agent's skills", "error", err)

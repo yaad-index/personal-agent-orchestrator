@@ -37,6 +37,7 @@ const heldFile = "mounts.json"
 // tagMounts are the folders tags mount into the confined agents that carry
 // them (ADR-0112), and who holds each read-write.
 type tagMounts struct {
+	envOf         func([]string) []string
 	profileMounts func(core.Profile) []config.Mount
 	users         map[string]string
 	// of gives the mounts a set of tags gives; folders are every folder any
@@ -100,6 +101,7 @@ func (p madePoint) is() bool {
 // NewTagMounts tracks held folders and reads current grants on each change.
 func NewTagMounts(o func() config.Orchestrator) *tagMounts {
 	return &tagMounts{
+		envOf:   func(tags []string) []string { return o().EnvOf(tags) },
 		users:   map[string]string{},
 		Of:      func(tags []string) []config.Mount { return o().Mounts(tags) },
 		Folders: func() []string { return o().MountFolders() },
@@ -135,6 +137,33 @@ func mountTags(ms []config.Mount) string {
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+// launchEnv uses the same destinations as the bind plan. Outside the
+// sandbox only explicitly shared writable folders can be used directly.
+func (t *tagMounts) launchEnv(p core.Profile, ms []config.Mount, off bool) ([]string, error) {
+	paths := config.MountPaths(ms, p.Workdir, off)
+	used := map[string]bool{}
+	env := t.envOf(p.Tags)
+	for i, assignment := range env {
+		key, value, _ := strings.Cut(assignment, "=")
+		expanded, err := config.ExpandMounts(value, paths, used)
+		if err != nil {
+			return nil, fmt.Errorf("agent %q env %s: %w", p.Name, key, err)
+		}
+		env[i] = key + "=" + expanded
+	}
+	if off {
+		for _, m := range ms {
+			if m.SkillFolder {
+				continue
+			}
+			if !used[m.At] || !m.Write || !m.Concurrent || t.memoryOf(p.Tags) != "" {
+				return nil, refuseUnconfined(p, ms)
+			}
+		}
+	}
+	return env, nil
 }
 
 // refuseUnconfined is why an agent that will not be confined may not start

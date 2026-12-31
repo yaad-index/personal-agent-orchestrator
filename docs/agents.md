@@ -233,6 +233,8 @@ skills:
     description: Summarize supplied reports and cite sources; read before any report task.
 ```
 
+A [skill file](tags.md#skills) can use `${mount:reports}` to refer to the absolute path of a mount at `reports`, even after the agent changes directory.
+
 Run `pao spawn claude-opus --tag researcher --tag reports --tag archive`. Chat accepts `/pao spawn claude-opus --tag researcher`. The local API accepts `{"profile":"claude-opus","tags":["researcher"]}` at `POST /v1/temp`. The `spawn_agent` tool accepts the same fields. Browse available names with `list_profiles` or `GET /v1/launch-profiles`.
 
 Each requested tag must be in the node's tags registry and within the caller's authority. The agent also carries a tag of the profile's name, here `claude-opus`, so a task can select a model by tag; see [launch tools and sandbox](tags.md#launch-tools-and-sandbox). A running agent is routed a task by its tags, never by its profile: the profile only picks what a one-off starts. Ownership is recorded separately. A profile cannot select another profile or accept runtime overrides from a task. Add `account`, `share_login`, `inherit`, `levels`, `budget`, `message_prefix` and `compact_policy` directly to the profile when needed. Shared login retains the backend and account restrictions described in [the Codex guide](codex.md).

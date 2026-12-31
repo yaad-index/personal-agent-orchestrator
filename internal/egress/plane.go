@@ -276,6 +276,11 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 	var ms []config.Mount
 	if e.mounts != nil {
 		ms = e.mounts.forProfile(p)
+		tagEnv, err := e.mounts.launchEnv(p, ms, unconfined)
+		if err != nil {
+			return "", nil, err
+		}
+		env = append(tagEnv, env...)
 	}
 	var own backend.HarnessHome
 	hasOwn := false
@@ -297,9 +302,6 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 		}
 		if start.Project != nil {
 			return "", nil, errors.New("agent settings: a provisioned project requires a confined settings mount")
-		}
-		if err := refuseUnconfined(p, ms); err != nil {
-			return "", nil, err
 		}
 		if e.unconfined != nil {
 			if err := e.unconfined(p); err != nil {

@@ -26,7 +26,7 @@ import (
 type Bundle struct {
 	// Loopback permits local listeners in a confined shell.
 	Loopback bool `yaml:"loopback"`
-	// Env holds literal, non-secret variables for the agent session.
+	// Env holds non-secret variables for the agent session.
 	Env map[string]string `yaml:"env"`
 	// Tools are the pao-side names of the tools the tag carries: an upstream
 	// server's tool as "<server>__<tool>", or the exec tool, which listed here
@@ -89,7 +89,7 @@ type Bundle struct {
 	Requires []string `yaml:"requires"`
 }
 
-// EnvOf returns one literal assignment per name. The lexicographically
+// EnvOf returns one raw assignment per name. The lexicographically
 // last tag wins, independent of the order in which tags were granted.
 func (o Orchestrator) EnvOf(tags []string) []string {
 	values := make(map[string]string)
@@ -101,6 +101,55 @@ func (o Orchestrator) EnvOf(tags []string) []string {
 		env = append(env, name+"="+values[name])
 	}
 	return env
+}
+
+// MountPaths indexes the absolute paths visible to the agent by mount target.
+func MountPaths(ms []Mount, workdir string, unconfined bool) map[string]string {
+	paths := make(map[string]string, len(ms))
+	for _, m := range ms {
+		if unconfined {
+			paths[m.At] = m.Folder
+		} else {
+			paths[m.At] = filepath.Join(workdir, m.At)
+		}
+	}
+	return paths
+}
+
+// ExpandMounts resolves only mount references, in one pass so a path
+// containing another reference stays literal. A doubled dollar quotes the prefix.
+func ExpandMounts(value string, paths map[string]string, used map[string]bool) (string, error) {
+	const prefix = "${mount:"
+	var out strings.Builder
+	for {
+		before, rest, found := strings.Cut(value, prefix)
+		if !found {
+			out.WriteString(value)
+			return out.String(), nil
+		}
+		if literal, escaped := strings.CutSuffix(before, "$"); escaped {
+			out.WriteString(literal)
+			out.WriteString(prefix)
+			value = rest
+			continue
+		}
+		out.WriteString(before)
+		at, tail, closed := strings.Cut(rest, "}")
+		if !closed {
+			out.WriteString(prefix)
+			out.WriteString(rest)
+			return out.String(), nil
+		}
+		path, ok := paths[at]
+		if !ok {
+			return "", fmt.Errorf("unknown mount %q", at)
+		}
+		if used != nil {
+			used[at] = true
+		}
+		out.WriteString(path)
+		value = tail
+	}
 }
 
 // Loopback reports whether any carried tag opts into local binding.
@@ -155,6 +204,16 @@ func (ld Loader) checkLaunchTags(path string, o Orchestrator) error {
 			injected[secret.Inject.Env] = true
 		}
 	}
+	// Another tag may provide the mount. Check the actual grants at launch.
+	targets := map[string]string{}
+	for _, bundle := range o.Tags {
+		for _, name := range bundle.Skills {
+			targets[name] = name
+		}
+		for _, m := range bundle.Mounts {
+			targets[m.Target()] = m.Target()
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
 		b := o.Tags[name]
 		for _, key := range slices.Sorted(maps.Keys(b.Env)) {
@@ -163,6 +222,9 @@ func (ld Loader) checkLaunchTags(path string, o Orchestrator) error {
 			}
 			if strings.HasPrefix(key, "PAO_") || injected[key] {
 				return fmt.Errorf("%s: tags.%s.env: %s is reserved for pao or secret injection", path, name, key)
+			}
+			if _, err := ExpandMounts(b.Env[key], targets, nil); err != nil {
+				return fmt.Errorf("%s: tags.%s.env.%s: %w", path, name, key, err)
 			}
 			if strings.ContainsRune(b.Env[key], 0) {
 				return fmt.Errorf("%s: tags.%s.env.%s: value contains NUL", path, name, key)
@@ -300,7 +362,9 @@ const (
 
 // Mount is one folder an agent sees, from the union of its tags' mounts.
 type Mount struct {
-	Folder string
+	// SkillFolder identifies a folder supplied by a skill bundle.
+	SkillFolder bool `json:",omitempty"`
+	Folder      string
 	// At is where in the agent's home it is mounted, relative to the home:
 	// every tag naming the folder names the same place (checked at load).
 	At string
