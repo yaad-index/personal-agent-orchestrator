@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -20,16 +21,18 @@ func (t *Trigger) setAuthority(a task.Authority) {
 func (e *Engine) ReconcileOwnership(ctx context.Context, s *task.Service, revoked task.Revoked) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	ts, err := e.Store.List()
-	if err != nil {
-		return err
+	ts, failures := e.Store.List()
+	if revoked == nil && failures != nil {
+		slog.Warn("skipping unreadable records during migration", "error", failures)
+		failures = nil
 	}
 	for _, t := range ts {
 		var lost string
 		if t.Grantor == "" {
 			a, note, tag, err := s.Upgrade(t.Owner, &t.Maker, t.Task.Tags)
 			if err != nil {
-				return err
+				failures = errors.Join(failures, err)
+				continue
 			}
 			t.setAuthority(a)
 			if note != "" {
@@ -38,7 +41,8 @@ func (e *Engine) ReconcileOwnership(ctx context.Context, s *task.Service, revoke
 			lost = tag
 		} else {
 			if err := t.authority().Validate(); err != nil {
-				return err
+				failures = errors.Join(failures, err)
+				continue
 			}
 			if revoked == nil || t.State != Active {
 				continue
@@ -55,7 +59,8 @@ func (e *Engine) ReconcileOwnership(ctx context.Context, s *task.Service, revoke
 			t.add(Entry{At: e.now(), Text: reason})
 		}
 		if err := e.Store.Put(t); err != nil {
-			return err
+			failures = errors.Join(failures, err)
+			continue
 		}
 		if paused && e.Tell != nil {
 			owner, _ := access.ParseSubject(t.Owner)
@@ -67,5 +72,5 @@ func (e *Engine) ReconcileOwnership(ctx context.Context, s *task.Service, revoke
 	if revoked == nil {
 		e.Store.migrated.Store(true)
 	}
-	return nil
+	return failures
 }

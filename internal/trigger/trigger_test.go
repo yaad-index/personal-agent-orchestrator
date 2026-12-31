@@ -777,3 +777,10 @@ func TestUnschedulingKeepsHowItStartsOtherwise(t *testing.T) {
 	_, err = e.Unschedule("none")
 	assert.ErrorIs(t, err, ErrNotFound)
 }
+
+func TestRejectAgentTemplateOwner(t *testing.T) {
+	_, err := decodeTemplate("watch", []byte("name: watch\nowner: agent:bee\n"))
+	if err == nil || err.Error() != "template owner must be operator or a person" {
+		t.Fatalf("unexpected template error: %v", err)
+	}
+}

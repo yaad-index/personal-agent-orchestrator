@@ -653,7 +653,7 @@ func (d *Dispatcher) pick(t Task, candidates []Candidate, busy map[string]bool) 
 		if !carries(c.Tags, t.Tags) || !d.carriesSecret(c.Tags, t) {
 			continue
 		}
-		if (d.NodeOwner != "" || owner.Kind == access.KindPerson || d.UserOf != nil) && (user == "" || d.UserOf == nil || d.UserOf(c.Name) != user) {
+		if (d.NodeOwner != "" || owner.Kind == access.KindPerson || (owner.Kind == access.KindAgent && d.UserOf != nil)) && (user == "" || d.UserOf == nil || d.UserOf(c.Name) != user) {
 			otherUser = true
 			continue
 		}

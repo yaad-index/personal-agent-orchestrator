@@ -725,3 +725,9 @@ func TestPersonDispatchWithoutNodeOwner(t *testing.T) {
 	assert.Empty(t, got)
 	assert.Contains(t, why, "no matching agent belongs")
 }
+
+func TestOperatorDispatchWithoutNodeOwner(t *testing.T) {
+	d := Dispatcher{Svc: &Service{}, Budget: headroomOf{"": true}, UserOf: func(string) string { return "root" }}
+	got, why := d.pick(Task{Owner: "operator", Tags: []string{"r"}}, []Candidate{{Name: "bee", Tags: []string{"r"}}}, nil)
+	assert.Equal(t, "bee", got, why)
+}

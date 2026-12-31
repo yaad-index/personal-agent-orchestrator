@@ -474,4 +474,6 @@ One-offs can download dependencies and access public services through HTTP and C
 
 The owner is `operator` for the node owner and `person:<name>` for another user. An agent makes work for its user. It appears as both maker and grantor unless it asks to use operator authorization through the gate. A trigger can name an owner in `owner:`. An agent setting its own trigger uses its own user. Direct creation by a person remains disabled.
 
+Trigger templates accept only `operator` or `person:<name>` as owner. Editing a trigger preserves its owner and grantor. To take over an agent-set trigger, remove it and recreate it as operator.
+
 Back up the task and trigger stores before upgrading. Startup rewrites legacy ownership before dispatch or firing. For a missing agent, the operator takes ownership and tagged work pauses for inspection. The old agent remains the grantor. Review the log and paused queue after upgrading. Restoring the backup is necessary to downgrade.

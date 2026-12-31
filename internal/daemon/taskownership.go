@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -20,10 +21,7 @@ type taskGrants struct {
 }
 
 func (g *taskGrants) apply(ctx context.Context, revoked task.Revoked) error {
-	if err := g.triggers.ReconcileOwnership(ctx, g.tasks, revoked); err != nil {
-		return err
-	}
-	return g.tasks.ReconcileOwnership(ctx, revoked)
+	return errors.Join(g.triggers.ReconcileOwnership(ctx, g.tasks, revoked), g.tasks.ReconcileOwnership(ctx, revoked))
 }
 
 func sourceTags(c *config.Config, profile, user string) ([]string, []string) {

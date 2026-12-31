@@ -3,6 +3,8 @@ package task
 import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -71,4 +73,17 @@ func TestOwnershipUpgrade(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReconcilePastUnreadableTask(t *testing.T) {
+	s, _ := service(t, grants{"agent:bee": {tagGrant("agent:bee", "r")}})
+	s.Resolve = func(string) (string, string, string) { return "person:pat", "writer", "pat" }
+	task, err := s.Create(t.Context(), access.Agent("bee"), newTask("r"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(s.Store.Root, FolderOpen, "t-broken.yaml"), []byte("["), 0600))
+	require.NoError(t, s.ReconcileOwnership(t.Context(), nil))
+	require.Error(t, s.ReconcileOwnership(t.Context(), func(Authority, []string) string { return "r" }))
+	got, _, err := s.Store.Get(task.ID)
+	require.NoError(t, err)
+	require.Equal(t, Paused, got.Status)
 }

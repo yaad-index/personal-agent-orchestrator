@@ -19,7 +19,7 @@ const grantsFile = "grants.json"
 // (local.GrantsAPI). A grant may name an agent that does not exist yet, such as a
 // agent still to be spawned.
 type grantsAPI struct {
-	removed func(string) error
+	removed func(subject, tag string) error
 	store   *grants.Store
 	// changed, when set, is told that the grants changed, so what is offered to
 	// connected subjects follows them. It runs in the background: a grant takes
@@ -67,8 +67,8 @@ func (a grantsAPI) AddGrant(_ context.Context, g local.GrantJSON) (local.GrantCh
 
 func (a grantsAPI) RemoveGrant(_ context.Context, g local.GrantJSON) (local.GrantChangeJSON, error) {
 	out, err := a.change(g, a.store.Remove)
-	if err == nil && out.Changed && a.removed != nil {
-		err = a.removed(g.Subject)
+	if err == nil && out.Changed && a.removed != nil && g.Kind == string(access.ResourceAgent) && g.Tag != "" {
+		err = a.removed(g.Subject, g.Tag)
 	}
 	return out, err
 }

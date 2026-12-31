@@ -52,8 +52,12 @@ func decodeTemplate(name string, b []byte) (Trigger, error) {
 	if d.Owner == "" {
 		d.Owner = access.Operator.String()
 	}
-	if _, err := access.ParseSubject(d.Owner); err != nil {
+	owner, err := access.ParseSubject(d.Owner)
+	if err != nil {
 		return Trigger{}, err
+	}
+	if owner.Kind == access.KindAgent {
+		return Trigger{}, errors.New("template owner must be operator or a person")
 	}
 	t := Trigger{Name: name, Owner: d.Owner, Task: d.Task, Signal: d.Signal, Notify: d.Notify, Level: d.Level, State: Active}
 	return t, t.validateDefinition()
@@ -114,9 +118,7 @@ func (s *Store) configured(name, path string) (Trigger, error) {
 	var r runtimeState
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		if owner, err := access.ParseSubject(t.Owner); err == nil && owner.Kind != access.KindAgent {
-			t.Grantor = "operator"
-		}
+		t.Grantor = "operator"
 		t.Created = time.Now()
 		t.add(Entry{At: t.Created, Text: "loaded from configuration"})
 		return t, s.save(path, t)

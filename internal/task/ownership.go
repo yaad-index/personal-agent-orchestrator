@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -79,9 +80,10 @@ type Revoked func(Authority, []string) string
 func (s *Service) ReconcileOwnership(ctx context.Context, revoked Revoked) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entries, err := s.Store.List()
-	if err != nil {
-		return err
+	entries, failures := s.Store.List()
+	if revoked == nil && failures != nil {
+		slog.Warn("skipping unreadable records during migration", "error", failures)
+		failures = nil
 	}
 	for _, e := range entries {
 		t := e.Task
@@ -89,7 +91,8 @@ func (s *Service) ReconcileOwnership(ctx context.Context, revoked Revoked) error
 		if t.Grantor == "" {
 			a, note, tag, err := s.Upgrade(t.Owner, &t.Maker, t.Tags)
 			if err != nil {
-				return err
+				failures = errors.Join(failures, err)
+				continue
 			}
 			t.setAuthority(a)
 			if note != "" {
@@ -98,7 +101,8 @@ func (s *Service) ReconcileOwnership(ctx context.Context, revoked Revoked) error
 			lost = tag
 		} else {
 			if err := t.Authority().Validate(); err != nil {
-				return err
+				failures = errors.Join(failures, err)
+				continue
 			}
 			if revoked == nil || e.Folder != FolderOpen || t.Status.Terminal() || t.Status == Paused {
 				continue
@@ -119,7 +123,8 @@ func (s *Service) ReconcileOwnership(ctx context.Context, revoked Revoked) error
 			t.add(LogEntry{At: s.now(), By: Pao, Kind: EntryStatus, Status: Paused, Text: reason})
 		}
 		if err := s.Store.Put(e.Folder, t); err != nil {
-			return err
+			failures = errors.Join(failures, err)
+			continue
 		}
 		if paused {
 			s.notify(ctx, t, Pao, core.NoticeTaskPaused, reason)
@@ -133,5 +138,5 @@ func (s *Service) ReconcileOwnership(ctx context.Context, revoked Revoked) error
 	if revoked == nil {
 		s.Store.migrated.Store(true)
 	}
-	return nil
+	return failures
 }
