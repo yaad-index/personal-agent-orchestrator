@@ -73,6 +73,15 @@ type Channel interface {
 	Send(ctx context.Context, m core.Message) error
 }
 
+// Broadcaster is a channel that hands every message to everyone following it,
+// whatever conversation the message is for, such as the local channel's
+// streams. It has no private conversation, so pao never sends it text meant
+// for one person alone (SendPrivate).
+type Broadcaster interface {
+	Channel
+	Broadcasts()
+}
+
 // ActionChannel is a channel that shows a message's actions as buttons (ADR-0027
 // point 2). Send draws them; a press comes back as a ChannelInbound marked Press.
 // CloseActions removes the buttons from what the channel showed for the message

@@ -427,7 +427,8 @@ func (s *Service) checkDefined(tags []string) error {
 	return nil
 }
 
-// approve asks the gate about an agent's request. The operator is not asked,
+// approve asks the gate about an agent's request. The operator, and a person
+// reading their own tasks, is not asked,
 // since the gate judges what agents do (ADR-0004), but a deny rule still
 // refuses the operator's request (ADR-0062 point 5).
 func (s *Service) approve(ctx context.Context, who access.Subject, action string, detail any) error {
@@ -439,7 +440,11 @@ func (s *Service) approve(ctx context.Context, who access.Subject, action string
 // caller can tell an act the operator answered for from one a rule allowed.
 // The operator's own act has no decision but an empty one.
 func (s *Service) decide(ctx context.Context, who access.Subject, action string, detail any) (gate.Decision, error) {
-	if who.Kind == access.KindOperator {
+	// A person reads the tasks they own, at the user UI (ADR-0162), as the
+	// operator reads every task: a person is not asked, but a deny rule still
+	// refuses them. What they may read is the readable check's; nothing else
+	// is a person's to do here yet.
+	if who.Kind == access.KindOperator || who.Kind == access.KindPerson && (action == ActionList || action == ActionRead) {
 		if s.Gate == nil {
 			return gate.Decision{}, nil
 		}

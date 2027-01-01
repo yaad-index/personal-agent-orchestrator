@@ -20,7 +20,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -131,17 +130,6 @@ func buildRevision() string {
 		rev += "-dirty"
 	}
 	return rev
-}
-
-// questionsOf is the approval questions waiting on the node, for the UI.
-func questionsOf(p *gate.Pending) func() []apitypes.QuestionJSON {
-	return func() []apitypes.QuestionJSON {
-		out := []apitypes.QuestionJSON{}
-		for _, w := range p.ListFor(access.Operator) {
-			out = append(out, apitypes.QuestionJSON{ID: w.ID, Agent: w.Agent, Tool: w.Tool, Text: w.Text, Asked: w.Asked, Binaries: w.Binaries})
-		}
-		return out
-	}
 }
 
 // launchProfileFailuresOf is the profile files the node leaves out, for the UI to name

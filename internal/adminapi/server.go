@@ -58,11 +58,14 @@ type Server struct {
 	tasks    TasksAPI
 	mounts   []mount
 	sessions *webauth.Sessions
-	profiles ProfilesAPI
-	node     func() apitypes.NodeJSON
-	caveats  func() apitypes.CaveatsJSON
-	restart  func()
-	updates  NodeUpdates
+	// userSessions are people's sign-ins to the user UI, which the admin
+	// may end (ADR-0162).
+	userSessions *webauth.Sessions
+	profiles     ProfilesAPI
+	node         func() apitypes.NodeJSON
+	caveats      func() apitypes.CaveatsJSON
+	restart      func()
+	updates      NodeUpdates
 	// restartCheck, when set, must pass before a restart is asked.
 	restartCheck func() error
 	agentTags    AgentTagger
@@ -175,6 +178,7 @@ func (s *Server) registerRoutes(mux routeRegistrar) {
 	s.registerRejected(mux)
 	s.registerNotices(mux)
 	s.registerIdentity(mux)
+	s.registerUserSessions(mux)
 	s.registerDefaults(mux)
 	s.registerGrants(mux)
 	s.registerStanding(mux)

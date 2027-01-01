@@ -129,6 +129,25 @@ func (s Service) Agents(c reach.Caller) []apitypes.AgentJSON {
 	return out
 }
 
+// LaunchChannels is the channels c may launch an agent onto, by name: for a
+// person the channels they own, the same check Spawn makes; none for a caller
+// who is no person.
+func (s Service) LaunchChannels(c reach.Caller) []string {
+	out := []string{}
+	if c.Person == "" {
+		return out
+	}
+	if s.Owners.Node == c.Person {
+		out = append(out, "local")
+	}
+	for _, ch := range s.Owners.Channels {
+		if owner, ok := s.Owners.Channel(ch.Name); ok && owner == c.Person {
+			out = append(out, ch.Name)
+		}
+	}
+	return out
+}
+
 // Spawn starts an agent for c and returns its name; on ErrNotReady it still
 // returns the name. People need their own channel and a visible profile,
 // without seed, takeover or user. A named chat operator launches as

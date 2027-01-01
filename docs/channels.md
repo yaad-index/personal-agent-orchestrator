@@ -155,6 +155,12 @@ Some things are not affected:
 - an agent's bindings still show its output where they name;
 - the local channel still shows the node's messages, the notices among them at or above the node owner's chat level.
 
+### Sign-in codes for the user UI
+
+A person signs in to the user UI at `/me` with a one-time code pao sends to their private chat (ADR-0162). It goes to their **base channel** only when that is a private conversation with exactly one account of theirs on its service, and never to a group or topic, with no fallback. It is not stored, not logged and not shown to anyone else, and it is not a notice, so the chat level does not hold it back. The local channel shows every message to everyone following it, so pao never sends a code there: a person reached only on the local channel, such as a node owner with no chat, cannot sign in at `/me` and uses the admin UI instead.
+
+The message reads `Your pao sign-in code is 1234-5678. It works once, for 10 minutes.` A person who did not ask for it can ignore it: only someone who reads that chat can use it. Whether a code was sent or not, the sign-in page answers the same, so a name typed there does not show whether it is a person's.
+
 ### Photos, files and voice
 
 A photo, a file, a video or an animation an admitted person sends goes to the channel's agent, or to the agent whose message it answers. pao fetches it through the channel's own connection, so the service's credential never reaches the agent, and keeps it in `<state_dir>/inbox/<agent>/`, readable by pao's user alone, never in the agent's working directory. The agent reads where it is, and the caption on the next line:

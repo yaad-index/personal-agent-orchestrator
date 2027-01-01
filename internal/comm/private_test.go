@@ -125,3 +125,25 @@ func TestSendPrivateRequiresInScopeDestination(t *testing.T) {
 	require.ErrorContains(t, l.SendPrivate(t.Context(), "bob", "secret"), "no private conversation")
 	require.Empty(t, taken(chs))
 }
+
+// broadcastChannel shows every message to all who follow it, as the local
+// channel does, without asking the layer where it goes.
+type broadcastChannel struct {
+	Channel
+	sent *[]string
+}
+
+func (c broadcastChannel) Broadcasts() {}
+
+func (c broadcastChannel) Send(_ context.Context, m core.Message) error {
+	*c.sent = append(*c.sent, m.Text)
+	return nil
+}
+
+func TestSendPrivateNeverHandsABroadcastChannelTheText(t *testing.T) {
+	l, _, chs := permissionSetup(t)
+	var sent []string
+	l.channels = []Channel{broadcastChannel{chs["bobdm"], &sent}}
+	require.ErrorContains(t, l.SendPrivate(t.Context(), "bob", "secret"), "no private conversation")
+	require.Empty(t, sent)
+}

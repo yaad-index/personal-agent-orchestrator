@@ -62,6 +62,7 @@ func (l *Layer) Tell(ctx context.Context, channel, subject string, m core.Messag
 // SendPrivate sends sensitive text to the person's own handle on their base
 // channel. It bypasses storage, notice policy, observers and delivery logs.
 // A group base channel or multiple handles on its provider are refused without fallback.
+// A channel that broadcasts, such as the local one, is refused before it is sent anything.
 // Plain Send avoids recording composite IDs even for a NativeSender. Success means
 // the adapter selected the destination and returned no error, without a delivery receipt.
 func (l *Layer) SendPrivate(ctx context.Context, person, text string) error {
@@ -97,6 +98,11 @@ func (l *Layer) SendPrivate(ctx context.Context, person, text string) error {
 	defer l.routes.Delete(m.ID)
 	for _, c := range l.channels {
 		if c.Name() == ch {
+			// A channel that shows every message to all who follow it would
+			// show the text before the route is looked at (ADR-0162).
+			if _, broadcast := c.(Broadcaster); broadcast {
+				return unreachable
+			}
 			if err := c.Send(ctx, m); err != nil {
 				return errors.New("private send failed")
 			}

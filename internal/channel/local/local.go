@@ -34,7 +34,7 @@ type Channel struct {
 	subs  map[chan core.Message]struct{}
 }
 
-var _ comm.Channel = (*Channel)(nil)
+var _ comm.Broadcaster = (*Channel)(nil)
 
 func New(layer Layer) *Channel {
 	return &Channel{layer: layer, subs: make(map[chan core.Message]struct{})}
@@ -42,6 +42,10 @@ func New(layer Layer) *Channel {
 
 // Name implements comm.Channel.
 func (s *Channel) Name() string { return Source }
+
+// Broadcasts marks the channel as one that shows every message to every
+// stream: it has no private conversation (comm.Broadcaster).
+func (s *Channel) Broadcasts() {}
 
 // Send implements comm.Channel: it hands m to every connected stream. A stream
 // that has fallen too far behind is dropped rather than allowed to block the
