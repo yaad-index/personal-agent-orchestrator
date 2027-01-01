@@ -588,6 +588,9 @@ func TestAnIncompleteHarvestKeepsTheWorkdirAndSaysWhere(t *testing.T) {
 
 	assert.False(t, res.Harvest.Complete)
 	assert.True(t, res.WorkdirKept)
+	left, err := e.m.Left(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []Left{{Name: "tmp-a", Reason: ReasonIncomplete}}, left)
 	assert.DirExists(t, p.Workdir, "work that was not captured is not destroyed")
 	_, ok := e.reg.TempOf("tmp-a")
 	assert.False(t, ok, "the agent is gone; only its files remain")
@@ -1338,6 +1341,14 @@ func TestAnEndWithoutCollectingKeepsAWorkdirItCannotRemove(t *testing.T) {
 	assert.DirExists(t, p.Workdir)
 	require.Len(t, *e.reports, 1)
 	assert.Contains(t, (*e.reports)[0].text, "the workdir was kept at "+p.Workdir)
+	left, err := e.m.Left(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []Left{{Name: "tmp-a", Reason: ReasonRemovalFailed}}, left)
+	require.NoError(t, os.Chmod(locked, 0o700))
+	_, err = e.m.Kill(t.Context(), KillRequest{Name: "tmp-a", Requester: access.Operator, NoCollect: true})
+	require.NoError(t, err)
+	assert.NoFileExists(t, e.m.keptPath("tmp-a"))
+	assert.NoDirExists(t, p.Workdir)
 }
 
 func TestOnlyTheOperatorGivesAnAgentATagCarryingAuto(t *testing.T) {
@@ -1696,4 +1707,21 @@ func TestOwnerKillWithoutCollecting(t *testing.T) {
 	list, err := e.store.List(access.Operator)
 	require.NoError(t, err)
 	require.Empty(t, list)
+}
+
+func TestUnwritableWorkdirRootStillReportsRemovalFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can remove anything")
+	}
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	p := e.spawn(t, "tmp-a")
+	require.NoError(t, os.Chmod(e.prov.Root, 0o500))
+	defer func() { _ = os.Chmod(e.prov.Root, 0o700) }()
+	res, err := e.m.Kill(t.Context(), KillRequest{Name: "tmp-a", Requester: access.Operator})
+	require.NoError(t, err)
+	require.True(t, res.Harvest.Complete)
+	assert.DirExists(t, p.Workdir)
+	left, err := e.m.Left(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []Left{{Name: "tmp-a", Reason: ReasonRemovalFailed}}, left)
 }

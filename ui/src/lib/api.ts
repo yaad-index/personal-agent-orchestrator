@@ -470,14 +470,11 @@ export const kill = (name: string, collect = true) =>
 // its home is copied and it stays as it is (ADR-0121 point 3).
 export const collect = (name: string) => call<Harvest>("POST", `/temp/${encodeURIComponent(name)}/collect`);
 
-// An agent a restart left behind (ADR-0084): pao has no record of it,
-// but its working directory is there, and its session may still run.
+// A kept working directory or an agent left by a restart.
 export interface Left {
   name: string;
   running: boolean;
-  // Why a running session was not taken back: pao has no record of it, or the
-  // agent's profile changed since it began.
-  reason?: "no-record" | "not-verified";
+  reason?: "no-record" | "not-verified" | "kept-harvest-incomplete" | "kept-removal-failed";
 }
 export const leftAgents = () => call<Left[]>("GET", "/temp/left");
 

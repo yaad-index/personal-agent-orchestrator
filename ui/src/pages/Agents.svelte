@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { leftGroups, reasons } from "../lib/left";
   import SendFiles from "../components/SendFiles.svelte";
   import ProfileLabel from "../components/ProfileLabel.svelte";
   import { onMount } from "svelte";
@@ -30,7 +31,7 @@
     return `${days} ${days === 1 ? "day" : "days"} ago`;
   }
 
-  // agents a restart left behind, which pao ends on the operator's word
+  // Kept workdirs and agents left by a restart.
   let left: Left[] = $state([]);
   let tagDefs: Bundle[] = $state.raw([]);
   let rules: Fence[] = $state.raw([]);
@@ -455,17 +456,21 @@
     </ul>
   {/if}
 
-  {#if left.length}
+  {#each leftGroups(left) as { title, kept, rows } (title)}
     <div class="d-card d-card-border bg-base-100">
       <div class="d-card-body gap-2 p-4">
-        <h2 class="text-sm font-semibold">Left by a restart</h2>
-        <p class="text-sm opacity-70">Sessions from before pao last started that pao could not take back. They take no messages, and their names can't be started again until they are ended. Ending one stops its session; its work can be collected first as a harvest.</p>
+        <h2 class="text-sm font-semibold">{title}</h2>
+        {#if kept}
+          <p class="text-sm opacity-70">The agent has ended. End and harvest creates a new harvest even if a previous one completed. End without collect deletes the directory without saving changes.</p>
+        {:else}
+          <p class="text-sm opacity-70">Sessions from before pao last started that pao could not take back. They take no messages, and their names can't be started again until they are ended. Ending one stops its session; its work can be collected first as a harvest.</p>
+        {/if}
         <ul class="flex flex-col gap-1">
-          {#each left as l (l.name)}
+          {#each rows as l (l.name)}
             <li class="flex flex-wrap items-center gap-2">
               <span class="wrap-any font-medium">{l.name}</span>
               <span class={["d-badge d-badge-sm", l.running ? "d-badge-warning" : "d-badge-ghost"]}>{l.running ? "still running" : "stopped"}</span>
-              {#if l.reason}<span class="d-badge d-badge-sm d-badge-outline">{l.reason === "not-verified" ? "could not be verified as the current session" : "no record"}</span>{/if}
+              {#if l.reason}<span class="d-badge d-badge-sm d-badge-outline">{reasons[l.reason]}</span>{/if}
               <button class="d-btn d-btn-xs d-btn-ghost ms-auto text-error" disabled={!!busy} onclick={() => endLeft(l)}>{busy === l.name + "kill" ? "Ending…" : "End and harvest"}</button>
               <button class="d-btn d-btn-xs d-btn-ghost text-error" disabled={!!busy} onclick={() => endLeft(l, false)}>{busy === l.name + "drop" ? "Ending…" : "End without collect"}</button>
             </li>
@@ -473,7 +478,7 @@
         </ul>
       </div>
     </div>
-  {/if}
+  {/each}
 
   <details class="d-collapse d-collapse-arrow d-card-border bg-base-100" open={!!launchFrom || !!profile}>
     <summary class="d-collapse-title text-sm font-semibold">Start an agent</summary>

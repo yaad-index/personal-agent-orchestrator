@@ -197,7 +197,8 @@ type Manager struct {
 	locks map[string]*sync.Mutex
 	// unadopted are the sessions found running at start that pao could not take
 	// back (see Leave). Guarded by mu.
-	unadopted map[string]string
+	unadopted   map[string]string
+	unsavedKept map[string]string // guarded by mu, when the workdir root is unwritable
 }
 
 // SpawnRequest asks for an agent.
@@ -563,6 +564,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, fmt.Errorf("provision workdir: %w", err)
 	}
+	m.recordKept(name, "") // the previous workdir may have been moved away
 	undo := func() { _ = m.Workdirs.Remove(name) }
 	// Its temp folder, beside the workdir, takes what its harness and tools
 	// write to their temp folder, so none of it is left on the host (#1153).
@@ -882,6 +884,7 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 	// Its temp folder is never harvested: it goes once the harvest is taken,
 	// whether or not the workdir is kept.
 	m.removeTemp(req.Name)
+	m.recordKept(req.Name, res.KeptReason())
 	m.Channels.Unbind(req.Name)
 	if err := m.Registry.Remove(req.Name); err != nil {
 		return res, err

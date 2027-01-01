@@ -55,7 +55,7 @@ type SpawnRequestJSON struct {
 	Seed string `json:"seed,omitempty"`
 }
 
-// LeftJSON is an agent a restart left behind (ADR-0084): pao has no
+// LeftJSON describes a kept workdir or an agent a restart left behind (ADR-0084). pao has no
 // record of it, but its workdir is there, and its session may still run. The
 // operator's kill ends it and harvests its workdir.
 //
@@ -65,7 +65,8 @@ type LeftJSON struct {
 	Name    string `json:"name"`
 	Running bool   `json:"running"`
 	// Reason is "no-record" or "not-verified" for a session still running,
-	// empty for a workdir whose session is gone.
+	// "kept-harvest-incomplete" or "kept-removal-failed" for a kept workdir,
+	// and empty for other stopped workdirs.
 	Reason string `json:"reason,omitempty"`
 }
 
