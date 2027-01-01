@@ -211,13 +211,14 @@ func outcome(a Answer) string {
 }
 
 // Answer settles a question for the operator or the agent owner. Only the
-// operator may change policy by remembering an answer.
+// operator may answer for pao’s own acts or change policy by remembering an answer.
 func (p *Pending) Answer(who access.Subject, id string, ans Answer) error {
 	p.mu.Lock()
 	ch, ok := p.waiting[id]
 	if ok && who.Kind != access.KindOperator {
 		w, asked := p.asked[id]
-		ok = asked && who.Kind == access.KindPerson && who.Name != "" && w.Agent != "" && p.Owner != nil && p.Owner(w.Agent) == who.Name && !ans.Remember
+		ok = asked && !strings.HasPrefix(w.Tool, "pao.") && !ans.Remember &&
+			who.Kind == access.KindPerson && who.Name != "" && w.Agent != "" && p.Owner != nil && p.Owner(w.Agent) == who.Name
 	}
 	if ok {
 		if w, asked := p.asked[id]; asked && p.settled != nil {

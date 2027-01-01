@@ -250,6 +250,7 @@ func (c *streamControl) apply(agent string, b savedStream) {
 }
 
 func (c *streamControl) check(agent, viewer string) (*view, error) {
+	// View selects the bound viewer up front. Recheck in case the binding changed.
 	if _, err := c.profile(agent); err != nil {
 		return nil, err
 	}

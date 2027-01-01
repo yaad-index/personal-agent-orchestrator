@@ -406,8 +406,32 @@ func TestOwnerDecisionAttribution(t *testing.T) {
 	d := g.askRed(t.Context(), Request{}, "", "risk")
 	require.Equal(t, "person:owner", d.Via)
 	require.Equal(t, "approved by person:owner for this once", d.Reason)
+	d = g.Confirm(t.Context(), Request{Tool: "tool", Input: []byte("{}")})
+	require.Equal(t, "person:owner", d.Via)
+	a.ans.Remember = true
+	d = g.ask(t.Context(), Request{}, "", func(Scope) error { return nil })
+	require.Equal(t, "person:owner", d.Via)
+	a.ans.Remember = false
 	a.ans.Allow = false
 	d = g.ask(t.Context(), Request{}, "", nil)
 	require.Equal(t, "person:owner", d.Via)
 	require.Equal(t, "denied by person:owner", d.Reason)
+}
+
+func TestOwnerCannotSettleControlPlaneApproval(t *testing.T) {
+	for _, tool := range []string{"pao.node_admin.write", "pao.node_root.write", "pao.fire_trigger", "pao.set_operator_trigger", "pao.create_task"} {
+		t.Run(tool, func(t *testing.T) {
+			n := newNotes()
+			p := NewPending(NotifyFunc(n.notify))
+			p.Owner = func(string) string { return "owner" }
+			out := ask(p, t.Context(), "bee", tool, "{}")
+			waitSent(t, n)
+			id := idIn(t, n.last())
+			for _, allow := range []bool{true, false} {
+				require.ErrorIs(t, p.Answer(access.Person("owner"), id, Answer{Allow: allow}), ErrNoSuchQuestion)
+			}
+			require.NoError(t, p.Answer(access.Operator, id, Answer{Allow: true}))
+			require.Equal(t, Answer{Allow: true, By: access.Operator}, <-out)
+		})
+	}
 }
