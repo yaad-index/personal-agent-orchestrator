@@ -1,6 +1,6 @@
 # ADR 0140: An agent's change on a git-sourced folder is committed and pushed for it
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Builds on:** 0137 (node-admin and node-root tags manage the node itself; every act goes to the gate, and each surface has one writer that refuses before it writes), 0135 (a git-sourced configuration folder syncs, validates before it moves, and rolls back by hand), 0133 (one configuration folder of text files). **Amends:**
 - 0137 point 9: settles its open choice. An agent's configuration act on a git-sourced folder is no longer refused; once allowed and written it is committed for the agent and pushed. The matching entry under 0137's "What this ADR deliberately does NOT decide" is settled by this ADR.

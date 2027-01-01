@@ -1,6 +1,6 @@
 # ADR 0007: Control plane
 
-**Status:** Partially implemented
+**Status:** Implemented
 
 ## Context
 

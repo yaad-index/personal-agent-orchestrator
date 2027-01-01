@@ -1,6 +1,6 @@
 # ADR 0150 — Ask the operator to accept an agent-made task
 
-**Status** Proposed. Requires operator approval. Amends ADR-0073 points 5 and 6 and ADR-0148 points 1–3.
+**Status:** Implemented, amends ADR-0073 points 5 and 6 and ADR-0148 points 1–3
 
 ## Decision
 

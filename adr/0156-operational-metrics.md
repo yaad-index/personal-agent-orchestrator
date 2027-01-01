@@ -1,6 +1,6 @@
 # ADR 0156: Operational metrics on the local listener
 
-**Status:** Proposed
+**Status:** Implemented
 
 Refs #474. Builds on ADR-0005 (the localhost listener and the operator's
 token), ADR-0035 (budget), ADR-0036 (tasks) and ADR-0147 (the node log).

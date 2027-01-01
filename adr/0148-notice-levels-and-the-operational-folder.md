@@ -1,6 +1,6 @@
 # ADR 0148: Notice levels, with every notice kept in a person's operational folder
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Builds on:** 0061 (a task change reaches its owner), 0081 (a person is reached on one channel), 0112 and 0116 (a tag carries folder mounts). **Amends:** 0061's delivery to operators, and the notification routing in the channels docs (a person's notification channel shows every notice of pao's); 0112 point 7, where no part of pao's state may be mounted. **Relates to:** #1040, and #1037 (the node log, ADR-0147), which rotates with the same code.
 

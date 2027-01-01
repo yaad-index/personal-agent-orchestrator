@@ -1,6 +1,6 @@
 # ADR 0149 — Node management covers the operator's whole node
 
-**Status** Proposed. Requires operator approval. Amends ADR-0137 points 1 and 8.
+**Status:** Implemented, amends ADR-0137 points 1 and 8
 
 ## Decision
 

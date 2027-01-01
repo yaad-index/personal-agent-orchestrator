@@ -1,6 +1,6 @@
 # ADR 0146: Configured agents are withdrawn; every agent starts from a profile
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Builds on:** 0065 (profiles are templates, agents are instances), 0121 (running and temporary agents are one launchable instance), 0136 (launch agents from profiles and tags). **Amends:** 0065 point 5 and point 7, where an instance may be listed in configuration; 0058 points 7 and 8 (an agent's log channel); 0130 point 2, where an unconfined configured agent may start on a node that cannot sandbox; 0142, where automatic resume is limited to configured agents and switched per configured name; 0051 and 0093 where they adopt a configured agent apart from a launched one. **Relates to:** #1020.
 

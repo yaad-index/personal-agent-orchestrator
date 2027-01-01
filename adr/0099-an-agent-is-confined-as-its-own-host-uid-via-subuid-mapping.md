@@ -1,6 +1,6 @@
 # ADR 0099: An agent is confined as its own host uid via subuid mapping
 
-**Status:** Proposed (not built)
+**Status:** Proposed
 
 **Amended-by:** ADR-0104 point 4 (this ADR's per-agent uid is hardening that `skip` does not wait on; it is no longer `skip`'s prerequisite)
 

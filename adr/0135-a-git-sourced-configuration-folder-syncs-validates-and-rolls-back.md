@@ -1,6 +1,6 @@
 # ADR 0135: A git-sourced configuration folder syncs, validates before it moves, and rolls back by hand
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Extends** 0133 (the configuration folder) and 0120 (reload). Refs #570, #801.
 

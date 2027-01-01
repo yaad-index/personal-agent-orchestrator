@@ -1,6 +1,6 @@
 # ADR 0141: The client reopens MCP after a pao restart
 
-**Status:** Proposed
+**Status:** Implemented
 
 Builds on ADR-0051 point 3 and ADR-0120. Addresses #554.
 

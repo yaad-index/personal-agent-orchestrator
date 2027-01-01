@@ -1,6 +1,6 @@
 # ADR 0144: A running agent's mounts change only at its next start
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Builds on:** 0112 (a tag carries folder mounts), 0116 (a mount tag may hold the agent's memory folder), 0120 (pao reloads its configuration in place; what an agent is started with applies at its next start, shown pending until then). **Amends:** 0112 point 6, and 0116 point 5 where it rests on it. **Relates to:** #1024.
 

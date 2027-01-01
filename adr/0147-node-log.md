@@ -1,6 +1,6 @@
 # ADR 0147: Node administrators can read the node log
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Amends:** ADR-0137 points 1 and 3. **Relates to:** #1033.
 

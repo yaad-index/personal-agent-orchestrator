@@ -1,6 +1,6 @@
 # ADR 0130: pao is a personal orchestrator
 
-**Status:** Accepted
+**Status:** Partly implemented (the external task system that several installations share is not built)
 
 **Supersedes:** ADR-0039 through ADR-0043, ADR-0004 and ADR-0075. The decisions carried forward from 0004 and the proposal retained from 0075 are recorded below.
 

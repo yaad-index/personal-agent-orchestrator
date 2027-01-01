@@ -1,6 +1,6 @@
 # ADR 0142 – Automatically resume a stale agent at a safe point
 
-**Status:** Proposed
+**Status:** Implemented
 
 Amends ADR-0141 and ADR-0007 for #1018. Builds on ADR-0067 and ADR-0069.
 

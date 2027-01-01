@@ -1,6 +1,6 @@
 # ADR 0151: pao's mark in chat, with a notice's level
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Amends:** ADR-0143 (the echo's mark) and ADR-0148 (how a notice is shown in chat). **Addresses:** #1052.
 

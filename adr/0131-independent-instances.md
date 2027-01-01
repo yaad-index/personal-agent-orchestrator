@@ -1,6 +1,6 @@
 # ADR 0131: Each pao instance runs independently
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Supersedes:** 0013, 0017, 0018 and 0054 (which replaced 0001). Builds on 0059 and 0130. Refs #800.
 
