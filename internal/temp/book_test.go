@@ -113,6 +113,14 @@ func TestRestoreRecordsNodeOwnerForOwnerlessAgent(t *testing.T) {
 	rec, ok := reload(t, b).get("tmp-a")
 	require.True(t, ok)
 	assert.Equal(t, "alice", rec.Profile.User)
+
+	restarted := newEnv(t, map[string]string{"researcher": launchYAML})
+	restarted.m.Book = reload(t, b)
+	restarted.m.NodeOwner = func() string { return "other" }
+	p, ok, err = restarted.m.Restore("tmp-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, rec.Profile.User, p.User, "changing the node owner must not transfer a restored agent")
 }
 
 func TestRestoreWithoutNodeOwner(t *testing.T) {
