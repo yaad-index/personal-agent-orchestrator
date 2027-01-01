@@ -56,7 +56,10 @@ const (
 
 // audience confines a personal approval to an agent and its owner.
 // The zero value denotes a node rule.
-type audience struct{ Owner, Agent string }
+type audience struct {
+	Owner string `json:"owner"`
+	Agent string `json:"agent"`
+}
 
 func (r Rule) appliesTo(a audience) bool {
 	return r.Personal == nil || *r.Personal == a
@@ -480,7 +483,7 @@ func (p *Policy) Remembered() []Rule {
 	// and Forget takes back every copy
 	seen := map[string]bool{}
 	for _, r := range p.rules[:len(p.rules)-p.builtin] {
-		if !r.remembered() {
+		if r.Personal != nil || !r.remembered() {
 			continue
 		}
 		key := r.Tool + "\x00" + r.Match
@@ -497,7 +500,7 @@ func (p *Policy) Remembered() []Rule {
 	return out
 }
 
-// Forget takes back a remembered approval of tool: the one with exactly this
+// Forget takes back a node-wide remembered approval of tool: the one with exactly this
 // match, or with cmd, the command rule for exactly that command with scope.
 // Every copy of it goes, and the file is written before the policy changes, as
 // when it was remembered. It reports whether there was one. Only a remembered
@@ -505,7 +508,7 @@ func (p *Policy) Remembered() []Rule {
 // builtin one is never touched here.
 func (p *Policy) Forget(tool, match string, cmd *action.Command, scope Scope) (bool, error) {
 	same := func(r Rule) bool {
-		if !r.remembered() || r.Tool != tool {
+		if r.Personal != nil || !r.remembered() || r.Tool != tool {
 			return false
 		}
 		if cmd == nil {

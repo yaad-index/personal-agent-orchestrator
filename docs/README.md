@@ -50,6 +50,7 @@ What pao does and does not promise about keeping an agent within bounds is in [S
 
 | What | Page | Issue |
 |---|---|---|
+| List and revoke personal approvals | [tags](tags.md#control-after-launch) | [#1148](https://github.com/yaad-index/personal-agent-orchestrator/issues/1148) |
 | Delegated Codex profiles beyond operator-owned read-only reviews | [backend comparison](multi-runtime.md#compare-workflows) | [#602](https://github.com/yaad-index/personal-agent-orchestrator/issues/602) |
 | Native Codex memory across disposable workers | [backend comparison](multi-runtime.md#compare-workflows) | [#661](https://github.com/yaad-index/personal-agent-orchestrator/issues/661) |
 | Each agent confined under a uid of its own | [permissions](permissions.md) | [#514](https://github.com/yaad-index/personal-agent-orchestrator/issues/514) |

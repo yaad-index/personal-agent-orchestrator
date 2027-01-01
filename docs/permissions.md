@@ -88,7 +88,7 @@ tags:
     mode: plan
 ```
 
-A profile can't set a mode. When the agent's own mode and its tags' modes differ, the most restrictive one wins: plan, then ask, then auto, then skip. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto or skip mode: a launcher other than the operator that spawns an agent with one, is refused.
+A profile can't set a mode. When the agent's own mode and its tags' modes differ, the most restrictive one wins: plan, then ask, then auto, then skip. So adding a tag can only tighten an agent. Only the operator may give an agent a tag that carries auto or skip mode. This restriction applies to tag assignment.
 
 The operator or an owner who [controls the agent](tags.md#control-after-launch) can set its mode while it runs, and it applies from the agent's next call. A question already pending stays as it was put.
 
@@ -99,7 +99,7 @@ The operator or an owner who [controls the agent](tags.md#control-after-launch) 
 
 The mode is kept in the agent's record, so a pao restart takes it back in the mode it was set to.
 
-An agent can be started in a mode: **Mode** on the launch form of the **Agents** page or a profile's page, `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator launches one in auto or skip mode; an agent launching another may give ask or plan.
+An agent can be started in a mode: **Mode** on the launch form of the **Agents** page or a profile's page, `pao spawn --mode auto`, or `mode` in the spawn request. Only the operator can launch in auto or skip mode. After launch, an owner who controls the agent can select auto or skip directly with `/pao mode`. More restrictive tags still apply.
 
 Each of these shows the mode set on the agent and the mode in effect. Where a tag makes them differ, it names the tag, for example "set to auto mode; in effect it is ask, from tag careful". The **Agents** page and `/pao agents` show a mode other than ask.
 

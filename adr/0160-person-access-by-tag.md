@@ -77,10 +77,17 @@ A person sets their own agents' permission modes with `/pao mode`
 and answers their approval questions with `allow`, `always` or
 `deny` on their permission channel. The signed-in user UI at `/me`
 will offer the same answers with #1122. A remembered personal answer
-applies only to that owner and agent. The operator answers for the
-operator's agents and handles node administration.
+follows the owner and agent name, including a later launch under
+the same name by that owner. The operator answers for the operator's
+agents, including the configured node owner's agents even if an older
+record lacks the operator flag.
 
 ## Consequences
+
+Only an operator can launch in auto or skip mode. After launch,
+an owner with control can select either mode directly. This can let
+yellow actions run without a question. More restrictive tags still
+apply.
 
 Approving an action for your own agent can affect other people and
 their agents. An approved command could even stop the entire node.

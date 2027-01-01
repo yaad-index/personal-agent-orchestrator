@@ -464,3 +464,26 @@ func TestPersonalAlwaysStaysWithOwnerAndAgent(t *testing.T) {
 		})
 	}
 }
+
+func TestNodeApprovalsExcludePersonalRules(t *testing.T) {
+	g, _ := newGate(t, "", nil, nil)
+	p := g.Policy
+	owners := []audience{{Owner: "first", Agent: "a"}, {Owner: "second", Agent: "b"}}
+	for _, a := range owners {
+		require.NoError(t, p.remember("Run", "{}", a))
+	}
+	require.Empty(t, p.Remembered())
+	require.NoError(t, p.Remember("Run", "{}"))
+	rules := p.Remembered()
+	require.Len(t, rules, 1)
+	require.Nil(t, rules[0].Personal)
+	changed, err := p.Forget("Run", rules[0].Match, nil, ScopeExact)
+	require.NoError(t, err)
+	require.True(t, changed)
+	_, ok := p.Lookup("Run", "{}")
+	require.False(t, ok)
+	for _, a := range owners {
+		_, ok := p.lookup("Run", "{}", a)
+		require.True(t, ok)
+	}
+}

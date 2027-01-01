@@ -42,8 +42,12 @@ UI is planned for #1122. People have no node login or terminal access.
 
 Use `/pao mode` to change your agent's mode. Answer its gate questions
 on your permission channel with `/pao allow`, `/pao always` or
-`/pao deny`. A remembered answer applies only to that agent while
-you own it. If an admin removes the last eligible tag, you lose
+`/pao deny`. A remembered answer follows your account and the agent
+name. If you reuse the name, the new agent inherits those approvals.
+The node-wide approval list and its forget action exclude personal
+answers ([#1148](https://github.com/yaad-index/personal-agent-orchestrator/issues/1148)).
+
+If an admin removes the last eligible tag, you lose
 control immediately, including the ability to stop your agent.
 
 You can still read any harvest that records you as the owner, even

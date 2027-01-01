@@ -2,9 +2,8 @@
 // list them, spawn and kill them, read a file from one's working directory,
 // get a link to its browser, read and set its permission mode, and read its
 // harvests. Named callers list their own agents and the node admin lists
-// every agent. Other agent operations check access separately. That decision is made here,
-// once, so the chat commands and the admin API both call this and check
-// nothing themselves.
+// every agent. Other agent operations check access separately. Chat also
+// verifies the permission channel before forwarding an answer.
 package agentops
 
 import (

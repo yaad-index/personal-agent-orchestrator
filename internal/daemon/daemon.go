@@ -775,7 +775,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	pending := gate.NewPending(gateNotifier{layer: layer})
 	pending.Owner = userIn(reg)
-	pending.Personal = func(owner string) bool { return !ids.IsOperator(owner) }
+	pending.Personal = func(owner string) bool {
+		admin, _ := tagPolicy.Person(owner)
+		return !admin
+	}
 	pending.MayAnswer = func(owner, agent string) bool {
 		p, _, ok := reg.Lookup(agent)
 		return ok && p.User == owner && access.Allowed(auth, access.Person(owner), access.Lifecycle, access.AgentResource(agent, p.Tags))

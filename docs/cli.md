@@ -140,7 +140,7 @@ In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot s
 | `/pao spawn <profile> [--tag <tag>...] [name] [--take-over] [--seed <harvest\|latest>]` | Start an agent for yourself on this channel. Only operators can use `--take-over` and `--seed`. |
 | `/pao start <agent>`, `/pao stop <agent>`, `/pao restart <agent>` | Change the running state of an agent. |
 | `/pao collect <agent>` | Harvest a stopped agent and leave it registered. |
-| `/pao harvest <id> [path]` | Show the harvest summary or get a file by path. Use the ID from the collect or kill reply. There is no personal harvest list. |
+| `/pao harvest <id> [path]` | Show the harvest summary or get a file by path. Use the ID from the collect or kill reply. There is no personal harvest list. Named operators also see only their own harvests in chat. Use the admin UI or API for ownerless harvests or those of other users. |
 | `/pao kill <agent> [--no-collect]` | End an agent, harvesting it first unless `--no-collect`. |
 | `/pao mode <agent> [ask\|auto\|skip\|plan]` | Show or set an agent's permission mode. |
 | `/pao allow\|always\|deny <question>` | Answer your agent's gate question on your permission channel. The question's buttons do the same. |
