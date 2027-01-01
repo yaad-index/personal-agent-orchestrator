@@ -107,6 +107,8 @@ A node whose `profiles_dir` still holds a profile written the old way, an agent 
 
 To start an agent, expand **Start an agent** on the **Agents** page and choose a profile, its tags, a name and a channel.
 
+On **Agents**, **Kept working directories** lists directories that remain after an agent ends. **Harvest failed or incomplete** means pao created no harvest or the harvest may be missing files. **Removal failed** means pao could not delete the directory. Save any files you need before choosing **End without collect**. **End and harvest** creates a fresh harvest even if an earlier one completed, so it captures changes made since then. If you move a directory away by hand, its sibling marker `.kept-<name>` may remain. pao clears it when it provisions a new working directory for that name. The operator’s `/temp/left` response identifies these entries by `reason` (`kept-harvest-incomplete` or `kept-removal-failed`). **Left by a restart** lists the other entries.
+
 The **Agents** page and `GET /v1/node` report each agent's activity. A running agent starts **active**. Without a delivered message it becomes **unused** after `temp.unused_after` (10 minutes by default), even if it writes output. Once it receives a message, it becomes **idle** after `temp.idle_after` (30 minutes by default) without a delivery or output. Either event makes an idle agent active again. A stopped agent always shows **stopped**.
 
 The `flag` field gives this status. `last_activity` records the latest delivery or output, using startup as the initial time when a running agent has no recorded activity. A stopped agent with no recorded activity has no timestamp. For a session taken back after pao restarts, prior deliveries are unknown: it can become idle based on the last transcript write, or the time pao took it back if no write is available, and it never shows unused. These flags never probe or stop an agent.
@@ -249,7 +251,6 @@ Choose `workdir.files` with relative paths, or `workdir.git` with a URL and opti
 
 **Moving a former-workflow profile.** `pao config migrate-workflows <config>` plans, and with `--apply` does, the reduction of each profile that carries instructions text, tools beyond `Bash` and `Read`, or a sandbox mode: its instructions become a skill, its extra tools and sandbox a tag, and the profile a basic one shared with every other of the same backend, model and account. Triggers and tasks still to run are pointed at the basic profile with the tag added. See the [command](cli.md#reducing-profiles-to-provider-model-pairs). Mounts were never on a profile: they stay on tags.
 
-On **Agents**, **Kept working directories** lists files that remain after an agent ends. **Harvest incomplete** means some files may be missing from the harvest. **Removal failed** means pao could not delete the directory. Save any files you need before choosing **End without collect**. **End and harvest** creates a fresh harvest even if an earlier one completed, so it captures changes made since then. If you move a directory away by hand, its sibling marker `.kept-<name>` may remain. Remove that marker before reusing the name. The operator’s `/temp/left` response identifies these entries by `reason` (`kept-harvest-incomplete` or `kept-removal-failed`). **Left by a restart** lists the other entries.
 
 ### Continuing a harvest
 

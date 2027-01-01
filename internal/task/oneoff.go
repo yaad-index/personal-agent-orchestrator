@@ -48,7 +48,7 @@ type OneOffs interface {
 	// Call starting with the chosen name before starting the sandbox.
 	// Only the explicitly requested task tags are passed to the launch.
 	Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string, starting func(string)) (core.Profile, error)
-	// Kill tears agent down, harvesting first, and returns the harvest's id.
+	// Kill tears agent down, harvesting first, and returns an OneOffResult.
 	// Gone says there was no such agent to kill.
 	// A non-empty transcript is the path of the agent's transcript, kept with
 	// the harvest for audit (#618). TranscriptErr is why that copy failed, nil when it
@@ -353,7 +353,11 @@ func (d *Dispatcher) remove(ctx context.Context, id string) {
 		d.note(id, fmt.Sprintf("one-off %s could not be removed: %v", t.Assignee, err))
 		return
 	}
-	text := fmt.Sprintf("one-off %s removed; its outputs are in harvest %s", t.Assignee, result.Harvest)
+	action := "removed"
+	if result.WorkdirReason != "" {
+		action = "ended"
+	}
+	text := fmt.Sprintf("one-off %s %s; its outputs are in harvest %s", t.Assignee, action, result.Harvest)
 	if result.WorkdirReason != "" {
 		text += "; its workdir was kept because " + result.WorkdirReason
 	}

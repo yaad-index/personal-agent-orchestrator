@@ -289,7 +289,7 @@ func TestAOneOffThatCannotBeToldIsKilledAndTheTaskOpenAgain(t *testing.T) {
 
 func TestAOneOffWhoseTranscriptCouldNotBeKeptSaysSo(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, reason: "the harvest was incomplete", keepErr: errors.New("no such file")}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, keepErr: errors.New("no such file")}
 	g := opGrants("r")
 	g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")}
 	d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
@@ -299,7 +299,22 @@ func TestAOneOffWhoseTranscriptCouldNotBeKeptSaysSo(t *testing.T) {
 	require.NoError(t, err)
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Removed })
 	got := get(t, s, tk.ID)
-	assert.Equal(t, "one-off writer-a removed; its outputs are in harvest h-1; its workdir was kept because the harvest was incomplete; its transcript could NOT be kept for audit: no such file", got.Log[len(got.Log)-1].Text)
+	assert.Equal(t, "one-off writer-a removed; its outputs are in harvest h-1; its transcript could NOT be kept for audit: no such file", got.Log[len(got.Log)-1].Text)
+}
+
+func TestAOneOffReportsWorkdirRemovalFailure(t *testing.T) {
+	fleet := &fakeFleet{}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, reason: "removal failed"}
+	g := opGrants("r")
+	g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")}
+	d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
+	tk := create(t, s, access.Agent("boss"), "r")
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Assignee != "" })
+	_, err := s.Report(context.Background(), access.Agent("writer-a"), tk.ID, Report{Status: Done})
+	require.NoError(t, err)
+	passUntil(t, d, func() bool { return get(t, s, tk.ID).Removed })
+	got := get(t, s, tk.ID)
+	assert.Equal(t, "one-off writer-a ended; its outputs are in harvest h-1; its workdir was kept because removal failed; its transcript is kept with it for audit", got.Log[len(got.Log)-1].Text)
 }
 
 func TestAOneOffIsKilledWhenItsTaskIsOverAndTheHarvestNoted(t *testing.T) {

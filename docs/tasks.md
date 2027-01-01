@@ -23,7 +23,7 @@ pao tasks create --draft --description "Look into the flaky backup."
 pao tasks promote <id>
 ```
 
-When a one-off ends, check the task log for its harvest ID. If pao kept the working directory, the same entry says whether the harvest was incomplete or removal failed. The operator can find it under **Kept working directories** on the [Agents page](agents.md).
+When a one-off ends, check the task log for its harvest ID. If pao kept the working directory, the same entry says whether the harvest was incomplete or removal failed. The operator can find it under **Kept working directories** on the [Agents page](agents.md#agents-in-the-ui).
 
 When an agent reports **blocked**, include the question in that report’s comment. The owner gets one warning. A standing agent can take its next task immediately. pao harvests and removes a one-off and releases its folders. The task waits in **Needs attention** without a timeout, another dispatch or a charge against its attempt limit.
 

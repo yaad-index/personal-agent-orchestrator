@@ -15,7 +15,7 @@ test("kept workdirs are separate from restart leftovers", async () => {
       { title: "Left by a restart", kept: false, rows: [c, d] },
     ]);
     assert.equal(leftGroups([a]).length, 1);
-    assert.equal(reasons[a.reason], "harvest incomplete");
+    assert.equal(reasons[a.reason], "harvest failed or incomplete");
     assert.equal(reasons[b.reason], "removal failed");
   } finally {
     await server.close();

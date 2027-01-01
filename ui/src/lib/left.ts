@@ -1,7 +1,7 @@
 import type { Left } from "./api";
 
 export const reasons = {
-  "kept-harvest-incomplete": "harvest incomplete",
+  "kept-harvest-incomplete": "harvest failed or incomplete",
   "kept-removal-failed": "removal failed",
   "not-verified": "could not be verified as the current session",
   "no-record": "no record",

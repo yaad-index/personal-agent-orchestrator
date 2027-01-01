@@ -317,3 +317,25 @@ func TestFailedOrphanHarvestMarksTheDirectoryIncomplete(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []Left{{Name: "tmp-a", Reason: ReasonIncomplete}}, left)
 }
+
+func TestKeptMarkerClearedOnSpawnOrReclaim(t *testing.T) {
+	for _, action := range []string{"spawn", "reclaim"} {
+		t.Run(action, func(t *testing.T) {
+			e := newEnv(t, map[string]string{"researcher": launchYAML})
+			dir := leftover(t, e, "tmp-a")
+			e.m.recordKept("tmp-a", ReasonRemovalFailed)
+			marker := e.m.keptPath("tmp-a")
+			require.FileExists(t, marker)
+			if action == "spawn" {
+				require.NoError(t, os.Rename(dir, dir+"-moved"))
+				e.spawn(t, "tmp-a")
+			} else {
+				e.m.Sessions = liveSessions()
+				_, done, err := e.m.reclaimHarvest(context.Background(), "tmp-a")
+				require.NoError(t, err)
+				require.True(t, done)
+			}
+			assert.NoFileExists(t, marker)
+		})
+	}
+}
