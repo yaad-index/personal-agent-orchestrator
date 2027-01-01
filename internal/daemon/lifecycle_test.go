@@ -13,6 +13,7 @@ import (
 
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -296,11 +297,11 @@ func TestALaunchedAgentOffersResumeAndKeepsItsLaunch(t *testing.T) {
 		return apitypes.NodeJSON{Agents: []apitypes.NodeAgentJSON{{Name: p.Name, State: "running"}}}
 	})
 	require.False(t, view().Agents[0].CanResume)
-	require.Error(t, api.Resume(t.Context(), p.Name))
+	require.Error(t, api.Resume(t.Context(), access.Operator, p.Name))
 	require.Empty(t, probe.events)
 	id = "conversation"
 	require.True(t, view().Agents[0].CanResume)
-	require.NoError(t, api.Resume(t.Context(), p.Name))
+	require.NoError(t, api.Resume(t.Context(), access.Operator, p.Name))
 	require.Equal(t, []string{"kill agent", "launch agent"}, probe.events)
 	current, ok := reg.TempOf(p.Name)
 	require.True(t, ok)

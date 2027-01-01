@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
@@ -14,33 +15,33 @@ import (
 // TasksAPI is the operator's task operations, under the same checks as every
 // other surface's.
 type TasksAPI interface {
-	Create(ctx context.Context, n apitypes.NewTaskJSON) (apitypes.TaskJSON, error)
-	List(ctx context.Context) ([]apitypes.TaskJSON, error)
-	Get(ctx context.Context, id string) (apitypes.TaskJSON, error)
-	Cancel(ctx context.Context, id, reason string) (apitypes.TaskJSON, error)
+	Create(ctx context.Context, who access.Subject, n apitypes.NewTaskJSON) (apitypes.TaskJSON, error)
+	List(ctx context.Context, who access.Subject) ([]apitypes.TaskJSON, error)
+	Get(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error)
+	Cancel(ctx context.Context, who access.Subject, id, reason string) (apitypes.TaskJSON, error)
 	// Resume makes a paused task open again, once its owner holds its tags.
-	Resume(ctx context.Context, id string) (apitypes.TaskJSON, error)
+	Resume(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error)
 	// Retry puts a failed or canceled task back to open to be dispatched again.
-	Retry(ctx context.Context, id string) (apitypes.TaskJSON, error)
+	Retry(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error)
 	// Dismiss acknowledges a task needing attention, so it no longer needs attention.
-	Dismiss(ctx context.Context, id string) (apitypes.TaskJSON, error)
+	Dismiss(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error)
 	// Comment adds the operator's comment to a task and delivers it to its
 	// assignee (ADR-0072 point 2).
-	Comment(ctx context.Context, id, text string) (apitypes.TaskJSON, error)
+	Comment(ctx context.Context, who access.Subject, id, text string) (apitypes.TaskJSON, error)
 	// Edit changes a task's text (ADR-0072 point 3).
-	Edit(ctx context.Context, id string, e apitypes.EditTaskJSON) (apitypes.TaskJSON, error)
+	Edit(ctx context.Context, who access.Subject, id string, e apitypes.EditTaskJSON) (apitypes.TaskJSON, error)
 	// Release takes a task back from its assignee (ADR-0072 point 4).
-	Release(ctx context.Context, id, reason string) (apitypes.TaskJSON, error)
+	Release(ctx context.Context, who access.Subject, id, reason string) (apitypes.TaskJSON, error)
 	// Accept accepts a task as it stands, turning its standing authorization
 	// back on (ADR-0072 point 6).
-	Accept(ctx context.Context, id string) (apitypes.TaskJSON, error)
+	Accept(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error)
 	// Reject rejects a task the operator has not accepted, canceling it
 	// (ADR-0073 points 5 and 6).
-	Reject(ctx context.Context, id, reason string) (apitypes.TaskJSON, error)
+	Reject(ctx context.Context, who access.Subject, id, reason string) (apitypes.TaskJSON, error)
 	// SetPriority changes a task's priority (ADR-0113 point 5).
-	SetPriority(ctx context.Context, id, priority string) (apitypes.TaskJSON, error)
+	SetPriority(ctx context.Context, who access.Subject, id, priority string) (apitypes.TaskJSON, error)
 	// Promote turns a draft into an open task (ADR-0115 point 3).
-	Promote(ctx context.Context, id string) (apitypes.TaskJSON, error)
+	Promote(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error)
 }
 
 // WithTasks serves the task routes.
@@ -67,7 +68,7 @@ func (s *Server) registerTasks(mux routeRegistrar) {
 }
 
 func (s *Server) promoteTask(w http.ResponseWriter, r *http.Request) {
-	s.taskReply(w)(s.tasks.Promote(r.Context(), r.PathValue("id")))
+	s.taskReply(w)(s.tasks.Promote(r.Context(), access.Operator, r.PathValue("id")))
 }
 
 func (s *Server) commentTask(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +77,7 @@ func (s *Server) commentTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a comment is a JSON object")
 		return
 	}
-	s.taskReply(w)(s.tasks.Comment(r.Context(), r.PathValue("id"), req.Comment))
+	s.taskReply(w)(s.tasks.Comment(r.Context(), access.Operator, r.PathValue("id"), req.Comment))
 }
 
 func (s *Server) priorityTask(w http.ResponseWriter, r *http.Request) {
@@ -85,7 +86,7 @@ func (s *Server) priorityTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a priority change is a JSON object naming the priority")
 		return
 	}
-	s.taskReply(w)(s.tasks.SetPriority(r.Context(), r.PathValue("id"), req.Priority))
+	s.taskReply(w)(s.tasks.SetPriority(r.Context(), access.Operator, r.PathValue("id"), req.Priority))
 }
 
 func (s *Server) editTask(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +95,7 @@ func (s *Server) editTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "an edit is a JSON object")
 		return
 	}
-	s.taskReply(w)(s.tasks.Edit(r.Context(), r.PathValue("id"), req))
+	s.taskReply(w)(s.tasks.Edit(r.Context(), access.Operator, r.PathValue("id"), req))
 }
 
 func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
@@ -103,11 +104,11 @@ func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a release request is a JSON object")
 		return
 	}
-	s.taskReply(w)(s.tasks.Release(r.Context(), r.PathValue("id"), req.Reason))
+	s.taskReply(w)(s.tasks.Release(r.Context(), access.Operator, r.PathValue("id"), req.Reason))
 }
 
 func (s *Server) acceptTask(w http.ResponseWriter, r *http.Request) {
-	s.taskReply(w)(s.tasks.Accept(r.Context(), r.PathValue("id")))
+	s.taskReply(w)(s.tasks.Accept(r.Context(), access.Operator, r.PathValue("id")))
 }
 
 func (s *Server) rejectTask(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +117,7 @@ func (s *Server) rejectTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a reject request is a JSON object")
 		return
 	}
-	s.taskReply(w)(s.tasks.Reject(r.Context(), r.PathValue("id"), req.Reason))
+	s.taskReply(w)(s.tasks.Reject(r.Context(), access.Operator, r.PathValue("id"), req.Reason))
 }
 
 // taskReply writes a task, or the error that stopped the act on it.
@@ -131,7 +132,7 @@ func (s *Server) taskReply(w http.ResponseWriter) func(apitypes.TaskJSON, error)
 }
 
 func (s *Server) resumeTask(w http.ResponseWriter, r *http.Request) {
-	t, err := s.tasks.Resume(r.Context(), r.PathValue("id"))
+	t, err := s.tasks.Resume(r.Context(), access.Operator, r.PathValue("id"))
 	if err != nil {
 		writeError(w, taskStatus(err), err.Error())
 		return
@@ -140,11 +141,11 @@ func (s *Server) resumeTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) retryTask(w http.ResponseWriter, r *http.Request) {
-	s.taskReply(w)(s.tasks.Retry(r.Context(), r.PathValue("id")))
+	s.taskReply(w)(s.tasks.Retry(r.Context(), access.Operator, r.PathValue("id")))
 }
 
 func (s *Server) dismissTask(w http.ResponseWriter, r *http.Request) {
-	s.taskReply(w)(s.tasks.Dismiss(r.Context(), r.PathValue("id")))
+	s.taskReply(w)(s.tasks.Dismiss(r.Context(), access.Operator, r.PathValue("id")))
 }
 
 func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +154,7 @@ func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a cancel request is a JSON object")
 		return
 	}
-	t, err := s.tasks.Cancel(r.Context(), r.PathValue("id"), req.Reason)
+	t, err := s.tasks.Cancel(r.Context(), access.Operator, r.PathValue("id"), req.Reason)
 	if err != nil {
 		writeError(w, taskStatus(err), err.Error())
 		return
@@ -180,7 +181,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a task request is a JSON object")
 		return
 	}
-	t, err := s.tasks.Create(r.Context(), req)
+	t, err := s.tasks.Create(r.Context(), access.Operator, req)
 	if err != nil {
 		writeError(w, taskStatus(err), err.Error())
 		return
@@ -189,7 +190,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
-	out, err := s.tasks.List(r.Context())
+	out, err := s.tasks.List(r.Context(), access.Operator)
 	if err != nil && len(out) == 0 {
 		writeError(w, taskStatus(err), err.Error())
 		return
@@ -206,7 +207,7 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
-	t, err := s.tasks.Get(r.Context(), r.PathValue("id"))
+	t, err := s.tasks.Get(r.Context(), access.Operator, r.PathValue("id"))
 	if err != nil {
 		writeError(w, taskStatus(err), err.Error())
 		return

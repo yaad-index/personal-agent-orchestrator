@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -25,7 +26,9 @@ type listTasks struct {
 	err   error
 }
 
-func (l listTasks) List(context.Context) ([]apitypes.TaskJSON, error) { return l.tasks, l.err }
+func (l listTasks) List(context.Context, access.Subject) ([]apitypes.TaskJSON, error) {
+	return l.tasks, l.err
+}
 
 func TestMetricsAreServedOnlyWhenWiredAndOnlyWithTheToken(t *testing.T) {
 	_, ts := newServer(t, &fakeLayer{})

@@ -35,7 +35,7 @@ func TestChatAgentsListsOnlyWhatTheOperatorMaySee(t *testing.T) {
 		},
 		auth: listOnly{"bee": true, "wasp": true},
 	}
-	got, err := c.Agents(context.Background())
+	got, err := c.Agents(context.Background(), command.By{Operator: true})
 	require.NoError(t, err)
 	assert.Equal(t, []command.Agent{
 		{Name: "bee", Tags: []string{"ops"}, State: "running"},
@@ -43,7 +43,7 @@ func TestChatAgentsListsOnlyWhatTheOperatorMaySee(t *testing.T) {
 	}, got)
 
 	c.auth = nil
-	got, err = c.Agents(context.Background())
+	got, err = c.Agents(context.Background(), command.By{Operator: true})
 	require.NoError(t, err)
 	assert.Len(t, got, 3, "no authorizer is the operator-only fallback, which lets the operator see all")
 
@@ -52,7 +52,7 @@ func TestChatAgentsListsOnlyWhatTheOperatorMaySee(t *testing.T) {
 		return core.Profile{Name: n}, core.Running, n != "hidden"
 	}
 	c.mode = func(string) core.Mode { return core.ModeAuto }
-	got, err = c.Agents(context.Background())
+	got, err = c.Agents(context.Background(), command.By{Operator: true})
 	require.NoError(t, err)
 	modes := map[string]string{}
 	for _, a := range got {
@@ -60,7 +60,7 @@ func TestChatAgentsListsOnlyWhatTheOperatorMaySee(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"bee": "auto", "hidden": "", "wasp": "auto"}, modes)
 	c.mode = func(string) core.Mode { return core.ModeAsk }
-	got, err = c.Agents(context.Background())
+	got, err = c.Agents(context.Background(), command.By{Operator: true})
 	require.NoError(t, err)
 	assert.Empty(t, got[0].Mode, "ask is not shown")
 }

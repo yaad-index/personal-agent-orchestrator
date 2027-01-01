@@ -15,6 +15,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
@@ -84,13 +85,13 @@ func TestTheBrowserCommandGivesALinkOnlyForAnAgentTheOperatorMayAddressWithABrow
 			return p, core.Running, ok
 		}}
 
-	l, err := c.BrowserLink(context.Background(), "vault")
+	l, err := c.BrowserLink(context.Background(), command.By{Operator: true}, "vault")
 	require.NoError(t, err)
 	assert.Equal(t, "http://view.example:6080/v/"+vault+"/", l.URL, "asked by the agent's own handle")
 	assert.Equal(t, time.Unix(1900000000, 0), l.Expires)
 
 	for _, agent := range []string{"fresh", "other", "remote", "nobody"} {
-		_, err := c.BrowserLink(context.Background(), agent)
+		_, err := c.BrowserLink(context.Background(), command.By{Operator: true}, agent)
 		require.Error(t, err, agent)
 		assert.Contains(t, err.Error(), "no browser of agent \""+agent+"\" to show you", "one refusal for every case")
 	}
@@ -98,7 +99,7 @@ func TestTheBrowserCommandGivesALinkOnlyForAnAgentTheOperatorMayAddressWithABrow
 	_, ok := handles.Kept("fresh")
 	assert.False(t, ok, "asking made no handle for an agent that has none")
 
-	_, err = chatCommands{auth: routeTag("home"), profiles: c.profiles}.BrowserLink(context.Background(), "vault")
+	_, err = chatCommands{auth: routeTag("home"), profiles: c.profiles}.BrowserLink(context.Background(), command.By{Operator: true}, "vault")
 	require.Error(t, err, "a node with no view gives no link")
 }
 
@@ -117,7 +118,7 @@ func TestTheBrowserCommandSaysWhenTheServerFailed(t *testing.T) {
 		profiles: func(string) (core.Profile, core.State, bool) {
 			return core.Profile{Name: "vault", Tags: []string{"home"}}, core.Running, true
 		}}
-	_, err = c.BrowserLink(context.Background(), "vault")
+	_, err = c.BrowserLink(context.Background(), command.By{Operator: true}, "vault")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "500")
 }

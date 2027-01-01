@@ -152,9 +152,7 @@ func (nb nodeBackends) profileNotes(o config.Orchestrator, set *launch.Set) ([]s
 	return notes, nil
 }
 
-// tempAPI is the operator's view of the Manager and the harvest store, in the
-// shape the local channel serves. The channel's bearer token identifies the
-// operator, so every call is made as the operator.
+// tempAPI translates agent and harvest operations for the requesting subject.
 type tempAPI struct {
 	auth  access.Authorizer
 	reg   *registry.Registry
@@ -196,13 +194,19 @@ func translate(err error) error {
 	return err
 }
 
-func (a tempAPI) Spawn(ctx context.Context, sr apitypes.SpawnRequestJSON) (string, error) {
-	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Profile: sr.Profile, Name: sr.Name, Channel: sr.Channel, Tags: sr.Tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Mode: core.Mode(sr.Mode), Checkout: sr.Checkout, Requester: access.Operator})
+func (a tempAPI) Spawn(ctx context.Context, who access.Subject, sr apitypes.SpawnRequestJSON) (string, error) {
+	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Profile: sr.Profile, Name: sr.Name, Channel: sr.Channel, Tags: sr.Tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Mode: core.Mode(sr.Mode), Checkout: sr.Checkout, Requester: who})
 	return p.Name, translate(err)
 }
 
-func (a tempAPI) Kill(ctx context.Context, name string, noCollect bool) (apitypes.KillJSON, error) {
-	res, err := a.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: access.Operator, NoCollect: noCollect})
+func (a tempAPI) Kill(ctx context.Context, who access.Subject, name string, noCollect bool) (apitypes.KillJSON, error) {
+	if who.Kind == access.KindPerson {
+		p, _, ok := a.reg.Lookup(name)
+		if !ok || !ownsAgent(who, p.User) {
+			return apitypes.KillJSON{}, apitypes.ErrNotFound
+		}
+	}
+	res, err := a.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: who, NoCollect: noCollect})
 	if err != nil {
 		return apitypes.KillJSON{}, translate(err)
 	}
@@ -211,15 +215,18 @@ func (a tempAPI) Kill(ctx context.Context, name string, noCollect bool) (apitype
 
 // Collect harvests a stopped agent the operator launched on this node,
 // leaving it as it is (ADR-0121 point 3).
-func (a tempAPI) Collect(ctx context.Context, name string) (harvest.Manifest, error) {
-	m, err := a.mgr.Collect(ctx, name, access.Operator)
+func (a tempAPI) Collect(ctx context.Context, who access.Subject, name string) (harvest.Manifest, error) {
+	m, err := a.mgr.Collect(ctx, name, who)
 	if err != nil {
 		return harvest.Manifest{}, translate(err)
 	}
 	return m, nil
 }
 
-func (a tempAPI) Left(ctx context.Context) ([]apitypes.LeftJSON, error) {
+func (a tempAPI) Left(ctx context.Context, who access.Subject) ([]apitypes.LeftJSON, error) {
+	if who.Kind != access.KindOperator {
+		return nil, apitypes.ErrForbidden
+	}
 	left, err := a.mgr.Left(ctx)
 	if err != nil {
 		return nil, err
@@ -231,11 +238,11 @@ func (a tempAPI) Left(ctx context.Context) ([]apitypes.LeftJSON, error) {
 	return out, nil
 }
 
-func (a tempAPI) Agents() []apitypes.AgentJSON {
+func (a tempAPI) Agents(who access.Subject) []apitypes.AgentJSON {
 	var out []apitypes.AgentJSON
 	for _, s := range a.mgr.List() {
 		p, _, _ := a.reg.Lookup(s.Name)
-		if !access.Allowed(a.auth, access.Operator, access.List, access.AgentResource(s.Name, p.Tags)) {
+		if !ownsAgent(who, p.User) || !access.Allowed(a.auth, who, access.List, access.AgentResource(s.Name, p.Tags)) {
 			continue
 		}
 		out = append(out, apitypes.AgentJSON{
@@ -246,28 +253,28 @@ func (a tempAPI) Agents() []apitypes.AgentJSON {
 	return out
 }
 
-func (a tempAPI) Harvests(_ context.Context) ([]harvest.Manifest, error) {
-	ms, err := a.store.List(access.Operator)
+func (a tempAPI) Harvests(_ context.Context, who access.Subject) ([]harvest.Manifest, error) {
+	ms, err := a.store.List(who)
 	return ms, translate(err)
 }
 
-func (a tempAPI) Lineage(_ context.Context, profile string) ([]harvest.Manifest, error) {
-	ms, err := a.store.Lineage(access.Operator, profile)
+func (a tempAPI) Lineage(_ context.Context, who access.Subject, profile string) ([]harvest.Manifest, error) {
+	ms, err := a.store.Lineage(who, profile)
 	return ms, translate(err)
 }
 
-func (a tempAPI) Harvest(_ context.Context, id string) (harvest.Manifest, error) {
-	m, err := a.store.Get(access.Operator, id)
+func (a tempAPI) Harvest(_ context.Context, who access.Subject, id string) (harvest.Manifest, error) {
+	m, err := a.store.Get(who, id)
 	return m, translate(err)
 }
 
-func (a tempAPI) HarvestFile(_ context.Context, id, path string) ([]byte, error) {
-	b, err := a.store.Read(access.Operator, id, path)
+func (a tempAPI) HarvestFile(_ context.Context, who access.Subject, id, path string) ([]byte, error) {
+	b, err := a.store.Read(who, id, path)
 	return b, translate(err)
 }
 
-func (a tempAPI) DeleteHarvest(_ context.Context, id string) error {
-	return translate(a.store.Delete(access.Operator, id))
+func (a tempAPI) DeleteHarvest(_ context.Context, who access.Subject, id string) error {
+	return translate(a.store.Delete(who, id))
 }
 
 // launchedBy reports whether s launched the agent of that name, which

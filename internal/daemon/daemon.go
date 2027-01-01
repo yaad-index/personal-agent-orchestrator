@@ -757,6 +757,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return fmt.Errorf("sweep exec runs: %w", err)
 	}
 	pending := gate.NewPending(gateNotifier{layer: layer})
+	pending.Owner = userIn(reg)
 	pending.OnSettled(answeredAt(reg, time.Now))
 	decider := pending
 	// An agent with a compact policy is watched beside its menus, and

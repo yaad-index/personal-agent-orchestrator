@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -255,7 +256,7 @@ func TestADeniedGateQuestionStartsSilenceAfresh(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool { return len(w.gates.List()) == 1 }, 5*time.Second, time.Millisecond)
 	w.wait(90 * time.Second)
-	require.NoError(t, w.gates.Answer(w.gates.List()[0].ID, gate.Answer{}))
+	require.NoError(t, w.gates.Answer(access.Operator, w.gates.List()[0].ID, gate.Answer{}))
 	assert.False(t, w.unresponsive(), "answered, and its asker not yet told")
 	<-asked
 	assert.False(t, w.unresponsive())

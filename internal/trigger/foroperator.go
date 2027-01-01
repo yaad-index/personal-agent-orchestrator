@@ -317,6 +317,9 @@ func how(answered bool, d gate.Decision) string {
 	if via == "" {
 		via = "the gate"
 	}
+	if strings.HasPrefix(via, "person:") {
+		return fmt.Sprintf("approved by %s (not the operator)", via)
+	}
 	return fmt.Sprintf("allowed by %s without asking (%s)", via, d.Reason)
 }
 

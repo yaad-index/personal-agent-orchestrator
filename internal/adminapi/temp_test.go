@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
@@ -44,42 +45,45 @@ type fakeTemp struct {
 	gotPath          string
 }
 
-func (f *fakeTemp) Spawn(_ context.Context, req apitypes.SpawnRequestJSON) (string, error) {
+func (f *fakeTemp) Spawn(_ context.Context, who access.Subject, req apitypes.SpawnRequestJSON) (string, error) {
 	f.gotSpawn = [3]string{req.Profile, req.Name, req.Channel}
 	f.gotTags = req.Tags
 	f.gotUser = req.User
 	f.gotSeed = req.Seed
 	return f.spawnName, f.spawnErr
 }
-func (f *fakeTemp) Kill(_ context.Context, name string, noCollect bool) (apitypes.KillJSON, error) {
+func (f *fakeTemp) Kill(_ context.Context, who access.Subject, name string, noCollect bool) (apitypes.KillJSON, error) {
 	f.gotKill = name
 	f.gotNoCollect = noCollect
 	return f.killRes, f.killErr
 }
-func (f *fakeTemp) Collect(_ context.Context, name string) (harvest.Manifest, error) {
+func (f *fakeTemp) Collect(_ context.Context, who access.Subject, name string) (harvest.Manifest, error) {
 	f.gotCollect = name
 	return f.harvest, f.err
 }
-func (f *fakeTemp) Agents() []apitypes.AgentJSON { return f.agents }
-func (f *fakeTemp) Left(context.Context) ([]apitypes.LeftJSON, error) {
+func (f *fakeTemp) Agents(access.Subject) []apitypes.AgentJSON { return f.agents }
+func (f *fakeTemp) Left(context.Context, access.Subject) ([]apitypes.LeftJSON, error) {
 	return f.left, f.err
 }
-func (f *fakeTemp) Harvests(_ context.Context) ([]harvest.Manifest, error) {
+func (f *fakeTemp) Harvests(_ context.Context, who access.Subject) ([]harvest.Manifest, error) {
 	return f.harvests, f.err
 }
-func (f *fakeTemp) Lineage(_ context.Context, profile string) ([]harvest.Manifest, error) {
+func (f *fakeTemp) Lineage(_ context.Context, who access.Subject, profile string) ([]harvest.Manifest, error) {
 	f.gotLaunchProfile = profile
 	return f.harvests, f.err
 }
-func (f *fakeTemp) Harvest(_ context.Context, id string) (harvest.Manifest, error) {
+func (f *fakeTemp) Harvest(_ context.Context, who access.Subject, id string) (harvest.Manifest, error) {
 	f.gotID = id
 	return f.harvest, f.err
 }
-func (f *fakeTemp) HarvestFile(_ context.Context, id, path string) ([]byte, error) {
+func (f *fakeTemp) HarvestFile(_ context.Context, who access.Subject, id, path string) ([]byte, error) {
 	f.gotID, f.gotPath = id, path
 	return f.file, f.err
 }
-func (f *fakeTemp) DeleteHarvest(_ context.Context, id string) error { f.gotID = id; return f.err }
+func (f *fakeTemp) DeleteHarvest(_ context.Context, who access.Subject, id string) error {
+	f.gotID = id
+	return f.err
+}
 func tempServer(t *testing.T, f *fakeTemp) (*client.Client, string) {
 	t.Helper()
 	_, ts := newServer(t, &fakeLayer{}, WithTemp(f))

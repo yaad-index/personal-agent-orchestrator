@@ -286,7 +286,7 @@ func TestLettingABindingGoDropsItsView(t *testing.T) {
 func TestTheOperatorsStreamIsTheOperatorsViewAndAViewerMismatchIsAConflict(t *testing.T) {
 	r := newStreamRig(t)
 	api := streamAPI{streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "alice"}}, node: "alice"}}
-	require.NoError(t, api.SetStream(context.Background(), "bee", "chat", 2))
+	require.NoError(t, api.SetStream(context.Background(), access.Operator, "bee", "chat", 2))
 	_, viewer := r.sc.views.info("bee")
 	assert.Equal(t, operatorViewer, viewer, "the view is the operator's, so no one else's control takes")
 
@@ -489,7 +489,7 @@ func TestTaskOutputStreamRedirect(t *testing.T) {
 		require.NoError(t, err)
 	}
 	send("first")
-	require.NoError(t, api.SetStream(t.Context(), "worker", "chat", 1))
+	require.NoError(t, api.SetStream(t.Context(), access.Operator, "worker", "chat", 1))
 	send("second")
 	require.NoError(t, r.layer.Bind("worker", "local"))
 	r.sc.restore()
@@ -500,8 +500,23 @@ func TestTaskOutputStreamRedirect(t *testing.T) {
 	o.channels[0].Owner = "other"
 	r.sc.restore()
 	require.Empty(t, r.sc.saved.all())
-	require.Error(t, api.SetStream(t.Context(), "worker", "chat", 1))
+	require.Error(t, api.SetStream(t.Context(), access.Operator, "worker", "chat", 1))
 	o.channels[0].Owner = "owner"
 	send("fourth")
 	require.Equal(t, []string{"first", "fourth"}, r.local.texts())
+}
+
+const operatorViewer = "operator"
+
+func TestStreamKeepsTheCallerAsViewer(t *testing.T) {
+	r := newStreamRig(t)
+	api := streamAPI{auth: allowOnly(access.Watch), streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "alice"}}}}
+	owner := access.Person("alice")
+	ctx := t.Context()
+	require.NoError(t, api.SetStream(ctx, owner, "bee", "chat", 2))
+	_, viewer := r.sc.views.info("bee")
+	require.Equal(t, owner.String(), viewer)
+	require.ErrorIs(t, api.View(ctx, access.Person("other"), "bee", "pause", 0, 0), apitypes.ErrNotFound)
+	require.NoError(t, api.View(ctx, owner, "bee", "pause", 0, 0))
+	require.NoError(t, api.View(ctx, access.Operator, "bee", "resume", 0, 0))
 }

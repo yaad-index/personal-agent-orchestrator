@@ -77,15 +77,15 @@ func (a *taskAcceptance) Settled(t task.Task, outcome string) {
 	}()
 }
 
-func (a *taskAcceptance) answer(ctx context.Context, id string, ans gate.Answer) error {
+func (a *taskAcceptance) answer(ctx context.Context, who access.Subject, id string, ans gate.Answer) error {
 	t, _, err := a.tasks.Store.Get(id)
 	if err != nil || ans.Remember || !t.AwaitsAcceptance || t.Maker == "" || t.Trigger != "" {
 		return gate.ErrNoSuchQuestion
 	}
 	if ans.Allow {
-		_, err := a.tasks.Accept(ctx, access.Operator, id)
+		_, err := a.tasks.Accept(ctx, who, id)
 		return err
 	}
-	_, err = a.tasks.Reject(ctx, access.Operator, id, ans.Reason)
+	_, err = a.tasks.Reject(ctx, who, id, ans.Reason)
 	return err
 }

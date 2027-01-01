@@ -439,7 +439,7 @@ func (s *Service) authorized(ctx context.Context, who access.Subject, out Outcom
 		return
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s was authorized on the node for %s, %s, so no one saw it. It is not done yet; its outcome follows.", out.Action, who.String(), how)
+	fmt.Fprintf(&b, "%s was authorized on the node for %s, %s, without operator confirmation. It is not done yet; its outcome follows.", out.Action, who.String(), how)
 	writeDetail(&b, out.Detail)
 	s.Warn(ctx, core.NoticeNodeChange, b.String())
 }
@@ -538,7 +538,7 @@ func (s *Service) record(ctx context.Context, who access.Subject, out Outcome, c
 		return
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s was done to the node by %s, %s, so no one saw it.", out.Action, who.String(), how)
+	fmt.Fprintf(&b, "%s was done to the node by %s, %s, without operator confirmation.", out.Action, who.String(), how)
 	for _, c := range changes {
 		fmt.Fprintf(&b, "\n%s\nwas:\n%s\nnow:\n%s", c.Where, orNone(c.Before), orNone(c.After))
 	}
@@ -562,6 +562,9 @@ func allowedBy(d gate.Decision) string {
 	via := strings.TrimSpace(d.Via)
 	if via == "" {
 		via = "the gate"
+	}
+	if strings.HasPrefix(via, "person:") {
+		return fmt.Sprintf("approved by %s (not the operator)", via)
 	}
 	return fmt.Sprintf("allowed by %s without asking (%s)", via, d.Reason)
 }

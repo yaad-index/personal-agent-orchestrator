@@ -32,8 +32,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 )
 
-// taskAPI is the task service as the local channel serves it. The channel's
-// bearer token identifies the operator, so every call is made as the operator.
+// taskAPI translates requests for the task service, which checks access.
 type taskAPI struct {
 	svc *task.Service
 	// live, when set, says whether a task's assignee has gone quiet.
@@ -50,16 +49,16 @@ func (a taskAPI) view(t task.Task, folder string) apitypes.TaskJSON {
 
 var _ adminapi.TasksAPI = taskAPI{}
 
-func (a taskAPI) Create(ctx context.Context, n apitypes.NewTaskJSON) (apitypes.TaskJSON, error) {
-	t, err := a.svc.Create(ctx, access.Operator, task.New{OutputChannel: n.OutputChannel, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Profile: n.Profile, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk, Priority: n.Priority, Draft: n.Draft})
+func (a taskAPI) Create(ctx context.Context, who access.Subject, n apitypes.NewTaskJSON) (apitypes.TaskJSON, error) {
+	t, err := a.svc.Create(ctx, who, task.New{OutputChannel: n.OutputChannel, Title: n.Title, Description: n.Description, Done: n.Done, How: n.How, Profile: n.Profile, Tags: n.Tags, Parent: n.Parent, Attachments: n.Attachments, StillAsk: n.StillAsk, Priority: n.Priority, Draft: n.Draft})
 	if err != nil {
 		return apitypes.TaskJSON{}, err
 	}
 	return apitypes.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
 }
 
-func (a taskAPI) List(ctx context.Context) ([]apitypes.TaskJSON, error) {
-	es, err := a.svc.List(ctx, access.Operator)
+func (a taskAPI) List(ctx context.Context, who access.Subject) ([]apitypes.TaskJSON, error) {
+	es, err := a.svc.List(ctx, who)
 	var out []apitypes.TaskJSON
 	for _, e := range es {
 		out = append(out, a.view(e.Task, e.Folder))
@@ -67,40 +66,40 @@ func (a taskAPI) List(ctx context.Context) ([]apitypes.TaskJSON, error) {
 	return out, err
 }
 
-func (a taskAPI) Get(ctx context.Context, id string) (apitypes.TaskJSON, error) {
-	e, err := a.svc.Get(ctx, access.Operator, id)
+func (a taskAPI) Get(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error) {
+	e, err := a.svc.Get(ctx, who, id)
 	if err != nil {
 		return apitypes.TaskJSON{}, err
 	}
 	return a.view(e.Task, e.Folder), nil
 }
 
-func (a taskAPI) Cancel(ctx context.Context, id, reason string) (apitypes.TaskJSON, error) {
-	t, err := a.svc.Cancel(ctx, access.Operator, id, reason)
+func (a taskAPI) Cancel(ctx context.Context, who access.Subject, id, reason string) (apitypes.TaskJSON, error) {
+	t, err := a.svc.Cancel(ctx, who, id, reason)
 	if err != nil {
 		return apitypes.TaskJSON{}, err
 	}
 	return apitypes.TaskJSON{Task: t, Folder: task.FolderArchive}, nil
 }
 
-func (a taskAPI) Resume(ctx context.Context, id string) (apitypes.TaskJSON, error) {
-	t, err := a.svc.Resume(ctx, access.Operator, id)
+func (a taskAPI) Resume(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error) {
+	t, err := a.svc.Resume(ctx, who, id)
 	if err != nil {
 		return apitypes.TaskJSON{}, err
 	}
 	return apitypes.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
 }
 
-func (a taskAPI) Retry(ctx context.Context, id string) (apitypes.TaskJSON, error) {
-	t, err := a.svc.Retry(ctx, access.Operator, id)
+func (a taskAPI) Retry(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error) {
+	t, err := a.svc.Retry(ctx, who, id)
 	if err != nil {
 		return apitypes.TaskJSON{}, err
 	}
 	return apitypes.TaskJSON{Task: t, Folder: task.FolderOpen}, nil
 }
 
-func (a taskAPI) Dismiss(ctx context.Context, id string) (apitypes.TaskJSON, error) {
-	t, err := a.svc.Dismiss(ctx, access.Operator, id, a.live)
+func (a taskAPI) Dismiss(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error) {
+	t, err := a.svc.Dismiss(ctx, who, id, a.live)
 	if err != nil {
 		return apitypes.TaskJSON{}, err
 	}
@@ -111,36 +110,36 @@ func (a taskAPI) Dismiss(ctx context.Context, id string) (apitypes.TaskJSON, err
 	return a.view(t, folder), nil
 }
 
-func (a taskAPI) Comment(ctx context.Context, id, text string) (apitypes.TaskJSON, error) {
-	return entry(a.svc.Comment(ctx, access.Operator, id, text))
+func (a taskAPI) Comment(ctx context.Context, who access.Subject, id, text string) (apitypes.TaskJSON, error) {
+	return entry(a.svc.Comment(ctx, who, id, text))
 }
 
-func (a taskAPI) Edit(ctx context.Context, id string, e apitypes.EditTaskJSON) (apitypes.TaskJSON, error) {
-	return entry(a.svc.EditTask(ctx, access.Operator, id, task.Edit{Title: e.Title, Description: e.Description, Done: e.Done, How: e.How, Profile: e.Profile, Tags: e.Tags}))
+func (a taskAPI) Edit(ctx context.Context, who access.Subject, id string, e apitypes.EditTaskJSON) (apitypes.TaskJSON, error) {
+	return entry(a.svc.EditTask(ctx, who, id, task.Edit{Title: e.Title, Description: e.Description, Done: e.Done, How: e.How, Profile: e.Profile, Tags: e.Tags}))
 }
 
-func (a taskAPI) Release(ctx context.Context, id, reason string) (apitypes.TaskJSON, error) {
-	return entry(a.svc.Release(ctx, access.Operator, id, reason))
+func (a taskAPI) Release(ctx context.Context, who access.Subject, id, reason string) (apitypes.TaskJSON, error) {
+	return entry(a.svc.Release(ctx, who, id, reason))
 }
 
-func (a taskAPI) Accept(ctx context.Context, id string) (apitypes.TaskJSON, error) {
-	return entry(a.svc.Accept(ctx, access.Operator, id))
+func (a taskAPI) Accept(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error) {
+	return entry(a.svc.Accept(ctx, who, id))
 }
 
-func (a taskAPI) Reject(ctx context.Context, id, reason string) (apitypes.TaskJSON, error) {
-	t, err := a.svc.Reject(ctx, access.Operator, id, reason)
+func (a taskAPI) Reject(ctx context.Context, who access.Subject, id, reason string) (apitypes.TaskJSON, error) {
+	t, err := a.svc.Reject(ctx, who, id, reason)
 	if err != nil {
 		return apitypes.TaskJSON{}, err
 	}
 	return apitypes.TaskJSON{Task: t, Folder: task.FolderArchive}, nil
 }
 
-func (a taskAPI) SetPriority(ctx context.Context, id, priority string) (apitypes.TaskJSON, error) {
-	return entry(a.svc.SetPriority(ctx, access.Operator, id, priority))
+func (a taskAPI) SetPriority(ctx context.Context, who access.Subject, id, priority string) (apitypes.TaskJSON, error) {
+	return entry(a.svc.SetPriority(ctx, who, id, priority))
 }
 
-func (a taskAPI) Promote(ctx context.Context, id string) (apitypes.TaskJSON, error) {
-	return entry(a.svc.Promote(ctx, access.Operator, id))
+func (a taskAPI) Promote(ctx context.Context, who access.Subject, id string) (apitypes.TaskJSON, error) {
+	return entry(a.svc.Promote(ctx, who, id))
 }
 
 // entry is a task that is not over, as the local channel serves it.

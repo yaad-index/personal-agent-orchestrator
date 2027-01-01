@@ -40,7 +40,7 @@ type fakeOps struct {
 	by []By
 }
 
-func (f *fakeOps) Agents(context.Context) ([]Agent, error) {
+func (f *fakeOps) Agents(context.Context, By) ([]Agent, error) {
 	f.calls = append(f.calls, "agents")
 	return f.agents, f.err
 }
@@ -57,12 +57,12 @@ func (f *fakeOps) View(_ context.Context, by By, agent, action string) error {
 	return f.err
 }
 
-func (f *fakeOps) Decide(_ context.Context, id, decision, reason string) error {
+func (f *fakeOps) Decide(_ context.Context, by By, id, decision, reason string) error {
 	f.calls = append(f.calls, "decide|"+id+"|"+decision+"|"+reason)
 	return f.err
 }
 
-func (f *fakeOps) Choose(_ context.Context, id, choice string) error {
+func (f *fakeOps) Choose(_ context.Context, by By, id, choice string) error {
 	f.calls = append(f.calls, "choose|"+id+"|"+choice)
 	return f.err
 }
@@ -89,7 +89,7 @@ func (f *fakeOps) Bindings(_ context.Context, by By, agent string) ([]Binding, e
 	return f.bindings, f.err
 }
 
-func (f *fakeOps) Spawn(ctx context.Context, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error) {
+func (f *fakeOps) Spawn(ctx context.Context, by By, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error) {
 	call := strings.Join([]string{"spawn", profile, name, channel}, "|")
 	if takeOver {
 		call += "|take-over"
@@ -108,7 +108,7 @@ func (f *fakeOps) Spawn(ctx context.Context, profile, name, channel string, take
 	return f.spawned, f.err
 }
 
-func (f *fakeOps) Kill(_ context.Context, name string, noCollect bool) (Killed, error) {
+func (f *fakeOps) Kill(_ context.Context, by By, name string, noCollect bool) (Killed, error) {
 	f.calls = append(f.calls, fmt.Sprintf("kill|%s|%t", name, noCollect))
 	return f.killed, f.err
 }
@@ -119,12 +119,12 @@ func (f *fakeOps) File(_ context.Context, by By, agent, path string) (File, erro
 	return f.file, f.err
 }
 
-func (f *fakeOps) BrowserLink(_ context.Context, agent string) (BrowserLink, error) {
+func (f *fakeOps) BrowserLink(_ context.Context, by By, agent string) (BrowserLink, error) {
 	f.calls = append(f.calls, "browser|"+agent)
 	return f.link, f.err
 }
 
-func (f *fakeOps) Mode(_ context.Context, agent, mode string) (AgentMode, error) {
+func (f *fakeOps) Mode(_ context.Context, by By, agent, mode string) (AgentMode, error) {
 	f.calls = append(f.calls, "mode|"+agent+"|"+mode)
 	return f.mode, f.err
 }

@@ -9,8 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
 type allowOnly access.Action
@@ -46,7 +48,7 @@ func TestAnAgentsSessionNeedsTheOperatorsLifecycleAccess(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "bee"}, registry.TempInfo{}))
 	api := lifecycleAPI{auth: allowOnly(access.Watch), life: lifecycle{reg: reg}, socket: "pao"}
-	_, err := api.Session(context.Background(), "bee")
+	_, err := api.Session(context.Background(), access.Operator, "bee")
 	require.Error(t, err, "watching is not attaching")
 	assert.Contains(t, err.Error(), `no agent "bee"`, "told no more than for an agent that is not there")
 }
@@ -67,4 +69,20 @@ func TestAttachTracksTheAgentWhenFocusMoves(t *testing.T) {
 	require.NoError(t, exec.CommandContext(ctx, "tmux", "-L", s.Socket, "kill-pane", "-t", target).Run())
 	_, err = n.client.AgentSession(ctx, "bee")
 	require.ErrorContains(t, err, "409")
+}
+
+func TestAgentAccessRequiresOwnershipEvenWithAGrant(t *testing.T) {
+	reg := registry.New()
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "bee", User: "owner"}, registry.TempInfo{}))
+	api := tempAPI{reg: reg, auth: allowOnly(access.Kill), mgr: &temp.Manager{Registry: reg, Auth: allowOnly(access.Kill)}}
+	_, err := api.Kill(t.Context(), access.Person("other"), "bee", true)
+	require.ErrorIs(t, err, apitypes.ErrNotFound)
+	// Only the owner reaches the manager, which reserves NoCollect for the operator.
+	_, err = api.Kill(t.Context(), access.Person("owner"), "bee", true)
+	require.ErrorIs(t, err, apitypes.ErrForbidden)
+	for _, action := range []access.Action{access.Lifecycle, access.Watch} {
+		require.Error(t, locateFor(allowOnly(action), access.Person("other"), action, reg, "bee"))
+		require.NoError(t, locateFor(allowOnly(action), access.Person("owner"), action, reg, "bee"))
+		require.NoError(t, locateFor(allowOnly(action), access.Operator, action, reg, "bee"))
+	}
 }

@@ -12,9 +12,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
-// triggersAPI is the operator's control of triggers (adminapi.TriggersAPI). The
-// local channel's token is the operator's, so a trigger made here is the
-// operator's, and so are the tasks it fires.
+// triggersAPI delegates creation to the engine. The engine authorizes Set. Other management methods require the operator.
 type triggersAPI struct{ e *trigger.Engine }
 
 var _ adminapi.TriggersAPI = triggersAPI{}
@@ -50,7 +48,11 @@ func shown(t trigger.Trigger) trigger.Trigger {
 	return t
 }
 
-func (a triggersAPI) List(context.Context) ([]trigger.Trigger, error) {
+func (a triggersAPI) List(_ context.Context, who access.Subject) ([]trigger.Trigger, error) {
+	if who.Kind != access.KindOperator {
+		return nil, trigger.ErrForbidden
+	}
+
 	ts, err := a.e.Store.List()
 	for i := range ts {
 		ts[i] = shown(ts[i])
@@ -58,17 +60,25 @@ func (a triggersAPI) List(context.Context) ([]trigger.Trigger, error) {
 	return ts, err
 }
 
-func (a triggersAPI) Get(_ context.Context, name string) (trigger.Trigger, error) {
+func (a triggersAPI) Get(_ context.Context, who access.Subject, name string) (trigger.Trigger, error) {
+	if who.Kind != access.KindOperator {
+		return trigger.Trigger{}, trigger.ErrForbidden
+	}
+
 	t, err := a.e.Store.Get(name)
 	return shown(t), err
 }
 
-func (a triggersAPI) Set(_ context.Context, t trigger.Trigger) (apitypes.SetTriggerJSON, error) {
-	got, key, err := a.e.Set(access.Operator, t)
+func (a triggersAPI) Set(_ context.Context, who access.Subject, t trigger.Trigger) (apitypes.SetTriggerJSON, error) {
+	got, key, err := a.e.Set(who, t)
 	return apitypes.SetTriggerJSON{Trigger: shown(got), Key: key}, err
 }
 
-func (a triggersAPI) RotateKey(_ context.Context, name string) (string, error) {
+func (a triggersAPI) RotateKey(_ context.Context, who access.Subject, name string) (string, error) {
+	if who.Kind != access.KindOperator {
+		return "", trigger.ErrForbidden
+	}
+
 	return a.e.RotateKey(name)
 }
 
@@ -76,23 +86,44 @@ func (a triggersAPI) Call(ctx context.Context, name, key string, in trigger.Fire
 	return a.e.FireCall(ctx, name, key, in)
 }
 
-func (a triggersAPI) Remove(_ context.Context, name string) error { return a.e.Remove(name) }
+func (a triggersAPI) Remove(_ context.Context, who access.Subject, name string) error {
+	if who.Kind != access.KindOperator {
+		return trigger.ErrForbidden
+	}
+	return a.e.Remove(name)
+}
 
-func (a triggersAPI) Fire(ctx context.Context, name string, in trigger.FireInput) (task.Task, error) {
+func (a triggersAPI) Fire(ctx context.Context, who access.Subject, name string, in trigger.FireInput) (task.Task, error) {
+	if who.Kind != access.KindOperator {
+		return task.Task{}, trigger.ErrForbidden
+	}
+
 	return a.e.Fire(ctx, name, in)
 }
 
-func (a triggersAPI) Resume(_ context.Context, name string) (trigger.Trigger, error) {
+func (a triggersAPI) Resume(_ context.Context, who access.Subject, name string) (trigger.Trigger, error) {
+	if who.Kind != access.KindOperator {
+		return trigger.Trigger{}, trigger.ErrForbidden
+	}
+
 	t, err := a.e.Resume(name)
 	return shown(t), err
 }
 
-func (a triggersAPI) Accept(_ context.Context, name string) (trigger.Trigger, error) {
+func (a triggersAPI) Accept(_ context.Context, who access.Subject, name string) (trigger.Trigger, error) {
+	if who.Kind != access.KindOperator {
+		return trigger.Trigger{}, trigger.ErrForbidden
+	}
+
 	t, err := a.e.Accept(name)
 	return shown(t), err
 }
 
-func (a triggersAPI) Unschedule(_ context.Context, name string) (trigger.Trigger, error) {
+func (a triggersAPI) Unschedule(_ context.Context, who access.Subject, name string) (trigger.Trigger, error) {
+	if who.Kind != access.KindOperator {
+		return trigger.Trigger{}, trigger.ErrForbidden
+	}
+
 	t, err := a.e.Unschedule(name)
 	return shown(t), err
 }

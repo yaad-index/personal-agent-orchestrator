@@ -21,8 +21,8 @@ type lifecycleAPI struct {
 }
 
 // Session locates the terminal the operator can attach to.
-func (a lifecycleAPI) Session(ctx context.Context, name string) (apitypes.AgentSessionJSON, error) {
-	err := locateFor(a.auth, access.Operator, access.Lifecycle, a.life.reg, name)
+func (a lifecycleAPI) Session(ctx context.Context, who access.Subject, name string) (apitypes.AgentSessionJSON, error) {
+	err := locateFor(a.auth, who, access.Lifecycle, a.life.reg, name)
 	if err != nil {
 		return apitypes.AgentSessionJSON{}, translate(err)
 	}
@@ -38,8 +38,8 @@ func (a lifecycleAPI) Session(ctx context.Context, name string) (apitypes.AgentS
 
 // run does the action and logs it if it fails, so a failed start, stop or
 // restart is in the node's log and not only in the caller's answer.
-func (a lifecycleAPI) run(ctx context.Context, name, action string, local func(context.Context, string) error) error {
-	err := locateFor(a.auth, access.Operator, access.Lifecycle, a.life.reg, name)
+func (a lifecycleAPI) run(ctx context.Context, who access.Subject, name, action string, local func(context.Context, string) error) error {
+	err := locateFor(a.auth, who, access.Lifecycle, a.life.reg, name)
 	if err != nil {
 		return err
 	}
@@ -50,12 +50,12 @@ func (a lifecycleAPI) run(ctx context.Context, name, action string, local func(c
 	return err
 }
 
-func (a lifecycleAPI) Start(ctx context.Context, name string) error {
-	return a.run(ctx, name, "start", a.life.Start)
+func (a lifecycleAPI) Start(ctx context.Context, who access.Subject, name string) error {
+	return a.run(ctx, who, name, "start", a.life.Start)
 }
 
-func (a lifecycleAPI) Stop(ctx context.Context, name string) error {
-	err := a.run(ctx, name, "stop", a.life.Stop)
+func (a lifecycleAPI) Stop(ctx context.Context, who access.Subject, name string) error {
+	err := a.run(ctx, who, name, "stop", a.life.Stop)
 	if err == nil && a.starts != nil {
 		a.starts.mu.Lock()
 		delete(a.starts.entries, name)
@@ -64,8 +64,8 @@ func (a lifecycleAPI) Stop(ctx context.Context, name string) error {
 	return err
 }
 
-func (a lifecycleAPI) Restart(ctx context.Context, name string) error {
-	return a.run(ctx, name, "restart", a.life.Restart)
+func (a lifecycleAPI) Restart(ctx context.Context, who access.Subject, name string) error {
+	return a.run(ctx, who, name, "restart", a.life.Restart)
 }
 
 // Browser starts outlive the POST, but never the node. Keep the synchronous
@@ -82,8 +82,8 @@ type startResult struct {
 	problem string
 }
 
-func (a lifecycleAPI) StartAsync(name string) error {
-	if err := locateFor(a.auth, access.Operator, access.Lifecycle, a.life.reg, name); err != nil {
+func (a lifecycleAPI) StartAsync(who access.Subject, name string) error {
+	if err := locateFor(a.auth, who, access.Lifecycle, a.life.reg, name); err != nil {
 		return translate(err)
 	}
 	p, v, err := a.life.find(name)
@@ -102,7 +102,7 @@ func (a lifecycleAPI) StartAsync(name string) error {
 	result := new(startResult)
 	s.entries[name] = result
 	go func() {
-		err := a.Start(s.ctx, name)
+		err := a.Start(s.ctx, who, name)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.entries[name] != result {
@@ -165,6 +165,6 @@ func (a lifecycleAPI) withStarts(view func() apitypes.NodeJSON) func() apitypes.
 	}
 }
 
-func (a lifecycleAPI) Resume(ctx context.Context, name string) error {
-	return a.run(ctx, name, "resume", a.life.Resume)
+func (a lifecycleAPI) Resume(ctx context.Context, who access.Subject, name string) error {
+	return a.run(ctx, who, name, "resume", a.life.Resume)
 }
