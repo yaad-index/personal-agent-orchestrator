@@ -13,9 +13,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
 // TestATemporaryAgentReachesWhatItsNewTagCarriesFromItsNextCall pins ADR-0068
@@ -65,4 +68,17 @@ func TestATemporaryAgentReachesWhatItsNewTagCarriesFromItsNextCall(t *testing.T)
 	require.Eventually(t, func() bool {
 		return !strings.Contains(strings.Join(toolNames(t, mcpSession(t, n, agentToken(t, n, "tmp-a"))), ","), "search__query")
 	}, 5*time.Second, 50*time.Millisecond, "and no longer once it is taken away")
+}
+
+func TestRetagChecksAgentOwner(t *testing.T) {
+	reg := registry.New()
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "worker", User: "pat"}, registry.TempInfo{}))
+	bundles := map[string]config.Bundle{"manage": {Node: "admin"}, "keys": {Node: "root"}, "private": {AdminOnly: true}}
+	a := agentTagger{reg: reg, policy: access.TagPolicy{AdminOnly: func(tag string) bool { return bundles[tag].IsAdminOnly() }}}
+	for tag := range bundles {
+		_, err := a.ChangeAgentTags(t.Context(), "worker", apitypes.TagChangeJSON{Add: []string{tag}})
+		require.ErrorContains(t, err, "requires an admin owner")
+	}
+	p, _, _ := reg.Lookup("worker")
+	require.Empty(t, p.Tags)
 }

@@ -114,6 +114,9 @@ func ChangeTier(before, after *Config) (NodeTier, []string) {
 		if b.Mode != a.Mode {
 			root("it changes the mode of tag %s", name)
 		}
+		if b.AdminOnly != a.AdminOnly {
+			root("it changes the admin-only restriction of tag %s", name)
+		}
 		if b.Node != a.Node {
 			root("it changes whether tag %s manages the node", name)
 		}

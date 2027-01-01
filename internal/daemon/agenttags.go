@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -18,6 +19,7 @@ import (
 // What the agent carries is read afresh at each call, so the change applies
 // from its next one.
 type agentTagger struct {
+	policy  access.TagPolicy
 	reg     *registry.Registry
 	drivers backend.Table
 	// pause pauses the runs that need a tag the agent no longer carries.
@@ -79,6 +81,9 @@ func (a agentTagger) changeTags(ctx context.Context, name string, c apitypes.Tag
 		}
 	}
 	after := changedTags(p.Tags, c)
+	if tag, blocked := a.policy.Restricted(p.User, after); blocked {
+		return nil, nil, translated{apitypes.ErrBadRequest, fmt.Errorf("tag %q requires an admin owner", tag)}
+	}
 	if a.required != nil {
 		// Refused before anything is written, as a spawn with these tags
 		// would be (#613).

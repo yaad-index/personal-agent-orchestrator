@@ -448,7 +448,7 @@ func (d *Dispatcher) unheldOneOff(t Task, carried []string) (string, bool) {
 	if tag, missing := d.Svc.unheld(owner, t.Tags); missing {
 		return tag, true
 	}
-	holder := access.Holder{Auth: d.Svc.Auth, Carries: d.Svc.Carries}
+	holder := access.Holder{Policy: d.Svc.TagPolicy, Auth: d.Svc.Auth, Carries: d.Svc.Carries}
 	// The launcher's user passes to its child without a separate
 	// Spawn grant (ADR-0078 point 3). Task tags were checked above.
 	if owner.Kind == access.KindAgent && d.UserOf != nil {

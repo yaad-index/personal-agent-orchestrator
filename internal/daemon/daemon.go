@@ -817,7 +817,21 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 
 	harvests := harvest.New(filepath.Join(cfg.Orchestrator.StateDir, "harvest"), auth)
 	check := nb.tempProfileCheck(orch)
-	mgr := &temp.Manager{
+	tagPolicy := access.TagPolicy{
+		Person: func(name string) (bool, []string) {
+			people, err := ids.Subjects()
+			if err == nil {
+				for _, person := range people {
+					if person.Name == name {
+						return person.Operator, person.Tags
+					}
+				}
+			}
+			return false, nil
+		},
+		AdminOnly: func(tag string) bool { return orch().Tags[tag].IsAdminOnly() },
+	}
+	mgr := &temp.Manager{TagPolicy: tagPolicy,
 		MaxAgents: func(name string) uint { a, _ := orch().Account(name); return a.MaxAgents },
 		Loosens:   loosens(orch),
 		Undefined: func(tags []string) (string, bool) { return orch().UndefinedTag(tags) },
@@ -919,7 +933,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return rt.Alive(ctx, agent)
 		}},
 	}
-	tasks := &task.Service{
+	tasks := &task.Service{TagPolicy: tagPolicy,
 		AgentOwner: func(name string) string {
 			p, _, ok := reg.Lookup(name)
 			if !ok || p.User == "" {
@@ -1208,7 +1222,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	localOpts = append(localOpts, adminapi.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
 	localOpts = append(localOpts, adminapi.WithAgentMode(agentModer{reg: reg, remode: mgr.Remode, view: modes}))
 	localOpts = append(localOpts, adminapi.WithMounts(mounts), adminapi.WithNodeLog(cfg.Orchestrator.StateDir))
-	localOpts = append(localOpts, adminapi.WithAgentTags(agentTagger{reg: reg, retag: mgr.Retag, pause: func(ctx context.Context, agent string, lost []string) {
+	localOpts = append(localOpts, adminapi.WithAgentTags(agentTagger{policy: tagPolicy, reg: reg, retag: mgr.Retag, pause: func(ctx context.Context, agent string, lost []string) {
 		err := ownership.apply(ctx, func(a task.Authority, tags []string) string {
 			if a.Grantor == access.Agent(agent).String() {
 				for _, tag := range tags {
@@ -1290,7 +1304,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 				if err != nil || who.Kind != access.KindAgent {
 					return ""
 				}
-				holder := access.Holder{Auth: auth, Carries: carried}
+				holder := access.Holder{Policy: tagPolicy, Auth: auth, Carries: carried}
 				for _, tag := range tags {
 					if tag == removedTag && !holder.Holds(who, access.Route, tag) {
 						return tag

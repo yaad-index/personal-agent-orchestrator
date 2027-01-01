@@ -247,6 +247,7 @@ func TestATagShowsItsNonToolGrants(t *testing.T) {
 	assert.True(t, f.Loopback)
 	assert.True(t, f.TaskAdmin)
 	assert.Equal(t, config.NodeAdminTag, f.Node)
+	assert.True(t, f.AdminOnly)
 	assert.Equal(t, []apitypes.SecretGrantJSON{{Name: "key"}, {Name: "token", InjectHosts: []string{"api.example"}, InjectEnv: "API_TOKEN"}}, f.Secrets,
 		"by name, once each, with where an injected one goes")
 
@@ -255,7 +256,7 @@ func TestATagShowsItsNonToolGrants(t *testing.T) {
 	for _, empty := range []string{`"ssh":[]`, `"launch_tools":[]`, `"secrets":[]`} {
 		assert.Contains(t, string(raw), empty, "none is an empty list, never null")
 	}
-	for _, absent := range []string{`"mode"`, `"sandbox"`, `"loopback"`, `"task_admin"`, `"node"`} {
+	for _, absent := range []string{`"mode"`, `"sandbox"`, `"loopback"`, `"task_admin"`, `"node"`, `"admin_only"`} {
 		assert.NotContains(t, string(raw), absent)
 	}
 	raw, err = json.Marshal(f)
@@ -277,6 +278,7 @@ func TestEveryBundleFieldIsShownOnTheTag(t *testing.T) {
 		"Skills":      "skills",
 		"TaskAdmin":   "task_admin",
 		"Node":        "node",
+		"AdminOnly":   "admin_only",
 		"Mode":        "mode",
 		"SSH":         "ssh",
 		"Mounts":      "mounts",

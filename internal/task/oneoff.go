@@ -71,7 +71,7 @@ func (d *Dispatcher) selectedProfile(t Task) (name, why, detail string) {
 	if err != nil {
 		return "", "its owner is not a subject", ""
 	}
-	holder := access.Holder{Auth: d.Svc.Auth, Carries: d.Svc.Carries}
+	holder := access.Holder{Policy: d.Svc.TagPolicy, Auth: d.Svc.Auth, Carries: d.Svc.Carries}
 	if t.Grantor == "" {
 		if tag, missing := holder.Unheld(owner, access.Spawn, t.Tags); missing {
 			return "", fmt.Sprintf("owner %s cannot spawn with tag %q. Check the carried tags and spawn grants", t.Owner, tag), ""

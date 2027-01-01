@@ -87,3 +87,14 @@ func TestReconcilePastUnreadableTask(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, Paused, got.Status)
 }
+
+func TestTaskTagsCheckResolvedOwner(t *testing.T) {
+	s := Service{Resolve: func(string) (string, string, string) { return "person:pat", "writer", "pat" },
+		TagPolicy: access.TagPolicy{AdminOnly: func(tag string) bool { return tag == "node" }}}
+	_, err := s.Create(t.Context(), access.Agent("bee"), newTask("node"))
+	require.ErrorContains(t, err, "requires an admin owner")
+	task := Task{Owner: "person:pat", Grantor: "operator", Tags: []string{"node"}}
+	tag, blocked := s.Unauthorized(task)
+	require.True(t, blocked)
+	require.Equal(t, "node", tag)
+}

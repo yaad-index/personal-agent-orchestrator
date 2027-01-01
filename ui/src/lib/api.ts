@@ -304,6 +304,7 @@ export interface Bundle {
   loopback?: boolean;
   task_admin?: boolean;
   node?: string;
+  admin_only?: boolean;
 }
 
 export interface SecretGrant {

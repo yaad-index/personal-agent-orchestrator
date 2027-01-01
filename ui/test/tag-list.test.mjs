@@ -65,6 +65,8 @@ test("the Tags list shows each tag collapsed, and an opened one in full", async 
     const list = [big, empty, broken, execOnly];
 
     const closed = html({ list });
+    assert.doesNotMatch(closed, /admin-only/);
+    assert.match(html({ list: [{ ...big, admin_only: true }] }), />admin-only<\/span>/);
     assert.equal(closed.match(/aria-expanded="false"/g)?.length, 4, "every tag starts closed");
     assert.doesNotMatch(closed, /aria-expanded="true"|aria-controls|books__tool_0|\/vault\/books|How to shelve/, "no long list before a tag is opened");
     assert.match(closed, /<span class="name[^"]*">Books<\/span> <span class="summary[^"]*">40 tools · 1 skill · 1 folder · 2 danger groups<\/span>/);

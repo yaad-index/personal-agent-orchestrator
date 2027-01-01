@@ -106,6 +106,7 @@ type Surface func(ctx context.Context, who access.Subject, text string)
 // Manager spawns and kills agents. All fields but Auth, Follow,
 // Surface, Locate and Now are required.
 type Manager struct {
+	TagPolicy access.TagPolicy
 	MaxAgents func(string) uint
 	admission sync.Mutex
 	Registry  *registry.Registry
@@ -431,7 +432,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 			authz = withProfileTag(carried, rec.Name)
 		}
 	}
-	if _, missing := (access.Holder{Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, authz); missing {
+	if _, missing := (access.Holder{Policy: m.TagPolicy, Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, authz); missing {
 		return core.Profile{}, ErrNotFound
 	}
 	detail := map[string]string{"profile": rec.Name, "agent": name}
@@ -481,6 +482,9 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	// The profile names the launch model, and the agent carries a tag of the
 	// same name, so a task can select that model by tag (#914).
 	carried = withProfileTag(carried, rec.Name)
+	if tag, blocked := m.TagPolicy.Restricted(user, carried); blocked {
+		return core.Profile{}, fmt.Errorf("%w: tag %q requires an admin owner", ErrBadRequest, tag)
+	}
 	var extra launch.Extra
 	if m.Launch != nil {
 		extra = m.Launch(rec.Backend, carried)

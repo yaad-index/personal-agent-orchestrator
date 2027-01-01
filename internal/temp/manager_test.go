@@ -1591,3 +1591,27 @@ func TestAnUndefinedRequestedTagIsStillRefusedAndTheProfileTagNeedsNoDefinition(
 	require.NoError(t, err)
 	assert.Equal(t, []string{"research", "researcher"}, p.Tags, "the profile's own tag is not one the caller named")
 }
+
+func TestLaunchChecksTagAgainstOwner(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	e.m.TagPolicy = access.TagPolicy{
+		Person:    func(name string) (bool, []string) { return name == "alice", []string{"node"} },
+		AdminOnly: func(tag string) bool { return tag == "node" },
+	}
+	req := SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Operator, User: "carol", Tags: []string{"node"}}
+	for _, req.OneOff = range []bool{false, true} {
+		_, err := e.m.Spawn(t.Context(), req)
+		require.ErrorContains(t, err, "requires an admin owner")
+	}
+	req.OneOff = false
+	req.User, req.Requester = "", access.Person("carol")
+	req.Tags = []string{"ordinary"}
+	_, err := e.m.Spawn(t.Context(), req)
+	require.ErrorIs(t, err, ErrNotFound)
+	req.User, req.Requester = "carol", access.Operator
+	_, err = e.m.Spawn(t.Context(), req)
+	require.NoError(t, err)
+	req.User, req.Name, req.Tags = "alice", "b", []string{"node"}
+	_, err = e.m.Spawn(t.Context(), req)
+	require.NoError(t, err)
+}
