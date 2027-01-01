@@ -325,13 +325,10 @@ test("a timer poll waits for the refresh on its way, so slow answers still land"
   assert.equal(loads.length, 3);
   loads[2].resolve([]);
   await after;
-  // the superseded poll is still out: a tick asks nothing
-  b.poll();
-  assert.equal(loads.length, 3);
+  // the superseded poll was let go, and its late answer is dropped
   loads[1].resolve([{ id: "q1" }]);
   await second;
   assert.deepEqual(b.list, []);
-  // while the superseded poll was still out, ticks asked nothing; now they do
   b.poll();
   assert.equal(loads.length, 4);
 });
@@ -395,46 +392,106 @@ test("the badge timer waits for the count on its way", async (t) => {
   assert.equal(pending.length, 4);
 });
 
-test("a request that never answers holds the timers for a few ticks only", async (t) => {
-  const { Board, MeSession, pollPatience } = await load(t);
-  const loads = [];
-  const b = new Board(
-    () => {
-      const l = later();
-      loads.push(l);
-      return l.promise;
-    },
-    () => {},
-  );
-  // the first load stalls on the connection and never settles
-  b.poll();
-  for (let i = 1; i < pollPatience; i++) b.poll();
-  assert.equal(loads.length, 1);
-  const next = b.poll();
-  assert.equal(loads.length, 2);
-  loads[1].resolve([{ id: "q1" }]);
-  await next;
-  assert.deepEqual(b.list, [{ id: "q1" }]);
-  // the stalled load still counts as on its way; the wait starts over
-  b.poll();
-  assert.equal(loads.length, 2);
+// tracked is a load that records each request with its signal, settled when
+// the test says.
+function tracked() {
+  const reqs = [];
+  const load = (signal) => {
+    const l = later();
+    reqs.push({ ...l, signal });
+    return l.promise;
+  };
+  return { reqs, load };
+}
 
-  const pending = [];
-  const s = new MeSession({
-    session: async () => ({ person: "alice" }),
-    signOut: async () => {},
-    questions: () => {
-      const l = later();
-      pending.push(l);
-      return l.promise;
-    },
-  });
+test("answers slower than the timer keep landing, however many ticks each takes", async (t) => {
+  const { Board, MeSession } = await load(t);
+  const { reqs, load: loadList } = tracked();
+  const b = new Board(loadList, () => {});
+  for (let n = 1; n <= 5; n++) {
+    const p = b.poll();
+    // many ticks pass while the answer is out; none asks again or lets it go
+    for (let i = 0; i < 10; i++) b.poll();
+    assert.equal(reqs.length, n);
+    assert.equal(reqs[n - 1].signal.aborted, false);
+    reqs[n - 1].resolve(Array.from({ length: n }, (_, k) => ({ id: `q${k}` })));
+    await p;
+    assert.equal(b.loaded, true);
+    assert.equal(b.list.length, n);
+  }
+
+  const counts = tracked();
+  const s = new MeSession({ session: async () => ({ person: "alice" }), signOut: async () => {}, questions: counts.load });
   await s.check();
-  for (let i = 1; i < pollPatience; i++) s.poll();
-  assert.equal(pending.length, 1);
+  for (let n = 1; n <= 5; n++) {
+    if (n > 1) s.poll();
+    for (let i = 0; i < 10; i++) s.poll();
+    assert.equal(counts.reqs.length, n);
+    counts.reqs[n - 1].resolve(Array.from({ length: n }));
+    await settle();
+    assert.equal(s.waiting, n);
+  }
+});
+
+test("a read that does not answer is given up at its deadline, says so, and is asked again", async (t) => {
+  const { Board, MeSession, TimedOut } = await load(t);
+  const deadline = 20;
+  const { reqs, load: loadList } = tracked();
+  const b = new Board(loadList, () => {}, undefined, deadline);
+  const first = b.poll();
+  b.poll();
+  // the load never settles, but the board lets it go at the deadline
+  await first;
+  assert.equal(reqs.length, 1);
+  assert.equal(reqs[0].signal.aborted, true);
+  assert.ok(reqs[0].signal.reason instanceof TimedOut);
+  assert.match(b.stale, /did not answer within .* asked again/);
+  // the next tick asks again, and its answer clears the warning
+  const second = b.poll();
+  assert.equal(reqs.length, 2);
+  reqs[1].resolve([{ id: "q1" }]);
+  await second;
+  assert.equal(b.stale, "");
+  assert.deepEqual(b.list, [{ id: "q1" }]);
+
+  const counts = tracked();
+  const s = new MeSession({ session: async () => ({ person: "alice" }), signOut: async () => {}, questions: counts.load }, deadline);
+  await s.check();
   s.poll();
-  assert.equal(pending.length, 2);
-  pending[1].resolve([1, 2]);
+  assert.equal(counts.reqs.length, 1);
+  await new Promise((r) => setTimeout(r, deadline * 3));
+  assert.equal(counts.reqs[0].signal.aborted, true);
+  assert.match(s.countError, /did not answer within/);
+  // only one count is ever out: the timer asks again once the last gave up
+  s.poll();
+  s.poll();
+  assert.equal(counts.reqs.length, 2);
+  counts.reqs[1].resolve([1]);
   await settle();
-  assert.equal(s.waiting, 2);
+  assert.equal(s.waiting, 1);
+  assert.equal(s.countError, "");
+});
+
+test("a page going away or a new session lets go of the reads on their way", async (t) => {
+  const { Board, MeSession } = await load(t);
+  const { reqs, load: loadList } = tracked();
+  const b = new Board(loadList, () => {});
+  const p = b.poll();
+  b.dispose();
+  await p;
+  assert.equal(reqs[0].signal.aborted, true);
+  assert.equal(b.stale, "");
+  assert.equal(b.loaded, false);
+
+  const counts = tracked();
+  const s = new MeSession({ session: async () => ({ person: "alice" }), signOut: async () => {}, questions: counts.load });
+  await s.check();
+  await s.leave();
+  assert.equal(counts.reqs[0].signal.aborted, true);
+  await s.check();
+  assert.equal(counts.reqs[1].signal.aborted, false);
+  s.dispose();
+  assert.equal(counts.reqs[1].signal.aborted, true);
+  await settle();
+  assert.equal(s.countError, "");
 });

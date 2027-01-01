@@ -10,6 +10,11 @@
 
   onMount(() => {
     board.refresh();
+    const every = setInterval(() => !document.hidden && board.poll(), 30_000);
+    return () => {
+      clearInterval(every);
+      board.dispose();
+    };
   });
 </script>
 
@@ -18,7 +23,7 @@
     <h1 class="text-2xl font-bold tracking-tight">Your conversations</h1>
     <p class="mt-1 max-w-2xl opacity-70">The chat channels you added and still own. Add and remove them in chat with <code>/pao channels</code>.</p>
   </div>
-  {#if board.stale}<div class="d-alert d-alert-error d-alert-soft" role="alert">{board.stale}</div>{/if}
+  {#if board.stale}<div class="d-alert d-alert-warning d-alert-soft" role="alert">The list may be out of date: {board.stale}</div>{/if}
   {#if board.loaded && board.list.length === 0}<p class="opacity-70">You have added no channels.</p>{/if}
   <ul class="flex flex-col gap-2">
     {#each board.list as c (c.name)}

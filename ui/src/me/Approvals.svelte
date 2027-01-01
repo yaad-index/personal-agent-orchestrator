@@ -20,7 +20,10 @@
     const every = setInterval(() => {
       if (!document.hidden && board.idle) board.poll();
     }, 10_000);
-    return () => clearInterval(every);
+    return () => {
+      clearInterval(every);
+      board.dispose();
+    };
   });
 
   // decide answers q. Answered elsewhere, or no longer waiting: the node says

@@ -37,6 +37,7 @@
     return () => {
       window.removeEventListener("hashchange", onHash);
       clearInterval(every);
+      s.dispose();
     };
   });
 </script>
@@ -59,7 +60,7 @@
         <span class="mr-2 text-lg font-bold tracking-tight">pao</span>
         {#each pages as p (p.id)}
           <a class={["d-btn d-btn-ghost d-btn-sm", page === p.id && "d-btn-active"]} href={"#/" + p.id} aria-current={page === p.id ? "page" : undefined}>
-            {p.label}{#if p.id === "approvals" && s.waiting}<span class="d-badge d-badge-sm d-badge-warning">{s.waiting}</span>{/if}
+            {p.label}{#if p.id === "approvals" && s.waiting}<span class="d-badge d-badge-sm d-badge-warning">{s.waiting}</span>{/if}{#if p.id === "approvals" && s.countError}<span class="d-badge d-badge-sm d-badge-ghost" title={`The count may be out of date: ${s.countError}`} aria-label={`The count may be out of date: ${s.countError}`}>?</span>{/if}
           </a>
         {/each}
         <span class="ml-auto text-sm opacity-70">{s.me.person}</span>

@@ -21,17 +21,26 @@
   let name = $state("");
   let chosen: string[] = $state([]);
 
+  // the board's action keys: each agent's own, apart from the launch form's,
+  // so an agent named like one of those never shares its key
+  const agentKey = (agent: string) => `agent:${agent}`;
+  const optionsKey = ":options";
+  const launchKey = ":launch";
+
   onMount(() => {
     board.refresh();
     const every = setInterval(() => {
       if (!document.hidden && board.idle) board.poll();
     }, 30_000);
-    return () => clearInterval(every);
+    return () => {
+      clearInterval(every);
+      board.dispose();
+    };
   });
 
   async function act(agent: string, action: AgentAction) {
     notice = "";
-    if (await board.act(agent, () => agentAction(agent, action), agent)) {
+    if (await board.act(agentKey(agent), () => agentAction(agent, action), agent)) {
       notice = `${agent}: ${action === "stop" ? "stopped" : action === "start" ? "started" : "restarted"}.`;
       await board.refresh();
     }
@@ -39,7 +48,7 @@
 
   async function openLaunch() {
     notice = "";
-    await board.act("options", async () => {
+    await board.act(optionsKey, async () => {
       options = await launchOptions();
       profile = options.profiles[0]?.name ?? "";
       channel = options.channels[0] ?? "";
@@ -53,7 +62,7 @@
     e.preventDefault();
     notice = "";
     let got = "";
-    if (await board.act("launch", async () => (got = (await launch(profile, channel, name.trim(), chosen)).name))) {
+    if (await board.act(launchKey, async () => (got = (await launch(profile, channel, name.trim(), chosen)).name))) {
       notice = `${got} is starting.`;
       launching = false;
       await board.refresh();
@@ -71,7 +80,7 @@
       <h1 class="text-2xl font-bold tracking-tight">Your agents</h1>
       <p class="mt-1 max-w-2xl opacity-70">The agents that belong to you and carry a tag you hold.</p>
     </div>
-    {#if !launching}<button class="d-btn d-btn-sm d-btn-primary" disabled={board.busy("options")} onclick={openLaunch}>Launch an agent</button>{/if}
+    {#if !launching}<button class="d-btn d-btn-sm d-btn-primary" disabled={board.busy(optionsKey)} onclick={openLaunch}>Launch an agent</button>{/if}
   </div>
   {#if board.stale}<div class="d-alert d-alert-warning d-alert-soft" role="alert">The list may be out of date: {board.stale}</div>{/if}
   {#if board.error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{board.error}</div>{/if}
@@ -114,8 +123,8 @@
           {/if}
         {/if}
         <div class="flex gap-2">
-          <button class="d-btn d-btn-sm d-btn-primary" type="submit" disabled={board.busy("launch") || !profile || !channel}>{board.busy("launch") ? "Launching…" : "Launch"}</button>
-          <button class="d-btn d-btn-sm d-btn-ghost" type="button" disabled={board.busy("launch")} onclick={() => (launching = false)}>Cancel</button>
+          <button class="d-btn d-btn-sm d-btn-primary" type="submit" disabled={board.busy(launchKey) || !profile || !channel}>{board.busy(launchKey) ? "Launching…" : "Launch"}</button>
+          <button class="d-btn d-btn-sm d-btn-ghost" type="button" disabled={board.busy(launchKey)} onclick={() => (launching = false)}>Cancel</button>
         </div>
       </div>
     </form>
@@ -136,11 +145,11 @@
           </div>
           <div class="flex flex-wrap gap-2">
             {#if a.state === "stopped"}
-              <button class="d-btn d-btn-xs" disabled={board.busy(a.name)} onclick={() => act(a.name, "start")}>Start</button>
+              <button class="d-btn d-btn-xs" disabled={board.busy(agentKey(a.name))} onclick={() => act(a.name, "start")}>Start</button>
             {:else}
-              <button class="d-btn d-btn-xs" disabled={board.busy(a.name)} onclick={() => act(a.name, "stop")}>Stop</button>
+              <button class="d-btn d-btn-xs" disabled={board.busy(agentKey(a.name))} onclick={() => act(a.name, "stop")}>Stop</button>
             {/if}
-            <button class="d-btn d-btn-xs" disabled={board.busy(a.name)} onclick={() => act(a.name, "restart")}>Restart</button>
+            <button class="d-btn d-btn-xs" disabled={board.busy(agentKey(a.name))} onclick={() => act(a.name, "restart")}>Restart</button>
             <button class="d-btn d-btn-xs d-btn-ghost" onclick={() => (watching = watching === a.name ? "" : a.name)}>{watching === a.name ? "Close watch" : "Watch live"}</button>
           </div>
           {#if watching === a.name}<WatchAgent agent={a.name} onLost={lost} />{/if}

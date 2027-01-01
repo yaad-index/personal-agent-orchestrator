@@ -5,8 +5,44 @@ import { session, signOut, questions, APIError, Unauthorized, type Session } fro
 
 export const unanswered = "The node did not answer.";
 
+// readDeadline is how long a list or badge read may take before the page
+// gives up on it and says so. The timers ask again only once a read has
+// settled, so this bounds both how long they wait and how many reads are out.
+export const readDeadline = 60_000;
+
+// TimedOut is a read given up on at its deadline.
+export class TimedOut extends Error {
+  constructor(ms: number) {
+    super(`The node did not answer within ${Math.round(ms / 1000)} seconds. It is asked again on the next refresh.`);
+  }
+}
+
+// Released is a read the page let go: superseded, or its page or session gone.
+// Nothing shows it.
+class Released extends Error {}
+
 // reason is the node's refusal, or the fallback when there was no answer.
-export const reason = (err: unknown, fallback = unanswered) => (err instanceof APIError ? err.message : fallback);
+export const reason = (err: unknown, fallback = unanswered) =>
+  err instanceof APIError || err instanceof TimedOut ? err.message : fallback;
+
+interface Read<T> {
+  done: Promise<T>;
+  release: () => void;
+}
+
+// deadlined starts read with a signal that aborts at the deadline (TimedOut)
+// or on release (Released). done settles by then even if read ignores the
+// signal, so a stalled connection never keeps a read open past its deadline.
+function deadlined<T>(read: (signal: AbortSignal) => Promise<T>, ms: number): Read<T> {
+  const c = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gaveUp = new Promise<never>((_, reject) => {
+    c.signal.addEventListener("abort", () => reject(c.signal.reason), { once: true });
+    timer = setTimeout(() => c.abort(new TimedOut(ms)), ms);
+  });
+  const done = Promise.race([new Promise<T>((resolve) => resolve(read(c.signal))), gaveUp]).finally(() => clearTimeout(timer));
+  return { done, release: () => c.abort(new Released()) };
+}
 
 // codeRefused says why a sign-in failed. The node answers 401 for a code that
 // is wrong, used or expired, and does not say which.
@@ -18,13 +54,8 @@ export function codeRefused(err: unknown): string {
 export interface SessionAPI {
   session: () => Promise<Session>;
   signOut: () => Promise<void>;
-  questions: () => Promise<unknown[]>;
+  questions: (signal?: AbortSignal) => Promise<unknown[]>;
 }
-
-// pollPatience is how many timer ticks a poll waits for a request on its way
-// before it asks again anyway. The fetches carry no timeout, so a request
-// stalled on the connection would otherwise stop the timer for good.
-export const pollPatience = 4;
 
 // MeSession is the page's sign-in state. Each sign-in and sign-out starts a new
 // generation, and a callback made for one generation does nothing in another:
@@ -39,20 +70,22 @@ export class MeSession {
   waiting = $state(0);
   // why the last sign-out or session check failed
   error = $state("");
+  // why the last badge count failed; the badge may be out of date
+  countError = $state("");
   leaving = $state(false);
   #generation = 0;
   // the last badge count asked for; only its answer is shown
   #counts = 0;
-  // the shell's counts still on their way, in this generation
-  #counting = 0;
-  // timer ticks skipped since the last count started
-  #skipped = 0;
+  // the shell's count on its way, in this generation
+  #counting: Read<unknown[]> | null = null;
+  #deadline: number;
   // a 401 came while a sign-out was on its way
   #lostLeaving = false;
   #api: SessionAPI;
 
-  constructor(api: SessionAPI = { session, signOut, questions }) {
+  constructor(api: SessionAPI = { session, signOut, questions }, deadline = readDeadline) {
     this.#api = api;
+    this.#deadline = deadline;
   }
 
   // bind returns f for this generation: called after the next sign-in or
@@ -70,8 +103,19 @@ export class MeSession {
     this.phase = phase;
     this.waiting = 0;
     this.error = "";
-    this.#counting = 0;
-    this.#skipped = 0;
+    this.countError = "";
+    this.#release();
+  }
+
+  #release() {
+    this.#counting?.release();
+    this.#counting = null;
+  }
+
+  // dispose lets go of the count on its way, for a page going away.
+  dispose() {
+    this.#generation++;
+    this.#release();
   }
 
   // check asks whether the cookie still holds a session. Only a 401 sends the
@@ -101,27 +145,34 @@ export class MeSession {
   }
 
   // count reads the number of questions waiting, for the tab's badge.
+  // A count replaces the shell's count still on its way.
   count() {
     const set = this.onCount();
-    const lost = this.lost;
-    const g = this.#generation;
-    this.#counting++;
-    this.#skipped = 0;
-    this.#api
-      .questions()
-      .then((q) => set(q.length))
-      .catch(lost)
+    const mine = this.bind((f: () => void) => f());
+    this.#release();
+    const read = deadlined((signal) => this.#api.questions(signal), this.#deadline);
+    this.#counting = read;
+    read.done
+      .then((q) => {
+        set(q.length);
+        mine(() => (this.countError = ""));
+      })
+      .catch((err) =>
+        mine(() => {
+          if (err instanceof Unauthorized) this.lost(err);
+          else if (!(err instanceof Released)) this.countError = reason(err);
+        }),
+      )
       .finally(() => {
-        if (g === this.#generation) this.#counting--;
+        if (this.#counting === read) this.#counting = null;
       });
   }
 
   // poll is count for the timer: it asks only when no count is on its way,
-  // so answers slower than the timer still land instead of each being
-  // replaced by the next before it arrives. A count that never answers
-  // holds the timer for at most pollPatience ticks, then a new one starts.
+  // so an answer slower than the timer still lands. A count settles by its
+  // deadline, so the timer waits at most that long, and only one is out.
   poll() {
-    if (this.#counting > 0 && ++this.#skipped < pollPatience) return;
+    if (this.#counting) return;
     this.count();
   }
 
@@ -181,8 +232,10 @@ export class MeSession {
 // action keeps its reason through later refreshes. Each action runs under its
 // own key, and a key already running does not start again. Only the refresh
 // started last counts: an older one's answer or error, arriving late, is
-// dropped. The page refreshes after an action whose answer changes the list,
-// and that refresh replaces any poll started before it.
+// dropped, and its request let go. The page refreshes after an action whose
+// answer changes the list, and that refresh replaces any poll started before
+// it. A timer poll never replaces a refresh: it waits for it. Each read gives
+// up at its deadline and says so, and dispose lets go of the one on its way.
 export class Board<T> {
   list: T[] = $state([]);
   loaded = $state(false);
@@ -191,23 +244,28 @@ export class Board<T> {
   // the last action failed
   error = $state("");
   pending: Record<string, boolean> = $state({});
-  #load: () => Promise<T[]>;
+  #load: (signal: AbortSignal) => Promise<T[]>;
   #lost: (err: unknown) => void;
   #begin?: () => (list: T[]) => void;
   // bumped by each refresh; a refresh whose number is no longer current is
   // superseded
   #round = 0;
-  // refreshes still on their way, current or superseded
-  #loading = 0;
-  // timer ticks skipped since the last refresh started
-  #skipped = 0;
+  // the current refresh's read, while it is on its way
+  #reading: Read<T[]> | null = null;
+  #deadline: number;
 
   // begin, if given, is called as each refresh starts; what it returns gets
   // the list only if that refresh's answer is kept.
-  constructor(load: () => Promise<T[]>, lost: (err: unknown) => void, begin?: () => (list: T[]) => void) {
+  constructor(
+    load: (signal: AbortSignal) => Promise<T[]>,
+    lost: (err: unknown) => void,
+    begin?: () => (list: T[]) => void,
+    deadline = readDeadline,
+  ) {
     this.#load = load;
     this.#lost = lost;
     this.#begin = begin;
+    this.#deadline = deadline;
   }
 
   busy(key: string): boolean {
@@ -219,22 +277,30 @@ export class Board<T> {
   }
 
   // poll is refresh for a timer: it does nothing while a refresh is on its
-  // way, so answers slower than the timer still land instead of each being
-  // replaced by the next before it arrives. A refresh that never answers
-  // holds the timer for at most pollPatience ticks, then a new one replaces
-  // it.
+  // way, so an answer slower than the timer still lands. A refresh settles by
+  // its deadline, so the timer waits at most that long.
   async poll() {
-    if (this.#loading > 0 && ++this.#skipped < pollPatience) return;
+    if (this.#reading) return;
     await this.refresh();
+  }
+
+  // dispose lets go of the refresh on its way, for a page going away; its
+  // answer is dropped.
+  dispose() {
+    this.#round++;
+    this.#reading?.release();
+    this.#reading = null;
   }
 
   async refresh() {
     const round = ++this.#round;
-    this.#skipped = 0;
+    // the refresh this one replaces: its answer would be dropped anyway
+    this.#reading?.release();
     const publish = this.#begin?.();
-    this.#loading++;
+    const read = deadlined(this.#load, this.#deadline);
+    this.#reading = read;
     try {
-      const list = await this.#load();
+      const list = await read.done;
       if (round !== this.#round) return;
       this.list = list;
       this.loaded = true;
@@ -245,7 +311,7 @@ export class Board<T> {
       if (err instanceof Unauthorized) this.#lost(err);
       else this.stale = reason(err);
     } finally {
-      this.#loading--;
+      if (this.#reading === read) this.#reading = null;
     }
   }
 

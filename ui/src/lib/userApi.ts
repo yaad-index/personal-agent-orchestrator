@@ -86,16 +86,17 @@ export const signIn = (name: string, code: string) => call<Session>("POST", "/si
 export const signOut = () => call<void>("POST", "/signout");
 export const session = () => call<Session>("GET", "/session");
 
-export const agents = () => call<MyAgent[]>("GET", "/agents");
+// The lists take a signal, so a page can give up on a read that does not answer.
+export const agents = (signal?: AbortSignal) => call<MyAgent[]>("GET", "/agents", undefined, signal);
 export const launch = (profile: string, channel: string, name = "", tags: string[] = []) =>
   call<{ name: string }>("POST", "/agents", { profile, channel, name, tags });
 export const agentAction = (name: string, action: AgentAction) =>
   call<void>("POST", `/agents/${encodeURIComponent(name)}/${action}`);
 export const watchURL = (name: string) => `${base}/agents/${encodeURIComponent(name)}/watch`;
 export const launchOptions = () => call<LaunchOptions>("GET", "/launch");
-export const conversations = () => call<Conversation[]>("GET", "/conversations");
-export const tasks = () => call<MyTask[]>("GET", "/tasks");
+export const conversations = (signal?: AbortSignal) => call<Conversation[]>("GET", "/conversations", undefined, signal);
+export const tasks = (signal?: AbortSignal) => call<MyTask[]>("GET", "/tasks", undefined, signal);
 export const task = (id: string) => call<MyTask>("GET", `/tasks/${encodeURIComponent(id)}`);
-export const questions = () => call<Question[]>("GET", "/questions");
+export const questions = (signal?: AbortSignal) => call<Question[]>("GET", "/questions", undefined, signal);
 export const answer = (id: string, decision: Decision, reason = "", scope = "") =>
   call<void>("POST", `/questions/${encodeURIComponent(id)}`, { decision, reason, scope });
