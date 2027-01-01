@@ -68,7 +68,7 @@ type Judge interface {
 	Judge(ctx context.Context, req Request) (Verdict, string, error)
 }
 
-// Answer is the operator's reply to a question.
+// Answer is the operator's or agent owner's reply to a question.
 type Answer struct {
 	// By identifies the caller who settled a pending question.
 	By    access.Subject
@@ -112,7 +112,7 @@ type Decision struct {
 	Allow  bool   `json:"allow"`
 	Reason string `json:"reason"`
 	// Via says how it was decided: "rule", "standing", "workdir", "judge",
-	// "operator", "closed", "mode" or "pao" (a call pao decides again as its
+	// "operator", "person:<id>", "closed", "mode" or "pao" (a call pao decides again as its
 	// own act).
 	Via string `json:"via"`
 }
@@ -393,11 +393,7 @@ func (g *Gate) Decide(ctx context.Context, req Request) Decision {
 // (ADR-0105 point 2).
 func (g *Gate) askRed(ctx context.Context, req Request, canon, why string) Decision {
 	req.Note, req.Once, req.Binaries = why, true, nil
-	d := withNote(g.ask(ctx, req, canon, nil), why)
-	if d.Allow {
-		d.Reason = "approved by the operator for this once"
-	}
-	return d
+	return withNote(g.ask(ctx, req, canon, nil), why)
 }
 
 // escalate takes an action no rule covers to a judge first, if there is one,
@@ -608,21 +604,30 @@ func (g *Gate) ask(ctx context.Context, req Request, canon string, remember func
 		}
 		return closed("the operator could not be asked: " + err.Error())
 	}
+	via := orDefault(ans.By.String(), "operator")
+	actor := via
+	if via == "operator" {
+		actor = "the operator"
+	}
+	approved := "approved by " + actor
 	if !ans.Allow {
-		return Decision{Via: "operator", Reason: orDefault(ans.Reason, "denied by the operator")}
+		return Decision{Via: via, Reason: orDefault(ans.Reason, "denied by "+actor)}
+	}
+	if req.Once {
+		return Decision{Allow: true, Via: via, Reason: approved + " for this once"}
 	}
 	if ans.Remember && remember == nil {
-		return Decision{Allow: true, Via: "operator", Reason: "approved by the operator for this once: no rule can allow it unasked"}
+		return Decision{Allow: true, Via: via, Reason: approved + " for this once: no rule can allow it unasked"}
 	}
 	if ans.Remember {
 		if err := remember(ans.Scope); errors.Is(err, errNotACommand) {
-			return Decision{Allow: true, Via: "operator", Reason: "approved by the operator for this once: only a command is remembered with a scope"}
+			return Decision{Allow: true, Via: via, Reason: approved + " for this once: only a command is remembered with a scope"}
 		} else if err != nil {
 			// The action is approved for this once; only the write-back failed.
-			return Decision{Allow: true, Via: "operator", Reason: "approved by the operator (not remembered: " + err.Error() + ")"}
+			return Decision{Allow: true, Via: via, Reason: approved + " (not remembered: " + err.Error() + ")"}
 		}
 	}
-	return Decision{Allow: true, Via: "operator", Reason: "approved by the operator"}
+	return Decision{Allow: true, Via: via, Reason: approved}
 }
 
 // Confirm puts an upstream server's confirmation form to the operator, for the
@@ -637,11 +642,7 @@ func (g *Gate) Confirm(ctx context.Context, req Request) Decision {
 	}
 	req.Once, req.Called = true, true
 	req.Binaries = nil
-	d := g.ask(ctx, req, act.Input, nil)
-	if d.Allow {
-		d.Reason = "approved by the operator for this once"
-	}
-	return d
+	return g.ask(ctx, req, act.Input, nil)
 }
 
 // Denied reports whether a deny rule refuses the action, and why. It is the

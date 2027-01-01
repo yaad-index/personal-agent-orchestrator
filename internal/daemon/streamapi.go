@@ -89,6 +89,7 @@ func (a streamAPI) View(ctx context.Context, who access.Subject, agent, action s
 	if err := locateFor(a.auth, who, access.Watch, a.streams.reg, agent); err != nil {
 		return err
 	}
+	// Bind the viewer here so stream control can detect a subsequent binding change.
 	viewer := who.String()
 	if who.Kind != access.KindOperator {
 		if who.Kind != access.KindPerson {

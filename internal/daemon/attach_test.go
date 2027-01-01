@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
@@ -72,6 +73,9 @@ func TestAttachTracksTheAgentWhenFocusMoves(t *testing.T) {
 func TestAgentAccessRequiresOwnershipEvenWithAGrant(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "bee", User: "owner"}, registry.TempInfo{}))
+	api := tempAPI{reg: reg, auth: allowOnly(access.Kill)}
+	_, err := api.Kill(t.Context(), access.Person("other"), "bee", false)
+	require.ErrorIs(t, err, apitypes.ErrNotFound)
 	for _, action := range []access.Action{access.Lifecycle, access.Watch} {
 		require.Error(t, locateFor(allowOnly(action), access.Person("other"), action, reg, "bee"))
 		require.NoError(t, locateFor(allowOnly(action), access.Person("owner"), action, reg, "bee"))

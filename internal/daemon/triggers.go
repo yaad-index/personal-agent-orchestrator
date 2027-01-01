@@ -12,7 +12,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
-// triggersAPI delegates creation to the engine. Management remains operator-only.
+// triggersAPI delegates creation to the engine. The engine authorizes Set. Other management methods require the operator.
 type triggersAPI struct{ e *trigger.Engine }
 
 var _ adminapi.TriggersAPI = triggersAPI{}

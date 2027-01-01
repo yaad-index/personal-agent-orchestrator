@@ -66,7 +66,7 @@ func (b browserViews) ViewLink(ctx context.Context, agent string) (upstream.View
 }
 
 // BrowserLink is a fresh link to the browser view of an agent of this node the
-// operator may address. Where there is none to give, the refusal does not say
+// caller may address. Where there is none to give, the refusal does not say
 // whether the agent exists; a server that failed says so.
 func (c chatCommands) BrowserLink(ctx context.Context, by command.By, agent string) (command.BrowserLink, error) {
 	refused := fmt.Errorf("no browser of agent %q to show you: it has not used one, or you may not address it", agent)
@@ -87,6 +87,7 @@ func (c chatCommands) BrowserLink(ctx context.Context, by command.By, agent stri
 // Mode is the operator surface's read, and with mode not empty set, of an
 // agent's permission mode.
 func (c chatCommands) Mode(ctx context.Context, by command.By, agent, mode string) (command.AgentMode, error) {
+	// Mode changes affect node policy, which only the operator may manage.
 	if !by.Operator {
 		return command.AgentMode{}, apitypes.ErrForbidden
 	}
@@ -135,6 +136,7 @@ func (c chatCommands) Decide(ctx context.Context, by command.By, id, decision, r
 
 // Choose answers a menu an agent waits on.
 func (c chatCommands) Choose(ctx context.Context, by command.By, id, choice string) error {
+	// Menus are operator-only until the choice service can verify ownership by id.
 	if !by.Operator {
 		return apitypes.ErrForbidden
 	}
@@ -145,8 +147,7 @@ func (c chatCommands) Choose(ctx context.Context, by command.By, id, choice stri
 	return c.prompts.Answer(ctx, id, ch)
 }
 
-// Agents lists the agents the operator may see, with the same check the agent
-// list over MCP makes for the operator.
+// Agents lists the agents the caller owns or administers and may see.
 func (c chatCommands) Agents(_ context.Context, by command.By) ([]command.Agent, error) {
 	var out []command.Agent
 	for _, a := range c.agents.Agents() {
@@ -203,10 +204,8 @@ func commandBinding(b apitypes.StandingJSON) command.Binding {
 	return command.Binding{Agent: b.Agent, Stream: b.Stream, To: b.To, Level: b.Level, Prefix: b.Prefix, From: b.From}
 }
 
-// Spawn is the operator surface's spawn, on this node.
+// Spawn requests an agent on this node for the caller.
 func (c chatCommands) Spawn(ctx context.Context, by command.By, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error) {
-	// A chat command is the operator's: the agent is the node owner's (ADR-0078),
-	// and answers on the channel it was asked for on (ADR-0079).
 	return c.temps.Spawn(ctx, subjectOf(by), apitypes.SpawnRequestJSON{Profile: profile, Name: name, Channel: channel, TakeOver: takeOver, Seed: seed, Tags: tags})
 }
 

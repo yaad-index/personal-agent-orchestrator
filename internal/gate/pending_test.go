@@ -388,3 +388,26 @@ func TestOnlyOwnerOrOperatorCanSettleAnApproval(t *testing.T) {
 	require.NoError(t, p.Answer(owner, id, Answer{Allow: true, By: access.Operator}))
 	require.Equal(t, Answer{Allow: true, By: owner}, <-out)
 }
+
+func TestPersonCannotAnswerWithoutOwnerLookup(t *testing.T) {
+	n := newNotes()
+	p := NewPending(NotifyFunc(n.notify))
+	out := ask(p, t.Context(), "bee", "tool", "{}")
+	waitSent(t, n)
+	id := idIn(t, n.last())
+	require.ErrorIs(t, p.Answer(access.Person("owner"), id, Answer{Allow: true}), ErrNoSuchQuestion)
+	require.NoError(t, p.Answer(access.Operator, id, Answer{}))
+	require.False(t, (<-out).Allow)
+}
+
+func TestOwnerDecisionAttribution(t *testing.T) {
+	a := &fakeAsker{ans: Answer{By: access.Person("owner"), Allow: true}}
+	g := Gate{Asker: a}
+	d := g.askRed(t.Context(), Request{}, "", "risk")
+	require.Equal(t, "person:owner", d.Via)
+	require.Equal(t, "approved by person:owner for this once", d.Reason)
+	a.ans.Allow = false
+	d = g.ask(t.Context(), Request{}, "", nil)
+	require.Equal(t, "person:owner", d.Via)
+	require.Equal(t, "denied by person:owner", d.Reason)
+}

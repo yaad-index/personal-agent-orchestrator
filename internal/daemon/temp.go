@@ -200,6 +200,12 @@ func (a tempAPI) Spawn(ctx context.Context, who access.Subject, sr apitypes.Spaw
 }
 
 func (a tempAPI) Kill(ctx context.Context, who access.Subject, name string, noCollect bool) (apitypes.KillJSON, error) {
+	if who.Kind == access.KindPerson {
+		p, _, ok := a.reg.Lookup(name)
+		if !ok || !ownsAgent(who, p.User) {
+			return apitypes.KillJSON{}, apitypes.ErrNotFound
+		}
+	}
 	res, err := a.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: who, NoCollect: noCollect})
 	if err != nil {
 		return apitypes.KillJSON{}, translate(err)

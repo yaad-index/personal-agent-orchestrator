@@ -59,9 +59,8 @@ func (f NotifyFunc) Announce(ctx context.Context, q Question) (string, error) {
 // Settled does nothing.
 func (NotifyFunc) Settled(string, string) {}
 
-// Pending is the Asker that puts a question to the operator through a Notifier
-// and waits for an answer to arrive by id. The operator answers over whatever
-// front they use: a typed command, or a button that stands for one.
+// Pending sends questions through a Notifier and waits for the operator or
+// agent owner to answer by id through a command or button.
 type Pending struct {
 	// Owner resolves the current owner of an agent. Set before serving.
 	Owner  func(string) string

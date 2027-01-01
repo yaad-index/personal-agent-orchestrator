@@ -165,11 +165,13 @@ func (s *Server) registerTriggers(mux routeRegistrar) {
 
 func triggerStatus(err error) int {
 	switch {
+	case errors.Is(err, trigger.ErrForbidden):
+		return http.StatusForbidden
 	case errors.Is(err, trigger.ErrNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, trigger.ErrPaused), errors.Is(err, trigger.ErrUnauthorized):
 		return http.StatusConflict
-	case errors.Is(err, apitypes.ErrBadRequest), errors.Is(err, trigger.ErrInvalid), errors.Is(err, trigger.ErrForbidden), errors.Is(err, task.ErrBadRequest):
+	case errors.Is(err, apitypes.ErrBadRequest), errors.Is(err, trigger.ErrInvalid), errors.Is(err, task.ErrBadRequest):
 		return http.StatusBadRequest
 	default:
 		return tempStatus(err)
