@@ -33,7 +33,7 @@
     window.addEventListener("hashchange", onHash);
     s.check();
     // the badge; the Approvals page keeps it current while it is open
-    const every = setInterval(() => s.phase === "in" && page !== "approvals" && !document.hidden && s.count(), 15_000);
+    const every = setInterval(() => s.phase === "in" && page !== "approvals" && !document.hidden && s.poll(), 15_000);
     return () => {
       window.removeEventListener("hashchange", onHash);
       clearInterval(every);

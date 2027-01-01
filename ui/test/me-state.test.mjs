@@ -296,3 +296,98 @@ test("a refresh started before a later one or before an action ended is dropped 
   assert.equal(lost.length, 0);
   assert.deepEqual(shown, [0, 1]);
 });
+
+test("a timer poll waits for the refresh on its way, so slow answers still land", async (t) => {
+  const { Board } = await load(t);
+  const loads = [];
+  const b = new Board(
+    () => {
+      const l = later();
+      loads.push(l);
+      return l.promise;
+    },
+    () => {},
+  );
+  // each answer takes longer than the timer: the ticks in between ask nothing
+  const first = b.poll();
+  b.poll();
+  b.poll();
+  assert.equal(loads.length, 1);
+  loads[0].resolve([{ id: "q1" }]);
+  await first;
+  assert.equal(b.loaded, true);
+  assert.deepEqual(b.list, [{ id: "q1" }]);
+  // the next tick asks again
+  const second = b.poll();
+  assert.equal(loads.length, 2);
+  // a refresh after an answer does not wait, and replaces the poll
+  const after = b.refresh();
+  assert.equal(loads.length, 3);
+  loads[2].resolve([]);
+  await after;
+  loads[1].resolve([{ id: "q1" }]);
+  await second;
+  assert.deepEqual(b.list, []);
+  // while the superseded poll was still out, ticks asked nothing; now they do
+  b.poll();
+  assert.equal(loads.length, 4);
+});
+
+test("an action that no refresh follows does not drop the list on its way", async (t) => {
+  const { Board, APIError } = await load(t);
+  const loads = [];
+  const b = new Board(
+    () => {
+      const l = later();
+      loads.push(l);
+      return l.promise;
+    },
+    () => {},
+  );
+  // the list is loading when the launch form reads its options
+  const first = b.refresh();
+  assert.equal(await b.act("options", async () => {}), true);
+  loads[0].resolve([{ name: "alice-1" }]);
+  await first;
+  assert.equal(b.loaded, true);
+  assert.deepEqual(b.list, [{ name: "alice-1" }]);
+  // a failed action leaves the next load alone too
+  const second = b.refresh();
+  assert.equal(await b.act("alice-1", () => Promise.reject(new APIError(409, "already running")), "alice-1"), false);
+  loads[1].resolve([{ name: "alice-1" }, { name: "alice-2" }]);
+  await second;
+  assert.equal(b.list.length, 2);
+  assert.equal(b.error, "alice-1: already running");
+});
+
+test("the badge timer waits for the count on its way", async (t) => {
+  const { MeSession } = await load(t);
+  const pending = [];
+  const s = new MeSession({
+    session: async () => ({ person: "alice" }),
+    signOut: async () => {},
+    questions: () => {
+      const l = later();
+      pending.push(l);
+      return l.promise;
+    },
+  });
+  await s.check();
+  assert.equal(pending.length, 1);
+  s.poll();
+  s.poll();
+  assert.equal(pending.length, 1);
+  pending[0].resolve([1, 2, 3]);
+  await settle();
+  assert.equal(s.waiting, 3);
+  s.poll();
+  assert.equal(pending.length, 2);
+  // a count left from the last person does not hold the next one's timer
+  await s.leave();
+  await s.check();
+  assert.equal(pending.length, 3);
+  pending[2].resolve([]);
+  await settle();
+  s.poll();
+  assert.equal(pending.length, 4);
+});

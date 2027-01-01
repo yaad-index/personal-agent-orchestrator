@@ -12,7 +12,7 @@
 
   onMount(() => {
     board.refresh();
-    const every = setInterval(() => !document.hidden && board.refresh(), 30_000);
+    const every = setInterval(() => !document.hidden && board.poll(), 30_000);
     return () => clearInterval(every);
   });
 

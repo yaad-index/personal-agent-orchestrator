@@ -38,6 +38,8 @@ export class MeSession {
   #generation = 0;
   // the last badge count asked for; only its answer is shown
   #counts = 0;
+  // the shell's counts still on their way, in this generation
+  #counting = 0;
   // a 401 came while a sign-out was on its way
   #lostLeaving = false;
   #api: SessionAPI;
@@ -61,6 +63,7 @@ export class MeSession {
     this.phase = phase;
     this.waiting = 0;
     this.error = "";
+    this.#counting = 0;
   }
 
   // check asks whether the cookie still holds a session. Only a 401 sends the
@@ -93,10 +96,22 @@ export class MeSession {
   count() {
     const set = this.onCount();
     const lost = this.lost;
+    const g = this.#generation;
+    this.#counting++;
     this.#api
       .questions()
       .then((q) => set(q.length))
-      .catch(lost);
+      .catch(lost)
+      .finally(() => {
+        if (g === this.#generation) this.#counting--;
+      });
+  }
+
+  // poll is count for the timer: it asks only when no count is on its way,
+  // so answers slower than the timer still land instead of each being
+  // replaced by the next before it arrives.
+  poll() {
+    if (this.#counting === 0) this.count();
   }
 
   // lost, for this generation, sends a page whose session ended back to the
@@ -154,8 +169,9 @@ export class MeSession {
 // taken on it. A failed refresh says so until the next one works; a failed
 // action keeps its reason through later refreshes. Each action runs under its
 // own key, and a key already running does not start again. Only the refresh
-// started last, and after the last action ended, counts: an older one's
-// answer or error, arriving late, is dropped.
+// started last counts: an older one's answer or error, arriving late, is
+// dropped. The page refreshes after an action whose answer changes the list,
+// and that refresh replaces any poll started before it.
 export class Board<T> {
   list: T[] = $state([]);
   loaded = $state(false);
@@ -167,9 +183,11 @@ export class Board<T> {
   #load: () => Promise<T[]>;
   #lost: (err: unknown) => void;
   #begin?: () => (list: T[]) => void;
-  // bumped by each refresh and each action's end; a refresh whose number is
-  // no longer current is superseded
+  // bumped by each refresh; a refresh whose number is no longer current is
+  // superseded
   #round = 0;
+  // refreshes still on their way, current or superseded
+  #loading = 0;
 
   // begin, if given, is called as each refresh starts; what it returns gets
   // the list only if that refresh's answer is kept.
@@ -187,9 +205,17 @@ export class Board<T> {
     return Object.keys(this.pending).length === 0;
   }
 
+  // poll is refresh for a timer: it does nothing while a refresh is on its
+  // way, so answers slower than the timer still land instead of each being
+  // replaced by the next before it arrives.
+  async poll() {
+    if (this.#loading === 0) await this.refresh();
+  }
+
   async refresh() {
     const round = ++this.#round;
     const publish = this.#begin?.();
+    this.#loading++;
     try {
       const list = await this.#load();
       if (round !== this.#round) return;
@@ -201,6 +227,8 @@ export class Board<T> {
       if (round !== this.#round) return;
       if (err instanceof Unauthorized) this.#lost(err);
       else this.stale = reason(err);
+    } finally {
+      this.#loading--;
     }
   }
 
@@ -219,7 +247,6 @@ export class Board<T> {
       return false;
     } finally {
       delete this.pending[key];
-      this.#round++;
     }
   }
 }

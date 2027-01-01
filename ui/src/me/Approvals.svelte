@@ -18,7 +18,7 @@
   onMount(() => {
     board.refresh();
     const every = setInterval(() => {
-      if (!document.hidden && board.idle) board.refresh();
+      if (!document.hidden && board.idle) board.poll();
     }, 10_000);
     return () => clearInterval(every);
   });
