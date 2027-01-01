@@ -1007,11 +1007,12 @@ func (m *Manager) mayLaunch(who access.Subject, name string, authz []string) boo
 }
 
 // Launchable is the profiles who may launch an agent from for themselves,
-// with no tags of their own added and no name given: the decision Spawn makes
-// on such a launch, so a list of the profiles a person may use offers none
-// that Spawn would refuse them. It loads the profiles once and decides on
-// that load as LaunchableIn does; an error loading them is returned, not read
-// as a refusal.
+// with no name given: the decision Spawn makes on such a launch, so a list of
+// the profiles a person may use offers none that Spawn would refuse them. A
+// profile whose own tag is registered is decided with no tags added; one with
+// none is offered while they hold a tag they could launch it with (ADR-0160).
+// It loads the profiles once and decides on that load as LaunchableIn does;
+// an error loading them is returned, not read as a refusal.
 func (m *Manager) Launchable(who access.Subject) (func(profile string) bool, error) {
 	if m.LaunchProfiles == nil {
 		return func(string) bool { return false }, nil
@@ -1025,10 +1026,10 @@ func (m *Manager) Launchable(who access.Subject) (func(profile string) bool, err
 
 // LaunchableIn is Launchable decided on set, profiles already loaded: a
 // caller that lists the profiles decides on the same load it lists, so the
-// profile it shows is the one it authorized. Spawn names an agent launched
-// with no name <profile>-<hex>, so a grant naming one agent never covers it,
-// and a person whose only spawn grant names an agent is offered no profile.
-// The operator may launch from every profile in set.
+// profile it shows is the one it authorized. A person's launch is decided on
+// the tags they hold, never on a grant naming an agent (ADR-0160), so a
+// person holding no tag is offered no profile. The operator may launch from
+// every profile in set.
 func (m *Manager) LaunchableIn(who access.Subject, set *launch.Set) func(profile string) bool {
 	none := func(string) bool { return false }
 	if set == nil {
@@ -1057,11 +1058,10 @@ func (m *Manager) LaunchableIn(who access.Subject, set *launch.Set) func(profile
 		if len(authz) == 0 {
 			// a profile with no registered tag of its own needs a tag
 			// from the person launching it (ADR-0160): it is offered
-			// while they hold one that would let them launch it
-			if !m.holdsALaunchTag(who, name) {
-				return false
-			}
-		} else if !m.mayLaunch(who, name, authz) {
+			// while they hold one Spawn would take from them for it
+			return m.holdsALaunchTag(who, user, rec.Name, name)
+		}
+		if !m.mayLaunch(who, name, authz) {
 			return false
 		}
 		_, blocked := m.TagPolicy.Restricted(user, withProfileTag(nil, rec.Name))
@@ -1069,15 +1069,41 @@ func (m *Manager) LaunchableIn(who access.Subject, set *launch.Set) func(profile
 	}
 }
 
-// holdsALaunchTag is whether the person who holds a tag that would let them
-// launch the agent named name: an admin holds every tag, anyone else one
-// their record lists.
-func (m *Manager) holdsALaunchTag(who access.Subject, name string) bool {
+// holdsALaunchTag is whether the person who holds a tag they could name on a
+// launch from profile of the agent named name, as Spawn decides it: their
+// record lists it, it is defined in the node configuration, it gives no auto
+// or skip mode, it lets them launch the agent, and it is not one only an
+// admin owner may carry. An admin holds every tag, so one the node defines
+// would do.
+func (m *Manager) holdsALaunchTag(who access.Subject, user, profile, name string) bool {
 	if who.Kind != access.KindPerson || m.TagPolicy.Person == nil {
 		return false
 	}
 	admin, tags := m.TagPolicy.Person(who.Name)
-	return admin || slices.ContainsFunc(tags, func(tag string) bool { return m.mayLaunch(who, name, []string{tag}) })
+	if admin {
+		return true
+	}
+	return slices.ContainsFunc(tags, func(tag string) bool {
+		req := []string{tag}
+		if _, err := requestedTags(req); err != nil {
+			return false
+		}
+		if m.Undefined != nil {
+			if _, undefined := m.Undefined(req); undefined {
+				return false
+			}
+		}
+		if m.Loosens != nil {
+			if _, loosens := m.Loosens(req); loosens {
+				return false
+			}
+		}
+		if !m.mayLaunch(who, name, m.launchTags(profile, req)) {
+			return false
+		}
+		_, blocked := m.TagPolicy.Restricted(user, withProfileTag(req, profile))
+		return !blocked
+	})
 }
 
 // Serialize the count and registration across launches with different names.

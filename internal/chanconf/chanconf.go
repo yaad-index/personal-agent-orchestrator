@@ -207,7 +207,10 @@ func groupsFor(def apitypes.ChannelConfigJSON, channels []apitypes.ChannelConfig
 		if ch.Name == def.Name {
 			if len(ch.Groups) == 1 && ch.Groups[0].ID == group {
 				g := ch.Groups[0]
-				var topics []apitypes.TopicConfigJSON
+				// non-nil even when empty: the topics are given, so the
+				// store keeps none the channel had (it keeps a group's
+				// topics only when a form leaves them out)
+				topics := []apitypes.TopicConfigJSON{}
 				for _, t := range g.Topics {
 					if t.ID == topic {
 						topics = append(topics, t)

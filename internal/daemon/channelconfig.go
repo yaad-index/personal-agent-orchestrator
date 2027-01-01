@@ -173,9 +173,14 @@ func (a *channelConfigAPI) IssueClaim(_ context.Context, in apitypes.ChannelConf
 	if _, ok := a.providers[c.Provider]; !ok {
 		return apitypes.ClaimTokenJSON{}, translated{apitypes.ErrConflict, fmt.Errorf("provider %q is not running, as pao was started without its credential or before it was defined; start pao again with it", c.Provider)}
 	}
+	// An id check assigned is provisional: put assigns it again when the
+	// token is redeemed, under the lock, so two tokens issued before either
+	// is posted do not both hold the same new id.
 	if open {
 		c.Owner = ""
-		token, exp, err := a.claims.issue(channelToJSON(c), whereOf(c), forPerson)
+		def := channelToJSON(c)
+		def.ID = in.ID
+		token, exp, err := a.claims.issue(def, whereOf(c), forPerson)
 		if err != nil {
 			return apitypes.ClaimTokenJSON{}, err
 		}
@@ -189,6 +194,7 @@ func (a *channelConfigAPI) IssueClaim(_ context.Context, in apitypes.ChannelConf
 		return apitypes.ClaimTokenJSON{}, translated{apitypes.ErrConflict, fmt.Errorf("%s is not registered on provider %q, so pao cannot tell their claim: invite them, and have them send /register with the invitation to the bot privately", c.Owner, c.Provider)}
 	}
 	def := channelToJSON(c)
+	def.ID = in.ID
 	token, exp, err := a.claims.issue(def, whereOf(c), forPerson)
 	if err != nil {
 		return apitypes.ClaimTokenJSON{}, err
@@ -396,6 +402,9 @@ func channelToJSON(c config.Channel) apitypes.ChannelConfigJSON {
 	out := apitypes.ChannelConfigJSON{ID: c.ID, Name: c.Name, Provider: c.Provider, Owner: c.Owner, Target: c.Target, AddedBy: c.AddedBy}
 	for _, g := range c.Groups {
 		gj := apitypes.GroupConfigJSON{ID: g.ID, Name: g.Name, Members: g.Members}
+		if g.Topics != nil {
+			gj.Topics = make([]apitypes.TopicConfigJSON, 0, len(g.Topics))
+		}
 		for _, t := range g.Topics {
 			gj.Topics = append(gj.Topics, apitypes.TopicConfigJSON{ID: t.ID, Name: t.Name})
 		}
@@ -410,6 +419,11 @@ func channelFromJSON(in apitypes.ChannelConfigJSON) config.Channel {
 		cg := config.Group{ID: g.ID, Name: g.Name, Members: g.Members}
 		if cg.Members == "" {
 			cg.Members = config.MembersOperators
+		}
+		if g.Topics != nil {
+			// topics given as none stay none: put keeps a group's topics
+			// only when they are left out
+			cg.Topics = make([]config.Topic, 0, len(g.Topics))
 		}
 		for _, t := range g.Topics {
 			cg.Topics = append(cg.Topics, config.Topic{ID: t.ID, Name: t.Name})

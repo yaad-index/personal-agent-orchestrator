@@ -31,12 +31,18 @@ func TestLaunchableIsTheDecisionSpawnMakes(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML, "opsbot": launchYAML})
 	e.m.Auth = allowAll{}
 	// opsbot is a registered tag: an agent from it carries it, so launching one
-	// needs it held
+	// needs it held. crew and loose are registered too; loose gives auto mode.
 	e.m.Undefined = func(tags []string) (string, bool) {
 		for _, t := range tags {
-			if t != "opsbot" {
+			if t != "opsbot" && t != "crew" && t != "loose" {
 				return t, true
 			}
+		}
+		return "", false
+	}
+	e.m.Loosens = func(tags []string) (string, bool) {
+		if slices.Contains(tags, "loose") {
+			return "loose", true
 		}
 		return "", false
 	}
@@ -62,21 +68,42 @@ func TestLaunchableIsTheDecisionSpawnMakes(t *testing.T) {
 	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "opsbot", Requester: carol})
 	require.ErrorIs(t, err, ErrNotFound, "Spawn refuses what Launchable does")
 	assert.False(t, slices.ContainsFunc(e.spawned(), func(v registry.TempView) bool { return v.Info.Profile == "opsbot" }))
+
+	// the tag that makes researcher launchable is one Spawn takes from her
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Tags: []string{"crew"}, Requester: carol})
+	require.NoError(t, err, "Spawn takes the tag Launchable offered researcher on")
+	assert.True(t, slices.ContainsFunc(e.spawned(), func(v registry.TempView) bool { return v.Info.Profile == "researcher" }))
+
+	// a tag her record still lists but Spawn would refuse offers nothing
+	for _, tc := range []struct{ tag, why string }{
+		{"stale", "a tag the node configuration no longer defines"},
+		{"loose", "a tag that gives auto mode"},
+	} {
+		held = []string{tc.tag}
+		assert.False(t, launchable(t, e.m, carol, "researcher"), tc.why)
+		_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Tags: []string{tc.tag}, Requester: carol})
+		require.ErrorIs(t, err, ErrBadRequest, "Spawn refuses %s too", tc.why)
+	}
 }
 
-// A grant naming one agent does not cover the agent a launch with no name
-// gives, <profile>-<hex>, so such a grant offers no profile: Spawn would
-// refuse it (#1143).
-func TestAGrantNamingOneAgentOffersNoProfile(t *testing.T) {
+// A person's launch is decided on the tags they hold (ADR-0160): a grant
+// naming an agent gives them nothing, so a person holding no tag is offered
+// no profile, and Spawn refuses them even the agent the grant names.
+func TestANameGrantOffersAPersonNoProfile(t *testing.T) {
 	e := newEnv(t, map[string]string{"wasp": launchYAML, "researcher": launchYAML})
 	carol := access.Person("carol")
 	e.m.Auth = access.Matrix{Grants: grantsOf{{Subject: carol, Kind: access.ResourceAgent, Name: "wasp"}}}
 	e.m.TagPolicy = access.TagPolicy{Person: func(string) (bool, []string) { return false, nil }}
 
-	assert.False(t, launchable(t, e.m, carol, "wasp"), "the agent would be wasp-<hex>, which the grant does not name")
+	assert.False(t, launchable(t, e.m, carol, "wasp"), "the grant naming wasp gives carol no launch")
 	assert.False(t, launchable(t, e.m, carol, "researcher"))
-	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "wasp", Requester: carol})
-	require.ErrorIs(t, err, ErrNotFound, "Spawn refuses what Launchable does")
+	for _, req := range []SpawnRequest{
+		{Profile: "wasp", Requester: carol},
+		{Profile: "wasp", Name: "wasp", Requester: carol},
+	} {
+		_, err := e.m.Spawn(context.Background(), req)
+		require.ErrorIs(t, err, ErrNotFound, "Spawn refuses what Launchable does, named %q", req.Name)
+	}
 }
 
 // A profile set that does not load is an error, not a list with nothing in it.

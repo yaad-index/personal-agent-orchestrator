@@ -158,8 +158,8 @@ func TestAClaimForAGroupOrTopicListsItsGroup(t *testing.T) {
 	got = claim(reach.Admin, apitypes.ChannelConfigJSON{Name: "open", Provider: "tg", Target: "-200/9"})
 	assert.Equal(t, []apitypes.GroupConfigJSON{{ID: "-200", Name: "open", Members: "operators"}}, got.Groups, "an open topic claim lists its group")
 	got = claim(bob, apitypes.ChannelConfigJSON{Name: "fam", Provider: "tg", Target: "-100/8"})
-	assert.Equal(t, []apitypes.GroupConfigJSON{{ID: "-100", Name: "family", Members: "operators"}}, got.Groups,
-		"a move within the group keeps its name, and drops a topic that is no longer the target")
+	assert.Equal(t, []apitypes.GroupConfigJSON{{ID: "-100", Name: "family", Members: "operators", Topics: []apitypes.TopicConfigJSON{}}}, got.Groups,
+		"a move within the group keeps its name, and drops a topic that is no longer the target: its topics are given as none, not left out")
 	got = claim(bob, apitypes.ChannelConfigJSON{Name: "fam", Provider: "tg", Target: "-100/7"})
 	assert.Equal(t, []apitypes.TopicConfigJSON{{ID: "7", Name: "chores"}}, got.Groups[0].Topics, "the target's named topic is kept")
 	got = claim(bob, apitypes.ChannelConfigJSON{Name: "fam", Provider: "tg", Target: "-400"})

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
 type clock struct{ t time.Time }
@@ -233,4 +235,62 @@ func TestAPersonsChannelIsOneTheyAddedAndStillOwn(t *testing.T) {
 	}
 	assert.Contains(t, run("alice", "/pao channel remove desk"), "channel desk is removed")
 	assert.NotContains(t, run("alice", "/pao channels"), "desk")
+}
+
+// A channel moved to another topic of its group, by a claim naming only the
+// new target, serves that topic alone: the topic it was for is dropped, not
+// kept as a form that leaves topics out keeps them.
+func TestAChannelMovedToAnotherTopicLeavesTheOldOne(t *testing.T) {
+	pao, mf := channelNode(t, true)
+	require.NoError(t, os.WriteFile(mf, []byte("channels:\n  - id: 2\n    name: ui\n    provider: free1\n    owner: alice\n    target: \"-5/7\"\n"+
+		"    groups:\n      - id: \"-5\"\n        name: crew\n        members: operators\n        topics:\n          - id: \"7\"\n            name: crew-news\n"), 0o600))
+	a := channelAPI(t, pao, nil)
+	a.providers = map[string]adapter.Adapter{"free1": nil}
+	a.senders = func(string, string) ([]string, error) { return []string{"4242"}, nil }
+	ctx := context.Background()
+
+	s := chanconf.Service{Store: chatChannels{a}}
+	tok, err := s.Claim(ctx, reach.Caller{Operator: true}, apitypes.ChannelConfigJSON{Name: "ui", Provider: "free1", Owner: "alice", Target: "-5/8"})
+	require.NoError(t, err)
+	_, err = a.Claim(ctx, comm.Claim{Provider: "free1", Conversation: "-5/8", Subject: "alice", Token: tok.Token})
+	require.NoError(t, err)
+
+	cfg, err := config.Load(pao)
+	require.NoError(t, err)
+	i := slices.IndexFunc(cfg.Orchestrator.Channels, func(c config.Channel) bool { return c.Name == "ui" })
+	require.GreaterOrEqual(t, i, 0)
+	got := cfg.Orchestrator.Channels[i]
+	assert.Equal(t, "-5/8", got.Target)
+	require.Len(t, got.Groups, 1)
+	assert.Equal(t, "crew", got.Groups[0].Name, "it keeps its group")
+	assert.Empty(t, got.Groups[0].Topics, "topic 7 is no longer its")
+}
+
+// Two tokens issued for new channels before either is posted are each given
+// an id when posted, not when issued: both would have been given the same one.
+func TestTokensIssuedTogetherGiveTheirChannelsDifferentIDs(t *testing.T) {
+	a := claimNode(t)
+	ctx := context.Background()
+	group := func(name, id string) apitypes.ChannelConfigJSON {
+		return apitypes.ChannelConfigJSON{Name: name, Provider: "free1", Owner: "alice", Target: id,
+			Groups: []apitypes.GroupConfigJSON{{ID: id, Name: name, Members: config.MembersOperators}}}
+	}
+	first, err := a.IssueClaim(ctx, group("one", "-5"), "")
+	require.NoError(t, err)
+	second, err := a.IssueClaim(ctx, group("two", "-6"), "")
+	require.NoError(t, err)
+	_, err = a.Claim(ctx, comm.Claim{Provider: "free1", Conversation: "-5", Subject: "alice", Token: first.Token})
+	require.NoError(t, err)
+	_, err = a.Claim(ctx, comm.Claim{Provider: "free1", Conversation: "-6", Subject: "alice", Token: second.Token})
+	require.NoError(t, err, "the second token is not spent on an id the first took")
+
+	l, err := a.List(ctx)
+	require.NoError(t, err)
+	ids := map[string]int{}
+	for _, ch := range l.Channels {
+		ids[ch.Name] = ch.ID
+	}
+	require.Contains(t, ids, "one")
+	require.Contains(t, ids, "two")
+	assert.NotEqual(t, ids["one"], ids["two"])
 }
