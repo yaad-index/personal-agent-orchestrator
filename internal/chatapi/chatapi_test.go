@@ -589,8 +589,9 @@ func TestKill(t *testing.T) {
 }
 
 // A start, stop, restart, kill, collect or harvest that fails on the node may
-// name files there by their absolute paths, so the node logs why and the caller alone is told
-// that it failed; a refusal keeps its own words where it was asked.
+// name files there by their absolute paths, so the node logs why and the
+// caller alone is told that it failed; a refusal keeps its own words where it
+// was asked.
 func TestAFailureOnTheNodesDiskNamesNoFile(t *testing.T) {
 	const secret = "/srv/node/harvests/h1/files/a file"
 	failures := []error{
@@ -627,6 +628,13 @@ func TestAFailureOnTheNodesDiskNamesNoFile(t *testing.T) {
 
 		res = Run(context.Background(), &fakeOps{err: apitypes.Wrap(apitypes.ErrConflict, errors.New("coder is already running"))}, owner, "/pao "+cmd)
 		assert.Equal(t, "coder is already running", res.Reply, cmd)
+		assert.False(t, res.Private, cmd)
+	}
+
+	// a start or restart that times out waiting for the agent says so
+	for _, cmd := range []string{"start coder", "restart coder"} {
+		res := Run(context.Background(), &fakeOps{err: apitypes.Wrap(apitypes.ErrNotReady, errors.New(`agent "coder" not ready after 30s`))}, owner, "/pao "+cmd)
+		assert.Equal(t, `agent "coder" not ready after 30s`, res.Reply, cmd)
 		assert.False(t, res.Private, cmd)
 	}
 }
@@ -836,4 +844,14 @@ func TestChannelAddGivesTheClaimPrivatelyAndRemoveRemoves(t *testing.T) {
 	res = Run(ctx, failed, other, "/pao channel add x bot private")
 	assert.NotContains(t, res.Reply, "/claim", "a refusal carries no token")
 	assert.True(t, res.Private, "a refusal is answered privately")
+}
+
+// A node that offers no start, stop or restart from chat says so in its own
+// words, not as a failure on the node.
+func TestANodeWithoutLifecycleSaysSo(t *testing.T) {
+	for _, cmd := range []string{"start coder", "stop coder", "restart coder"} {
+		res := Run(context.Background(), Features{}, owner, "/pao "+cmd)
+		assert.Equal(t, "agent control is not available on this node", res.Reply, cmd)
+		assert.False(t, res.Private, cmd)
+	}
 }

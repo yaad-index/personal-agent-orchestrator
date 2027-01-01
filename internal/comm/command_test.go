@@ -184,7 +184,7 @@ func TestACommandFromSomeoneWhoDoesNotOwnTheChannelIsRecordedAndNotAnswered(t *t
 
 func TestASteeringCommandWithoutOperationsSaysSo(t *testing.T) {
 	l, _, _, _ := chanSetup(t)
-	for _, text := range []string{"/pao stream a", "/pao agents"} {
+	for _, text := range []string{"/pao stream a", "/pao agents", "/pao start a", "/pao kill a", "/pao collect a"} {
 		res, err := l.ReceiveFromChannel(context.Background(), ChannelInbound{Channel: "chat", Sender: "op", Text: text})
 		require.NoError(t, err)
 		assert.Equal(t, errNoCommands.Error(), res.Reply, text)

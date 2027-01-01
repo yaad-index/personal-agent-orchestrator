@@ -679,7 +679,7 @@ func failedOnNode(action, name string, err error) Result {
 // refusedByPao says err is one of pao's own refusals, whose words name
 // nothing on the node's disk.
 func refusedByPao(err error) bool {
-	for _, kind := range []error{apitypes.ErrNotFound, apitypes.ErrForbidden, apitypes.ErrBadRequest, apitypes.ErrConflict, apitypes.ErrBusy} {
+	for _, kind := range []error{apitypes.ErrNotFound, apitypes.ErrForbidden, apitypes.ErrBadRequest, apitypes.ErrConflict, apitypes.ErrBusy, apitypes.ErrNotReady} {
 		if errors.Is(err, kind) {
 			return true
 		}

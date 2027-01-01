@@ -2,6 +2,7 @@ package temp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -83,6 +84,63 @@ func TestLaunchableIsTheDecisionSpawnMakes(t *testing.T) {
 		assert.False(t, launchable(t, e.m, carol, "researcher"), tc.why)
 		_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Tags: []string{tc.tag}, Requester: carol})
 		require.ErrorIs(t, err, ErrBadRequest, "Spawn refuses %s too", tc.why)
+	}
+}
+
+// A deny rule refusing every launch from a profile refuses a person's too,
+// as Spawn checks it for them, so Launchable offers them no such profile,
+// whether it is launched on its own tag or on one they hold.
+func TestLaunchableOffersNoProfileADenyRuleRefuses(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML, "opsbot": launchYAML})
+	e.m.Auth = allowAll{}
+	// opsbot and crew are the registered tags: an agent from opsbot carries it
+	defined := []string{"opsbot", "crew"}
+	e.m.Undefined = func(tags []string) (string, bool) {
+		for _, t := range tags {
+			if !slices.Contains(defined, t) {
+				return t, true
+			}
+		}
+		return "", false
+	}
+	e.m.Defined = func() []string { return defined }
+	e.m.TagPolicy = access.TagPolicy{Person: func(name string) (bool, []string) {
+		return name == "alice", []string{"crew"}
+	}}
+	var refused string
+	e.gate.deny = func(tool string, input json.RawMessage) (string, bool) {
+		var d map[string]string
+		if tool != "pao."+string(access.Spawn) || json.Unmarshal(input, &d) != nil {
+			return "", false
+		}
+		if d["profile"] == refused {
+			return "request denied", true
+		}
+		return "", false
+	}
+	carol, alice := access.Person("carol"), access.Person("alice")
+
+	for _, tc := range []struct {
+		who     access.Subject
+		profile string
+		tags    []string
+		why     string
+		open    bool // every tag is defined (Undefined is nil)
+	}{
+		{carol, "researcher", []string{"crew"}, "a profile a person launches on a tag they hold", false},
+		{alice, "opsbot", nil, "a profile launched on its own tag", false},
+		{alice, "researcher", []string{"crew"}, "a profile an admin launches on a defined tag", false},
+		{alice, "researcher", []string{"crew"}, "a profile an admin launches where every tag is defined", true},
+	} {
+		if tc.open {
+			e.m.Undefined, e.m.Defined = nil, nil
+		}
+		refused = ""
+		assert.True(t, launchable(t, e.m, tc.who, tc.profile), "with no deny rule: %s", tc.why)
+		refused = tc.profile
+		assert.False(t, launchable(t, e.m, tc.who, tc.profile), "a deny rule refuses %s", tc.why)
+		_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: tc.profile, Tags: tc.tags, Requester: tc.who})
+		require.ErrorIs(t, err, ErrDenied, "Spawn refuses %s too", tc.why)
 	}
 }
 

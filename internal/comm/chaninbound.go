@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
@@ -554,8 +555,9 @@ func (l *Layer) commandOps() chatapi.Ops {
 	return l.commands
 }
 
-// errNoCommands is the answer to a steering command on a layer given no operations.
-var errNoCommands = errors.New("this command is not available on this node")
+// errNoCommands is the answer to a steering command on a layer given no
+// operations. It is a refusal of pao's own, so chat answers it in its words.
+var errNoCommands = apitypes.Wrap(apitypes.ErrConflict, errors.New("this command is not available on this node"))
 
 type noCommands struct{}
 

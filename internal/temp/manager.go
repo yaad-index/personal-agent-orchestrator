@@ -341,6 +341,22 @@ func (m *Manager) authorize(ctx context.Context, who access.Subject, action acce
 
 // denied refuses the operator's own act only where a deny rule refuses it
 // (ADR-0062 point 5): the operator is not asked.
+// launchDetail is what a deny rule reads of a launch from profile of the
+// agent named name carrying the tags the caller asked for. Spawn adds the
+// seed and checkout; Launchable decides on this much.
+func launchDetail(profile, name string, carried []string) map[string]string {
+	detail := map[string]string{"profile": profile, "agent": name}
+	if len(carried) > 0 {
+		detail["tags"] = strings.Join(carried, ",")
+	}
+	return detail
+}
+
+// deniedLaunch is the deny check a human launch passes after the tag checks.
+func (m *Manager) deniedLaunch(detail map[string]string) error {
+	return m.denied("pao."+string(access.Spawn), detail)
+}
+
 func (m *Manager) denied(tool string, detail map[string]string) error {
 	if m.Gate == nil {
 		return nil
@@ -446,10 +462,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if tag, blocked := m.TagPolicy.Restricted(user, withProfileTag(carried, rec.Name)); blocked {
 		return core.Profile{}, fmt.Errorf("%w: tag %q requires an admin owner", ErrBadRequest, tag)
 	}
-	detail := map[string]string{"profile": rec.Name, "agent": name}
-	if len(carried) > 0 {
-		detail["tags"] = strings.Join(carried, ",")
-	}
+	detail := launchDetail(rec.Name, name, carried)
 	if seeded {
 		detail["seed"] = seed.ID
 	}
@@ -458,7 +471,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	}
 	if req.Requester.Kind == access.KindOperator || req.Requester.Kind == access.KindPerson {
 		// Human launches still obey deny rules after the tag checks above.
-		if err := m.denied("pao."+string(access.Spawn), detail); err != nil {
+		if err := m.deniedLaunch(detail); err != nil {
 			return core.Profile{}, err
 		}
 	} else if err := m.authorize(ctx, req.Requester, access.Spawn, access.AgentResource(name, authz), detail); err != nil {
@@ -1029,8 +1042,9 @@ func (m *Manager) Launchable(who access.Subject) (func(profile string) bool, err
 // caller that lists the profiles decides on the same load it lists, so the
 // profile it shows is the one it authorized. A person's launch is decided on
 // the tags they hold, never on a grant naming an agent (ADR-0160), so a
-// person holding no tag is offered no profile. The operator may launch from
-// every profile in set.
+// person holding no tag is offered no profile, nor one a deny rule refuses
+// their launch from, as Spawn checks deny rules for a person too. The
+// operator may launch from every profile in set.
 func (m *Manager) LaunchableIn(who access.Subject, set *launch.Set) func(profile string) bool {
 	none := func(string) bool { return false }
 	if set == nil {
@@ -1065,20 +1079,23 @@ func (m *Manager) LaunchableIn(who access.Subject, set *launch.Set) func(profile
 		if !m.mayLaunch(who, name, authz) {
 			return false
 		}
-		_, blocked := m.TagPolicy.Restricted(user, withProfileTag(nil, rec.Name))
-		return !blocked
+		if _, blocked := m.TagPolicy.Restricted(user, withProfileTag(nil, rec.Name)); blocked {
+			return false
+		}
+		return m.deniedLaunch(launchDetail(rec.Name, name, nil)) == nil
 	}
 }
 
 // holdsALaunchTag is whether the person who holds a tag they could name on a
 // launch from profile of the agent named name, as Spawn decides it: their
 // record lists it, it is defined in the node configuration, it gives no auto
-// or skip mode, it lets them launch the agent, and it is not one only an
-// admin owner may carry. An admin holds every tag, so the candidates are the
-// tags the node defines, each put to the same checks: with none defined, or
-// none Spawn would take, an admin is offered no profile without a tag of its
-// own either. Where every tag is defined (Undefined is nil), an admin can
-// always name one.
+// or skip mode, it lets them launch the agent, it is not one only an admin
+// owner may carry, and no deny rule refuses the launch carrying it. An admin
+// holds every tag, so the candidates are the tags the node defines, each put
+// to the same checks: with none defined, or none Spawn would take, an admin
+// is offered no profile without a tag of its own either. Where every tag is
+// defined (Undefined is nil), an admin can always name one, unless a deny
+// rule refuses every launch from profile.
 func (m *Manager) holdsALaunchTag(who access.Subject, user, profile, name string) bool {
 	if who.Kind != access.KindPerson || m.TagPolicy.Person == nil {
 		return false
@@ -1086,7 +1103,7 @@ func (m *Manager) holdsALaunchTag(who access.Subject, user, profile, name string
 	admin, tags := m.TagPolicy.Person(who.Name)
 	if admin {
 		if m.Undefined == nil {
-			return true
+			return m.deniedLaunch(launchDetail(profile, name, nil)) == nil
 		}
 		tags = nil
 		if m.Defined != nil {
@@ -1111,8 +1128,10 @@ func (m *Manager) holdsALaunchTag(who access.Subject, user, profile, name string
 		if !m.mayLaunch(who, name, m.launchTags(profile, req)) {
 			return false
 		}
-		_, blocked := m.TagPolicy.Restricted(user, withProfileTag(req, profile))
-		return !blocked
+		if _, blocked := m.TagPolicy.Restricted(user, withProfileTag(req, profile)); blocked {
+			return false
+		}
+		return m.deniedLaunch(launchDetail(profile, name, req)) == nil
 	})
 }
 

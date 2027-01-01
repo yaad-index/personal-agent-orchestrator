@@ -116,6 +116,8 @@ func (c *fakeChannels) Unbind(a string) {
 type fakeGate struct {
 	allow bool
 	got   []gate.Request
+	// deny, when set, is the deny rules a human's launch is checked against
+	deny func(tool string, input json.RawMessage) (string, bool)
 }
 
 func (g *fakeGate) Decide(_ context.Context, r gate.Request) gate.Decision {
@@ -126,7 +128,12 @@ func (g *fakeGate) Decide(_ context.Context, r gate.Request) gate.Decision {
 	return gate.Decision{Via: "operator", Reason: "no thanks"}
 }
 
-func (g *fakeGate) Denied(string, json.RawMessage) (string, bool) { return "", false }
+func (g *fakeGate) Denied(tool string, input json.RawMessage) (string, bool) {
+	if g.deny == nil {
+		return "", false
+	}
+	return g.deny(tool, input)
+}
 
 type fakeFollow struct{ ev *events }
 
