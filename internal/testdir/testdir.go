@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -68,5 +69,15 @@ func Short(t testing.TB) string {
 		t.Skip(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// OutsideGit makes a temporary directory whose ancestors cannot make it
+// Git-sourced, even when TMPDIR is inside a checkout. Tests can still
+// initialize a repository in the directory itself.
+func OutsideGit(t testing.TB) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	return dir
 }

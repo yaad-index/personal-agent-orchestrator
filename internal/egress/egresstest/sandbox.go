@@ -57,7 +57,8 @@ func SandboxBinary(t *testing.T) (string, bool) {
 			return
 		}
 		paoBin = filepath.Join(dir, "pao")
-		build := exec.Command("go", "build", "-o", paoBin, "github.com/yaad-index/personal-agent-orchestrator/cmd/pao")
+		// The sandbox probe needs no revision metadata. Git may be unavailable in the test environment.
+		build := exec.Command("go", "build", "-buildvcs=false", "-o", paoBin, "github.com/yaad-index/personal-agent-orchestrator/cmd/pao")
 		build.Stderr = os.Stderr
 		if paoBinErr = build.Run(); paoBinErr == nil {
 			cannotConfine = confine.Available(paoBin)

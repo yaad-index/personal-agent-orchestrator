@@ -19,6 +19,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/configsync"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 const paoYAML = "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n" +
@@ -53,7 +54,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testdir.OutsideGit(t)
 	src := filepath.Join(dir, "skills")
 	require.NoError(t, os.Mkdir(src, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(src, "review.md"), []byte("Review"), 0600))
@@ -331,8 +332,6 @@ func TestAFailedCommitLeavesTheWriteAndTellsTheOperator(t *testing.T) {
 
 func TestAFolderNotGitSourcedMakesNoCommit(t *testing.T) {
 	f := newFixture(t)
-	// A git repository above the temporary directory is not the folder's.
-	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(f.dir))
 	f.svc.Git = failingGit{}
 	out, err := f.svc.Write(context.Background(), access.Agent("admin"), "set_tag", config.TagChange("new", map[string]any{}))
 	require.NoError(t, err)
