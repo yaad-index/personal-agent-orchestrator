@@ -139,7 +139,7 @@ func TestAFileDecidedForOneAgentIsNotReadFromItsSuccessor(t *testing.T) {
 				})
 				return p, st, ok
 			}
-			c := chatCommands{agents: agentops.Service{KeptDirs: compiledBackends().keptDirs,
+			c := chatapi.Features{AgentFeature: agentops.Service{KeptDirs: compiledBackends().keptDirs,
 				Reach: reach.Agents{Auth: allowEvery{}, Lookup: lookup, Instance: reg.Instance}}}
 
 			_, err := c.File(context.Background(), alicePerson, "ant", "note.md")
@@ -147,7 +147,7 @@ func TestAFileDecidedForOneAgentIsNotReadFromItsSuccessor(t *testing.T) {
 			assert.Contains(t, err.Error(), `no file "note.md" for agent "ant" that you may have`, "the one refusal, not bob's file or its size")
 
 			if tc.name == "file" {
-				f, err := c.File(context.Background(), command.By{Person: "bob"}, "ant", "note.md")
+				f, err := c.File(context.Background(), chatapi.By{Person: "bob"}, "ant", "note.md")
 				require.NoError(t, err)
 				assert.Equal(t, "bob's note", string(f.Data), "bob still reads his own")
 			}

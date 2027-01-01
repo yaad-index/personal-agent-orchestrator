@@ -120,7 +120,18 @@ A conversation becomes a channel only by a claim (ADR-0083, ADR-0128 point 4). A
 
 A claim never takes a channel that exists. To give a channel another owner, the operator names the new owner on the Conversations page. That gives a token only the new owner completes, by posting it in the channel's conversation; the current owner can't. Until they do, nothing changes. When they do, every binding, stream and default agent on the channel that names an agent of the former owner is cleared. If pao cannot clear them all then, it tries again each time it starts, and only ever clears the former owner's, so what the new owner sets meanwhile is kept.
 
-A person can get a token in chat too: `/pao channel add <name> <provider> <target>` gives one, privately, for a channel of their own. They post it in that conversation as any claim. The same command moves a channel they own to another conversation or provider, and `/pao channel remove <name>` removes one. `/pao channels` lists the channels they own. Changing or removing another person's channel is answered as if it did not exist. Adding one under a name another person's channel has is refused as a name that is taken. For a group or a topic target, the channel lists that group: a channel that moves within its group keeps the group's name and settings, and otherwise the group is named after the channel. A person's token waiting to be posted holds its channel name and its group or topic: another person's request for either is refused until it is posted or expires. The admin's token is the exception: it replaces any waiting token, a person's included. If the channel becomes someone else's before a person's token is posted, posting it changes nothing. The admin's token is not checked that way: it defines the channel as the admin asked. The admin may do all of this for any channel, and may name another owner or leave a group's claim open. The replies to these commands, errors included, go to the one who asked, privately, also when asked in a group, and an error names no file on the node.
+A person can get a token in chat too: `/pao channel add <name> <provider> <target>` gives one, privately, for a channel of their own. They post it in that conversation as any claim. The same command moves a channel they own to another conversation or provider, and `/pao channel remove <name>` removes one. `/pao channels` lists the channels they own. The admin may do all of this for any channel, and may name another owner or leave a group's claim open.
+
+What a person may not do:
+
+- Changing or removing another person's channel is answered as if it did not exist.
+- Adding one under a name another person's channel has is refused as a name that is taken.
+- A person's token waiting to be posted holds its channel name and its group or topic: another person's request for either is refused until it is posted or expires. The admin's token is the exception: it replaces any waiting token, a person's included.
+- If the channel becomes someone else's before a person's token is posted, posting it changes nothing. The admin's token is not checked that way: it defines the channel as the admin asked.
+
+For a group or a topic target, the channel lists that group. A channel that moves within its group keeps the group's name and settings; otherwise the group is named after the channel.
+
+The replies to these commands, errors included, go to the one who asked, privately, also when asked in a group. An error names no file on the node. When the configuration cannot be read or written, or would not load with the change, the reply says only that, and why is in the node's log for the admin.
 
 A refused claim is answered only with "that claim was not accepted.", and every claim is in the record of rejected messages.
 

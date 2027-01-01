@@ -1081,8 +1081,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		Views: browserViews{handles: handles, upstreams: proxy},
 	}
 	catalogOps := catalog.Service{
-		Tags: nb.tagsOf(reg, orch, grantStore), Profiles: nb.launchProfilesOf(mgr, defaultTools),
-		Policy: tagPolicy, Launchable: mgr.Launchable,
+		Tags: nb.tagsOf(reg, orch, grantStore), Profiles: nb.launchCatalogOf(mgr, defaultTools),
+		Policy: tagPolicy,
 	}
 	chatOps := chatapi.Features{StreamFeature: streamOps, BindFeature: standingOps, AgentFeature: agentOps, AnswerFeature: answerOps, CatalogFeature: catalogOps}
 

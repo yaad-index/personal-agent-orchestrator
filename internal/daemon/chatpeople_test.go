@@ -19,6 +19,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 )
 
@@ -99,10 +100,14 @@ func newPeopleInChat(t *testing.T) peopleInChat {
 			}
 			return out, nil
 		},
-		Profiles: func() ([]apitypes.LaunchProfileJSON, error) {
-			return []apitypes.LaunchProfileJSON{{Name: "opsbot", Backend: "claude-code", Account: "ops"}, {Name: "researcher", Backend: "claude-code"}}, nil
+		Profiles: func(who access.Subject) ([]apitypes.LaunchProfileJSON, func(string) bool, error) {
+			set, err := mgr.LaunchProfiles()
+			if err != nil {
+				return nil, nil, err
+			}
+			return []apitypes.LaunchProfileJSON{{Name: "opsbot", Backend: "claude-code", Account: "ops"}, {Name: "researcher", Backend: "claude-code"}}, mgr.LaunchableIn(who, set), nil
 		},
-		Policy: policy, Launchable: mgr.Launchable,
+		Policy: policy,
 	}
 	chat.ChannelFeature = chanconf.Service{Store: chatChannels{store}}
 	return peopleInChat{twoPeople: n, chat: chat, store: store}
@@ -257,16 +262,90 @@ func TestAChannelErrorIsPrivateAndNamesNoFile(t *testing.T) {
 
 	res = p.run(bobInChat, "/pao channel add bad free3 -1/2/3")
 	assert.True(t, res.Private)
-	assert.Contains(t, res.Reply, "target")
+	assert.Contains(t, res.Reply, refusedForChat, "what the configuration refused is told in fixed words")
 	dir := filepath.Dir(p.store.path)
 	assert.NotContains(t, res.Reply, dir, "no absolute path")
 	assert.NotContains(t, res.Reply, "channels[", "no place in a file")
 	assert.NotContains(t, res.Reply, ".yaml")
 }
 
-func TestScrubLeavesOutFilesAndWhereInThem(t *testing.T) {
-	assert.Equal(t, `channel "x" could not be written: target "-1/2/3" must be a group's id`,
-		scrub(`channel "x" could not be written: /var/lib/pao/managed.yaml: channels[2].groups[0]: target "-1/2/3" must be a group's id`))
-	assert.Equal(t, `read config.json: no such file`, scrub(`read /etc/pao/config.json: no such file`))
-	assert.Equal(t, `target "-100/7" needs its group`, scrub(`target "-100/7" needs its group`), "a target is not a path")
+// A channel command whose configuration cannot be read is told so in fixed
+// words: the error's own text names the configuration's path, here one with a
+// space in it, and that is the admin's to read in the node's log.
+func TestAChannelCommandNamesNoPathWhenTheConfigurationCannotBeRead(t *testing.T) {
+	p := newPeopleInChat(t)
+	dir := filepath.Join(t.TempDir(), "team data", "private")
+	p.store.path = filepath.Join(dir, "pao.yaml")
+	for _, line := range []string{"/pao channels", "/pao channel add mine free3 private", "/pao channel remove ui-b"} {
+		for _, who := range []chatapi.Caller{bobInChat, admin} {
+			res := p.run(who, line)
+			assert.True(t, res.Private, line)
+			assert.Contains(t, res.Reply, unreadableForChat, line)
+			for _, part := range []string{"team data", "private/pao.yaml", "pao.yaml", dir} {
+				assert.NotContains(t, res.Reply, part, line)
+			}
+		}
+	}
+}
+
+// A profile directory that cannot be read is told to chat in fixed words, not
+// the error's, which names the directory.
+func TestProfilesNameNoPathWhenTheyCannotBeRead(t *testing.T) {
+	p := newPeopleInChat(t)
+	dir := "/srv/team data/profiles"
+	p.c.AgentFeature.Temps.LaunchProfiles = func() (*launch.Set, error) {
+		return nil, &os.PathError{Op: "open", Path: dir, Err: os.ErrPermission}
+	}
+	for _, who := range []chatapi.Caller{bobInChat, admin} {
+		res := p.run(who, "/pao profiles")
+		assert.True(t, res.Private)
+		assert.Contains(t, res.Reply, "the profiles could not be read")
+		assert.NotContains(t, res.Reply, "team data")
+		assert.NotContains(t, res.Reply, "profiles:")
+	}
+}
+
+const sharedLoginProfileYAML = `description: the admin's shared login
+account: work
+share_login: true
+backend: codex
+inherit: [instructions, mcp, skills, settings]
+startup:
+  command: codex -c forced_login_method=chatgpt
+  ready_pattern: 'for shortcuts'
+  ready_timeout: 120s
+transcript:
+  format: codex
+`
+
+// /pao profiles lists the profiles and decides which a person may launch from
+// one load of them: a profile replaced between two reads is never shown as
+// one read gave it and allowed by what the other gave (#1143).
+func TestProfilesAreListedAndAllowedFromOneLoad(t *testing.T) {
+	p := newPeopleInChat(t)
+	shared, open := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(shared, "helper.yaml"), []byte(sharedLoginProfileYAML), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(open, "helper.yaml"), []byte(strings.Replace(chatProfileYAML, "reads and reports", "helps anyone", 1)), 0o600))
+	mgr := p.c.AgentFeature.Temps
+	loads := 0
+	// each read gives the other set: the shared-login helper, then the open one
+	mgr.LaunchProfiles = func() (*launch.Set, error) {
+		loads++
+		if loads%2 == 1 {
+			return launch.LoadDir(shared)
+		}
+		return launch.LoadDir(open)
+	}
+	p.chat.CatalogFeature.Profiles = compiledBackends().launchCatalogOf(mgr, func() core.Tools { return core.Tools{} })
+
+	res := p.run(bobInChat, "/pao profiles")
+	assert.Equal(t, 1, loads, "one load for the list and the decision")
+	assert.NotContains(t, res.Reply, "helper", "the shared-login helper is not bob's to launch")
+	assert.NotContains(t, res.Reply, "shared login")
+
+	res = p.run(bobInChat, "/pao profiles")
+	assert.Equal(t, 2, loads)
+	assert.Contains(t, res.Reply, "helper")
+	assert.Contains(t, res.Reply, "helps anyone")
+	assert.NotContains(t, res.Reply, "shared login")
 }

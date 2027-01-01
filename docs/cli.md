@@ -159,3 +159,5 @@ The chat surface checks nothing itself: a command you may not run is refused by 
 | `/pao channel remove <name>` | Remove a channel you manage. |
 
 Two more are not `/pao` commands: `/register <secret>` answers an invitation, and `/claim <token>` makes a conversation a channel defined in the UI, or gives a channel the owner the UI named ([channels.md](channels.md), "Claiming a channel").
+
+A list that cannot be read (the profiles directory, say, or the channel configuration) is answered with a short message that names no file on the node; the cause is in the node's log for the admin.

@@ -214,7 +214,7 @@ func (a *channelConfigAPI) check(in apitypes.ChannelConfigJSON) (config.Channel,
 		if errors.As(err, &t) {
 			return config.Channel{}, err
 		}
-		return config.Channel{}, translated{apitypes.ErrBadRequest, err}
+		return config.Channel{}, translated{apitypes.ErrBadRequest, wouldNotLoad{err}}
 	}
 	return c, nil
 }
@@ -354,7 +354,7 @@ func (a *channelConfigAPI) change(edit func(config.Orchestrator, *config.Managed
 			return err
 		}
 		// what would not load is the request's to fix
-		return translated{apitypes.ErrBadRequest, err}
+		return translated{apitypes.ErrBadRequest, wouldNotLoad{err}}
 	}
 	return nil
 }

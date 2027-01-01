@@ -996,29 +996,40 @@ func (m *Manager) mayLaunch(who access.Subject, name string, authz []string) boo
 // Launchable is the profiles who may launch an agent from for themselves,
 // with no tags of their own added and no name given: the decision Spawn makes
 // on such a launch, so a list of the profiles a person may use offers none
-// that Spawn would refuse them. Spawn names such an agent <profile>-<hex>, so a
-// grant naming one agent never covers it, and a person whose only spawn grant
-// names an agent is offered no profile. The operator may launch from every
-// profile. The profiles are loaded once for the whole list; an error loading
-// them is returned, not read as a refusal.
+// that Spawn would refuse them. It loads the profiles once and decides on
+// that load as LaunchableIn does; an error loading them is returned, not read
+// as a refusal.
 func (m *Manager) Launchable(who access.Subject) (func(profile string) bool, error) {
-	none := func(string) bool { return false }
 	if m.LaunchProfiles == nil {
-		return none, nil
+		return func(string) bool { return false }, nil
 	}
 	set, err := m.LaunchProfiles()
 	if err != nil {
 		return nil, fmt.Errorf("load profiles: %w", err)
 	}
+	return m.LaunchableIn(who, set), nil
+}
+
+// LaunchableIn is Launchable decided on set, profiles already loaded: a
+// caller that lists the profiles decides on the same load it lists, so the
+// profile it shows is the one it authorized. Spawn names an agent launched
+// with no name <profile>-<hex>, so a grant naming one agent never covers it,
+// and a person whose only spawn grant names an agent is offered no profile.
+// The operator may launch from every profile in set.
+func (m *Manager) LaunchableIn(who access.Subject, set *launch.Set) func(profile string) bool {
+	none := func(string) bool { return false }
+	if set == nil {
+		return none
+	}
 	if who.Kind == access.KindOperator {
-		return func(profile string) bool { _, ok := set.Get(profile); return ok }, nil
+		return func(profile string) bool { _, ok := set.Get(profile); return ok }
 	}
 	if who.Kind != access.KindPerson {
-		return none, nil
+		return none
 	}
 	user, err := m.userFor(SpawnRequest{Requester: who})
 	if err != nil {
-		return none, nil
+		return none
 	}
 	return func(profile string) bool {
 		rec, ok := set.Get(profile)
@@ -1031,7 +1042,7 @@ func (m *Manager) Launchable(who access.Subject) (func(profile string) bool, err
 		}
 		_, blocked := m.TagPolicy.Restricted(user, withProfileTag(nil, rec.Name))
 		return !blocked
-	}, nil
+	}
 }
 
 // Serialize the count and registration across launches with different names.

@@ -213,14 +213,14 @@ func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error
 	if err := a.change(func(o config.Orchestrator, m *config.Managed) error {
 		if i := slices.IndexFunc(o.Channels, func(x config.Channel) bool { return x.Name == p.def.Name }); i >= 0 {
 			if p.at.open() {
-				return fmt.Errorf("channel %q exists, and an open claim never takes a channel", p.def.Name)
+				return translated{apitypes.ErrConflict, fmt.Errorf("channel %q exists, and an open claim never takes a channel", p.def.Name)}
 			}
 			was := o.Channels[i]
 			if p.forPerson != "" && was.Owner != p.forPerson {
 				// a person's claim moves only a channel still theirs: the
 				// channel may have been given to someone else since the
 				// token was issued
-				return fmt.Errorf("no channel %q of yours", p.def.Name)
+				return translated{apitypes.ErrNotFound, fmt.Errorf("no channel %q of yours", p.def.Name)}
 			}
 			before = &was
 			if was.Owner != p.def.Owner && a.pending != nil {
@@ -232,7 +232,7 @@ func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error
 		_, _, err := a.put(o, m, p.def)
 		return err
 	}); err != nil {
-		return "", scrubbed(fmt.Errorf("channel %q could not be written: %w", p.def.Name, err))
+		return "", fmt.Errorf("channel %q could not be written: %w", p.def.Name, forChat(err))
 	}
 	if before != nil && before.Owner != p.def.Owner && a.ownerChanged != nil {
 		if err := a.ownerChanged(*before, p.def.Owner); err != nil {

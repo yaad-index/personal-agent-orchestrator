@@ -18,8 +18,9 @@ func service() Service {
 		Tags: func() ([]apitypes.TagJSON, error) {
 			return []apitypes.TagJSON{{Name: "ops", Registered: true, Held: true, Carried: true}, {Name: "secret", Registered: true, Held: true}}, nil
 		},
-		Profiles: func() ([]apitypes.LaunchProfileJSON, error) {
-			return []apitypes.LaunchProfileJSON{{Name: "coder", Account: "work"}, {Name: "opsbot", Account: "ops"}}, nil
+		Profiles: func(who access.Subject) ([]apitypes.LaunchProfileJSON, func(string) bool, error) {
+			may := func(profile string) bool { return who == access.Person("bob") && profile == "coder" }
+			return []apitypes.LaunchProfileJSON{{Name: "coder", Account: "work"}, {Name: "opsbot", Account: "ops"}}, may, nil
 		},
 		Policy: access.TagPolicy{Person: func(name string) (bool, []string) {
 			switch name {
@@ -30,9 +31,6 @@ func service() Service {
 			}
 			return false, nil
 		}},
-		Launchable: func(who access.Subject) (func(string) bool, error) {
-			return func(profile string) bool { return who == access.Person("bob") && profile == "coder" }, nil
-		},
 	}
 }
 
@@ -78,7 +76,9 @@ func TestAPersonIsOfferedTheirOwnTagsAndTheProfilesTheyMayLaunch(t *testing.T) {
 
 func TestAProfileLoadErrorIsNotAnEmptyList(t *testing.T) {
 	s := service()
-	s.Launchable = func(access.Subject) (func(string) bool, error) { return nil, errors.New("broken") }
+	s.Profiles = func(access.Subject) ([]apitypes.LaunchProfileJSON, func(string) bool, error) {
+		return nil, nil, errors.New("broken")
+	}
 	_, err := s.LaunchProfiles(context.Background(), reach.Person("bob"))
 	require.Error(t, err)
 }

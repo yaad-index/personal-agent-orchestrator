@@ -19,14 +19,14 @@ import (
 type Service struct {
 	// Tags are every tag the node knows, as the admin is offered them.
 	Tags func() ([]apitypes.TagJSON, error)
-	// Profiles are every profile an agent can be launched from.
-	Profiles func() ([]apitypes.LaunchProfileJSON, error)
+	// Profiles loads the profiles once and gives every one an agent can be
+	// launched from, and which of them who may launch from, decided on that
+	// same load: the launch's own decision (temp.Manager.LaunchableIn). The
+	// profile listed is then the profile authorized, even when the profiles
+	// change between two reads. A nil decision offers a person none.
+	Profiles func(who access.Subject) ([]apitypes.LaunchProfileJSON, func(profile string) bool, error)
 	// Policy says which tags a person holds, and who is an admin.
 	Policy access.TagPolicy
-	// Launchable reports which profiles who may launch from: the launch's own
-	// decision (temp.Manager.Launchable), made with the profiles loaded once
-	// for the whole list. Nil offers a person none.
-	Launchable func(who access.Subject) (func(profile string) bool, error)
 }
 
 // HeldTags are the tags c may give an agent: every tag the node knows for the
@@ -73,23 +73,19 @@ func (s Service) LaunchProfiles(_ context.Context, c reach.Caller) ([]apitypes.L
 	if s.Profiles == nil {
 		return []apitypes.LaunchProfileJSON{}, nil
 	}
-	all, err := s.Profiles()
+	if !c.Operator && c.Person == "" {
+		return nil, reach.ErrNoPerson
+	}
+	all, may, err := s.Profiles(c.Subject())
 	if err != nil {
 		return nil, err
 	}
 	if c.Operator {
 		return all, nil
 	}
-	if c.Person == "" {
-		return nil, reach.ErrNoPerson
-	}
 	out := []apitypes.LaunchProfileJSON{}
-	if s.Launchable == nil {
+	if may == nil {
 		return out, nil
-	}
-	may, err := s.Launchable(c.Subject())
-	if err != nil {
-		return nil, err
 	}
 	for _, p := range all {
 		if !may(p.Name) {

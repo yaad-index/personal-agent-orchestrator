@@ -252,7 +252,12 @@ func TestANewChannelIsGivenAnIdNeverUsed(t *testing.T) {
 	reuse := uiChannel(7, "squatter", "free3")
 	err = putIdentified(ctx, a, reuse)
 	assert.ErrorIs(t, err, apitypes.ErrBadRequest)
-	assert.Contains(t, err.Error(), "never reused")
+	// a claim is answered in its conversation, so why it was refused is
+	// in the node's log, not in the answer
+	assert.Contains(t, err.Error(), refusedForChat)
+	var refused wouldNotLoad
+	require.ErrorAs(t, err, &refused)
+	assert.Contains(t, refused.Error(), "never reused")
 }
 
 func TestARestartIsRefusedWhenPaoWouldNotStart(t *testing.T) {

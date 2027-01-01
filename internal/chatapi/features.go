@@ -2,6 +2,8 @@ package chatapi
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/answers"
@@ -136,7 +138,7 @@ func (c Features) Mode(ctx context.Context, by By, agent, mode string) (AgentMod
 func (c Features) Tags(ctx context.Context, by By) ([]Tag, error) {
 	tags, err := c.CatalogFeature.HeldTags(ctx, by)
 	if err != nil {
-		return nil, err
+		return nil, unreadable("tags", err)
 	}
 	out := make([]Tag, 0, len(tags))
 	for _, t := range tags {
@@ -149,7 +151,7 @@ func (c Features) Tags(ctx context.Context, by By) ([]Tag, error) {
 func (c Features) Profiles(ctx context.Context, by By) ([]Profile, error) {
 	ps, err := c.CatalogFeature.LaunchProfiles(ctx, by)
 	if err != nil {
-		return nil, err
+		return nil, unreadable("profiles", err)
 	}
 	out := make([]Profile, 0, len(ps))
 	for _, p := range ps {
@@ -183,4 +185,29 @@ func (c Features) ClaimChannel(ctx context.Context, by By, ch Channel) (Claim, e
 // RemoveChannel removes a channel the caller manages.
 func (c Features) RemoveChannel(ctx context.Context, by By, name string) error {
 	return c.ChannelFeature.Delete(ctx, by, name)
+}
+
+// unreadableError is a list that could not be read, as a chat is told it: in
+// fixed words, while what it is (errors.Is) is still the error's.
+type unreadableError struct {
+	what string
+	err  error
+}
+
+func (e unreadableError) Error() string {
+	return "the " + e.what + " could not be read; the admin can read why in the node's log"
+}
+func (e unreadableError) Unwrap() error { return e.err }
+
+// unreadable is err, met reading the list of what, in words a chat may be
+// given. A refusal (the caller is not known, or may not list it) keeps its
+// own words. Any other error, such as a directory that cannot be read, names
+// files on the node by their absolute paths: it is logged on the node for the
+// admin, and the chat is told only that the list could not be read.
+func unreadable(what string, err error) error {
+	if errors.Is(err, apitypes.ErrForbidden) || errors.Is(err, apitypes.ErrNotFound) {
+		return err
+	}
+	slog.Warn("a list asked for in chat could not be read", "list", what, "error", err)
+	return unreadableError{what, err}
 }
