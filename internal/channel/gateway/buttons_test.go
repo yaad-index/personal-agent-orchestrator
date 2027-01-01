@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -165,7 +165,7 @@ func TestARefusedPressSaysWhyAndAFilePressSendsTheFileToThePresserAlone(t *testi
 	h.set(comm.ChannelResult{}, errors.New("only an operator answers"))
 	s.pushPress("42", "71", "50", "/pao allow q1", false)
 	require.Eventually(t, func() bool { return len(s.said()) >= 2 }, 5e9, 1e7)
-	h.set(comm.ChannelResult{File: &command.File{Name: "a", Data: []byte("x")}}, nil)
+	h.set(comm.ChannelResult{File: &chatapi.File{Name: "a", Data: []byte("x")}}, nil)
 	s.pushPress("42", "71", "50", "/pao file notes a", false)
 	require.Eventually(t, func() bool { return len(s.said()) >= 4 }, 5e9, 1e7)
 	said := s.said()
@@ -173,7 +173,7 @@ func TestARefusedPressSaysWhyAndAFilePressSendsTheFileToThePresserAlone(t *testi
 	assert.Equal(t, "PATCH", said[3].Method, "the file is written into the answer only the presser sees")
 	assert.Equal(t, []upload{{Name: "a", Data: "x"}}, said[3].Files)
 
-	h.set(comm.ChannelResult{File: &command.File{Name: "big", Data: make([]byte, maxDocument+1)}}, nil)
+	h.set(comm.ChannelResult{File: &chatapi.File{Name: "big", Data: make([]byte, maxDocument+1)}}, nil)
 	s.pushPress("42", "71", "50", "/pao file notes big", false)
 	require.Eventually(t, func() bool { return len(s.said()) >= 6 }, 5e9, 1e7)
 	assert.Equal(t, paoSays("the file could not be sent: "+errFileTooLarge.Error()), s.said()[5].content())

@@ -122,7 +122,16 @@ pao config migrate-workflows pao.yaml --name reviewer=codex-reviews --apply
 
 ## Chat commands
 
-In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot sees only commands addressed to it). `/pao help` lists the ones you may run. A person who is not an operator may message an agent they reach and ask for a file. While they own a channel they may also steer it: `stream`, `bind`, `unbind`, `bindings` and `view`, each on a channel of theirs and for agents they reach. The rest are the operator's ([channels.md](channels.md), "A channel's owner steers it").
+In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot sees only commands addressed to it). `/pao help` lists the ones you may run.
+
+Chat is a surface beside the admin and user UIs, and runs the same features for whoever sends the command. The admin gets what the admin UI gives. A person who is not an admin gets what the user UI gives:
+
+- **Agents.** `agents` lists only their own agents. `spawn` launches for themselves only, with tags they hold. `kill`, `file`, `browser` and the gate's answers reach only their own agents. Another person's agent is answered as one that does not exist.
+- **Tags and profiles.** `tags` lists only the tags they hold, and a launch with a tag they don't hold is refused. `profiles` lists only the profiles they may launch from.
+- **Channels.** `channel add` adds a channel for themselves. `channels`, changing a channel with `channel add` and `channel remove` reach only the channels they own. While they own a channel they may also steer it: `stream`, `bind`, `unbind`, `bindings` and `view`, each on a channel of theirs and for agents they reach ([channels.md](channels.md), "A channel's owner steers it").
+- **Everything else** is the admin's: `mode`, `choose`, and answering a question about the node's policy.
+
+The chat surface checks nothing itself: a command you may not run is refused by the feature, in its own words.
 
 | Command | What it does |
 |---|---|
@@ -137,5 +146,10 @@ In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot s
 | `/pao browser <agent>` | Get a short-lived link to an agent's browser view. |
 | `/pao stream`, `bind`, `unbind`, `bindings` | Send an agent's output somewhere, and list where it goes. |
 | `/pao view <agent> pause\|resume` | Hold or release an agent's output. |
+| `/pao tags` | List the tags you hold, which you may launch an agent with. |
+| `/pao profiles` | List the profiles you may launch an agent from. |
+| `/pao channels` | List the channels you manage, with each one's owner and conversation. |
+| `/pao channel add <name> <provider> <target> [owner]` | Add a channel, or move one you manage to another conversation. `target` is `private`, a group's id, or `<group id>/<topic id>`. You are sent a claim token privately, to post in that conversation as `/claim <token>`. Only the admin names another owner. |
+| `/pao channel remove <name>` | Remove a channel you manage. |
 
 Two more are not `/pao` commands: `/register <secret>` answers an invitation, and `/claim <token>` makes a conversation a channel defined in the UI, or gives a channel the owner the UI named ([channels.md](channels.md), "Claiming a channel").

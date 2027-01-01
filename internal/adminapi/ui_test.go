@@ -17,6 +17,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webauth"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 )
@@ -170,18 +171,18 @@ type fakeChannelConfig struct {
 	err     error
 }
 
-func (f *fakeChannelConfig) List(context.Context) (apitypes.ChannelConfigListJSON, error) {
+func (f *fakeChannelConfig) List(context.Context, reach.Caller) (apitypes.ChannelConfigListJSON, error) {
 	return apitypes.ChannelConfigListJSON{ManagedFile: "/n/managed.yaml", Channels: []apitypes.ChannelConfigEntryJSON{}, Providers: []apitypes.ProviderJSON{{Name: "tg", Kind: "bot"}}}, nil
 }
-func (f *fakeChannelConfig) Put(_ context.Context, c apitypes.ChannelConfigJSON) error {
+func (f *fakeChannelConfig) Put(_ context.Context, _ reach.Caller, c apitypes.ChannelConfigJSON) error {
 	f.put = append(f.put, c)
 	return f.err
 }
-func (f *fakeChannelConfig) IssueClaim(_ context.Context, c apitypes.ChannelConfigJSON) (apitypes.ClaimTokenJSON, error) {
+func (f *fakeChannelConfig) Claim(_ context.Context, _ reach.Caller, c apitypes.ChannelConfigJSON) (apitypes.ClaimTokenJSON, error) {
 	f.claimed = append(f.claimed, c)
 	return apitypes.ClaimTokenJSON{Token: "ABCD-EFGH-JKLM", Expires: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)}, f.err
 }
-func (f *fakeChannelConfig) Delete(_ context.Context, name string) error {
+func (f *fakeChannelConfig) Delete(_ context.Context, _ reach.Caller, name string) error {
 	f.deleted = append(f.deleted, name)
 	return f.err
 }

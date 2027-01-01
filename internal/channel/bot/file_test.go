@@ -7,12 +7,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-var noteFile = comm.ChannelResult{Reply: "notes/a.md from vault", File: &command.File{Name: "a.md", Data: []byte("# A\nbody")}}
+var noteFile = comm.ChannelResult{Reply: "notes/a.md from vault", File: &chatapi.File{Name: "a.md", Data: []byte("# A\nbody")}}
 
 func TestAFileAskedForPrivatelyIsSentThereAsADocument(t *testing.T) {
 	s, h := newServer(t), &handler{res: noteFile}
@@ -62,7 +62,7 @@ func TestAPressForAFileSendsItToThePressersPrivateChat(t *testing.T) {
 }
 
 func TestAFileTooLargeForTheChannelIsRefusedWithoutUploading(t *testing.T) {
-	big := comm.ChannelResult{Reply: "big", File: &command.File{Name: "big.bin", Data: []byte(strings.Repeat("x", maxDocument+1))}}
+	big := comm.ChannelResult{Reply: "big", File: &chatapi.File{Name: "big.bin", Data: []byte(strings.Repeat("x", maxDocument+1))}}
 	s, h := newServer(t), &handler{res: big}
 	start(t, s, h, nil)
 	s.queue(priv(1, 1, 42, "/pao file vault big.bin"))

@@ -96,7 +96,7 @@ Setting a channel's default agent is refused unless the agent's `user` is the ch
 
 A channel's owner steers it, whether or not they are an operator (ADR-0128). What they write there reaches the agents they reach. An operator reaches what the operator is granted. Anyone else reaches what they are granted as a person, `person:<name>` (`pao access grant person:bob --agent wasp`, or the People page's Access tab), and nothing until then. An agent of their own user that they are not granted is unknown to them.
 
-An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings` and `view`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Starting and stopping agents, answering a gate question and administration stay the operator's.
+An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings` and `view`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. A person starts and stops only their own agents, and answers only their own agents' questions. Administration stays the operator's ([cli.md](cli.md), "Chat commands").
 
 Binding an agent's output to a channel, by `/pao stream`, `/pao bind`, the UI or the API, and setting a channel's default agent are the owner's alone, the operator's included:
 
@@ -119,6 +119,8 @@ A conversation becomes a channel only by a claim (ADR-0083, ADR-0128 point 4). A
 - **Left open, for a group or a topic.** The first person pao knows who posts it there owns the channel. pao knows a person once they have registered with an invitation (`/register`). A sender bound to no one, or to an agent, cannot claim. An open token is given only for a conversation that is no channel yet, under a name no channel has. A private conversation is always one person's, so its owner is named.
 
 A claim never takes a channel that exists. To give a channel another owner, the operator names the new owner on the Conversations page. That gives a token only the new owner completes, by posting it in the channel's conversation; the current owner can't. Until they do, nothing changes. When they do, every binding, stream and default agent on the channel that names an agent of the former owner is cleared. If pao cannot clear them all then, it tries again each time it starts, and only ever clears the former owner's, so what the new owner sets meanwhile is kept.
+
+A person can get a token in chat too: `/pao channel add <name> <provider> <target>` gives one, privately, for a channel of their own. They post it in that conversation as any claim. The same command moves a channel they own to another conversation or provider, and `/pao channel remove <name>` removes one. `/pao channels` lists the channels they own. Another person's channel is answered as one that does not exist. The admin may do all of this for any channel, and may name another owner or leave a group's claim open.
 
 A refused claim is answered only with "that claim was not accepted.", and every claim is in the record of rejected messages.
 

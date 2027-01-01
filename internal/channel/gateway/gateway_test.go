@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodelog"
 )
@@ -301,7 +301,7 @@ func TestTheLayersRefusalsAreAnswered(t *testing.T) {
 	h.set(comm.ChannelResult{}, errors.New("not allowed"))
 	s.push(msg("2", "71", "42", "hello"))
 	s.sentEventually(t, 2)
-	h.set(comm.ChannelResult{File: &command.File{Name: "a.txt", Data: []byte("x")}}, nil)
+	h.set(comm.ChannelResult{File: &chatapi.File{Name: "a.txt", Data: []byte("x")}}, nil)
 	s.push(msg("3", "71", "42", "/pao file notes a.txt"))
 	posts := s.sentEventually(t, 3)
 	assert.Equal(t, paoSays(usage), posts[0].content())

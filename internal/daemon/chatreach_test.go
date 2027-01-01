@@ -14,7 +14,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/answers"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
@@ -64,7 +64,7 @@ func (modeEvery) SetAgentMode(_ context.Context, _, mode string) (apitypes.Agent
 // alice's agent ant and bob's agent wasp, carrying the same tag, under a matrix
 // that allows everyone everything. local is alice's channel, chat bob's.
 type twoPeople struct {
-	c     chatCommands
+	c     chatapi.Features
 	r     *streamRig
 	plane *recordingPlane
 	gate  *gate.Pending
@@ -90,21 +90,21 @@ func newTwoPeople(t *testing.T) twoPeople {
 	pending := gate.NewPending(gate.NotifyFunc(func(context.Context, string) error { return nil }))
 	pending.Owner = userIn(r.reg)
 	agents := reach.Agents{Auth: auth, Lookup: r.reg.Lookup, Instance: r.reg.Instance}
-	c := chatCommands{
-		streams:  newStreamAPI(auth, r.sc, nil, o),
-		standing: newStandingAPI(auth, r.reg, set, o),
-		agents: agentops.Service{Reach: agents, Registry: r.reg, Listed: r.reg.All, Views: linkEvery{}, Modes: modeEvery{},
+	c := chatapi.Features{
+		StreamFeature: newStreamAPI(auth, r.sc, nil, o),
+		BindFeature:   newStandingAPI(auth, r.reg, set, o),
+		AgentFeature: agentops.Service{Reach: agents, Registry: r.reg, Listed: r.reg.All, Views: linkEvery{}, Modes: modeEvery{},
 			Temps: &temp.Manager{Registry: r.reg, Auth: auth, Plane: plane}},
-		answers: answers.Service{Gate: pending, Menus: prompt.NewPending(nil)},
+		AnswerFeature: answers.Service{Gate: pending, Menus: prompt.NewPending(nil)},
 	}
 	return twoPeople{c: c, r: r, plane: plane, gate: pending}
 }
 
 var (
 	// alicePerson is alice as a person: not acting as the admin.
-	alicePerson = command.By{Person: "alice"}
+	alicePerson = chatapi.By{Person: "alice"}
 	// aliceAdmin is alice acting as the admin.
-	aliceAdmin = command.By{Person: "alice", Operator: true}
+	aliceAdmin = chatapi.By{Person: "alice", Operator: true}
 )
 
 // A person reaches only their own agents, through every chat operation, under
@@ -129,7 +129,7 @@ func TestAPersonIsRefusedAnotherPersonsAgentByEveryChatOperation(t *testing.T) {
 
 	t.Run("agents", func(t *testing.T) {
 		n := newTwoPeople(t)
-		names := func(by command.By) []string {
+		names := func(by chatapi.By) []string {
 			got, err := n.c.Agents(ctx, by)
 			require.NoError(t, err)
 			var out []string
@@ -153,7 +153,7 @@ func TestAPersonIsRefusedAnotherPersonsAgentByEveryChatOperation(t *testing.T) {
 
 	t.Run("view", func(t *testing.T) {
 		n := newTwoPeople(t)
-		require.NoError(t, n.c.SetStream(ctx, command.By{Person: "bob"}, "wasp", "chat", 2))
+		require.NoError(t, n.c.SetStream(ctx, chatapi.By{Person: "bob"}, "wasp", "chat", 2))
 		notReached(t, n.c.View(ctx, alicePerson, "wasp", "pause"))
 		require.NoError(t, n.c.View(ctx, aliceAdmin, "wasp", "pause"))
 		require.NoError(t, n.c.View(ctx, aliceAdmin, "wasp", "resume"))
@@ -161,7 +161,7 @@ func TestAPersonIsRefusedAnotherPersonsAgentByEveryChatOperation(t *testing.T) {
 
 	t.Run("bindings", func(t *testing.T) {
 		n := newTwoPeople(t)
-		_, err := n.c.Bind(ctx, command.By{Person: "bob"}, command.Binding{Agent: "wasp", To: "private:bob"})
+		_, err := n.c.Bind(ctx, chatapi.By{Person: "bob"}, chatapi.Binding{Agent: "wasp", To: "private:bob"})
 		require.NoError(t, err)
 		_, err = n.c.Bindings(ctx, alicePerson, "wasp")
 		notReached(t, err)
@@ -175,11 +175,11 @@ func TestAPersonIsRefusedAnotherPersonsAgentByEveryChatOperation(t *testing.T) {
 
 	t.Run("bind", func(t *testing.T) {
 		n := newTwoPeople(t)
-		_, err := n.c.Bind(ctx, alicePerson, command.Binding{Agent: "wasp", To: "channel:local"})
+		_, err := n.c.Bind(ctx, alicePerson, chatapi.Binding{Agent: "wasp", To: "channel:local"})
 		notReached(t, err)
-		_, err = n.c.Bind(ctx, alicePerson, command.Binding{Agent: "ant", To: "channel:local"})
+		_, err = n.c.Bind(ctx, alicePerson, chatapi.Binding{Agent: "ant", To: "channel:local"})
 		require.NoError(t, err, "her own agent, to her own channel")
-		_, err = n.c.Bind(ctx, aliceAdmin, command.Binding{Agent: "wasp", To: "channel:local"})
+		_, err = n.c.Bind(ctx, aliceAdmin, chatapi.Binding{Agent: "wasp", To: "channel:local"})
 		reached(t, err)
 		require.ErrorIs(t, err, apitypes.ErrBadRequest)
 		assert.Equal(t, `channel:local is alice's and agent "wasp" is bob's: a destination follows only its owner's own agents`, err.Error(),
@@ -188,9 +188,9 @@ func TestAPersonIsRefusedAnotherPersonsAgentByEveryChatOperation(t *testing.T) {
 
 	t.Run("unbind", func(t *testing.T) {
 		n := newTwoPeople(t)
-		_, err := n.c.Unbind(ctx, alicePerson, command.Binding{Agent: "wasp", To: "channel:local"})
+		_, err := n.c.Unbind(ctx, alicePerson, chatapi.Binding{Agent: "wasp", To: "channel:local"})
 		notReached(t, err)
-		_, err = n.c.Unbind(ctx, aliceAdmin, command.Binding{Agent: "wasp", To: "channel:local"})
+		_, err = n.c.Unbind(ctx, aliceAdmin, chatapi.Binding{Agent: "wasp", To: "channel:local"})
 		reached(t, err)
 		require.ErrorIs(t, err, apitypes.ErrNotFound)
 		assert.Equal(t, `agent "wasp" has no stdout binding to channel:local`, err.Error(),
@@ -220,7 +220,7 @@ func TestAPersonIsRefusedAnotherPersonsAgentByEveryChatOperation(t *testing.T) {
 		f, err = n.c.File(ctx, aliceAdmin, "wasp", "notes/a.md")
 		require.NoError(t, err)
 		assert.Equal(t, "wasp's note", string(f.Data))
-		_, err = n.c.File(ctx, command.By{}, "wasp", "notes/a.md")
+		_, err = n.c.File(ctx, chatapi.By{}, "wasp", "notes/a.md")
 		assert.Error(t, err, "no one known reaches no file")
 	})
 

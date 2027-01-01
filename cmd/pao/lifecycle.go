@@ -7,7 +7,7 @@ import (
 	"os"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 )
 
 // AgentCmd groups the commands that bring an agent up and down, and
@@ -166,6 +166,6 @@ func (c AgentModeCmd) run(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(w, command.ModeReply(c.Name, command.AgentMode{Set: m.Set, Mode: m.Mode, From: m.From}, c.Mode != ""))
+	_, err = fmt.Fprintln(w, chatapi.ModeReply(c.Name, chatapi.AgentMode{Set: m.Set, Mode: m.Mode, From: m.From}, c.Mode != ""))
 	return err
 }

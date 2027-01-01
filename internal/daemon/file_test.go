@@ -13,8 +13,8 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -52,18 +52,18 @@ func TestTheFileCommandReadsOnlyWhatTheOperatorMayHave(t *testing.T) {
 		"vault": {Name: "vault", Tags: []string{"home"}, Workdir: vault},
 		"other": {Name: "other", Tags: []string{"elsewhere"}, Workdir: other},
 	}
-	c := chatCommands{agents: agentops.Service{KeptDirs: compiledBackends().keptDirs, Reach: reach.Agents{Auth: onlyTag("home"), Lookup: func(n string) (core.Profile, core.State, bool) {
+	c := chatapi.Features{AgentFeature: agentops.Service{KeptDirs: compiledBackends().keptDirs, Reach: reach.Agents{Auth: onlyTag("home"), Lookup: func(n string) (core.Profile, core.State, bool) {
 		p, ok := profiles[n]
 		return p, core.Running, ok
 	}}}}
 
-	f, err := c.File(context.Background(), command.By{Person: "alice", Operator: true}, "vault", "notes/a.md")
+	f, err := c.File(context.Background(), chatapi.By{Person: "alice", Operator: true}, "vault", "notes/a.md")
 	require.NoError(t, err)
 	assert.Equal(t, "a.md", f.Name)
 	assert.Equal(t, "note", string(f.Data))
 
 	refusal := func(agent, path string) string {
-		_, err := c.File(context.Background(), command.By{Person: "alice", Operator: true}, agent, path)
+		_, err := c.File(context.Background(), chatapi.By{Person: "alice", Operator: true}, agent, path)
 		require.Error(t, err)
 		return strings.ReplaceAll(strings.ReplaceAll(err.Error(), agent, "AGENT"), path, "PATH")
 	}
@@ -74,7 +74,7 @@ func TestTheFileCommandReadsOnlyWhatTheOperatorMayHave(t *testing.T) {
 
 	big := workdirWith(t, map[string]string{"big.bin": strings.Repeat("x", agentops.MaxFile+1)})
 	profiles["vault"] = core.Profile{Name: "vault", Tags: []string{"home"}, Workdir: big}
-	_, err = c.File(context.Background(), command.By{Person: "alice", Operator: true}, "vault", "big.bin")
+	_, err = c.File(context.Background(), chatapi.By{Person: "alice", Operator: true}, "vault", "big.bin")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "larger than")
 }

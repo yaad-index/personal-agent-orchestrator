@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
@@ -108,8 +108,8 @@ func TestACorruptBindingsFileStopsTheStart(t *testing.T) {
 // The chat commands run the operator surface's own operations (ADR-0026 point 2).
 func TestChatCommandsRunTheOperatorsOperations(t *testing.T) {
 	r := newStreamRig(t)
-	c := chatCommands{streams: newStreamAPI(nil, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "alice"}}, Node: "alice"})}
-	alice := command.By{Person: "alice", Operator: true}
+	c := chatapi.Features{StreamFeature: newStreamAPI(nil, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "alice"}}, Node: "alice"})}
+	alice := chatapi.By{Person: "alice", Operator: true}
 	require.NoError(t, c.SetStream(context.Background(), alice, "bee", "chat", 2))
 	ch, ok := r.layer.Bound("bee")
 	require.True(t, ok)
@@ -136,10 +136,10 @@ func TestAStreamIsMadeOnlyByTheChannelsOwnerOfTheirOwnAgent(t *testing.T) {
 		"operator":   {{Subject: access.Operator, Kind: access.ResourceAgent, Name: "bee"}, {Subject: access.Operator, Kind: access.ResourceAgent, Name: "wasp"}},
 		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
 	}}
-	c := chatCommands{streams: newStreamAPI(auth, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "bob"}}, Node: "alice"})}
+	c := chatapi.Features{StreamFeature: newStreamAPI(auth, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "bob"}}, Node: "alice"})}
 	ctx := context.Background()
-	alice := command.By{Person: "alice", Operator: true}
-	bob := command.By{Person: "bob"}
+	alice := chatapi.By{Person: "alice", Operator: true}
+	bob := chatapi.By{Person: "bob"}
 
 	err := c.SetStream(ctx, alice, "wasp", "chat", 2)
 	assert.Equal(t, `no channel "chat"`, err.Error(), "the operator binding bob's agent to bob's channel: refused as unknown")
@@ -147,7 +147,7 @@ func TestAStreamIsMadeOnlyByTheChannelsOwnerOfTheirOwnAgent(t *testing.T) {
 	assert.Equal(t, `no agent "bee"`, err.Error(), "an agent out of bob's reach is unknown to him")
 	err = c.SetStream(ctx, alice, "wasp", "local", 2)
 	assert.ErrorContains(t, err, `channel local is alice's and agent "wasp" is bob's`, "and another user's agent, on the operator's own channel")
-	assert.ErrorIs(t, c.SetStream(ctx, command.By{Operator: true}, "bee", "local", 2), reach.ErrNoPerson, "a caller with no identity")
+	assert.ErrorIs(t, c.SetStream(ctx, chatapi.By{Operator: true}, "bee", "local", 2), reach.ErrNoPerson, "a caller with no identity")
 	_, bound := r.layer.Bound("wasp")
 	assert.False(t, bound, "nothing is bound")
 
@@ -156,7 +156,7 @@ func TestAStreamIsMadeOnlyByTheChannelsOwnerOfTheirOwnAgent(t *testing.T) {
 	assert.Equal(t, "chat", ch)
 	require.NoError(t, c.View(ctx, bob, "wasp", "pause"), "the owner's view controls on his channel")
 	require.NoError(t, c.View(ctx, alice, "wasp", "resume"), "and the operator's, on every channel")
-	assert.Error(t, c.View(ctx, command.By{Person: "carol"}, "wasp", "pause"), "anyone else's are refused")
+	assert.Error(t, c.View(ctx, chatapi.By{Person: "carol"}, "wasp", "pause"), "anyone else's are refused")
 	assert.Equal(t, `no channel "chat"`, c.SetStream(ctx, alice, "wasp", "", 0).Error(), "the operator lets nothing go from bob's channel")
 	require.NoError(t, c.SetStream(ctx, bob, "wasp", "", 0))
 }
@@ -169,16 +169,16 @@ func TestAnOwnersViewNeedsOnlyTheirOwnGrant(t *testing.T) {
 	auth := access.Matrix{Grants: grantsOf{
 		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
 	}}
-	c := chatCommands{streams: newStreamAPI(auth, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "bob"}}, Node: "alice"})}
+	c := chatapi.Features{StreamFeature: newStreamAPI(auth, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "bob"}}, Node: "alice"})}
 	ctx := context.Background()
-	bob := command.By{Person: "bob"}
+	bob := chatapi.By{Person: "bob"}
 
 	require.NoError(t, c.SetStream(ctx, bob, "wasp", "chat", 2))
 	require.NoError(t, c.View(ctx, bob, "wasp", "pause"))
 	assert.True(t, r.sc.views.hold("wasp", core.Message{Text: "x"}), "paused")
 	require.NoError(t, c.View(ctx, bob, "wasp", "resume"))
 	assert.False(t, r.sc.views.hold("wasp", core.Message{Text: "y"}), "resumed")
-	assert.Equal(t, `no agent "wasp"`, c.View(ctx, command.By{Person: "alice", Operator: true}, "wasp", "pause").Error(), "the operator, who does not reach it")
+	assert.Equal(t, `no agent "wasp"`, c.View(ctx, chatapi.By{Person: "alice", Operator: true}, "wasp", "pause").Error(), "the operator, who does not reach it")
 }
 
 // instanceOf is the instance the agent is registered as now, which a binding

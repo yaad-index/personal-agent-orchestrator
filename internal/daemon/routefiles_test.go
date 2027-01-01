@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
@@ -62,7 +62,7 @@ func TestManagedAssignmentSurvivesBothRestarts(t *testing.T) {
 		router := route.New(reg, probe, probe)
 		life := lifecycle{reg: reg, router: router, plane: probe, follow: probe}
 		api := newDefaultsAPI(defaults, cfg.Orchestrator.Channels, router.Resolve)
-		api.auth, api.by = allowAll{}, command.By{Person: owner, Operator: true}
+		api.auth, api.by = allowAll{}, chatapi.By{Person: owner, Operator: true}
 		store, err := msgstore.Open(filepath.Join(t.TempDir(), "messages.db"), 100)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, store.Close()) }()

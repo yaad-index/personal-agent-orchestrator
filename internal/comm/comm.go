@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
@@ -144,7 +144,7 @@ type Layer struct {
 	defaults Defaults
 	// claimer completes a claim of a conversation as a channel (ADR-0083).
 	claimer  Claimer
-	commands command.Ops
+	commands chatapi.Ops
 	// groups are the admitted group conversations: channel, then conversation id,
 	// to the group's name and member policy.
 	groups map[string]map[string]Group

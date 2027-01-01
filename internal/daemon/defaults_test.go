@@ -11,7 +11,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
@@ -39,13 +39,13 @@ func ownedSetup(t *testing.T) (defaultsAPI, *defaultagent.Store) {
 	}
 	a := newDefaultsAPI(store, chs, resolve)
 	// set at the operator surface, by the node's owner alice
-	a.by, a.auth = command.By{Person: "alice", Operator: true}, allowAll{}
+	a.by, a.auth = chatapi.By{Person: "alice", Operator: true}, allowAll{}
 	return a, store
 }
 
 // asBob is a as bob sets defaults, who owns b1 and reaches every agent.
 func asBob(a defaultsAPI) defaultsAPI {
-	a.by = command.By{Person: "bob"}
+	a.by = chatapi.By{Person: "bob"}
 	return a
 }
 
@@ -74,7 +74,7 @@ func TestOnlyAChannelsOwnerSetsItsDefaultToAnAgentTheyReach(t *testing.T) {
 	assert.Equal(t, "bo", got)
 
 	nobody := a
-	nobody.by = command.By{Operator: true}
+	nobody.by = chatapi.By{Operator: true}
 	_, err = nobody.SetDefault(ctx, "a1", "ana")
 	assert.ErrorIs(t, err, reach.ErrNoPerson, "a caller with no identity")
 

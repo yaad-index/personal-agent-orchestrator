@@ -31,11 +31,15 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenttoken"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/answers"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/catalog"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chanconf"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -1076,7 +1080,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		Modes: agentModer{reg: reg, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)},
 		Views: browserViews{handles: handles, upstreams: proxy},
 	}
-	layer.SetCommands(chatCommands{streams: streamOps, standing: standingOps, agents: agentOps, answers: answerOps})
+	catalogOps := catalog.Service{
+		Tags: nb.tagsOf(reg, orch, grantStore), Profiles: nb.launchProfilesOf(mgr, defaultTools),
+		Policy: tagPolicy, Launchable: mgr.Launchable,
+	}
+	chatOps := chatapi.Features{StreamFeature: streamOps, BindFeature: standingOps, AgentFeature: agentOps, AnswerFeature: answerOps, CatalogFeature: catalogOps}
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
@@ -1163,8 +1171,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			pending:      ownerChangesAt,
 		}
 		layer.SetClaimer(channelConfig)
-		localOpts = append(localOpts, adminapi.WithChannelConfig(channelConfig), adminapi.WithRestartCheck(channelConfig.RestartCheck))
+		chatOps.ChannelFeature = chanconf.Service{Store: channelConfig}
+		localOpts = append(localOpts, adminapi.WithChannelConfig(chatOps.ChannelFeature), adminapi.WithRestartCheck(channelConfig.RestartCheck))
 	}
+	layer.SetCommands(chatOps)
 	var restartCheck func() error
 	if channelConfig != nil {
 		restartCheck = channelConfig.RestartCheck
@@ -1176,7 +1186,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	docsHandler := docsSite.Handler()
-	localOpts = append(localOpts, adminapi.WithQuestions(questionsOf(pending)), adminapi.WithPrompts(answerOps), adminapi.WithLaunchProfiles(nb.launchProfilesOf(mgr, defaultTools)), adminapi.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), adminapi.WithTags(nb.tagsOf(reg, orch, grantStore)), adminapi.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), adminapi.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
+	localOpts = append(localOpts, adminapi.WithQuestions(questionsOf(pending)), adminapi.WithPrompts(answerOps), adminapi.WithLaunchProfiles(func() ([]apitypes.LaunchProfileJSON, error) { return catalogOps.LaunchProfiles(ctx, reach.Admin) }), adminapi.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), adminapi.WithTags(func() ([]apitypes.TagJSON, error) { return catalogOps.HeldTags(ctx, reach.Admin) }), adminapi.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), adminapi.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	var updating atomic.Bool // the restart asked for installs an update
 	askRestart := func() {
