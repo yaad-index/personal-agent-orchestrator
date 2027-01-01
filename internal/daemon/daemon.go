@@ -26,6 +26,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/docs"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenttoken"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
@@ -33,7 +34,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/builtin"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/compact"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -1056,7 +1056,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	mcpServers.Store(mcpServer)
 	mcpHandler := mcpServer.Handler()
 
-	var localOpts []local.Option
+	var localOpts []adminapi.Option
 
 	acceptance := &taskAcceptance{layer: layer, label: notifyLabel, tasks: tasks}
 	layer.SetCommands(chatCommands{acceptance: acceptance, nb: nb, prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, mode: gt.Mode, modes: agentModer{reg: reg, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)}, views: browserViews{handles: handles, upstreams: proxy}, owners: ownersOf(cfg)})
@@ -1098,7 +1098,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	dispatcher.SecretPath = secrets.Path
 	triggers.Warn, triggers.Tell = warnAs(core.NoticeTriggerFailed), remindOwner(layer, notifyLabel)
-	localOpts = append(localOpts, local.WithTriggers(triggersAPI{triggers}))
+	localOpts = append(localOpts, adminapi.WithTriggers(triggersAPI{triggers}))
 	dispatcher.Injected = func(secret string) (string, []string, bool) {
 		r := egress.InjectRule(cfg.Orchestrator, secret)
 		if r == nil {
@@ -1126,7 +1126,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if err != nil {
 		return err
 	}
-	localOpts = append(localOpts, local.WithBudget(budgetJSON(book)), local.WithMetrics(metrics.Events), local.WithMetricsToken(metricsToken))
+	localOpts = append(localOpts, adminapi.WithBudget(budgetJSON(book)), adminapi.WithMetrics(metrics.Events), adminapi.WithMetricsToken(metricsToken))
 	ownerChangesAt := &ownerChanges{path: filepath.Join(cfg.Orchestrator.StateDir, ownerChangesFile)}
 	var channelConfig *channelConfigAPI
 	if opts.ConfigPath != "" {
@@ -1146,20 +1146,20 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			pending:      ownerChangesAt,
 		}
 		layer.SetClaimer(channelConfig)
-		localOpts = append(localOpts, local.WithChannelConfig(channelConfig), local.WithRestartCheck(channelConfig.RestartCheck))
+		localOpts = append(localOpts, adminapi.WithChannelConfig(channelConfig), adminapi.WithRestartCheck(channelConfig.RestartCheck))
 	}
 	var restartCheck func() error
 	if channelConfig != nil {
 		restartCheck = channelConfig.RestartCheck
 	}
-	localOpts = append(localOpts, local.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, nb.noticeProbe(notices, orch, mgr.LaunchProfiles, restartCheck))}))
+	localOpts = append(localOpts, adminapi.WithNotices(noticesAPI{store: notices, probe: atMostEvery(noticeProbeEvery(opts.NoticeProbe), time.Now, nb.noticeProbe(notices, orch, mgr.LaunchProfiles, restartCheck))}))
 	uiSessions := operatorSessions(cfg)
 	docsSite, err := docsite.New(docs.Pages)
 	if err != nil {
 		return err
 	}
 	docsHandler := docsSite.Handler()
-	localOpts = append(localOpts, local.WithQuestions(questionsOf(pending)), local.WithPrompts(promptsAPI{pending: prompts}), local.WithLaunchProfiles(nb.launchProfilesOf(mgr, defaultTools)), local.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), local.WithTags(nb.tagsOf(reg, orch, grantStore)), local.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), local.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
+	localOpts = append(localOpts, adminapi.WithQuestions(questionsOf(pending)), adminapi.WithPrompts(promptsAPI{pending: prompts}), adminapi.WithLaunchProfiles(nb.launchProfilesOf(mgr, defaultTools)), adminapi.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), adminapi.WithTags(nb.tagsOf(reg, orch, grantStore)), adminapi.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), adminapi.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	var updating atomic.Bool // the restart asked for installs an update
 	askRestart := func() {
@@ -1181,8 +1181,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		updating.Store(true)
 		askRestart()
 	})
-	localOpts = append(localOpts, local.WithNodeUpdates(updates))
-	localOpts = append(localOpts, local.WithRestart(askRestart))
+	localOpts = append(localOpts, adminapi.WithNodeUpdates(updates))
+	localOpts = append(localOpts, adminapi.WithRestart(askRestart))
 	if admin != nil {
 		// An agent's restart (ADR-0137 point 4) is asked a moment after it is
 		// allowed, so the agent hears that it was before pao's tools stop.
@@ -1199,15 +1199,15 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		admin.LatestRelease = update.Latest
 	}
 	if templates != nil {
-		localOpts = append(localOpts, local.WithProfiles(templates))
+		localOpts = append(localOpts, adminapi.WithProfiles(templates))
 	}
-	localOpts = append(localOpts, local.WithSkills(skillsView(orch, reg, ids, skillsRef)))
-	localOpts = append(localOpts, local.WithBackends(backendsOf(reg, mgr)), local.WithLaunchProfile(launchProfileOf(orch, reg, mgr)))
+	localOpts = append(localOpts, adminapi.WithSkills(skillsView(orch, reg, ids, skillsRef)))
+	localOpts = append(localOpts, adminapi.WithBackends(backendsOf(reg, mgr)), adminapi.WithLaunchProfile(launchProfileOf(orch, reg, mgr)))
 	modes := modeView(reg, orch, egressPl.ConfinedNow)
-	localOpts = append(localOpts, local.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
-	localOpts = append(localOpts, local.WithAgentMode(agentModer{reg: reg, remode: mgr.Remode, view: modes}))
-	localOpts = append(localOpts, local.WithMounts(mounts), local.WithNodeLog(cfg.Orchestrator.StateDir))
-	localOpts = append(localOpts, local.WithAgentTags(agentTagger{reg: reg, retag: mgr.Retag, pause: func(ctx context.Context, agent string, lost []string) {
+	localOpts = append(localOpts, adminapi.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
+	localOpts = append(localOpts, adminapi.WithAgentMode(agentModer{reg: reg, remode: mgr.Remode, view: modes}))
+	localOpts = append(localOpts, adminapi.WithMounts(mounts), adminapi.WithNodeLog(cfg.Orchestrator.StateDir))
+	localOpts = append(localOpts, adminapi.WithAgentTags(agentTagger{reg: reg, retag: mgr.Retag, pause: func(ctx context.Context, agent string, lost []string) {
 		err := ownership.apply(ctx, func(a task.Authority, tags []string) string {
 			if a.Grantor == access.Agent(agent).String() {
 				for _, tag := range tags {
@@ -1256,9 +1256,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return got, nil
 	}
 	if opts.ConfigPath != "" {
-		localOpts = append(localOpts, local.WithReload(reloadAPI(reload)))
+		localOpts = append(localOpts, adminapi.WithReload(reloadAPI(reload)))
 		// The UI's sync is the command's (ADR-0135), then this reload.
-		localOpts = append(localOpts, local.WithConfigSync(configSyncer{folder: nb.configFolder(opts.ConfigPath), reload: reload}))
+		localOpts = append(localOpts, adminapi.WithConfigSync(configSyncer{folder: nb.configFolder(opts.ConfigPath), reload: reload}))
 		hup := make(chan os.Signal, 1)
 		ossignal.Notify(hup, syscall.SIGHUP)
 		defer ossignal.Stop(hup)
@@ -1277,10 +1277,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	uploads := upload.New(cfg.Orchestrator.StateDir, int64(cfg.Orchestrator.UIUploadMaxMB)<<20, reg, rejects, layer.ReceiveAsOperator)
 	go uploads.Clean(ctx)
-	localOpts = append(localOpts, local.WithUploads(uploads.Handler(upload.Operator)))
+	localOpts = append(localOpts, adminapi.WithUploads(uploads.Handler(upload.Operator)))
 
-	srv, err := local.New(layer, token, append([]local.Option{local.WithDecider(decider), local.WithTemp(tempOps), local.WithStream(streamOps), local.WithStanding(standingOps), local.WithWatch(streamOps), local.WithLifecycle(lifeOps), local.WithRejected(rejectedAPI{rejects}), local.WithTasks(taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}), local.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), tagged: taggedBy(reg, mgr), reaches: layer.Reaches, folders: &folders}),
-		local.WithDefaults(defaultsCtl), local.WithGrants(grantsAPI{store: grantStore, removed: func(subject, removedTag string) error {
+	srv, err := adminapi.New(layer, token, append([]adminapi.Option{adminapi.WithDecider(decider), adminapi.WithTemp(tempOps), adminapi.WithStream(streamOps), adminapi.WithStanding(standingOps), adminapi.WithWatch(streamOps), adminapi.WithLifecycle(lifeOps), adminapi.WithRejected(rejectedAPI{rejects}), adminapi.WithTasks(taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}), adminapi.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), tagged: taggedBy(reg, mgr), reaches: layer.Reaches, folders: &folders}),
+		adminapi.WithDefaults(defaultsCtl), adminapi.WithGrants(grantsAPI{store: grantStore, removed: func(subject, removedTag string) error {
 			return ownership.apply(ctx, func(a task.Authority, tags []string) string {
 				if a.Grantor != subject {
 					return ""
@@ -1297,14 +1297,14 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 				}
 				return ""
 			})
-		}, changed: mcpServer.Refresh}), local.WithRemembered(policy), local.WithFences(policy),
-		local.WithMount("/mcp", mcpHandler),
+		}, changed: mcpServer.Refresh}), adminapi.WithRemembered(policy), adminapi.WithFences(policy),
+		adminapi.WithMount("/mcp", mcpHandler),
 		// The management UI (ADR-0047), on this same listener: its session is the
 		// operator's, opened with the operator token.
-		local.WithSessions(uiSessions), local.WithMount(webui.Prefix, webui.Handler(uiSessions, token)),
+		adminapi.WithSessions(uiSessions), adminapi.WithMount(webui.Prefix, webui.Handler(uiSessions, token)),
 		// The docs embedded in the binary, at /docs: the pages of the running version.
-		local.WithMount(docsite.Prefix, docsHandler),
-		local.WithNode(lifeOps.withStarts(nb.nodeInfo(cfg.Orchestrator.Node, opts.Version, reg, tasks.Store, modes, defaultTools, mgr.Thresholds, mounts.ofAgent)))}, localOpts...)...)
+		adminapi.WithMount(docsite.Prefix, docsHandler),
+		adminapi.WithNode(lifeOps.withStarts(nb.nodeInfo(cfg.Orchestrator.Node, opts.Version, reg, tasks.Store, modes, defaultTools, mgr.Thresholds, mounts.ofAgent)))}, localOpts...)...)
 	if err != nil {
 		return err
 	}
@@ -1314,7 +1314,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return e.Task, err
 		}})
 	}
-	layer.AddChannel(srv)
+	layer.AddChannel(srv.Channel())
 
 	table := opts.Adapters
 	if table == nil {

@@ -16,8 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
@@ -190,11 +191,11 @@ func TestCreationErrorsThroughLocalAPI(t *testing.T) {
 		return "", false
 	}}
 	engine := &trigger.Engine{Tasks: svc, Store: &trigger.Store{Dir: t.TempDir()}}
-	srv, err := local.New(nil, "token", local.WithTasks(taskAPI{svc: svc}), local.WithTriggers(triggersAPI{e: engine}))
+	srv, err := adminapi.New(nil, "token", adminapi.WithTasks(taskAPI{svc: svc}), adminapi.WithTriggers(triggersAPI{e: engine}))
 	require.NoError(t, err)
 	server := httptest.NewServer(srv.Handler())
 	defer server.Close()
-	client := &local.Client{URL: server.URL, Token: "token"}
+	client := &client.Client{URL: server.URL, Token: "token"}
 	const parent = "t-20991231-000000-000000"
 	_, err = client.CreateTask(context.Background(), apitypes.NewTaskJSON{Description: "draft", Draft: true, Parent: parent})
 	assert.ErrorContains(t, err, "404: parent")
@@ -214,11 +215,11 @@ func TestRemovingAScheduleThroughTheLocalAPIKeepsItUnaccepted(t *testing.T) {
 	tr.Owner, tr.State, tr.Created = "operator", trigger.Active, time.Now()
 	tr.Maker, tr.Unaccepted = "agent:clerk", true
 	require.NoError(t, engine.Store.Put(tr))
-	srv, err := local.New(nil, "token", local.WithTriggers(triggersAPI{e: engine}))
+	srv, err := adminapi.New(nil, "token", adminapi.WithTriggers(triggersAPI{e: engine}))
 	require.NoError(t, err)
 	server := httptest.NewServer(srv.Handler())
 	defer server.Close()
-	client := &local.Client{URL: server.URL, Token: "token"}
+	client := &client.Client{URL: server.URL, Token: "token"}
 
 	got, err := client.UnscheduleTrigger(context.Background(), "sweep")
 	require.NoError(t, err)
@@ -233,11 +234,11 @@ func TestRemovingAScheduleThroughTheLocalAPIKeepsItUnaccepted(t *testing.T) {
 func TestRepeatedCallReturnsTheActiveTaskForItsTarget(t *testing.T) {
 	store := &task.Store{Root: t.TempDir()}
 	engine := &trigger.Engine{Tasks: &task.Service{Store: store}, Store: &trigger.Store{Dir: t.TempDir()}}
-	srv, err := local.New(nil, "token", local.WithTriggers(triggersAPI{e: engine}))
+	srv, err := adminapi.New(nil, "token", adminapi.WithTriggers(triggersAPI{e: engine}))
 	require.NoError(t, err)
 	server := httptest.NewServer(srv.Handler())
 	defer server.Close()
-	client := &local.Client{URL: server.URL, Token: "token"}
+	client := &client.Client{URL: server.URL, Token: "token"}
 	tr := manualTrigger("updates", "team")
 	tr.Signal.Kind = trigger.SignalCall
 	_, err = client.SetTrigger(t.Context(), tr)

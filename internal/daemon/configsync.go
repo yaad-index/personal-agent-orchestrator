@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/configsync"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -39,7 +39,7 @@ type configSyncer struct {
 	reload func() (Reloaded, error)
 }
 
-var _ local.ConfigSyncAPI = configSyncer{}
+var _ adminapi.ConfigSyncAPI = configSyncer{}
 
 // State says whether the folder is a git working tree, and where it stands.
 func (c configSyncer) State(ctx context.Context) apitypes.ConfigSyncStateJSON {

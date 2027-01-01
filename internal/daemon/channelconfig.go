@@ -16,7 +16,7 @@ import (
 )
 
 // channelConfigAPI is the operator's view and change of the configuration's
-// channels (local.ChannelConfigAPI). It reads the configuration from disk each
+// channels (adminapi.ChannelConfigAPI). It reads the configuration from disk each
 // time, since that is what pao starts with next, and changes only the file pao
 // manages (ADR-0055); pao.yaml is never written.
 type channelConfigAPI struct {

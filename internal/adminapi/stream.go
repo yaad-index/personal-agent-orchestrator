@@ -1,0 +1,59 @@
+package adminapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+)
+
+// StreamAPI lets the operator control how agent output is shown.
+type StreamAPI interface {
+	SetStream(ctx context.Context, agent, channel string, level int) error
+	// View's action is "pause", "resume" or "backtrack".
+	View(ctx context.Context, agent, action string, level, entries int) error
+}
+
+// WithStream serves the stream and view routes.
+func WithStream(a StreamAPI) Option { return func(s *Server) { s.streams = a } }
+
+func (s *Server) registerStream(mux routeRegistrar) {
+	if s.streams == nil {
+		return
+	}
+	mux.HandleFunc("PUT /v1/stream/{agent}", s.auth(s.setStream))
+	mux.HandleFunc("POST /v1/view/{agent}", s.auth(s.view))
+}
+
+func (s *Server) setStream(w http.ResponseWriter, r *http.Request) {
+	var req apitypes.StreamJSON
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "a stream request names a channel, or none to clear it")
+		return
+	}
+	if err := s.streams.SetStream(r.Context(), r.PathValue("agent"), req.Channel, req.Level); err != nil {
+		writeError(w, tempStatus(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) view(w http.ResponseWriter, r *http.Request) {
+	var req apitypes.ViewJSON
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "a view request names an action")
+		return
+	}
+	switch req.Action {
+	case "pause", "resume", "backtrack":
+	default:
+		writeError(w, http.StatusBadRequest, "a view action is pause, resume or backtrack")
+		return
+	}
+	if err := s.streams.View(r.Context(), r.PathValue("agent"), req.Action, req.Level, req.Entries); err != nil {
+		writeError(w, tempStatus(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

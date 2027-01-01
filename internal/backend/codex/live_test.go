@@ -14,9 +14,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/codex"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
@@ -103,8 +103,8 @@ func TestLiveSubscription(t *testing.T) {
 
 // Load applies the default and validates the loopback listener.
 // Keep both backend discovery and delivery on that node, even on redirect.
-func liveClient(cfg *config.Config, token string) *local.Client {
-	return &local.Client{
+func liveClient(cfg *config.Config, token string) *client.Client {
+	return &client.Client{
 		URL:   "http://" + cfg.Orchestrator.Listen,
 		Token: token,
 		HTTP: &http.Client{

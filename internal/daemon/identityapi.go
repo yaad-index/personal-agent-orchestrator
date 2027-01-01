@@ -18,7 +18,7 @@ import (
 )
 
 // identityAPI is the operator's view of subjects and bindings
-// (local.IdentityAPI), over this node's identity store.
+// (adminapi.IdentityAPI), over this node's identity store.
 type identityAPI struct {
 	s *identity.Store
 	// providers are the providers the node was started with. A sender is

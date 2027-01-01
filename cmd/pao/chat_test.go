@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
@@ -67,7 +67,7 @@ func (l *lockedBuffer) String() string {
 
 func TestChatSendsLinesAndPrintsWhatPaoSends(t *testing.T) {
 	layer := &recordingLayer{}
-	srv, err := local.New(layer, "tok")
+	srv, err := adminapi.New(layer, "tok")
 	require.NoError(t, err)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -97,11 +97,11 @@ func TestChatSendsLinesAndPrintsWhatPaoSends(t *testing.T) {
 	assert.Equal(t, core.Target{Kind: core.ByName, Value: "a"}, got[0].Target)
 	assert.Equal(t, "second", got[1].Text)
 
-	require.NoError(t, srv.Send(context.Background(), core.Message{ID: "m9", Sender: "a", Text: "pong"}))
+	require.NoError(t, srv.Channel().Send(context.Background(), core.Message{ID: "m9", Sender: "a", Text: "pong"}))
 	require.Eventually(t, func() bool { return strings.Contains(out.String(), "[a]: pong\n") }, 3*time.Second, 10*time.Millisecond)
-	require.NoError(t, srv.Send(context.Background(), core.Message{ID: "m10", Sender: "a", Text: "labelled", Label: "TA:"}))
+	require.NoError(t, srv.Channel().Send(context.Background(), core.Message{ID: "m10", Sender: "a", Text: "labelled", Label: "TA:"}))
 	require.Eventually(t, func() bool { return strings.Contains(out.String(), "TA: labelled\n") }, 3*time.Second, 10*time.Millisecond, "a label in place of the name")
-	require.NoError(t, srv.Send(context.Background(), core.Message{ID: "m11", Sender: core.Pao, Text: "pong", Notice: &core.Notice{Level: core.NoticeWarn}}))
+	require.NoError(t, srv.Channel().Send(context.Background(), core.Message{ID: "m11", Sender: core.Pao, Text: "pong", Notice: &core.Notice{Level: core.NoticeWarn}}))
 	require.Eventually(t, func() bool { return strings.Contains(out.String(), "(pao)(warn): pong\n") }, 3*time.Second, 10*time.Millisecond, "a notice shows its level")
 
 	pr.close()
@@ -116,7 +116,7 @@ func TestChatSendsLinesAndPrintsWhatPaoSends(t *testing.T) {
 
 func TestChatByTag(t *testing.T) {
 	layer := &recordingLayer{}
-	srv, err := local.New(layer, "tok")
+	srv, err := adminapi.New(layer, "tok")
 	require.NoError(t, err)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()

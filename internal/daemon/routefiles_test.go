@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
@@ -82,7 +82,7 @@ func TestManagedAssignmentSurvivesBothRestarts(t *testing.T) {
 		require.NoError(t, layer.Bind("worker", "local"))
 		if first {
 			require.NoFileExists(t, mf)
-			srv, err := local.New(layer, "test", local.WithDefaults(api))
+			srv, err := adminapi.New(layer, "test", adminapi.WithDefaults(api))
 			require.NoError(t, err)
 			req := httptest.NewRequest("PUT", "/v1/channels/mine/default", strings.NewReader(`{"agent":"worker","mirror":true}`))
 			req.Header.Set("Authorization", "Bearer test")

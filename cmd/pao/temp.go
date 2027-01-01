@@ -8,8 +8,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 )
 
@@ -19,12 +19,12 @@ type NodeFlags struct {
 	TokenEnv string `name:"token-env" help:"Environment variable holding the channel token." default:"PAO_TOKEN"`
 }
 
-func (f NodeFlags) client() (*local.Client, error) {
+func (f NodeFlags) client() (*client.Client, error) {
 	token := os.Getenv(f.TokenEnv)
 	if token == "" {
 		return nil, fmt.Errorf("environment variable %s is empty", f.TokenEnv)
 	}
-	return &local.Client{URL: f.URL, Token: token}, nil
+	return &client.Client{URL: f.URL, Token: token}, nil
 }
 
 func opCtx() (context.Context, context.CancelFunc) {

@@ -16,7 +16,7 @@ import (
 const grantsFile = "grants.json"
 
 // grantsAPI is the operator's administration of the access matrix
-// (local.GrantsAPI). A grant may name an agent that does not exist yet, such as a
+// (adminapi.GrantsAPI). A grant may name an agent that does not exist yet, such as a
 // agent still to be spawned.
 type grantsAPI struct {
 	removed func(subject, tag string) error

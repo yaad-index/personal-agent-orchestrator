@@ -8,7 +8,7 @@ import (
 )
 
 // rejectedAPI is the operator's reading of the rejected-inbound record
-// (local.RejectedAPI). It only lists.
+// (adminapi.RejectedAPI). It only lists.
 type rejectedAPI struct{ s *rejected.Store }
 
 func (a rejectedAPI) Rejected(context.Context) ([]apitypes.RejectedJSON, error) {
