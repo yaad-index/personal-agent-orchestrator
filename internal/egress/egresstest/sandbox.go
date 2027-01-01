@@ -38,6 +38,14 @@ var (
 	cannotConfine error
 )
 
+// CleanupSandboxBinary removes the shared build directory. Packages using
+// SandboxBinary must call it from TestMain after m.Run returns.
+func CleanupSandboxBinary() {
+	if paoBin != "" {
+		_ = os.RemoveAll(filepath.Dir(paoBin))
+	}
+}
+
 // SandboxBinary builds pao once for tests that exercise real confinement. It
 // reports false, and logs why, where the host cannot confine: a kernel
 // setting that rules out user namespaces, or a probe of the built pao that

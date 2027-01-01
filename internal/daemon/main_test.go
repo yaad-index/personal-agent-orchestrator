@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux/tmuxtest"
 )
 
@@ -21,6 +22,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	code := tmuxtest.Main(m)
+	egresstest.CleanupSandboxBinary()
 	_ = os.RemoveAll(home)
 	os.Exit(code)
 }
