@@ -872,7 +872,7 @@ func TestAMalformedTagIsABadRequest(t *testing.T) {
 	}
 }
 
-func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
+func TestADenyRuleRefusesMatchingHumanLaunches(t *testing.T) {
 	pol, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"),
 		gate.Rule{Tool: "pao." + string(access.Spawn), Match: `"agent":"forbidden"`, Effect: gate.EffectDeny})
 	require.NoError(t, err)
@@ -885,6 +885,8 @@ func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
 	assert.Contains(t, err.Error(), "denied by policy")
 	assert.Empty(t, e.spawned())
 
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "forbidden", Requester: access.Person("carol")})
+	require.ErrorIs(t, err, ErrDenied)
 	e.spawn(t, "allowed")
 	assert.Len(t, e.spawned(), 1, "a spawn no deny matches goes through unasked, as before")
 }
@@ -1024,6 +1026,27 @@ func TestEveryAgentTheOperatorSpawnsBelongsToTheNodesOwnerOrTheUserItNames(t *te
 	p, err = spawn("d", "carol")
 	require.NoError(t, err, "a named user needs no owner")
 	assert.Equal(t, "carol", p.User)
+}
+
+func TestPersonOwnsTheirLaunch(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	req := SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Person("carol")}
+	p, err := e.m.Spawn(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, "carol", p.User)
+	v, ok := e.reg.TempOf("a")
+	require.True(t, ok)
+	assert.Equal(t, "carol", v.Profile.User)
+	assert.Equal(t, "person:carol", v.Info.Launcher)
+
+	req.Name, req.User = "b", "alice"
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrBadRequest)
+	req.User, req.Requester = "", access.Person("unknown")
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrBadRequest)
+	_, ok = e.reg.TempOf("b")
+	assert.False(t, ok)
 }
 
 func TestAnAgentPassesItsOwnUserToTheAgentsItSpawns(t *testing.T) {

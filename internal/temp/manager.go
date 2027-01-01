@@ -207,7 +207,7 @@ type SpawnRequest struct {
 	Tags []string
 	// User names the person the agent belongs to. Only the operator names
 	// one; empty is found from who launches it: the node's owner for the
-	// operator, its own user for an agent (ADR-0078).
+	// operator, the caller for a person, its own user for an agent (ADR-0078).
 	User string
 	// TakeOver lets the operator's launch take a channel that has an agent:
 	// the launched agent answers there until it ends, and the channel's agent
@@ -443,9 +443,9 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if req.Checkout != "" {
 		detail["checkout"] = req.Checkout
 	}
-	if req.Requester.Kind == access.KindOperator {
-		// The operator holds every tag (ADR-0068 point 4); only a deny
-		// rule refuses its launch.
+	if req.Requester.Kind == access.KindOperator || req.Requester.Kind == access.KindPerson {
+		// Human launches still obey deny rules after the tag checks above.
+		// Only agents go through the agent approval gate.
 		if err := m.denied("pao."+string(access.Spawn), detail); err != nil {
 			return core.Profile{}, err
 		}
@@ -623,6 +623,11 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 func (m *Manager) userFor(req SpawnRequest) (string, error) {
 	person := func(name string) bool { return name != "" && m.Person != nil && m.Person(name) }
 	switch req.Requester.Kind {
+	case access.KindPerson:
+		if req.User != "" || !person(req.Requester.Name) {
+			return "", fmt.Errorf("%w: a registered person may launch only for themselves without naming a user", ErrBadRequest)
+		}
+		return req.Requester.Name, nil
 	case access.KindAgent:
 		if req.User != "" {
 			return "", fmt.Errorf("%w: an agent's spawn belongs to the agent's own user, and names none", ErrBadRequest)
