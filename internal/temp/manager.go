@@ -435,6 +435,17 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if _, missing := (access.Holder{Policy: m.TagPolicy, Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, authz); missing {
 		return core.Profile{}, ErrNotFound
 	}
+	// Check access before revealing owner details, then recheck at the gate.
+	if req.Requester.Kind != access.KindOperator && !access.Allowed(m.Auth, req.Requester, access.Spawn, access.AgentResource(name, authz)) {
+		return core.Profile{}, ErrNotFound
+	}
+	user, err := m.userFor(req)
+	if err != nil {
+		return core.Profile{}, err
+	}
+	if tag, blocked := m.TagPolicy.Restricted(user, withProfileTag(carried, rec.Name)); blocked {
+		return core.Profile{}, fmt.Errorf("%w: tag %q requires an admin owner", ErrBadRequest, tag)
+	}
 	detail := map[string]string{"profile": rec.Name, "agent": name}
 	if len(carried) > 0 {
 		detail["tags"] = strings.Join(carried, ",")
@@ -455,10 +466,6 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	}
 
 	channel, err := m.pickChannel(req.Channel)
-	if err != nil {
-		return core.Profile{}, err
-	}
-	user, err := m.userFor(req)
 	if err != nil {
 		return core.Profile{}, err
 	}

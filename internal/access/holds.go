@@ -27,6 +27,7 @@ func (h Holder) Holds(s Subject, act Action, tag string) bool {
 	case KindOperator:
 		return true
 	case KindPerson:
+		// Without a person lookup, no tag holding can be established.
 		if h.Policy.Person != nil {
 			admin, tags := h.Policy.Person(s.Name)
 			return admin || slices.Contains(tags, tag)

@@ -81,6 +81,9 @@ func (a agentTagger) changeTags(ctx context.Context, name string, c apitypes.Tag
 		}
 	}
 	after := changedTags(p.Tags, c)
+	if len(after) > 0 && p.User == "" && a.policy.AdminOnly != nil {
+		return nil, nil, translated{apitypes.ErrBadRequest, fmt.Errorf("agent %q has no owner", name)}
+	}
 	if tag, blocked := a.policy.Restricted(p.User, after); blocked {
 		return nil, nil, translated{apitypes.ErrBadRequest, fmt.Errorf("tag %q requires an admin owner", tag)}
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
@@ -74,11 +75,26 @@ func TestRetagChecksAgentOwner(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "worker", User: "pat"}, registry.TempInfo{}))
 	bundles := map[string]config.Bundle{"manage": {Node: "admin"}, "keys": {Node: "root"}, "private": {AdminOnly: true}}
-	a := agentTagger{reg: reg, policy: access.TagPolicy{AdminOnly: func(tag string) bool { return bundles[tag].IsAdminOnly() }}}
+	a := agentTagger{reg: reg, policy: access.TagPolicy{Person: tagPerson("owner", func() ([]identity.Subject, error) {
+		return []identity.Subject{{Name: "pat"}, {Name: "owner"}, {Name: "admin", Operator: true}}, nil
+	}), AdminOnly: func(tag string) bool { return bundles[tag].IsAdminOnly() }}}
 	for tag := range bundles {
 		_, err := a.ChangeAgentTags(t.Context(), "worker", apitypes.TagChangeJSON{Add: []string{tag}})
 		require.ErrorContains(t, err, "requires an admin owner")
 	}
 	p, _, _ := reg.Lookup("worker")
 	require.Empty(t, p.Tags)
+
+	for _, user := range []string{"owner", "admin", ""} {
+		name := "worker-" + user
+		require.NoError(t, reg.AddTemp(core.Profile{Name: name, User: user}, registry.TempInfo{}))
+		_, err := a.ChangeAgentTags(t.Context(), name, apitypes.TagChangeJSON{Add: []string{"manage"}})
+		if user == "" {
+			require.ErrorContains(t, err, "has no owner")
+			continue
+		}
+		require.NoError(t, err)
+		updated, _, _ := reg.Lookup(name)
+		require.Contains(t, updated.Tags, "manage")
+	}
 }

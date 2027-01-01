@@ -186,6 +186,7 @@ func TestTheTierIsDecidedByWhatTheChangeDoes(t *testing.T) {
 		}, NodeRoot},
 		"a tag's mode":               {func(c *Config) { c.Orchestrator.Tags["ops"] = Bundle{Skills: []string{"a"}, Mode: "auto"} }, NodeRoot},
 		"a tag made node-admin":      {func(c *Config) { c.Orchestrator.Tags["ops"] = Bundle{Skills: []string{"a"}, Node: NodeAdminTag} }, NodeRoot},
+		"a tag made root-restricted": {func(c *Config) { c.Orchestrator.Tags["ops"] = Bundle{Skills: []string{"a"}, AdminOnly: true} }, NodeRoot},
 		"a tag carrying groups gone": {func(c *Config) { c.Orchestrator.Tags = nil }, NodeAdmin},
 		"a secret entry":             {func(c *Config) { c.Orchestrator.Secrets = []Secret{{Name: "s", Env: "E"}} }, NodeRoot},
 		"the gate":                   {func(c *Config) { c.Orchestrator.Gate.AutoAllow = []string{"write"} }, NodeRoot},

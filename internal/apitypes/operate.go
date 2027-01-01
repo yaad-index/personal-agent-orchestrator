@@ -116,8 +116,9 @@ type BundleJSON struct {
 	RequiredBy []string `json:"required_by"`
 	// Node is the node management level the tag gives (ADR-0137): "admin",
 	// "root", or empty for neither.
-	Node      string `json:"node,omitempty"`
-	AdminOnly bool   `json:"admin_only,omitempty"`
+	Node string `json:"node,omitempty"`
+	// AdminOnly includes restrictions implied by either node tier.
+	AdminOnly bool `json:"admin_only,omitempty"`
 }
 
 // SecretGrantJSON is a secret a tag gives: its name and, for an injected one,

@@ -58,8 +58,9 @@ type Bundle struct {
 	// 1): NodeAdminTag lets an agent carrying it ask to change the node's
 	// configuration and to restart and update it, NodeRootTag that and the
 	// node's keys too. Empty carries neither.
-	Node      string `yaml:"node"`
-	AdminOnly bool   `yaml:"admin_only,omitempty"`
+	Node string `yaml:"node"`
+	// AdminOnly restricts this tag to agents owned by admins.
+	AdminOnly bool `yaml:"admin_only,omitempty"`
 	// Mode is the permission mode the tag carries (ADR-0094 point 1): an
 	// agent carrying it runs in the most restrictive of the modes its file and
 	// its tags set (point 5). Empty carries none.
@@ -807,5 +808,6 @@ func giveToolsTheirTags(o *Orchestrator) {
 	}
 }
 
-// IsAdminOnly includes both tiers of node management, even if the flag is false.
+// IsAdminOnly counts any nonempty Node (admin or root), so the UI shows
+// the badge for either tier even without the explicit flag.
 func (b Bundle) IsAdminOnly() bool { return b.AdminOnly || b.Node != "" }
