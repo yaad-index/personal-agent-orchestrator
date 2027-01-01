@@ -61,18 +61,31 @@ agent without ending it, except for task one-offs. Killing normally
 collects the work first. An owner may choose `kill --no-collect` to
 discard the work instead. This does not allow deleting past harvests.
 
-A person can read a harvest only if it records them as the owner at
-collection and they still hold one of its recorded tags. Older
-harvests without a recorded owner are unavailable to people. Tagless
-harvests remain operator-only. Reusing an agent name never transfers
-past harvests.
+Removing the last eligible tag revokes control immediately. The
+owner can no longer stop the agent, change its mode or answer its
+approval questions.
+
+A personal harvest belongs to the owner recorded at collection.
+Losing tags, removing the agent or reusing its name does not change
+that ownership. Harvests without a recorded owner are operator-only.
 
 People can watch their agents in chat with `/pao stream` on a channel
 they own. The user UI will add watching at `/me` with #1122. People
 have no machine access and cannot attach to a terminal session.
 
-Only the operator can use `/pao mode` and answer gate questions
-(`allow`, `always`, `deny`), since these decisions govern node policy.
+A person sets their own agents' permission modes with `/pao mode`
+and answers their approval questions with `allow`, `always` or
+`deny` on their permission channel. The signed-in user UI at `/me`
+will offer the same answers with #1122. A remembered personal answer
+applies only to that owner and agent. The operator answers for the
+operator's agents and handles node administration.
+
+## Consequences
+
+Approving an action for your own agent can affect other people and
+their agents. An approved command could even stop the entire node.
+We accept this risk because pao is a personal system shared by a few
+trusted people. It provides no hardened isolation between tenants.
 
 ## Migration
 

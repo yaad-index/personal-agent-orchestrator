@@ -50,6 +50,9 @@ func (s Service) Decide(ctx context.Context, c reach.Caller, id, decision, reaso
 		return fmt.Errorf(`decision must be "allow", "always" or "deny", not %q`, decision)
 	}
 	if s.Tasks != nil && task.ValidID(id) {
+		if !c.Operator {
+			return gate.ErrNoSuchQuestion
+		}
 		return s.Tasks.answer(ctx, c.Subject(), id, ans)
 	}
 	return s.Answer(ctx, c, id, ans)

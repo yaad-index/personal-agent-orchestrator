@@ -40,10 +40,15 @@ for you. Losing the last eligible tag ends control. To watch in chat,
 run `/pao stream <agent>` on a channel you own. Watching in the user
 UI is planned for #1122. People have no node login or terminal access.
 
-A harvest records the agent's owner and tags at collection. You can
-read it after the agent is gone if you were that owner and still hold
-one of those tags. Older harvests without an owner stay unavailable
-to personal accounts. See [chat commands](cli.md#chat-commands).
+Use `/pao mode` to change your agent's mode. Answer its gate questions
+on your permission channel with `/pao allow`, `/pao always` or
+`/pao deny`. A remembered answer applies only to that agent while
+you own it. If an admin removes the last eligible tag, you lose
+control immediately, including the ability to stop your agent.
+
+You can still read any harvest that records you as the owner, even
+after losing all tags. Only the operator can read a harvest without a
+recorded owner. See [chat commands](cli.md#chat-commands).
 
 ## Tags: what each tool belongs to
 

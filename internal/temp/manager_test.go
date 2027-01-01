@@ -1668,7 +1668,7 @@ func TestOwnerControlsAgentAndReadsHarvestAfterKill(t *testing.T) {
 	require.NoError(t, read(owner))
 	require.ErrorIs(t, read(other), harvest.ErrNotFound)
 	tags = nil
-	require.ErrorIs(t, read(owner), harvest.ErrNotFound)
+	require.NoError(t, read(owner))
 }
 
 func TestOwnerKillWithoutCollecting(t *testing.T) {

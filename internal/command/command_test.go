@@ -654,5 +654,5 @@ func TestModeShowsAndSetsAnAgentsMode(t *testing.T) {
 	assert.Contains(t, Run(ctx, ops, operator, "/pao mode").Reply, "usage: /pao mode")
 	assert.Contains(t, Run(ctx, ops, operator, "/pao mode coder auto now").Reply, "usage: /pao mode")
 	Run(ctx, ops, other, "/pao mode coder auto")
-	assert.Empty(t, ops.calls, "only the operator")
+	assert.Equal(t, []string{"mode|coder|auto"}, ops.calls)
 }

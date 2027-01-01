@@ -39,7 +39,7 @@ func workdir(t *testing.T) string {
 
 func harvest(t *testing.T, s *Store, agent string, tags []string, wd string) Manifest {
 	t.Helper()
-	m, err := s.Harvest(context.Background(), agent, "", Origin{}, tags, wd, access.Operator)
+	m, err := s.Harvest(context.Background(), agent, "", Origin{User: "owner"}, tags, wd, access.Operator)
 	require.NoError(t, err)
 	return m
 }
@@ -420,7 +420,7 @@ func TestALineageIsTheHarvestsOfOneProfileTheReaderMayRead(t *testing.T) {
 	s, _ := newStore(t, tagReader{agent: "reader", scope: "team"}, WithClock(func() time.Time { clock = clock.Add(time.Minute); return clock }))
 	of := func(agent, profile string, tags ...string) Manifest {
 		t.Helper()
-		m, err := s.Harvest(context.Background(), agent, profile, Origin{}, tags, wd, access.Operator)
+		m, err := s.Harvest(context.Background(), agent, profile, Origin{User: "owner"}, tags, wd, access.Operator)
 		require.NoError(t, err)
 		return m
 	}
@@ -703,4 +703,19 @@ func TestHistoricalOriginIsReadWithoutReintroducingTheOldAPIField(t *testing.T) 
 	var restored Manifest
 	require.NoError(t, json.Unmarshal(data, &restored))
 	assert.Equal(t, m, restored)
+}
+
+func TestHarvestOwnershipDoesNotRequireTags(t *testing.T) {
+	s, _ := newStore(t, tagReader{agent: "reader", scope: "team"})
+	own := harvest(t, s, "worker", nil, workdir(t))
+	_, err := s.Get(access.Person("owner"), own.ID)
+	require.NoError(t, err)
+	_, err = s.Get(access.Person("other"), own.ID)
+	require.ErrorIs(t, err, ErrNotFound)
+	old, err := s.Harvest(t.Context(), "worker", "", Origin{}, []string{"team"}, workdir(t), access.Operator)
+	require.NoError(t, err)
+	for _, who := range []access.Subject{access.Person("owner"), access.Agent("reader")} {
+		_, err = s.Get(who, old.ID)
+		require.ErrorIs(t, err, ErrNotFound)
+	}
 }

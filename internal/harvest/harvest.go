@@ -379,9 +379,12 @@ func (s *Store) load(id string) (Manifest, error) {
 
 func (s *Store) allowed(who access.Subject, m Manifest) bool {
 	// Names can be reused after a kill. Use the owner at collection time
-	// and check current holdings even after the registration is gone.
+	// even after the registration is gone.
+	if m.User == "" && who.Kind != access.KindOperator {
+		return false
+	}
 	if who.Kind == access.KindPerson {
-		return m.User != "" && who.Name == m.User && len(access.VisibleTags(s.auth, who, m.Tags)) > 0
+		return m.User != "" && who.Name == m.User
 	}
 	// A harvest that carries no tags, as one a restart left of an agent pao
 	// had no record of, is the operator's alone to read (ADR-0084): no grant

@@ -143,7 +143,7 @@ In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot s
 | `/pao harvest <id> [path]` | Show the harvest summary or get a file by path. Use the ID from the collect or kill reply. There is no personal harvest list. |
 | `/pao kill <agent> [--no-collect]` | End an agent, harvesting it first unless `--no-collect`. |
 | `/pao mode <agent> [ask\|auto\|skip\|plan]` | Show or set an agent's permission mode. |
-| `/pao allow\|always\|deny <question>` | Answer a gate question. The question's buttons do the same. |
+| `/pao allow\|always\|deny <question>` | Answer your agent's gate question on your permission channel. The question's buttons do the same. |
 | `/pao choose <question> <option>\|leave\|stop` | Answer a menu an agent waits on. |
 | `/pao file <agent> <path>` | Get a file from an agent's working directory. |
 | `/pao browser <agent>` | Get a short-lived link to an agent's browser view. |

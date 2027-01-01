@@ -144,6 +144,8 @@ type Caller struct {
 	// back there, to the caller alone (ADR-0026 point 5).
 	Channel string
 	By
+	// PermissionChannel marks the channel where this person receives approvals.
+	PermissionChannel bool
 	// OwnsAChannel is whether the caller owns any channel. A channel's steering
 	// commands are offered to an owner, each refused on a channel the caller
 	// does not own (ADR-0128 point 2).
@@ -180,7 +182,7 @@ const (
 	// channel, and each operation checks the channel it names (ADR-0128
 	// point 2).
 	whoOwner
-	// whoOperator is lifecycle, the gate's answer and administration: the
+	// whoOperator is for menus and administration: the
 	// operator's alone (ADR-0046 points 3 to 5).
 	whoOperator
 )
@@ -225,13 +227,13 @@ var table = []spec{
 	{word: "collect", args: "<agent>", about: "collect a stopped agent", run: control("collect")},
 	{word: "harvest", args: "<id> [path]", about: "show a harvest or read a file", run: control("harvest")},
 	{word: "kill", args: "<agent> [--no-collect]", about: "harvest an agent's outputs, then remove it; --no-collect removes it with nothing kept", who: whoAnyone, run: runKill},
-	{word: "mode", args: "<agent> [ask|auto|skip|plan]", about: "show an agent's permission mode or set it for the next action onward. A deny or ask rule comes first. Every mode asks about red. For remaining actions, ask prompts you, auto runs green and asks about yellow, skip runs green and yellow, and plan runs only reads", who: whoOperator, run: runMode},
+	{word: "mode", args: "<agent> [ask|auto|skip|plan]", about: "show an agent's permission mode or set it for the next action onward. A deny or ask rule comes first. Every mode asks about red. For remaining actions, ask prompts you, auto runs green and asks about yellow, skip runs green and yellow, and plan runs only reads", who: whoAnyone, run: runMode},
 	{word: "file", args: "<agent> <path>", about: "send you a file from an agent's working directory", run: runFile},
 	{word: "browser", args: "<agent>", about: "send you, privately, a fresh link to an agent's browser view: whoever has it sees and drives that browser until it expires", who: whoAnyone, run: runBrowser},
 	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", who: whoOwner, run: runView},
-	{word: "allow", args: "<question>", about: "allow what a gate question asks, once", who: whoOperator, run: decide("allow")},
-	{word: "always", args: "<question> [any]", about: "allow what a gate question asks, and remember it: exactly this, or with any for a command with any arguments", who: whoOperator, run: decide("always")},
-	{word: "deny", args: "<question> [reason]", about: "deny what a gate question asks", who: whoOperator, run: decide("deny")},
+	{word: "allow", args: "<question>", about: "allow what a gate question asks, once", who: whoAnyone, run: decide("allow")},
+	{word: "always", args: "<question> [any]", about: "allow what a gate question asks, and remember it: exactly this, or with any for a command with any arguments", who: whoAnyone, run: decide("always")},
+	{word: "deny", args: "<question> [reason]", about: "deny what a gate question asks", who: whoAnyone, run: decide("deny")},
 	{word: "choose", args: "<question> <option>|leave|stop", about: "answer a menu an agent waits on: send the keys of an option by its number, send nothing, or stop the agent", who: whoOperator, run: runChoose},
 }
 
@@ -459,6 +461,9 @@ func decide(decision string) func(context.Context, Ops, Caller, []string, string
 			return Result{}, false
 		}
 		_, reason := cut(rest)
+		if !c.Operator && (!c.PermissionChannel || c.Person == "") {
+			return Result{Reply: "answer on your permission channel"}, true
+		}
 		if err := ops.Decide(ctx, c.By, args[0], decision, strings.TrimSpace(reason)); err != nil {
 			return Result{Reply: err.Error()}, true
 		}

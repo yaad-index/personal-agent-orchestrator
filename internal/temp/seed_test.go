@@ -47,7 +47,7 @@ func harvestOf(t *testing.T, e *env, agent, profile string, files map[string]str
 		seedFile(t, wd, rel, content, 0o600)
 	}
 	*e.now = e.now.Add(60e9)
-	m, err := e.store.Harvest(context.Background(), agent, profile, harvest.Origin{}, nil, wd, access.Operator)
+	m, err := e.store.Harvest(context.Background(), agent, profile, harvest.Origin{User: "owner"}, nil, wd, access.Operator)
 	require.NoError(t, err)
 	return m
 }

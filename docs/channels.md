@@ -96,7 +96,7 @@ Setting a channel's default agent is refused unless the agent's `user` is the ch
 
 A channel's owner steers it, whether or not they are an operator (ADR-0128). What they write there reaches the agents they reach. An operator reaches what the operator is granted. Other people reach only their own agents carrying at least one tag they hold. Use `pao identity tags <user> --add <tag>` after reviewing the [whole bundle](tags.md).
 
-An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings` and `view`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Use `/pao profiles` to see your tags and available profiles. Use `/pao spawn <profile> --tag <tag>` on your channel to launch for yourself. You can [start and stop your own agents](tags.md#control-after-launch) while you hold one of their tags. Answering gate questions and node administration require operator access.
+An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings` and `view`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Use `/pao profiles` to see your tags and available profiles. Use `/pao spawn <profile> --tag <tag>` on your channel to launch for yourself. You can [start and stop your own agents](tags.md#control-after-launch) while you hold one of their tags. Answer your agents’ gate questions on your permission channel. The operator handles node administration.
 
 With managed configuration enabled, `/pao channels` lists channels you added and still own. A channel assigned to you by an administrator does not appear here.
 
@@ -135,7 +135,7 @@ Each person has a **base channel**. Notifications and permission asks both follo
 Under **Access → People → Edit**, choose a channel for each setting and save it. Changes apply to the next delivery.
 - **Base channel** is the default for both settings. You can also set it with `pao identity add <user> --permission <channel>` or `pao identity permission <user> [<channel>]`. Without a selection, pao writes privately on the first of the person's channels in configuration order, preferring a private channel.
 - **Notifications and task results** covers notices about agents, reminders, task results and node messages. It shows only the notices at or above the person's **chat level**, warn by default, so warn and error, with info kept only in the folder. Every notice, at every level, is also kept in the person's operational folder, `<state_dir>/operational/<user>/notices.jsonl`. See [Notices and the operational folder](notices.md).
-- **Permission asks** covers gate questions and interactive prompts. For a non-operator's agent, operators also receive the question on their own permission-ask channels.
+- **Permission asks** covers gate questions and interactive prompts. Personal approvals go to the agent owner. The operator handles interactive menus and node administration.
 
 Choose the same channel for both or pick different ones. **Use base channel** follows future changes to the base. An explicit selection stays fixed. Each choice must belong to the person and may be a group or topic. If an override becomes unavailable, pao falls back to the base. If the base becomes unavailable, pao uses the private default.
 

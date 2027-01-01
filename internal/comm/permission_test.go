@@ -205,3 +205,25 @@ func TestOperatorCopyUsesTheOperatorsAskChannel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]map[string][]string{"dcdm": {"od": {"allow?"}}}, taken(chs))
 }
+
+func TestPersonalApprovalUsesOnlyPermissionChannel(t *testing.T) {
+	l, id, chs := permissionSetup(t)
+	l.SetScopes(map[string]Scope{"chat": {Owner: "bob"}, "bobdm": {Owner: "bob"}})
+	id.asks = map[string]string{"bob": "bobdm"}
+	_, err := l.AskPerson(t.Context(), "bob", "b", question)
+	require.NoError(t, err)
+	require.Equal(t, map[string]map[string][]string{"bobdm": {"pb": {"allow?"}}}, taken(chs))
+	ops := &cmdOps{}
+	l.SetCommands(ops)
+	for _, decision := range []string{"allow", "always", "deny"} {
+		ops.calls = nil
+		for _, ch := range []string{"chat", "bobdm"} {
+			_, err := l.ReceiveFromChannel(t.Context(), ChannelInbound{Channel: ch, Sender: "pb", Text: "/pao " + decision + " q1"})
+			require.NoError(t, err)
+			if ch == "chat" {
+				require.Empty(t, ops.calls)
+			}
+		}
+		require.Equal(t, []string{decision + " q1"}, ops.calls)
+	}
+}

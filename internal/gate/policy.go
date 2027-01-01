@@ -54,10 +54,19 @@ const (
 	EffectAsk Effect = "ask"
 )
 
+// audience confines a personal approval to an agent and its owner.
+// The zero value denotes a node rule.
+type audience struct{ Owner, Agent string }
+
+func (r Rule) appliesTo(a audience) bool {
+	return r.Personal == nil || *r.Personal == a
+}
+
 // Rule maps an action to a risk level or forces a decision. Rules are checked
 // in order and the first match wins, so a deny placed before a broader allow
 // holds.
 type Rule struct {
+	Personal *audience `json:"personal,omitempty"`
 	// Tool is the tool's name; it must match exactly.
 	Tool string `json:"tool"`
 	// Match is a regular expression over the action's canonical input (the
@@ -87,6 +96,9 @@ type Rule struct {
 func (r Rule) Check() error { return r.compile() }
 
 func (r *Rule) compile() error {
+	if r.Personal != nil && (r.Personal.Owner == "" || r.Personal.Agent == "" || !r.remembered()) {
+		return errors.New("invalid personal approval")
+	}
 	if r.Tool == "" {
 		return errors.New("rule has no tool")
 	}
@@ -270,10 +282,13 @@ func (p *Policy) dropUnknownScopes() {
 
 // Lookup returns the first rule matching the action.
 func (p *Policy) Lookup(tool, canonicalInput string) (Rule, bool) {
+	return p.lookup(tool, canonicalInput, audience{})
+}
+func (p *Policy) lookup(tool, canonicalInput string, a audience) (Rule, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	for i := range p.rules {
-		if p.rules[i].matches(tool, canonicalInput) {
+		if p.rules[i].appliesTo(a) && p.rules[i].matches(tool, canonicalInput) {
 			return p.rules[i], true
 		}
 	}
@@ -328,13 +343,16 @@ func commandTool(tool string) bool {
 
 // AdmitsCommands reports whether a command rule for tool allows each of cmds.
 func (p *Policy) AdmitsCommands(tool string, cmds []action.Command) bool {
+	return p.admitsCommands(tool, cmds, audience{})
+}
+func (p *Policy) admitsCommands(tool string, cmds []action.Command, a audience) bool {
 	if len(cmds) == 0 {
 		return false
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	for _, c := range cmds {
-		if !p.admitsLocked(tool, c, ScopeExact) {
+		if !p.admitsLocked(tool, c, ScopeExact, a) {
 			return false
 		}
 	}
@@ -343,10 +361,10 @@ func (p *Policy) AdmitsCommands(tool string, cmds []action.Command) bool {
 
 // admitsLocked reports whether a command rule for tool allows everything a
 // rule remembering c with scope would: one at least as wide that covers it.
-func (p *Policy) admitsLocked(tool string, c action.Command, scope Scope) bool {
+func (p *Policy) admitsLocked(tool string, c action.Command, scope Scope, a audience) bool {
 	c = within(c, scope)
 	return slices.ContainsFunc(p.rules, func(r Rule) bool {
-		return r.Command != nil && r.Tool == tool && wider(r.Scope, scope) && covers(*r.Command, r.Scope, c)
+		return r.appliesTo(a) && r.Command != nil && r.Tool == tool && wider(r.Scope, scope) && covers(*r.Command, r.Scope, c)
 	})
 }
 
@@ -358,6 +376,15 @@ func wider(a, b Scope) bool { return a == ScopeAny || b == ScopeExact }
 // as widely, persisted before it takes effect. The rule keeps of each command
 // what its scope does: no arguments for any.
 func (p *Policy) RememberCommands(tool string, cmds []action.Command, scope Scope) error {
+	return p.rememberCommands(tool, cmds, scope, audience{})
+}
+func (a audience) personal() *audience {
+	if a == (audience{}) {
+		return nil
+	}
+	return &a
+}
+func (p *Policy) rememberCommands(tool string, cmds []action.Command, scope Scope, a audience) error {
 	if !scope.Valid() {
 		return fmt.Errorf("unknown scope %q", scope)
 	}
@@ -368,11 +395,11 @@ func (p *Policy) RememberCommands(tool string, cmds []action.Command, scope Scop
 	for _, c := range cmds {
 		c = within(c, scope)
 		canon := c.Canonical()
-		if seen[canon] || p.admitsLocked(tool, c, scope) {
+		if seen[canon] || p.admitsLocked(tool, c, scope, a) {
 			continue
 		}
 		seen[canon] = true
-		add = append(add, Rule{Tool: tool, Command: &c, Scope: scope, Effect: EffectAllow, Source: SourceOperator})
+		add = append(add, Rule{Personal: a.personal(), Tool: tool, Command: &c, Scope: scope, Effect: EffectAllow, Source: SourceOperator})
 	}
 	if len(add) == 0 {
 		return nil
@@ -390,7 +417,10 @@ func (p *Policy) RememberCommands(tool string, cmds []action.Command, scope Scop
 // persisted before it takes effect, so an approval is never remembered only in
 // memory.
 func (p *Policy) Remember(tool, canonicalInput string) error {
-	r := Rule{Tool: tool, Match: "^" + regexp.QuoteMeta(canonicalInput) + "$", Effect: EffectAllow, Source: SourceOperator}
+	return p.remember(tool, canonicalInput, audience{})
+}
+func (p *Policy) remember(tool, canonicalInput string, a audience) error {
+	r := Rule{Personal: a.personal(), Tool: tool, Match: "^" + regexp.QuoteMeta(canonicalInput) + "$", Effect: EffectAllow, Source: SourceOperator}
 	if err := r.compile(); err != nil {
 		return err
 	}
@@ -398,7 +428,9 @@ func (p *Policy) Remember(tool, canonicalInput string) error {
 	defer p.mu.Unlock()
 	// The same question answered "always" twice, as when an agent asked it
 	// twice before the first answer, is remembered once.
-	if slices.ContainsFunc(p.rules, func(o Rule) bool { return o.remembered() && o.Tool == r.Tool && o.Command == nil && o.Match == r.Match }) {
+	if slices.ContainsFunc(p.rules, func(o Rule) bool {
+		return o.appliesTo(a) && o.remembered() && o.Tool == r.Tool && o.Command == nil && o.Match == r.Match
+	}) {
 		return nil
 	}
 	stored := p.storedLocked()

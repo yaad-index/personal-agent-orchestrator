@@ -9,9 +9,8 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
-// agentModer reads and sets an agent's own permission mode while it runs, from
-// the operator's surface alone (ADR-0094 point 6). The agent's record is
-// rewritten, so a restart takes it back with it. The gate reads the mode afresh at each
+// agentModer reads and sets an agent's own permission mode while it runs.
+// The mode survives a restart. The gate reads the mode afresh at each
 // call, so a change applies from the agent's next one, and a question already
 // pending stays as it was put.
 type agentModer struct {

@@ -375,18 +375,24 @@ func TestAQuestionStatesWhatAllowingItDoesAboveTheAction(t *testing.T) {
 	require.NoError(t, p.Answer(access.Operator, "q1", Answer{Allow: true}))
 }
 
-func TestOnlyOwnerOrOperatorCanSettleAnApproval(t *testing.T) {
+func TestOnlyOwnerCanSettleAPersonalApproval(t *testing.T) {
 	n := newNotes()
 	p := NewPending(NotifyFunc(n.notify))
 	p.Owner = func(string) string { return "owner" }
-	out := ask(p, t.Context(), "bee", "tool", "{}")
+	out := ask(p, t.Context(), "bee", "pao.exec", "{}")
 	waitSent(t, n)
 	id := idIn(t, n.last())
 	owner := access.Person("owner")
+	require.Empty(t, p.ListFor(access.Operator))
+	require.Empty(t, p.ListFor(access.Person("other")))
+	require.Len(t, p.ListFor(owner), 1)
+	p.MayAnswer = func(string, string) bool { return false }
+	require.Empty(t, p.ListFor(owner))
+	require.ErrorIs(t, p.Answer(owner, id, Answer{Allow: true}), ErrNoSuchQuestion)
+	p.MayAnswer = nil
 	require.ErrorIs(t, p.Answer(access.Person("other"), id, Answer{Allow: true}), ErrNoSuchQuestion)
-	require.ErrorIs(t, p.Answer(owner, id, Answer{Allow: true, Remember: true}), ErrNoSuchQuestion)
-	require.NoError(t, p.Answer(owner, id, Answer{Allow: true, By: access.Operator}))
-	require.Equal(t, Answer{Allow: true, By: owner}, <-out)
+	require.NoError(t, p.Answer(owner, id, Answer{Allow: true, Remember: true, By: access.Operator}))
+	require.Equal(t, Answer{Allow: true, Remember: true, By: owner}, <-out)
 }
 
 func TestPersonCannotAnswerWithoutOwnerLookup(t *testing.T) {
@@ -409,7 +415,7 @@ func TestOwnerDecisionAttribution(t *testing.T) {
 	d = g.Confirm(t.Context(), Request{Tool: "tool", Input: []byte("{}")})
 	require.Equal(t, "person:owner", d.Via)
 	a.ans.Remember = true
-	d = g.ask(t.Context(), Request{}, "", func(Scope) error { return nil })
+	d = g.ask(t.Context(), Request{}, "", func(Scope, audience) error { return nil })
 	require.Equal(t, "person:owner", d.Via)
 	a.ans.Remember = false
 	a.ans.Allow = false
@@ -432,6 +438,29 @@ func TestOwnerCannotSettleControlPlaneApproval(t *testing.T) {
 			}
 			require.NoError(t, p.Answer(access.Operator, id, Answer{Allow: true}))
 			require.Equal(t, Answer{Allow: true, By: access.Operator}, <-out)
+		})
+	}
+}
+
+func TestPersonalAlwaysStaysWithOwnerAndAgent(t *testing.T) {
+	for _, tool := range []string{"Run", "Bash"} {
+		t.Run(tool, func(t *testing.T) {
+			asker := &fakeAsker{ans: Answer{Allow: true, Remember: true, By: access.Person("owner")}}
+			g, path := newGate(t, "", nil, asker)
+			owner := "owner"
+			g.Owner = func(string) string { return owner }
+			r := req(tool, `{"command":"make test"}`)
+			require.True(t, g.Decide(t.Context(), r).Allow)
+			var err error
+			g.Policy, err = LoadPolicy(path)
+			require.NoError(t, err)
+			g.Asker = nil
+			require.Equal(t, "rule", g.Decide(t.Context(), r).Via)
+			r.Agent = "other"
+			require.False(t, g.Decide(t.Context(), r).Allow)
+			r.Agent = "a"
+			owner = "other"
+			require.False(t, g.Decide(t.Context(), r).Allow)
 		})
 	}
 }

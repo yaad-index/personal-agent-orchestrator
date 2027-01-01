@@ -238,12 +238,14 @@ func TestAPersonIsRefusedAnotherPersonsAgentByEveryChatOperation(t *testing.T) {
 
 	t.Run("mode", func(t *testing.T) {
 		n := newTwoPeople(t)
-		for _, agent := range []string{"wasp", "ant"} {
-			_, err := n.c.Mode(ctx, alicePerson, agent, "")
-			require.ErrorIs(t, err, apitypes.ErrForbidden, "modes are node policy, the admin's alone: %s", agent)
-			_, err = n.c.Mode(ctx, alicePerson, agent, "auto")
-			require.ErrorIs(t, err, apitypes.ErrForbidden, agent)
-		}
+		_, err := n.c.Mode(ctx, alicePerson, "ant", "")
+		require.NoError(t, err)
+		_, err = n.c.Mode(ctx, alicePerson, "ant", "auto")
+		require.NoError(t, err)
+		_, err = n.c.Mode(ctx, alicePerson, "wasp", "")
+		require.ErrorIs(t, err, apitypes.ErrForbidden)
+		_, err = n.c.Mode(ctx, alicePerson, "wasp", "auto")
+		require.ErrorIs(t, err, apitypes.ErrForbidden)
 		m, err := n.c.Mode(ctx, aliceAdmin, "wasp", "auto")
 		require.NoError(t, err)
 		assert.Equal(t, "auto", m.Set)
@@ -266,9 +268,10 @@ func TestAPersonIsRefusedAnotherPersonsAgentByEveryChatOperation(t *testing.T) {
 		require.Eventually(t, func() bool { return len(n.gate.List()) == 1 }, time.Second, time.Millisecond)
 		id := n.gate.List()[0].ID
 		require.ErrorIs(t, n.c.Decide(ctx, alicePerson, id, "allow", ""), gate.ErrNoSuchQuestion, "bob's agent's question is unknown to her")
-		require.NoError(t, n.c.Decide(ctx, aliceAdmin, id, "allow", ""))
+		require.ErrorIs(t, n.c.Decide(ctx, aliceAdmin, id, "allow", ""), gate.ErrNoSuchQuestion)
+		require.NoError(t, n.c.Decide(ctx, reach.Person("bob"), id, "allow", ""))
 		a := <-asked
 		assert.True(t, a.Allow)
-		assert.Equal(t, access.Operator, a.By)
+		assert.Equal(t, access.Person("bob"), a.By)
 	})
 }

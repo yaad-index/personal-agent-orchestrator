@@ -160,7 +160,7 @@ func TestPersonalChatSpawn(t *testing.T) {
 	mgr := &temp.Manager{
 		Undefined: func([]string) (string, bool) { return "", false },
 		Registry:  registry.New(), TagPolicy: policy,
-		Person:   func(name string) bool { return name == "caller" },
+		Person:   func(name string) bool { return name == "caller" || name == "another" },
 		Channels: chatLaunch{}, Starter: chatLaunch{},
 		Workdirs:       &workdir.Provisioner{Root: t.TempDir()},
 		LaunchProfiles: func() (*launch.Set, error) { return launch.LoadDir(dir) },
@@ -207,6 +207,19 @@ func TestPersonalChatSpawn(t *testing.T) {
 	p, _, ok := mgr.Registry.Lookup("scout")
 	require.True(t, ok)
 	assert.Equal(t, "caller", p.User)
+	named := reach.Caller{Person: "caller", Operator: true}
+	for _, tc := range []struct {
+		by               reach.Caller
+		name, user, want string
+	}{
+		{named, "self", "", "caller"}, {named, "override", "another", "caller"}, {reach.Admin, "assigned", "another", "another"},
+	} {
+		_, err := c.agents.Spawn(t.Context(), tc.by, apitypes.SpawnRequestJSON{Profile: "team", Name: tc.name, Channel: "mine", User: tc.user})
+		require.NoError(t, err)
+		got, _, ok := mgr.Registry.Lookup(tc.name)
+		require.True(t, ok)
+		require.Equal(t, tc.want, got.User)
+	}
 }
 
 func (chatLaunch) Handle(name string) (string, bool) { return name, true }
@@ -259,7 +272,8 @@ func TestPersonalChatControl(t *testing.T) {
 	require.Nil(t, run("other", read).File)
 	require.Equal(t, &command.File{Name: "a file", Data: []byte("output")}, run("owner", read).File)
 	tags = nil
-	require.Nil(t, run("owner", read).File)
+	require.NotNil(t, run("owner", read).File)
+	require.Nil(t, run("other", read).File)
 	tags = []string{"team"}
 	require.Contains(t, run("owner", discard).Reply, "worker is ended without collecting")
 	after, err := store.List(access.Person("owner"))

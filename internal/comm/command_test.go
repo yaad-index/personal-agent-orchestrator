@@ -151,7 +151,7 @@ func TestAChannelsOwnerWhoIsNotTheOperatorRunsItsSteeringAndNotTheOperators(t *t
 	help := send("/pao help").Reply
 	assert.Contains(t, help, "/pao bind ", "an owner is offered a channel's steering")
 	assert.Contains(t, help, "/pao agents")
-	assert.Contains(t, send("/pao mode a").Reply, "unknown command")
+	assert.Contains(t, send("/pao choose m1 1").Reply, "unknown command")
 	assert.Empty(t, ops.calls)
 
 	send("/pao stream a")

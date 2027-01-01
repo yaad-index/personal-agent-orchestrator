@@ -775,6 +775,11 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	pending := gate.NewPending(gateNotifier{layer: layer})
 	pending.Owner = userIn(reg)
+	pending.Personal = func(owner string) bool { return !ids.IsOperator(owner) }
+	pending.MayAnswer = func(owner, agent string) bool {
+		p, _, ok := reg.Lookup(agent)
+		return ok && p.User == owner && access.Allowed(auth, access.Person(owner), access.Lifecycle, access.AgentResource(agent, p.Tags))
+	}
 	pending.OnSettled(answeredAt(reg, time.Now))
 	decider := pending
 	// An agent with a compact policy is watched beside its menus, and
@@ -811,7 +816,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// own (ADR-0085, ADR-0086).
 	owned := ownedFiles{roots: agentRoots(reg, filepath.Join(cfg.Orchestrator.StateDir, inboxDir)), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids),
 		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
-	gt := &gate.Gate{Policy: policy, Asker: pending, Live: func() gate.Settings { return versions().gate },
+	gt := &gate.Gate{Owner: pending.Owner, Policy: policy, Asker: pending, Live: func() gate.Settings { return versions().gate },
 		Owned: owned,
 		Mode:  egressPl.ModeInEffect(modeOf(reg, orch)), Rejudged: rejudged(mcpsrv.DefaultServerName)}
 	// An upstream's confirmation forms are put to the operator as the gate's
@@ -1080,8 +1085,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// what its caller reaches (#1142).
 	acceptance := answers.NewTaskAcceptance(tasks, notifyLabel, layer)
 	answerOps := answers.Service{Gate: decider, Tasks: acceptance, Menus: prompts}
-	agentOps := agentops.Service{Owners: ownersOf(cfg),
-		Reach: reach.Agents{Auth: auth, Lookup: reg.Lookup, Instance: reg.Instance}, Temps: mgr, Registry: reg, Store: harvests,
+	agentOps := agentops.Service{
+		Owners: ownersOf(cfg),
+		Reach:  reach.Agents{Auth: auth, Lookup: reg.Lookup, Instance: reg.Instance}, Temps: mgr, Registry: reg, Store: harvests,
 		Listed: reg.All, Mode: gt.Mode, KeptDirs: nb.keptDirs,
 		Modes: agentModer{reg: reg, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)},
 		Views: browserViews{handles: handles, upstreams: proxy},
