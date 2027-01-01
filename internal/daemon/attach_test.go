@@ -46,7 +46,7 @@ func TestAnAgentsSessionNeedsTheOperatorsLifecycleAccess(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "bee"}, registry.TempInfo{}))
 	api := lifecycleAPI{auth: allowOnly(access.Watch), life: lifecycle{reg: reg}, socket: "pao"}
-	_, err := api.Session(context.Background(), "bee")
+	_, err := api.Session(context.Background(), access.Operator, "bee")
 	require.Error(t, err, "watching is not attaching")
 	assert.Contains(t, err.Error(), `no agent "bee"`, "told no more than for an agent that is not there")
 }
@@ -67,4 +67,14 @@ func TestAttachTracksTheAgentWhenFocusMoves(t *testing.T) {
 	require.NoError(t, exec.CommandContext(ctx, "tmux", "-L", s.Socket, "kill-pane", "-t", target).Run())
 	_, err = n.client.AgentSession(ctx, "bee")
 	require.ErrorContains(t, err, "409")
+}
+
+func TestAgentAccessRequiresOwnershipEvenWithAGrant(t *testing.T) {
+	reg := registry.New()
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "bee", User: "owner"}, registry.TempInfo{}))
+	for _, action := range []access.Action{access.Lifecycle, access.Watch} {
+		require.Error(t, locateFor(allowOnly(action), access.Person("other"), action, reg, "bee"))
+		require.NoError(t, locateFor(allowOnly(action), access.Person("owner"), action, reg, "bee"))
+		require.NoError(t, locateFor(allowOnly(action), access.Operator, action, reg, "bee"))
+	}
 }

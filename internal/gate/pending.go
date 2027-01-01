@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -62,6 +63,8 @@ func (NotifyFunc) Settled(string, string) {}
 // and waits for an answer to arrive by id. The operator answers over whatever
 // front they use: a typed command, or a button that stands for one.
 type Pending struct {
+	// Owner resolves the current owner of an agent. Set before serving.
+	Owner  func(string) string
 	notify Notifier
 
 	mu      sync.Mutex
@@ -208,11 +211,15 @@ func outcome(a Answer) string {
 	return OutcomeDenied
 }
 
-// Answer delivers the operator's answer to the question with the given id, in the
-// form it was asked.
-func (p *Pending) Answer(id string, ans Answer) error {
+// Answer settles a question for the operator or the agent owner. Only the
+// operator may change policy by remembering an answer.
+func (p *Pending) Answer(who access.Subject, id string, ans Answer) error {
 	p.mu.Lock()
 	ch, ok := p.waiting[id]
+	if ok && who.Kind != access.KindOperator {
+		w, asked := p.asked[id]
+		ok = asked && who.Kind == access.KindPerson && who.Name != "" && w.Agent != "" && p.Owner != nil && p.Owner(w.Agent) == who.Name && !ans.Remember
+	}
 	if ok {
 		if w, asked := p.asked[id]; asked && p.settled != nil {
 			p.settled(w.Agent)
@@ -224,6 +231,7 @@ func (p *Pending) Answer(id string, ans Answer) error {
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrNoSuchQuestion, id)
 	}
+	ans.By = who
 	ch <- ans // buffered; the waiter may already have given up, which is harmless
 	return nil
 }

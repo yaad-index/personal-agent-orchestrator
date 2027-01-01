@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
@@ -11,11 +12,11 @@ import (
 type LifecycleAPI interface {
 	// Start brings the agent up if it is not running. On ErrNotReady the agent
 	// exists and was not ready in time.
-	Start(ctx context.Context, name string) error
+	Start(ctx context.Context, who access.Subject, name string) error
 	// Stop ends the agent's session; it starts again with its next message.
-	Stop(ctx context.Context, name string) error
+	Stop(ctx context.Context, who access.Subject, name string) error
 	// Restart stops the agent and starts it again.
-	Restart(ctx context.Context, name string) error
+	Restart(ctx context.Context, who access.Subject, name string) error
 }
 
 // WithLifecycle serves the agent lifecycle routes.
@@ -30,12 +31,14 @@ func (s *Server) registerLifecycle(mux routeRegistrar) {
 }
 
 func (s *Server) agentAction(w http.ResponseWriter, r *http.Request) {
-	var do func(context.Context, string) error
+	var do func(context.Context, access.Subject, string) error
 	switch r.PathValue("action") {
 	case "start":
 		if r.URL.Query().Get("wait") == "false" {
-			if a, ok := s.lifecycle.(interface{ StartAsync(string) error }); ok {
-				if err := a.StartAsync(r.PathValue("name")); err != nil {
+			if a, ok := s.lifecycle.(interface {
+				StartAsync(access.Subject, string) error
+			}); ok {
+				if err := a.StartAsync(access.Operator, r.PathValue("name")); err != nil {
 					writeError(w, tempStatus(err), err.Error())
 					return
 				}
@@ -48,7 +51,7 @@ func (s *Server) agentAction(w http.ResponseWriter, r *http.Request) {
 		do = s.lifecycle.Stop
 	case "resume":
 		a, ok := s.lifecycle.(interface {
-			Resume(context.Context, string) error
+			Resume(context.Context, access.Subject, string) error
 		})
 		if !ok {
 			writeError(w, http.StatusNotFound, "resume unavailable")
@@ -61,7 +64,7 @@ func (s *Server) agentAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "an agent action is start, stop or restart")
 		return
 	}
-	if err := do(r.Context(), r.PathValue("name")); err != nil {
+	if err := do(r.Context(), access.Operator, r.PathValue("name")); err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
 	}
@@ -71,7 +74,7 @@ func (s *Server) agentAction(w http.ResponseWriter, r *http.Request) {
 // Sessions says where an agent's terminal is, for the operator to attach to
 // it. A lifecycle that has it serves GET /v1/agents/{name}/session.
 type Sessions interface {
-	Session(ctx context.Context, name string) (apitypes.AgentSessionJSON, error)
+	Session(ctx context.Context, who access.Subject, name string) (apitypes.AgentSessionJSON, error)
 }
 
 func (s *Server) agentSession(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +83,7 @@ func (s *Server) agentSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "this node does not say where its agents' terminals are")
 		return
 	}
-	out, err := sess.Session(r.Context(), r.PathValue("name"))
+	out, err := sess.Session(r.Context(), access.Operator, r.PathValue("name"))
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return

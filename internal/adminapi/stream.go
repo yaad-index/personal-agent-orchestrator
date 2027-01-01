@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 )
 
 // StreamAPI lets the operator control how agent output is shown.
 type StreamAPI interface {
-	SetStream(ctx context.Context, agent, channel string, level int) error
+	SetStream(ctx context.Context, who access.Subject, agent, channel string, level int) error
 	// View's action is "pause", "resume" or "backtrack".
-	View(ctx context.Context, agent, action string, level, entries int) error
+	View(ctx context.Context, who access.Subject, agent, action string, level, entries int) error
 }
 
 // WithStream serves the stream and view routes.
@@ -32,7 +33,7 @@ func (s *Server) setStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a stream request names a channel, or none to clear it")
 		return
 	}
-	if err := s.streams.SetStream(r.Context(), r.PathValue("agent"), req.Channel, req.Level); err != nil {
+	if err := s.streams.SetStream(r.Context(), access.Operator, r.PathValue("agent"), req.Channel, req.Level); err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
 	}
@@ -51,7 +52,7 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a view action is pause, resume or backtrack")
 		return
 	}
-	if err := s.streams.View(r.Context(), r.PathValue("agent"), req.Action, req.Level, req.Entries); err != nil {
+	if err := s.streams.View(r.Context(), access.Operator, r.PathValue("agent"), req.Action, req.Level, req.Entries); err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
 	}

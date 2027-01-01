@@ -29,14 +29,14 @@ type Ops interface {
 	// Decide answers a gate question: decision is "allow", "always" or "deny".
 	// reason is the rest of the answer: a denial's reason, or the scope an
 	// "always" remembers (ADR-0091).
-	Decide(ctx context.Context, id, decision, reason string) error
+	Decide(ctx context.Context, by By, id, decision, reason string) error
 	// Choose answers a menu an agent waits on (ADR-0067 point 3): choice is an
 	// option's number, "leave" or "stop".
-	Choose(ctx context.Context, id, choice string) error
+	Choose(ctx context.Context, by By, id, choice string) error
 	// Agents lists the agents the operator may reach under the access matrix,
 	// as the node's agent list shows them: an agent out of reach is left out, as
 	// if it did not exist (ADR-0012 point 4).
-	Agents(ctx context.Context) ([]Agent, error)
+	Agents(ctx context.Context, by By) ([]Agent, error)
 	// Bind sets a standing binding (ADR-0029 point 8) and returns it as set,
 	// its defaults filled in.
 	Bind(ctx context.Context, by By, b Binding) (Binding, error)
@@ -52,10 +52,10 @@ type Ops interface {
 	// take a channel that has an agent until it ends (ADR-0079). A seed makes
 	// its workdir from a harvest: any one's id (ADR-0096), or "latest", the
 	// newest of the profile's lineage; empty starts it fresh (ADR-0089).
-	Spawn(ctx context.Context, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error)
+	Spawn(ctx context.Context, by By, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error)
 	// Kill harvests an agent's outputs and then removes it (ADR-0006
 	// point 4).
-	Kill(ctx context.Context, name string, noCollect bool) (Killed, error)
+	Kill(ctx context.Context, by By, name string, noCollect bool) (Killed, error)
 	// File reads a file from the agent's working directory for the caller
 	// (ADR-0052). An agent the caller may not address, and a path that is not
 	// a regular file inside the working directory, are both a refusal that
@@ -63,12 +63,12 @@ type Ops interface {
 	File(ctx context.Context, by By, agent, path string) (File, error)
 	// Mode reads an agent's permission mode, setting it to mode first where
 	// mode is not empty (ADR-0094 point 6).
-	Mode(ctx context.Context, agent, mode string) (AgentMode, error)
+	Mode(ctx context.Context, by By, agent, mode string) (AgentMode, error)
 	// BrowserLink is a fresh link to the agent's browser view (ADR-0101): who
 	// holds it sees and drives that browser until it expires. An agent the
 	// caller may not address, and one with no browser to show, are both a
 	// refusal that says nothing about which.
-	BrowserLink(ctx context.Context, agent string) (BrowserLink, error)
+	BrowserLink(ctx context.Context, by By, agent string) (BrowserLink, error)
 }
 
 // AgentMode is an agent's permission mode as /pao mode shows it.
@@ -347,11 +347,11 @@ func addressed(kind core.TargetKind, rest string) (Result, bool) {
 	return address(kind, value, msg), true
 }
 
-func runAgents(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+func runAgents(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	if len(args) > 0 {
 		return Result{}, false
 	}
-	agents, err := ops.Agents(ctx)
+	agents, err := ops.Agents(ctx, c.By)
 	if err != nil {
 		return Result{Reply: err.Error()}, true
 	}
@@ -427,11 +427,11 @@ func runView(ctx context.Context, ops Ops, c Caller, args []string, _ string) (R
 	return Result{Reply: fmt.Sprintf("%s's view is resumed", args[0])}, true
 }
 
-func runBrowser(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+func runBrowser(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	if len(args) != 1 {
 		return Result{}, false
 	}
-	l, err := ops.BrowserLink(ctx, args[0])
+	l, err := ops.BrowserLink(ctx, c.By, args[0])
 	if err != nil {
 		return Result{Reply: err.Error()}, true
 	}
@@ -440,18 +440,18 @@ func runBrowser(ctx context.Context, ops Ops, _ Caller, args []string, _ string)
 		args[0], mins, l.Expires.UTC().Format("15:04"), l.URL), Private: true}, true
 }
 
-func runChoose(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+func runChoose(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	if len(args) != 2 {
 		return Result{}, false
 	}
-	if err := ops.Choose(ctx, args[0], args[1]); err != nil {
+	if err := ops.Choose(ctx, c.By, args[0], args[1]); err != nil {
 		return Result{Reply: err.Error()}, true
 	}
 	return Result{Reply: fmt.Sprintf("%s: %s", args[0], args[1])}, true
 }
 
 func decide(decision string) func(context.Context, Ops, Caller, []string, string) (Result, bool) {
-	return func(ctx context.Context, ops Ops, _ Caller, args []string, rest string) (Result, bool) {
+	return func(ctx context.Context, ops Ops, c Caller, args []string, rest string) (Result, bool) {
 		switch {
 		case len(args) == 0:
 			return Result{}, false
@@ -459,7 +459,7 @@ func decide(decision string) func(context.Context, Ops, Caller, []string, string
 			return Result{}, false
 		}
 		_, reason := cut(rest)
-		if err := ops.Decide(ctx, args[0], decision, strings.TrimSpace(reason)); err != nil {
+		if err := ops.Decide(ctx, c.By, args[0], decision, strings.TrimSpace(reason)); err != nil {
 			return Result{Reply: err.Error()}, true
 		}
 		return Result{Reply: fmt.Sprintf("%s: %s", args[0], decision)}, true
@@ -514,7 +514,7 @@ func runSpawn(ctx context.Context, ops Ops, c Caller, args []string, _ string) (
 	detached := context.WithoutCancel(ctx)
 	bg, cancel := context.WithTimeout(detached, spawnTimeout)
 	go func() {
-		got, err := ops.Spawn(bg, profile, name, c.Channel, takeOver, seed, tags...)
+		got, err := ops.Spawn(bg, c.By, profile, name, c.Channel, takeOver, seed, tags...)
 		cancel()
 		tell, done := context.WithTimeout(detached, laterTimeout)
 		defer done()
@@ -538,11 +538,11 @@ func spawned(profile, name string, err error) string {
 // noCollect is the word that ends an agent without harvesting it (ADR-0092).
 const noCollect = "--no-collect"
 
-func runKill(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+func runKill(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	if len(args) < 1 || len(args) > 2 || (len(args) == 2 && args[1] != noCollect) {
 		return Result{}, false
 	}
-	k, err := ops.Kill(ctx, args[0], len(args) == 2)
+	k, err := ops.Kill(ctx, c.By, args[0], len(args) == 2)
 	if err != nil {
 		return Result{Reply: err.Error()}, true
 	}
@@ -563,7 +563,7 @@ func runKill(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (R
 	return Result{Reply: reply}, true
 }
 
-func runMode(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (Result, bool) {
+func runMode(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	if len(args) < 1 || len(args) > 2 {
 		return Result{}, false
 	}
@@ -571,7 +571,7 @@ func runMode(ctx context.Context, ops Ops, _ Caller, args []string, _ string) (R
 	if len(args) == 2 {
 		set = args[1]
 	}
-	m, err := ops.Mode(ctx, args[0], set)
+	m, err := ops.Mode(ctx, c.By, args[0], set)
 	if err != nil {
 		return Result{Reply: err.Error()}, true
 	}

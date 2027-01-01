@@ -70,6 +70,8 @@ type Judge interface {
 
 // Answer is the operator's reply to a question.
 type Answer struct {
+	// By identifies the caller who settled a pending question.
+	By    access.Subject
 	Allow bool
 	// Remember asks that an approval be written back into the policy.
 	Remember bool

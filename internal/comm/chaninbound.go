@@ -557,14 +557,18 @@ func (noCommands) SetStream(context.Context, command.By, string, string, int) er
 	return errNoCommands
 }
 func (noCommands) View(context.Context, command.By, string, string) error { return errNoCommands }
-func (noCommands) BrowserLink(context.Context, string) (command.BrowserLink, error) {
+func (noCommands) BrowserLink(context.Context, command.By, string) (command.BrowserLink, error) {
 	return command.BrowserLink{}, errNoCommands
 }
 func (noCommands) Log(context.Context, command.By, string, string) error { return errNoCommands }
-func (noCommands) Decide(context.Context, string, string, string) error  { return errNoCommands }
+func (noCommands) Decide(context.Context, command.By, string, string, string) error {
+	return errNoCommands
+}
 
-func (noCommands) Choose(context.Context, string, string) error    { return errNoCommands }
-func (noCommands) Agents(context.Context) ([]command.Agent, error) { return nil, errNoCommands }
+func (noCommands) Choose(context.Context, command.By, string, string) error { return errNoCommands }
+func (noCommands) Agents(context.Context, command.By) ([]command.Agent, error) {
+	return nil, errNoCommands
+}
 func (noCommands) Bind(context.Context, command.By, command.Binding) (command.Binding, error) {
 	return command.Binding{}, errNoCommands
 }
@@ -574,17 +578,17 @@ func (noCommands) Unbind(context.Context, command.By, command.Binding) (command.
 func (noCommands) Bindings(context.Context, command.By, string) ([]command.Binding, error) {
 	return nil, errNoCommands
 }
-func (noCommands) Spawn(context.Context, string, string, string, bool, string, ...string) (string, error) {
+func (noCommands) Spawn(context.Context, command.By, string, string, string, bool, string, ...string) (string, error) {
 	return "", errNoCommands
 }
-func (noCommands) Kill(context.Context, string, bool) (command.Killed, error) {
+func (noCommands) Kill(context.Context, command.By, string, bool) (command.Killed, error) {
 	return command.Killed{}, errNoCommands
 }
 func (noCommands) File(context.Context, command.By, string, string) (command.File, error) {
 	return command.File{}, errNoCommands
 }
 
-func (noCommands) Mode(context.Context, string, string) (command.AgentMode, error) {
+func (noCommands) Mode(context.Context, command.By, string, string) (command.AgentMode, error) {
 	return command.AgentMode{}, errNoCommands
 }
 

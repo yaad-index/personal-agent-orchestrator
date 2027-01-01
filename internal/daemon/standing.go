@@ -95,7 +95,7 @@ func (s *standing) Covers(ctx context.Context, agent, tool string) (gate.Coverag
 		return gate.NotCovered, ""
 	}
 	t, ok := s.runs.RunOf(agent)
-	if !ok || (t.Grantor != "" && t.Grantor != "operator") || t.Owner != access.Operator.String() || t.StillAsk || t.Unaccepted {
+	if !ok || (t.Grantor != "" && t.Grantor != access.Operator.String()) || t.Owner != access.Operator.String() || t.StillAsk || t.Unaccepted {
 		// Only the operator's task carries standing authorization; an agent's
 		// keeps the gate (point 1), as does one its owner chose to watch
 		// (point 9), and one whose text or comments someone else added to

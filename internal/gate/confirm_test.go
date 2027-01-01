@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -34,7 +35,7 @@ func TestAnUpstreamsFormIsAskedForThisOnceAlone(t *testing.T) {
 	assert.Empty(t, q.Binaries)
 
 	// "always" typed anyway allows this once and remembers nothing
-	require.NoError(t, g.Asker.(*Pending).Answer("q1", Answer{Allow: true, Remember: true, Scope: ScopeAny}))
+	require.NoError(t, g.Asker.(*Pending).Answer(access.Operator, "q1", Answer{Allow: true, Remember: true, Scope: ScopeAny}))
 	d := <-got
 	assert.True(t, d.Allow)
 	assert.Equal(t, "approved by the operator for this once", d.Reason)
@@ -48,7 +49,7 @@ func TestAnUpstreamsFormRefusedOrUnansweredRefusesTheCall(t *testing.T) {
 	got := make(chan Decision, 1)
 	go func() { got <- g.Confirm(context.Background(), confirmRequest()) }()
 	<-b.asked
-	require.NoError(t, g.Asker.(*Pending).Answer("q1", Answer{Reason: "not that one"}))
+	require.NoError(t, g.Asker.(*Pending).Answer(access.Operator, "q1", Answer{Reason: "not that one"}))
 	assert.False(t, (<-got).Allow)
 
 	g.AskTimeout = 30 * time.Millisecond
@@ -74,6 +75,6 @@ func TestARedActionIsAskedForThisOnceAsOneAboutToRun(t *testing.T) {
 		{Label: "ALLOW ONCE", Command: "/pao allow q1"},
 		{Label: "DENY", Command: "/pao deny q1"},
 	}, q.Actions)
-	require.NoError(t, g.Asker.(*Pending).Answer("q1", Answer{}))
+	require.NoError(t, g.Asker.(*Pending).Answer(access.Operator, "q1", Answer{}))
 	assert.False(t, (<-got).Allow)
 }

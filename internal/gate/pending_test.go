@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -78,10 +79,10 @@ func TestAskAnnouncesAndWaitsForTheAnswer(t *testing.T) {
 	assert.Contains(t, text, `{"command":"ls"}`)
 	assert.Equal(t, 1, p.Waiting())
 
-	require.NoError(t, p.Answer(idIn(t, text), Answer{Allow: true, Remember: true}))
+	require.NoError(t, p.Answer(access.Operator, idIn(t, text), Answer{Allow: true, Remember: true}))
 	select {
 	case a := <-res:
-		assert.Equal(t, Answer{Allow: true, Remember: true}, a)
+		assert.Equal(t, Answer{By: access.Operator, Allow: true, Remember: true}, a)
 	case <-time.After(2 * time.Second):
 		t.Fatal("Ask did not return")
 	}
@@ -99,14 +100,14 @@ func TestEachQuestionHasItsOwnId(t *testing.T) {
 	id2 := idIn(t, n.last())
 	require.NotEqual(t, id1, id2)
 
-	require.NoError(t, p.Answer(id2, Answer{Allow: false, Reason: "no"}))
+	require.NoError(t, p.Answer(access.Operator, id2, Answer{Allow: false, Reason: "no"}))
 	assert.Equal(t, "no", (<-r2).Reason)
 	select {
 	case <-r1:
 		t.Fatal("answering one question must not answer the other")
 	case <-time.After(50 * time.Millisecond):
 	}
-	require.NoError(t, p.Answer(id1, Answer{Allow: true}))
+	require.NoError(t, p.Answer(access.Operator, id1, Answer{Allow: true}))
 	assert.True(t, (<-r1).Allow)
 }
 
@@ -117,15 +118,15 @@ func TestAnAnswerIsTakenOnce(t *testing.T) {
 	waitSent(t, n)
 	id := idIn(t, n.last())
 
-	require.NoError(t, p.Answer(id, Answer{Allow: true}))
+	require.NoError(t, p.Answer(access.Operator, id, Answer{Allow: true}))
 	<-res
-	err := p.Answer(id, Answer{Allow: false})
+	err := p.Answer(access.Operator, id, Answer{Allow: false})
 	assert.ErrorIs(t, err, ErrNoSuchQuestion, "a second answer cannot flip a decision already made")
 }
 
 func TestUnknownQuestion(t *testing.T) {
 	p := NewPending(NotifyFunc(newNotes().notify))
-	assert.ErrorIs(t, p.Answer("q404", Answer{Allow: true}), ErrNoSuchQuestion)
+	assert.ErrorIs(t, p.Answer(access.Operator, "q404", Answer{Allow: true}), ErrNoSuchQuestion)
 }
 
 func TestACancelledQuestionStopsWaitingAndCannotBeAnswered(t *testing.T) {
@@ -143,7 +144,7 @@ func TestACancelledQuestionStopsWaitingAndCannotBeAnswered(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Ask did not return after cancel")
 	}
-	assert.ErrorIs(t, p.Answer(id, Answer{Allow: true}), ErrNoSuchQuestion, "a late approval of a timed-out question is refused")
+	assert.ErrorIs(t, p.Answer(access.Operator, id, Answer{Allow: true}), ErrNoSuchQuestion, "a late approval of a timed-out question is refused")
 	assert.Zero(t, p.Waiting())
 }
 
@@ -177,11 +178,11 @@ func TestTwoAnswersInARowTheSecondIsRefusedImmediately(t *testing.T) {
 	// second must be refused rather than overwrite it or block.
 	done := make(chan error, 1)
 	go func() {
-		if err := p.Answer(id, Answer{Allow: true}); err != nil {
+		if err := p.Answer(access.Operator, id, Answer{Allow: true}); err != nil {
 			done <- err
 			return
 		}
-		done <- p.Answer(id, Answer{Allow: false})
+		done <- p.Answer(access.Operator, id, Answer{Allow: false})
 	}()
 	select {
 	case err := <-done:
@@ -238,7 +239,7 @@ func TestAQuestionOffersItsAnswersAsActionsThatAreItsTypedCommands(t *testing.T)
 	for _, a := range q.Actions {
 		assert.Contains(t, q.Text, a.Command+" ", "every action is a command the text names")
 	}
-	require.NoError(t, p.Answer("q1", Answer{Allow: true}))
+	require.NoError(t, p.Answer(access.Operator, "q1", Answer{Allow: true}))
 	<-res
 }
 
@@ -265,7 +266,7 @@ func TestAQuestionAboutCommandsOffersAWiderAlways(t *testing.T) {
 	assert.Contains(t, q.Text, "/pao always q1 any  (remember cd, make with any arguments)")
 	assert.Equal(t, []string{"cd", "make"}, q.Binaries)
 	assert.Equal(t, []string{"cd", "make"}, p.List()[0].Binaries, "listed with the question")
-	require.NoError(t, p.Answer("q1", Answer{Allow: true}))
+	require.NoError(t, p.Answer(access.Operator, "q1", Answer{Allow: true}))
 }
 
 func TestASettledQuestionIsClosedWithItsOutcome(t *testing.T) {
@@ -285,7 +286,7 @@ func TestASettledQuestionIsClosedWithItsOutcome(t *testing.T) {
 		q := <-b.asked
 		_, early := b.outcome("m1")
 		assert.False(t, early, "not settled before it is answered")
-		require.NoError(t, p.Answer(q.ID, c.ans))
+		require.NoError(t, p.Answer(access.Operator, q.ID, c.ans))
 		<-res
 		got, ok := b.outcome("m1")
 		assert.True(t, ok)
@@ -344,9 +345,9 @@ func TestTheWaitingQuestionsAreListedUntilAnswered(t *testing.T) {
 	assert.Contains(t, list[0].Text, "wants to run Bash")
 	assert.True(t, list[0].Asked.Before(list[1].Asked))
 
-	require.NoError(t, p.Answer(list[0].ID, Answer{Allow: true}))
+	require.NoError(t, p.Answer(access.Operator, list[0].ID, Answer{Allow: true}))
 	assert.Len(t, p.List(), 1, "an answered question leaves the list at once")
-	require.NoError(t, p.Answer(list[1].ID, Answer{}))
+	require.NoError(t, p.Answer(access.Operator, list[1].ID, Answer{}))
 	<-done
 	<-done
 	assert.Empty(t, p.List())
@@ -371,5 +372,19 @@ func TestAQuestionStatesWhatAllowingItDoesAboveTheAction(t *testing.T) {
 	q := <-b.asked
 	assert.True(t, strings.HasPrefix(q.Text, "Runs as root.\nRestarts the machine.\nagent \"a\" wants to run Bash: "), q.Text)
 	assert.Contains(t, q.Text, "\nit runs reboot, in power\n", "pao's note stays below the action")
-	require.NoError(t, p.Answer("q1", Answer{Allow: true}))
+	require.NoError(t, p.Answer(access.Operator, "q1", Answer{Allow: true}))
+}
+
+func TestOnlyOwnerOrOperatorCanSettleAnApproval(t *testing.T) {
+	n := newNotes()
+	p := NewPending(NotifyFunc(n.notify))
+	p.Owner = func(string) string { return "owner" }
+	out := ask(p, t.Context(), "bee", "tool", "{}")
+	waitSent(t, n)
+	id := idIn(t, n.last())
+	owner := access.Person("owner")
+	require.ErrorIs(t, p.Answer(access.Person("other"), id, Answer{Allow: true}), ErrNoSuchQuestion)
+	require.ErrorIs(t, p.Answer(owner, id, Answer{Allow: true, Remember: true}), ErrNoSuchQuestion)
+	require.NoError(t, p.Answer(owner, id, Answer{Allow: true, By: access.Operator}))
+	require.Equal(t, Answer{Allow: true, By: owner}, <-out)
 }

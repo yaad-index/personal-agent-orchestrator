@@ -111,3 +111,8 @@ func clearFormerOwners(standing *bindingSet, streams *streamControl, defaults *d
 		return clearChannelDefaults(defaults, was, owner, userIn(streams.reg))
 	}
 }
+
+// ownsAgent adds the person ownership boundary to the existing access matrix.
+func ownsAgent(who access.Subject, user string) bool {
+	return who.Kind != access.KindPerson || (who.Name != "" && who.Name == user)
+}

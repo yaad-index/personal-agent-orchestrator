@@ -14,13 +14,11 @@ import (
 // A caller denied access sees the same result as for a missing agent.
 func locateFor(auth access.Authorizer, who access.Subject, act access.Action, reg *registry.Registry, name string) error {
 	p, _, ok := reg.Lookup(name)
-	if !ok || !access.Allowed(auth, who, act, access.AgentResource(name, p.Tags)) {
+	if !ok || !ownsAgent(who, p.User) || !access.Allowed(auth, who, act, access.AgentResource(name, p.Tags)) {
 		return translated{apitypes.ErrNotFound, fmt.Errorf("no agent %q", name)}
 	}
 	return nil
 }
-
-const operatorViewer = "operator"
 
 type streamAPI struct {
 	auth    access.Authorizer
@@ -29,9 +27,15 @@ type streamAPI struct {
 	owners  owners
 }
 
-// SetStream binds an agent's output to a channel at the operator surface.
-func (a streamAPI) SetStream(ctx context.Context, agent, channel string, level int) error {
-	return a.setStreamBy(ctx, a.owners.operatorSurface(), agent, channel, level)
+// SetStream binds an agent's output to a channel for the caller.
+func (a streamAPI) SetStream(ctx context.Context, who access.Subject, agent, channel string, level int) error {
+	by := command.By{Person: who.Name}
+	if who.Kind == access.KindOperator {
+		by = a.owners.operatorSurface()
+	} else if who.Kind != access.KindPerson {
+		return errNoPerson
+	}
+	return a.setStreamBy(ctx, by, agent, channel, level)
 }
 
 // setStreamBy binds an agent's output to a channel, or with an empty channel
@@ -48,7 +52,7 @@ func (a streamAPI) setStreamBy(ctx context.Context, by command.By, agent, channe
 	if err := checkStream(by, a.owners, a.streams, agent, channel); err != nil {
 		return err
 	}
-	return translate(a.streams.SetStream(agent, channel, level, operatorViewer))
+	return translate(a.streams.SetStream(agent, channel, level, subjectOf(by).String()))
 }
 
 // checkStream checks that by may bind agent's output to channel on this node, or
@@ -80,56 +84,46 @@ func checkStream(by command.By, o owners, sc *streamControl, agent, channel stri
 	return ownAgent(agent, p.User, "channel "+channel, owner)
 }
 
-// viewBy pauses or resumes an agent's view for by. The operator controls every
-// view of the agents they reach; anyone else the view of an agent they reach
-// whose output follows a channel they own (ADR-0128 point 2).
-func (a streamAPI) viewBy(ctx context.Context, by command.By, agent, action string) error {
-	if by.Operator {
-		return a.View(ctx, agent, action, 0, 0)
-	}
-	if by.Person == "" {
-		return errNoPerson
-	}
-	if err := locateFor(a.auth, subjectOf(by), access.Watch, a.streams.reg, agent); err != nil {
+// View controls a stream. A person must also own its bound channel.
+func (a streamAPI) View(ctx context.Context, who access.Subject, agent, action string, level, entries int) error {
+	if err := locateFor(a.auth, who, access.Watch, a.streams.reg, agent); err != nil {
 		return err
 	}
-	cur, ok := a.streams.layer.Bound(agent)
-	owner, known := a.owners.channel(cur)
-	if err := steers(by, owner, ok && known, translated{apitypes.ErrNotFound, fmt.Errorf("agent %q's output follows no channel of yours", agent)}); err != nil {
-		return err
+	viewer := who.String()
+	if who.Kind != access.KindOperator {
+		if who.Kind != access.KindPerson {
+			return errNoPerson
+		}
+		cur, ok := a.streams.layer.Bound(agent)
+		owner, known := a.owners.channel(cur)
+		if err := steers(command.By{Person: who.Name}, owner, ok && known, translated{apitypes.ErrNotFound, fmt.Errorf("agent %q's output follows no channel of yours", agent)}); err != nil {
+			return err
+		}
 	}
-	return a.localView(ctx, agent, action, 0, 0)
-}
-
-func (a streamAPI) View(ctx context.Context, agent, action string, level, entries int) error {
-	err := locateFor(a.auth, access.Operator, access.Watch, a.streams.reg, agent)
-	if err != nil {
-		return err
+	// An operator may control a person's binding. A channel owner may
+	// control a binding saved by the operator on their behalf.
+	_, bound := a.streams.views.info(agent)
+	if saved, err := access.ParseSubject(bound); err == nil && (saved.Kind == access.KindOperator || who.Kind == access.KindOperator && saved.Kind == access.KindPerson) {
+		viewer = bound
 	}
-	return a.localView(ctx, agent, action, level, entries)
-}
-
-// localView runs a view action on an agent of this node, whose caller was
-// already judged.
-func (a streamAPI) localView(ctx context.Context, agent, action string, level, entries int) error {
 	switch action {
 	case "pause":
-		return translate(a.streams.Pause(agent, operatorViewer))
+		return translate(a.streams.Pause(agent, viewer))
 	case "resume":
-		return translate(a.streams.Resume(ctx, agent, operatorViewer))
+		return translate(a.streams.Resume(ctx, agent, viewer))
 	case "backtrack":
-		return translate(a.streams.Backtrack(ctx, agent, operatorViewer, level, entries))
+		return translate(a.streams.Backtrack(ctx, agent, viewer, level, entries))
 	}
 	return translated{apitypes.ErrBadRequest, fmt.Errorf("a view action is pause, resume or backtrack, not %q", action)}
 }
 
 // Watch follows the local transcript independently of the bound stream.
-func (a streamAPI) Watch(ctx context.Context, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error {
-	err := locateFor(a.auth, access.Operator, access.Watch, a.streams.reg, agent)
+func (a streamAPI) Watch(ctx context.Context, who access.Subject, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error {
+	err := locateFor(a.auth, who, access.Watch, a.streams.reg, agent)
 	if err != nil {
 		return err
 	}
-	return translate(a.watcher.watch(ctx, access.Operator, agent, level, entries, opened, func(l watchLine) error {
+	return translate(a.watcher.watch(ctx, who, agent, level, entries, opened, func(l watchLine) error {
 		out := apitypes.WatchLineJSON{Text: l.text, History: l.history}
 		if !l.time.IsZero() {
 			out.Time = l.time.Format(time.RFC3339Nano)

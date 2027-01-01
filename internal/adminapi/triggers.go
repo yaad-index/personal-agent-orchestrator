@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
@@ -17,25 +18,25 @@ import (
 // TriggersAPI is the operator's control of triggers (ADR-0060): what they are,
 // making and removing them, firing one by hand and resuming a paused one.
 type TriggersAPI interface {
-	List(ctx context.Context) ([]trigger.Trigger, error)
-	Get(ctx context.Context, name string) (trigger.Trigger, error)
+	List(ctx context.Context, who access.Subject) ([]trigger.Trigger, error)
+	Get(ctx context.Context, who access.Subject, name string) (trigger.Trigger, error)
 	// Set writes the operator template. Only RotateKey issues a key.
-	Set(ctx context.Context, t trigger.Trigger) (apitypes.SetTriggerJSON, error)
+	Set(ctx context.Context, who access.Subject, t trigger.Trigger) (apitypes.SetTriggerJSON, error)
 	// RotateKey gives a call trigger a new key, the one time it is shown.
-	RotateKey(ctx context.Context, name string) (string, error)
+	RotateKey(ctx context.Context, who access.Subject, name string) (string, error)
 	// Call fires a call trigger whose key the caller holds.
 	Call(ctx context.Context, name, key string, in trigger.FireInput) (task.Task, error)
-	Remove(ctx context.Context, name string) error
+	Remove(ctx context.Context, who access.Subject, name string) error
 	// Fire fires a trigger by hand, with an optional payload for its task to
 	// read, and returns the task it made.
-	Fire(ctx context.Context, name string, in trigger.FireInput) (task.Task, error)
-	Resume(ctx context.Context, name string) (trigger.Trigger, error)
+	Fire(ctx context.Context, who access.Subject, name string, in trigger.FireInput) (task.Task, error)
+	Resume(ctx context.Context, who access.Subject, name string) (trigger.Trigger, error)
 	// Accept accepts a trigger an agent set unseen, as it stands, so the
 	// tasks it fires start accepted (ADR-0073 point 5).
-	Accept(ctx context.Context, name string) (trigger.Trigger, error)
+	Accept(ctx context.Context, who access.Subject, name string) (trigger.Trigger, error)
 	// Unschedule removes a trigger's schedule and nothing else, so it stays
 	// as accepted, or not, as it was.
-	Unschedule(ctx context.Context, name string) (trigger.Trigger, error)
+	Unschedule(ctx context.Context, who access.Subject, name string) (trigger.Trigger, error)
 }
 
 // WithTriggers serves the trigger routes.
@@ -46,7 +47,7 @@ func (s *Server) registerTriggers(mux routeRegistrar) {
 		return
 	}
 	mux.HandleFunc("GET /v1/triggers", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		out, err := s.triggers.List(r.Context())
+		out, err := s.triggers.List(r.Context(), access.Operator)
 		if err != nil {
 			writeError(w, triggerStatus(err), err.Error())
 			return
@@ -57,7 +58,7 @@ func (s *Server) registerTriggers(mux routeRegistrar) {
 		writeJSON(w, http.StatusOK, out)
 	}))
 	mux.HandleFunc("GET /v1/triggers/{name}", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		t, err := s.triggers.Get(r.Context(), r.PathValue("name"))
+		t, err := s.triggers.Get(r.Context(), access.Operator, r.PathValue("name"))
 		if err != nil {
 			writeError(w, triggerStatus(err), err.Error())
 			return
@@ -74,7 +75,7 @@ func (s *Server) registerTriggers(mux routeRegistrar) {
 			writeError(w, http.StatusBadRequest, "the trigger's name is the one in the path")
 			return
 		}
-		out, err := s.triggers.Set(r.Context(), t)
+		out, err := s.triggers.Set(r.Context(), access.Operator, t)
 		if err != nil {
 			writeError(w, triggerStatus(err), err.Error())
 			return
@@ -82,7 +83,7 @@ func (s *Server) registerTriggers(mux routeRegistrar) {
 		writeJSON(w, http.StatusOK, out)
 	}))
 	mux.HandleFunc("DELETE /v1/triggers/{name}", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		if err := s.triggers.Remove(r.Context(), r.PathValue("name")); err != nil {
+		if err := s.triggers.Remove(r.Context(), access.Operator, r.PathValue("name")); err != nil {
 			writeError(w, triggerStatus(err), err.Error())
 			return
 		}
@@ -94,7 +95,7 @@ func (s *Server) registerTriggers(mux routeRegistrar) {
 			writeError(w, http.StatusBadRequest, "a fire request is a JSON object")
 			return
 		}
-		t, err := s.triggers.Fire(r.Context(), r.PathValue("name"), req)
+		t, err := s.triggers.Fire(r.Context(), access.Operator, r.PathValue("name"), req)
 		if err != nil {
 			writeError(w, triggerStatus(err), err.Error())
 			return
@@ -102,7 +103,7 @@ func (s *Server) registerTriggers(mux routeRegistrar) {
 		writeJSON(w, http.StatusOK, t)
 	}))
 	mux.HandleFunc("POST /v1/triggers/{name}/key", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		key, err := s.triggers.RotateKey(r.Context(), r.PathValue("name"))
+		key, err := s.triggers.RotateKey(r.Context(), access.Operator, r.PathValue("name"))
 		if err != nil {
 			writeError(w, triggerStatus(err), err.Error())
 			return
@@ -137,7 +138,7 @@ func (s *Server) registerTriggers(mux routeRegistrar) {
 		writeJSON(w, http.StatusAccepted, apitypes.CalledJSON{Task: t.ID})
 	})
 	mux.HandleFunc("POST /v1/triggers/{name}/resume", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		t, err := s.triggers.Resume(r.Context(), r.PathValue("name"))
+		t, err := s.triggers.Resume(r.Context(), access.Operator, r.PathValue("name"))
 		if err != nil {
 			writeError(w, triggerStatus(err), err.Error())
 			return
@@ -145,7 +146,7 @@ func (s *Server) registerTriggers(mux routeRegistrar) {
 		writeJSON(w, http.StatusOK, t)
 	}))
 	mux.HandleFunc("POST /v1/triggers/{name}/accept", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		t, err := s.triggers.Accept(r.Context(), r.PathValue("name"))
+		t, err := s.triggers.Accept(r.Context(), access.Operator, r.PathValue("name"))
 		if err != nil {
 			writeError(w, triggerStatus(err), err.Error())
 			return
@@ -153,7 +154,7 @@ func (s *Server) registerTriggers(mux routeRegistrar) {
 		writeJSON(w, http.StatusOK, t)
 	}))
 	mux.HandleFunc("POST /v1/triggers/{name}/unschedule", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		t, err := s.triggers.Unschedule(r.Context(), r.PathValue("name"))
+		t, err := s.triggers.Unschedule(r.Context(), access.Operator, r.PathValue("name"))
 		if err != nil {
 			writeError(w, triggerStatus(err), err.Error())
 			return

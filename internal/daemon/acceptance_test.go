@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -69,7 +70,7 @@ func TestTaskAcceptance(t *testing.T) {
 			}
 			require.NotContains(t, m.Text, made.Description)
 			require.Equal(t, []core.Action{{Label: "Accept", Command: "/pao allow " + made.ID}, {Label: "Reject", Command: "/pao deny " + made.ID}}, m.Actions)
-			require.Error(t, cmd.Decide(ctx, made.ID, "always", ""))
+			require.Error(t, cmd.Decide(ctx, command.By{Operator: true}, made.ID, "always", ""))
 			require.Len(t, c.records, 1)
 			require.Contains(t, c.records[0].Text, made.Description)
 			actionLabel, restarted := strings.CutPrefix(via, "Restart")
@@ -87,7 +88,7 @@ func TestTaskAcceptance(t *testing.T) {
 				for _, action := range m.Actions {
 					if action.Label == actionLabel {
 						parts := strings.Fields(action.Command)
-						err = cmd.Decide(ctx, parts[2], parts[1], "")
+						err = cmd.Decide(ctx, command.By{Operator: true}, parts[2], parts[1], "")
 					}
 				}
 			}
@@ -107,7 +108,7 @@ func TestTaskAcceptance(t *testing.T) {
 			}
 			require.Len(t, c.records, 2)
 			require.Contains(t, c.records[1].Text, outcome)
-			require.ErrorIs(t, cmd.Decide(ctx, made.ID, "allow", ""), gate.ErrNoSuchQuestion)
+			require.ErrorIs(t, cmd.Decide(ctx, command.By{Operator: true}, made.ID, "allow", ""), gate.ErrNoSuchQuestion)
 			if restarted {
 				return
 			}
@@ -119,4 +120,19 @@ func TestTaskAcceptance(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTaskAPIHidesAnotherCallersTask(t *testing.T) {
+	s := &task.Service{Store: &task.Store{Root: t.TempDir()}, Gate: acceptanceGate{}}
+	ctx := t.Context()
+	made, err := s.Create(ctx, access.Operator, task.New{Title: "Report", Description: "Private details", Done: "posted", Tags: []string{"reports"}, Profile: "writer"})
+	require.NoError(t, err)
+	api := taskAPI{svc: s}
+	other := access.Person("other")
+	_, err = api.Get(ctx, other, made.ID)
+	require.ErrorIs(t, err, task.ErrNotFound)
+	_, err = api.Cancel(ctx, other, made.ID, "cancel")
+	require.Error(t, err)
+	_, err = api.Get(ctx, access.Operator, made.ID)
+	require.NoError(t, err)
 }

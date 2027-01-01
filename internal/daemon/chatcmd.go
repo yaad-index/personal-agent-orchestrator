@@ -68,10 +68,10 @@ func (b browserViews) ViewLink(ctx context.Context, agent string) (upstream.View
 // BrowserLink is a fresh link to the browser view of an agent of this node the
 // operator may address. Where there is none to give, the refusal does not say
 // whether the agent exists; a server that failed says so.
-func (c chatCommands) BrowserLink(ctx context.Context, agent string) (command.BrowserLink, error) {
+func (c chatCommands) BrowserLink(ctx context.Context, by command.By, agent string) (command.BrowserLink, error) {
 	refused := fmt.Errorf("no browser of agent %q to show you: it has not used one, or you may not address it", agent)
 	p, _, ok := c.profiles(agent)
-	if !ok || c.views == nil || !access.Allowed(c.auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags)) {
+	if !ok || !ownsAgent(subjectOf(by), p.User) || c.views == nil || !access.Allowed(c.auth, subjectOf(by), access.Route, access.AgentResource(p.Name, p.Tags)) {
 		return command.BrowserLink{}, refused
 	}
 	l, err := c.views.ViewLink(ctx, agent)
@@ -86,7 +86,10 @@ func (c chatCommands) BrowserLink(ctx context.Context, agent string) (command.Br
 
 // Mode is the operator surface's read, and with mode not empty set, of an
 // agent's permission mode.
-func (c chatCommands) Mode(ctx context.Context, agent, mode string) (command.AgentMode, error) {
+func (c chatCommands) Mode(ctx context.Context, by command.By, agent, mode string) (command.AgentMode, error) {
+	if !by.Operator {
+		return command.AgentMode{}, apitypes.ErrForbidden
+	}
 	if c.modes == nil {
 		return command.AgentMode{}, errors.New("this node does not set modes")
 	}
@@ -116,22 +119,25 @@ func (c chatCommands) SetStream(ctx context.Context, by command.By, agent, chann
 }
 
 func (c chatCommands) View(ctx context.Context, by command.By, agent, action string) error {
-	return c.streams.viewBy(ctx, by, agent, action)
+	return c.streams.View(ctx, subjectOf(by), agent, action, 0, 0)
 }
 
-func (c chatCommands) Decide(ctx context.Context, id, decision, reason string) error {
+func (c chatCommands) Decide(ctx context.Context, by command.By, id, decision, reason string) error {
 	ans, ok := gate.ParseAnswer(decision, reason)
 	if !ok {
 		return fmt.Errorf(`decision must be "allow", "always" or "deny", not %q`, decision)
 	}
 	if c.acceptance != nil && task.ValidID(id) {
-		return c.acceptance.answer(ctx, id, ans)
+		return c.acceptance.answer(ctx, subjectOf(by), id, ans)
 	}
-	return c.decider.Answer(id, ans)
+	return c.decider.Answer(subjectOf(by), id, ans)
 }
 
 // Choose answers a menu an agent waits on.
-func (c chatCommands) Choose(ctx context.Context, id, choice string) error {
+func (c chatCommands) Choose(ctx context.Context, by command.By, id, choice string) error {
+	if !by.Operator {
+		return apitypes.ErrForbidden
+	}
 	ch, ok := prompt.ParseChoice(choice)
 	if !ok {
 		return fmt.Errorf(`choose an option by its number, "leave" or "stop", not %q`, choice)
@@ -141,10 +147,19 @@ func (c chatCommands) Choose(ctx context.Context, id, choice string) error {
 
 // Agents lists the agents the operator may see, with the same check the agent
 // list over MCP makes for the operator.
-func (c chatCommands) Agents(context.Context) ([]command.Agent, error) {
+func (c chatCommands) Agents(_ context.Context, by command.By) ([]command.Agent, error) {
 	var out []command.Agent
 	for _, a := range c.agents.Agents() {
-		if !access.Allowed(c.auth, access.Operator, access.List, access.AgentResource(a.Name, a.Tags)) {
+		if !by.Operator {
+			if c.profiles == nil {
+				continue
+			}
+			p, _, ok := c.profiles(a.Name)
+			if !ok || !ownsAgent(subjectOf(by), p.User) {
+				continue
+			}
+		}
+		if !access.Allowed(c.auth, subjectOf(by), access.List, access.AgentResource(a.Name, a.Tags)) {
 			continue
 		}
 		ca := command.Agent{Name: a.Name, Tags: a.Tags, State: a.State}
@@ -189,14 +204,14 @@ func commandBinding(b apitypes.StandingJSON) command.Binding {
 }
 
 // Spawn is the operator surface's spawn, on this node.
-func (c chatCommands) Spawn(ctx context.Context, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error) {
+func (c chatCommands) Spawn(ctx context.Context, by command.By, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error) {
 	// A chat command is the operator's: the agent is the node owner's (ADR-0078),
 	// and answers on the channel it was asked for on (ADR-0079).
-	return c.temps.Spawn(ctx, apitypes.SpawnRequestJSON{Profile: profile, Name: name, Channel: channel, TakeOver: takeOver, Seed: seed, Tags: tags})
+	return c.temps.Spawn(ctx, subjectOf(by), apitypes.SpawnRequestJSON{Profile: profile, Name: name, Channel: channel, TakeOver: takeOver, Seed: seed, Tags: tags})
 }
 
-func (c chatCommands) Kill(ctx context.Context, name string, noCollect bool) (command.Killed, error) {
-	k, err := c.temps.Kill(ctx, name, noCollect)
+func (c chatCommands) Kill(ctx context.Context, by command.By, name string, noCollect bool) (command.Killed, error) {
+	k, err := c.temps.Kill(ctx, subjectOf(by), name, noCollect)
 	if err != nil {
 		return command.Killed{}, err
 	}

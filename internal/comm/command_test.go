@@ -56,22 +56,22 @@ func (c *cmdOps) Log(_ context.Context, by command.By, agent, action string) err
 	return nil
 }
 
-func (c *cmdOps) Agents(context.Context) ([]command.Agent, error) {
+func (c *cmdOps) Agents(context.Context, command.By) ([]command.Agent, error) {
 	c.calls = append(c.calls, "agents")
 	return []command.Agent{{Name: "a", State: "running"}}, nil
 }
 
-func (c *cmdOps) Spawn(_ context.Context, profile, name, channel string, _ bool, _ string, _ ...string) (string, error) {
+func (c *cmdOps) Spawn(_ context.Context, _ command.By, profile, name, channel string, _ bool, _ string, _ ...string) (string, error) {
 	c.calls = append(c.calls, "spawn "+profile+" "+channel)
 	return profile + "-1", nil
 }
 
-func (c *cmdOps) Mode(_ context.Context, agent, mode string) (command.AgentMode, error) {
+func (c *cmdOps) Mode(_ context.Context, _ command.By, agent, mode string) (command.AgentMode, error) {
 	c.calls = append(c.calls, "mode "+agent+" "+mode)
 	return command.AgentMode{Set: mode, Mode: mode}, nil
 }
 
-func (c *cmdOps) Kill(_ context.Context, name string, _ bool) (command.Killed, error) {
+func (c *cmdOps) Kill(_ context.Context, _ command.By, name string, _ bool) (command.Killed, error) {
 	c.calls = append(c.calls, "kill "+name)
 	return command.Killed{Harvest: "h1"}, nil
 }
@@ -83,16 +83,16 @@ func (c *cmdOps) File(_ context.Context, by command.By, agent, path string) (com
 	return command.File{Name: path, Data: []byte(agent)}, nil
 }
 
-func (c *cmdOps) BrowserLink(_ context.Context, agent string) (command.BrowserLink, error) {
+func (c *cmdOps) BrowserLink(_ context.Context, _ command.By, agent string) (command.BrowserLink, error) {
 	return command.BrowserLink{URL: "http://view.example/v/" + agent + "/", Expires: time.Now().Add(10 * time.Minute)}, nil
 }
 
-func (c *cmdOps) Choose(_ context.Context, id, choice string) error {
+func (c *cmdOps) Choose(_ context.Context, _ command.By, id, choice string) error {
 	c.calls = append(c.calls, "choose "+id+" "+choice)
 	return nil
 }
 
-func (c *cmdOps) Decide(_ context.Context, id, decision, _ string) error {
+func (c *cmdOps) Decide(_ context.Context, _ command.By, id, decision, _ string) error {
 	c.calls = append(c.calls, decision+" "+id)
 	return nil
 }

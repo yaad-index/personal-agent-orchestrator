@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
@@ -29,7 +30,7 @@ const (
 
 // Decider receives the operator's answers to the gate's questions.
 type Decider interface {
-	Answer(id string, ans gate.Answer) error
+	Answer(who access.Subject, id string, ans gate.Answer) error
 }
 
 // Server serves the operator HTTP API.
@@ -339,7 +340,7 @@ func (s *Server) postDecision(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "id is required")
 		return
 	}
-	if err := s.decider.Answer(req.ID, ans); err != nil {
+	if err := s.decider.Answer(access.Operator, req.ID, ans); err != nil {
 		if errors.Is(err, gate.ErrNoSuchQuestion) {
 			writeError(w, http.StatusNotFound, err.Error())
 			return

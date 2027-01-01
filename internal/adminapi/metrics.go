@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/metrics"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -78,7 +79,7 @@ func (s *Server) gauges(r *http.Request) []metrics.Family {
 		out = append(out, agentGauges(n.Agents))
 	}
 	if s.tasks != nil {
-		ts, err := s.tasks.List(r.Context())
+		ts, err := s.tasks.List(r.Context(), access.Operator)
 		if err != nil {
 			// What could be read is still counted, as /v1/tasks lists it.
 			slog.Warn("metrics: some tasks could not be read", "error", err)
