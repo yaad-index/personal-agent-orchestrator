@@ -1,0 +1,285 @@
+// Package agentops is what a caller does with the agents of this node (#1142):
+// list them, spawn and kill them, read a file from one's working directory,
+// get a link to its browser, read and set its permission mode, and read its
+// harvests. A person reaches only their own agents, then as the access matrix
+// allows; the admin reaches what the matrix allows. That decision is made here,
+// once, so the chat commands and the admin API both call this and check
+// nothing themselves.
+package agentops
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
+)
+
+// MaxFile is the largest file read from a working directory. A channel may
+// carry less, and says so when it can't send one.
+const MaxFile = 50 << 20
+
+// Moder reads and sets an agent's permission mode (ADR-0094 point 6).
+type Moder interface {
+	AgentMode(ctx context.Context, name string) (apitypes.AgentModeJSON, error)
+	SetAgentMode(ctx context.Context, name, mode string) (apitypes.AgentModeJSON, error)
+}
+
+// ViewLinker gives a fresh link to an agent's browser view (ADR-0101).
+type ViewLinker interface {
+	ViewLink(ctx context.Context, agent string) (upstream.ViewLink, error)
+}
+
+// Service is the agent feature.
+type Service struct {
+	// Agents decides who reaches which agent.
+	Reach reach.Agents
+	// Temps starts and ends agents; Registry holds them.
+	Temps    *temp.Manager
+	Registry *registry.Registry
+	// Store holds what ended agents left.
+	Store *harvest.Store
+	// Listed is every agent of this node, as the agent list shows it.
+	Listed func() []mcpsrv.AgentInfo
+	// Mode is an agent's permission mode in effect; nil shows none.
+	Mode func(agent string) core.Mode
+	// Modes reads and sets an agent's own mode; nil sets none.
+	Modes Moder
+	// Views gives links to an agent's browser view; nil gives none.
+	Views ViewLinker
+	// KeptDirs are the working-directory folders no file is read from.
+	KeptDirs []string
+}
+
+// Agent is one agent as the chat list shows it.
+type Agent struct {
+	Name  string
+	Tags  []string
+	State string
+	// Mode is the agent's permission mode where it is not the default ask.
+	Mode string
+}
+
+// lists reports whether who may see the agent named name, of tags.
+func (s Service) lists(who access.Subject, name string, tags []string) bool {
+	if who.Kind != access.KindOperator {
+		if s.Reach.Lookup == nil {
+			return false
+		}
+		p, _, ok := s.Reach.Lookup(name)
+		if !ok || !reach.Owns(who, p.User) {
+			return false
+		}
+	}
+	return access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(name, tags))
+}
+
+// List is the agents c may see: their own for a person (ADR-0012 point 4).
+func (s Service) List(_ context.Context, c reach.Caller) []Agent {
+	who := c.Subject()
+	var out []Agent
+	if s.Listed == nil {
+		return nil
+	}
+	for _, a := range s.Listed() {
+		if !s.lists(who, a.Name, a.Tags) {
+			continue
+		}
+		la := Agent{Name: a.Name, Tags: a.Tags, State: a.State}
+		if s.Mode != nil && s.Reach.Lookup != nil {
+			if _, _, ok := s.Reach.Lookup(a.Name); ok {
+				if m := s.Mode(a.Name); m != core.ModeAsk {
+					la.Mode = string(m)
+				}
+			}
+		}
+		out = append(out, la)
+	}
+	return out
+}
+
+// Agents is the agents this node launched that c may see, as the API shows them.
+func (s Service) Agents(c reach.Caller) []apitypes.AgentJSON {
+	who := c.Subject()
+	var out []apitypes.AgentJSON
+	for _, st := range s.Temps.List() {
+		p, _, _ := s.Registry.Lookup(st.Name)
+		if !reach.Owns(who, p.User) || !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(st.Name, p.Tags)) {
+			continue
+		}
+		out = append(out, apitypes.AgentJSON{
+			Name: st.Name, Profile: st.Profile, Channel: st.Channel, State: st.State.String(),
+			Flag: string(st.Flag), Created: st.Created, LastActivity: st.LastActivity, Stale: s.Registry.Stale(st.Name),
+		})
+	}
+	return out
+}
+
+// Spawn starts an agent for c and returns its name; on ErrNotReady it still
+// returns the name.
+func (s Service) Spawn(ctx context.Context, c reach.Caller, sr apitypes.SpawnRequestJSON) (string, error) {
+	p, err := s.Temps.Spawn(ctx, temp.SpawnRequest{Profile: sr.Profile, Name: sr.Name, Channel: sr.Channel, Tags: sr.Tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Mode: core.Mode(sr.Mode), Checkout: sr.Checkout, Requester: c.Subject()})
+	return p.Name, Translate(err)
+}
+
+// Kill ends an agent c reaches, harvesting it first unless noCollect.
+func (s Service) Kill(ctx context.Context, c reach.Caller, name string, noCollect bool) (apitypes.KillJSON, error) {
+	who := c.Subject()
+	if who.Kind == access.KindPerson {
+		p, _, ok := s.Registry.Lookup(name)
+		if !ok || !reach.Owns(who, p.User) {
+			return apitypes.KillJSON{}, apitypes.ErrNotFound
+		}
+	}
+	res, err := s.Temps.Kill(ctx, temp.KillRequest{Name: name, Requester: who, NoCollect: noCollect})
+	if err != nil {
+		return apitypes.KillJSON{}, Translate(err)
+	}
+	return apitypes.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected}, nil
+}
+
+// Collect harvests a stopped agent the caller launched on this node, leaving
+// it as it is (ADR-0121 point 3).
+func (s Service) Collect(ctx context.Context, c reach.Caller, name string) (harvest.Manifest, error) {
+	m, err := s.Temps.Collect(ctx, name, c.Subject())
+	if err != nil {
+		return harvest.Manifest{}, Translate(err)
+	}
+	return m, nil
+}
+
+// Left lists the agents a restart left behind on this node: the admin's alone.
+func (s Service) Left(ctx context.Context, c reach.Caller) ([]apitypes.LeftJSON, error) {
+	if !c.Operator {
+		return nil, apitypes.ErrForbidden
+	}
+	left, err := s.Temps.Left(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]apitypes.LeftJSON, 0, len(left))
+	for _, l := range left {
+		out = append(out, apitypes.LeftJSON{Name: l.Name, Running: l.Running, Reason: l.Reason})
+	}
+	return out, nil
+}
+
+func (s Service) Harvests(_ context.Context, c reach.Caller) ([]harvest.Manifest, error) {
+	ms, err := s.Store.List(c.Subject())
+	return ms, Translate(err)
+}
+
+func (s Service) Lineage(_ context.Context, c reach.Caller, profile string) ([]harvest.Manifest, error) {
+	ms, err := s.Store.Lineage(c.Subject(), profile)
+	return ms, Translate(err)
+}
+
+func (s Service) Harvest(_ context.Context, c reach.Caller, id string) (harvest.Manifest, error) {
+	m, err := s.Store.Get(c.Subject(), id)
+	return m, Translate(err)
+}
+
+func (s Service) HarvestFile(_ context.Context, c reach.Caller, id, path string) ([]byte, error) {
+	b, err := s.Store.Read(c.Subject(), id, path)
+	return b, Translate(err)
+}
+
+func (s Service) DeleteHarvest(_ context.Context, c reach.Caller, id string) error {
+	return Translate(s.Store.Delete(c.Subject(), id))
+}
+
+// File reads a file from the working directory of an agent c may address
+// (ADR-0052 point 2): a person's own agent only. An agent out of reach and a
+// path that may not be read get the one refusal, so neither who exists nor
+// what is on disk shows (ADR-0012 point 4, ADR-0052 point 3).
+func (s Service) File(_ context.Context, c reach.Caller, agent, path string) (workfile.File, error) {
+	refused := fmt.Errorf("no file %q for agent %q that you may have", path, agent)
+	p, ok := s.Reach.Profile(c.Subject(), access.Route, agent)
+	if !ok {
+		return workfile.File{}, refused
+	}
+	f, err := workfile.Read(p.Workdir, path, s.KeptDirs, MaxFile)
+	switch {
+	case errors.Is(err, workfile.ErrTooLarge):
+		return workfile.File{}, fmt.Errorf("%s in agent %q's working directory is larger than %d MB", path, agent, MaxFile>>20)
+	case err != nil:
+		return workfile.File{}, refused
+	}
+	return f, nil
+}
+
+// BrowserLink is a fresh link to the browser view of an agent c may address:
+// a person's own agent only. Where there is none to give, the refusal does not
+// say whether the agent exists; a server that failed says so.
+func (s Service) BrowserLink(ctx context.Context, c reach.Caller, agent string) (upstream.ViewLink, error) {
+	refused := fmt.Errorf("no browser of agent %q to show you: it has not used one, or you may not address it", agent)
+	if _, ok := s.Reach.Profile(c.Subject(), access.Route, agent); !ok || s.Views == nil {
+		return upstream.ViewLink{}, refused
+	}
+	l, err := s.Views.ViewLink(ctx, agent)
+	switch {
+	case errors.Is(err, upstream.ErrNoView):
+		return upstream.ViewLink{}, refused
+	case err != nil:
+		return upstream.ViewLink{}, err
+	}
+	return l, nil
+}
+
+// errNoModes is a node that sets no modes.
+var errNoModes = errors.New("this node does not set modes")
+
+// AgentMode reads an agent's permission mode. Modes are node policy, which
+// only the admin manages.
+func (s Service) AgentMode(ctx context.Context, c reach.Caller, agent string) (apitypes.AgentModeJSON, error) {
+	if !c.Operator {
+		return apitypes.AgentModeJSON{}, apitypes.ErrForbidden
+	}
+	if s.Modes == nil {
+		return apitypes.AgentModeJSON{}, errNoModes
+	}
+	return s.Modes.AgentMode(ctx, agent)
+}
+
+// SetAgentMode sets an agent's permission mode: the admin's act alone.
+func (s Service) SetAgentMode(ctx context.Context, c reach.Caller, agent, mode string) (apitypes.AgentModeJSON, error) {
+	if !c.Operator {
+		return apitypes.AgentModeJSON{}, apitypes.ErrForbidden
+	}
+	if s.Modes == nil {
+		return apitypes.AgentModeJSON{}, errNoModes
+	}
+	return s.Modes.SetAgentMode(ctx, agent, mode)
+}
+
+// Translate carries a domain error of starting, ending and harvesting agents
+// under the sentinel an API maps to a status, keeping its own words.
+func Translate(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, temp.ErrNotFound), errors.Is(err, temp.ErrNoProfile), errors.Is(err, harvest.ErrNotFound):
+		return apitypes.Wrap(apitypes.ErrNotFound, err)
+	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, workdir.ErrBadSource):
+		return apitypes.Wrap(apitypes.ErrBadRequest, err)
+	case errors.Is(err, registry.ErrDuplicate), errors.Is(err, workdir.ErrExists), errors.Is(err, temp.ErrSessionLives):
+		return apitypes.Wrap(apitypes.ErrConflict, err)
+	case errors.Is(err, temp.ErrDenied):
+		return apitypes.Wrap(apitypes.ErrForbidden, err)
+	}
+	if _, notReady := control.AsReadinessError(err); notReady {
+		return apitypes.Wrap(apitypes.ErrNotReady, err)
+	}
+	return err
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
 // ownedSetup is two channels of alice's and one of bob's, and agents of
@@ -75,7 +76,7 @@ func TestOnlyAChannelsOwnerSetsItsDefaultToAnAgentTheyReach(t *testing.T) {
 	nobody := a
 	nobody.by = command.By{Operator: true}
 	_, err = nobody.SetDefault(ctx, "a1", "ana")
-	assert.ErrorIs(t, err, errNoPerson, "a caller with no identity")
+	assert.ErrorIs(t, err, reach.ErrNoPerson, "a caller with no identity")
 
 	outOfReach := a
 	outOfReach.auth = access.Matrix{} // granted nothing

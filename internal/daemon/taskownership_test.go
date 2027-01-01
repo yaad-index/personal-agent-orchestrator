@@ -1,13 +1,15 @@
 package daemon
 
 import (
-	"github.com/stretchr/testify/require"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
 )
 
 func TestTagRemovalPausesWorkAfterGrantorEnds(t *testing.T) {

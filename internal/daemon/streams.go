@@ -11,6 +11,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
@@ -189,9 +190,9 @@ func (c *streamControl) profile(name string) (core.Profile, error) {
 // taskOutput checks a stream without making the worker a channel default.
 func (c *streamControl) taskOutput(user, channel string) error {
 	if c.owners == nil {
-		return errNoPerson
+		return reach.ErrNoPerson
 	}
-	owner, ok := c.owners.channel(channel)
+	owner, ok := c.owners.Channel(channel)
 	if !ok || owner != user || !c.layer.HasChannel(channel) {
 		return fmt.Errorf("no channel %q", channel)
 	}

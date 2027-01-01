@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/statefile"
 )
 
@@ -106,12 +107,12 @@ func (c *streamControl) notOwners(agent, channel string) error {
 	if c.owners == nil {
 		return nil
 	}
-	owner, ok := c.owners.channel(channel)
+	owner, ok := c.owners.Channel(channel)
 	if !ok {
 		return fmt.Errorf("channel %q belongs to no one", channel)
 	}
 	p, _ := c.profile(agent)
-	return ownAgent(agent, p.User, "channel "+channel, owner)
+	return reach.OwnAgent(agent, p.User, "channel "+channel, owner)
 }
 
 // clearChannel drops each stream to channel, kept or not, of an agent not of

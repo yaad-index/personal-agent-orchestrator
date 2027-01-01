@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/outfile"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
@@ -31,7 +32,7 @@ var _ mcpsrv.FileSender = fileSender{}
 
 // maxSent is the largest file send_file reads. Every channel carries less,
 // so a larger one could go nowhere.
-const maxSent = maxFile
+const maxSent = agentops.MaxFile
 
 func (s fileSender) SendFiles(ctx context.Context, who access.Subject, paths []string, text string) (mcpsrv.FilesSent, error) {
 	if n := s.layer.FilesPerCall(); len(paths) > n {

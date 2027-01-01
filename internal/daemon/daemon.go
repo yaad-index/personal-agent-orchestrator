@@ -28,7 +28,9 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenttoken"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/answers"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend"
 	backends "github.com/yaad-index/personal-agent-orchestrator/internal/backend/builtin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/budget"
@@ -54,6 +56,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/notice"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/rejected"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
@@ -597,7 +600,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	prompts.OnSettled(answeredAt(reg, time.Now))
 	// The layer routes by the defaults that belong to their channel's owner.
 	defaultsCtl := newDefaultsAPI(defaults, cfg.Orchestrator.Channels, router.Resolve)
-	defaultsCtl.by, defaultsCtl.auth = ownersOf(cfg).operatorSurface(), auth
+	defaultsCtl.by, defaultsCtl.auth = ownersOf(cfg).Resolve(reach.Admin), auth
 	layer.SetDefaults(defaultsCtl)
 	layer.SetOperatorAccess(func(p core.Profile) bool {
 		return access.Allowed(auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags))
@@ -880,12 +883,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 
-	tempOps := &tempAPI{auth: auth, reg: reg, mgr: mgr, store: harvests}
 	watch := newWatcher(reg, opts.MirrorPoll)
-	watch.auth = auth
 	watch.formats = formats
 	watch.resolve = nb.resolveTranscript
-	streamOps := &streamAPI{auth: auth, streams: streams, watcher: watch, owners: ownersOf(cfg)}
+	streamOps := newStreamAPI(auth, streams, watch, ownersOf(cfg))
 	standing, err := routes.loadBindingSet(filepath.Join(cfg.Orchestrator.StateDir, "bindings.json"), cfg, layer, subjectExists(ids), func(name string) bool {
 		_, _, ok := reg.Lookup(name)
 		return ok || mgr.Recorded(name)
@@ -900,7 +901,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	if err != nil {
 		return err
 	}
-	standingOps := &standingAPI{auth: auth, reg: reg, set: standing, owners: ownersOf(cfg)}
+	standingOps := newStandingAPI(auth, reg, standing, ownersOf(cfg))
 	socket := cfg.Orchestrator.TmuxSocket
 	if socket == "" {
 		socket = config.DefaultTmuxSocket
@@ -1065,8 +1066,17 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 
 	var localOpts []adminapi.Option
 
-	acceptance := &taskAcceptance{layer: layer, label: notifyLabel, tasks: tasks}
-	layer.SetCommands(chatCommands{acceptance: acceptance, nb: nb, prompts: prompts, streams: streamOps, standing: standingOps, temps: tempOps, decider: decider, agents: ops, auth: auth, profiles: reg.Lookup, mode: gt.Mode, modes: agentModer{reg: reg, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)}, views: browserViews{handles: handles, upstreams: proxy}, owners: ownersOf(cfg)})
+	// The features the chat commands and the admin API share, each deciding
+	// what its caller reaches (#1142).
+	acceptance := answers.NewTaskAcceptance(tasks, notifyLabel, layer)
+	answerOps := answers.Service{Gate: decider, Tasks: acceptance, Menus: prompts}
+	agentOps := agentops.Service{
+		Reach: reach.Agents{Auth: auth, Lookup: reg.Lookup}, Temps: mgr, Registry: reg, Store: harvests,
+		Listed: ops.Agents, Mode: gt.Mode, KeptDirs: nb.keptDirs,
+		Modes: agentModer{reg: reg, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)},
+		Views: browserViews{handles: handles, upstreams: proxy},
+	}
+	layer.SetCommands(chatCommands{streams: streamOps, standing: standingOps, agents: agentOps, answers: answerOps})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
@@ -1166,7 +1176,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	docsHandler := docsSite.Handler()
-	localOpts = append(localOpts, adminapi.WithQuestions(questionsOf(pending)), adminapi.WithPrompts(promptsAPI{pending: prompts}), adminapi.WithLaunchProfiles(nb.launchProfilesOf(mgr, defaultTools)), adminapi.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), adminapi.WithTags(nb.tagsOf(reg, orch, grantStore)), adminapi.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), adminapi.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
+	localOpts = append(localOpts, adminapi.WithQuestions(questionsOf(pending)), adminapi.WithPrompts(answerOps), adminapi.WithLaunchProfiles(nb.launchProfilesOf(mgr, defaultTools)), adminapi.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), adminapi.WithTags(nb.tagsOf(reg, orch, grantStore)), adminapi.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), adminapi.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	var updating atomic.Bool // the restart asked for installs an update
 	askRestart := func() {
@@ -1210,9 +1220,9 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	localOpts = append(localOpts, adminapi.WithSkills(skillsView(orch, reg, ids, skillsRef)))
 	localOpts = append(localOpts, adminapi.WithBackends(backendsOf(reg, mgr)), adminapi.WithLaunchProfile(launchProfileOf(orch, reg, mgr)))
-	modes := modeView(reg, orch, egressPl.ConfinedNow)
 	localOpts = append(localOpts, adminapi.WithCaveats(caveatSource{reg: reg, settings: gt.Live, cannotConfine: egressPl.SandboxError(), confined: egressPl.ConfinedNow, mode: gt.Mode}.caveats))
-	localOpts = append(localOpts, adminapi.WithAgentMode(agentModer{reg: reg, remode: mgr.Remode, view: modes}))
+	modes := modeView(reg, orch, egressPl.ConfinedNow)
+	localOpts = append(localOpts, adminapi.WithAgentMode(agentOps))
 	localOpts = append(localOpts, adminapi.WithMounts(mounts), adminapi.WithNodeLog(cfg.Orchestrator.StateDir))
 	localOpts = append(localOpts, adminapi.WithAgentTags(agentTagger{policy: tagPolicy, reg: reg, retag: mgr.Retag, pause: func(ctx context.Context, agent string, lost []string) {
 		err := ownership.apply(ctx, func(a task.Authority, tags []string) string {
@@ -1286,7 +1296,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	go uploads.Clean(ctx)
 	localOpts = append(localOpts, adminapi.WithUploads(uploads.Handler(upload.Operator)))
 
-	srv, err := adminapi.New(layer, token, append([]adminapi.Option{adminapi.WithDecider(decider), adminapi.WithTemp(tempOps), adminapi.WithStream(streamOps), adminapi.WithStanding(standingOps), adminapi.WithWatch(streamOps), adminapi.WithLifecycle(lifeOps), adminapi.WithRejected(rejectedAPI{rejects}), adminapi.WithTasks(taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}), adminapi.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), tagged: taggedBy(reg, mgr), reaches: layer.Reaches, folders: &folders}),
+	srv, err := adminapi.New(layer, token, append([]adminapi.Option{adminapi.WithDecider(answerOps), adminapi.WithTemp(agentOps), adminapi.WithStream(streamOps), adminapi.WithStanding(standingOps), adminapi.WithWatch(streamOps), adminapi.WithLifecycle(lifeOps), adminapi.WithRejected(rejectedAPI{rejects}), adminapi.WithTasks(taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}), adminapi.WithIdentity(identityAPI{s: ids, providers: providerNames(cfg.Orchestrator.Providers), owners: channelOwners(cfg.Orchestrator.Channels), tagged: taggedBy(reg, mgr), reaches: layer.Reaches, folders: &folders}),
 		adminapi.WithDefaults(defaultsCtl), adminapi.WithGrants(grantsAPI{store: grantStore, removed: func(subject, removedTag string) error {
 			return ownership.apply(ctx, func(a task.Authority, tags []string) string {
 				if a.Grantor != subject {

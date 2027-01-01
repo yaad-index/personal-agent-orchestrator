@@ -1,23 +1,19 @@
 package daemon
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
 // locate is the launch.Locator for this node.
@@ -152,14 +148,6 @@ func (nb nodeBackends) profileNotes(o config.Orchestrator, set *launch.Set) ([]s
 	return notes, nil
 }
 
-// tempAPI translates agent and harvest operations for the requesting subject.
-type tempAPI struct {
-	auth  access.Authorizer
-	reg   *registry.Registry
-	mgr   *temp.Manager
-	store *harvest.Store
-}
-
 // translated carries a domain error under the status-bearing sentinel the
 // channel maps to a code, keeping the domain error's own words.
 type translated struct {
@@ -171,110 +159,18 @@ func (t translated) Error() string        { return t.err.Error() }
 func (t translated) Is(target error) bool { return target == t.kind }
 func (t translated) Unwrap() error        { return t.err }
 
+// translate carries a domain error under the sentinel an API maps to a
+// status: those of agents (agentops.Translate), and the node's own.
 func translate(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, temp.ErrNotFound), errors.Is(err, temp.ErrNoProfile), errors.Is(err, harvest.ErrNotFound):
-		return translated{apitypes.ErrNotFound, err}
-	case errors.Is(err, temp.ErrBadRequest), errors.Is(err, workdir.ErrBadSource):
-		return translated{apitypes.ErrBadRequest, err}
-	case errors.Is(err, registry.ErrDuplicate), errors.Is(err, workdir.ErrExists), errors.Is(err, temp.ErrSessionLives):
-		return translated{apitypes.ErrConflict, err}
-	case errors.Is(err, temp.ErrDenied):
-		return translated{apitypes.ErrForbidden, err}
 	case errors.Is(err, errViewer), errors.Is(err, errOneOff):
 		return translated{apitypes.ErrConflict, err}
 	case errors.Is(err, errTooManyWatches):
 		return translated{apitypes.ErrBusy, err}
 	}
-	if _, notReady := control.AsReadinessError(err); notReady {
-		return translated{apitypes.ErrNotReady, err}
-	}
-	return err
-}
-
-func (a tempAPI) Spawn(ctx context.Context, who access.Subject, sr apitypes.SpawnRequestJSON) (string, error) {
-	p, err := a.mgr.Spawn(ctx, temp.SpawnRequest{Profile: sr.Profile, Name: sr.Name, Channel: sr.Channel, Tags: sr.Tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Mode: core.Mode(sr.Mode), Checkout: sr.Checkout, Requester: who})
-	return p.Name, translate(err)
-}
-
-func (a tempAPI) Kill(ctx context.Context, who access.Subject, name string, noCollect bool) (apitypes.KillJSON, error) {
-	if who.Kind == access.KindPerson {
-		p, _, ok := a.reg.Lookup(name)
-		if !ok || !ownsAgent(who, p.User) {
-			return apitypes.KillJSON{}, apitypes.ErrNotFound
-		}
-	}
-	res, err := a.mgr.Kill(ctx, temp.KillRequest{Name: name, Requester: who, NoCollect: noCollect})
-	if err != nil {
-		return apitypes.KillJSON{}, translate(err)
-	}
-	return apitypes.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected}, nil
-}
-
-// Collect harvests a stopped agent the operator launched on this node,
-// leaving it as it is (ADR-0121 point 3).
-func (a tempAPI) Collect(ctx context.Context, who access.Subject, name string) (harvest.Manifest, error) {
-	m, err := a.mgr.Collect(ctx, name, who)
-	if err != nil {
-		return harvest.Manifest{}, translate(err)
-	}
-	return m, nil
-}
-
-func (a tempAPI) Left(ctx context.Context, who access.Subject) ([]apitypes.LeftJSON, error) {
-	if who.Kind != access.KindOperator {
-		return nil, apitypes.ErrForbidden
-	}
-	left, err := a.mgr.Left(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]apitypes.LeftJSON, 0, len(left))
-	for _, l := range left {
-		out = append(out, apitypes.LeftJSON{Name: l.Name, Running: l.Running, Reason: l.Reason})
-	}
-	return out, nil
-}
-
-func (a tempAPI) Agents(who access.Subject) []apitypes.AgentJSON {
-	var out []apitypes.AgentJSON
-	for _, s := range a.mgr.List() {
-		p, _, _ := a.reg.Lookup(s.Name)
-		if !ownsAgent(who, p.User) || !access.Allowed(a.auth, who, access.List, access.AgentResource(s.Name, p.Tags)) {
-			continue
-		}
-		out = append(out, apitypes.AgentJSON{
-			Name: s.Name, Profile: s.Profile, Channel: s.Channel, State: s.State.String(),
-			Flag: string(s.Flag), Created: s.Created, LastActivity: s.LastActivity, Stale: a.reg.Stale(s.Name),
-		})
-	}
-	return out
-}
-
-func (a tempAPI) Harvests(_ context.Context, who access.Subject) ([]harvest.Manifest, error) {
-	ms, err := a.store.List(who)
-	return ms, translate(err)
-}
-
-func (a tempAPI) Lineage(_ context.Context, who access.Subject, profile string) ([]harvest.Manifest, error) {
-	ms, err := a.store.Lineage(who, profile)
-	return ms, translate(err)
-}
-
-func (a tempAPI) Harvest(_ context.Context, who access.Subject, id string) (harvest.Manifest, error) {
-	m, err := a.store.Get(who, id)
-	return m, translate(err)
-}
-
-func (a tempAPI) HarvestFile(_ context.Context, who access.Subject, id, path string) ([]byte, error) {
-	b, err := a.store.Read(who, id, path)
-	return b, translate(err)
-}
-
-func (a tempAPI) DeleteHarvest(_ context.Context, who access.Subject, id string) error {
-	return translate(a.store.Delete(who, id))
+	return agentops.Translate(err)
 }
 
 // launchedBy reports whether s launched the agent of that name, which

@@ -15,13 +15,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/local"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 )
 
@@ -240,7 +240,7 @@ type fakeDecider struct {
 	err error
 }
 
-func (f *fakeDecider) Answer(who access.Subject, id string, a gate.Answer) error {
+func (f *fakeDecider) Answer(_ context.Context, _ reach.Caller, id string, a gate.Answer) error {
 	if f.err != nil {
 		return f.err
 	}

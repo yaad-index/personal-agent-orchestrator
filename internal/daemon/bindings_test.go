@@ -11,10 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/binds"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 )
@@ -94,9 +96,9 @@ func TestABindingSetAtRuntimeIsRoutedListedAndKept(t *testing.T) {
 	_, err = r.set.add(config.Binding{Agent: "wasp", To: "private:alice"})
 	require.NoError(t, err)
 	assert.Equal(t, []listedBinding{
-		{config.Binding{Agent: "bee", Stream: "stdout", To: "group:team", Level: 2}, "runtime"},
-		{config.Binding{Agent: "bee", Stream: "stderr", To: "channel:local"}, "runtime"},
-		{config.Binding{Agent: "wasp", Stream: "stdout", To: "private:alice", Level: 2}, "runtime"},
+		{Binding: config.Binding{Agent: "bee", Stream: "stdout", To: "group:team", Level: 2}, From: "runtime"},
+		{Binding: config.Binding{Agent: "bee", Stream: "stderr", To: "channel:local"}, From: "runtime"},
+		{Binding: config.Binding{Agent: "wasp", Stream: "stdout", To: "private:alice", Level: 2}, From: "runtime"},
 	}, r.set.list(""), "in the order they were set, defaults filled in")
 	assert.Len(t, r.set.list("wasp"), 1)
 
@@ -164,7 +166,7 @@ func TestASavedBindingThatNoLongerChecksIsDroppedOnLoad(t *testing.T) {
 		{"Agent":"bee","Stream":"stdout","To":"group:dropped","Level":2}
 	]`), 0o600))
 	s := r.load(t)
-	assert.Equal(t, []listedBinding{{config.Binding{Agent: "bee", Stream: "stderr", To: "channel:local"}, "runtime"}}, s.list(""))
+	assert.Equal(t, []listedBinding{{Binding: config.Binding{Agent: "bee", Stream: "stderr", To: "channel:local"}, From: "runtime"}}, s.list(""))
 	assert.Equal(t, []string{"local"}, r.notice(t))
 	saved, err := os.ReadFile(r.path())
 	require.NoError(t, err)
@@ -181,12 +183,12 @@ func TestAnUnreadableBindingsFileStopsTheNode(t *testing.T) {
 
 func TestALevelIsReadAndWrittenAsTheConfigWritesIt(t *testing.T) {
 	for text, level := range map[string]config.BindingLevel{"": 0, "3": 3, "log": config.BindingLevel(core.LevelLog)} {
-		got, err := parseLevel(text)
+		got, err := binds.ParseLevel(text)
 		require.NoError(t, err, text)
 		assert.Equal(t, level, got, text)
-		assert.Equal(t, text, levelText(level), text)
+		assert.Equal(t, text, binds.LevelText(level), text)
 	}
-	_, err := parseLevel("loud")
+	_, err := binds.ParseLevel("loud")
 	assert.Error(t, err)
 }
 
@@ -214,20 +216,20 @@ func TestTheBindingListingNamesTheChannelsEachStdoutBindingAnswersOn(t *testing.
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "bee"}, registry.TempInfo{}))
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "wasp"}, registry.TempInfo{}))
 
-	got, err := standingAPI{reg: reg, set: r.set}.Bindings(context.Background(), "")
+	got, err := newStandingAPI(nil, reg, r.set, owners{}).Bindings(context.Background(), reach.Admin, "")
 	require.NoError(t, err)
-	reach := map[string][]string{}
+	reaches := map[string][]string{}
 	for _, b := range got.Bindings {
-		reach[b.Agent+" "+b.Stream+" "+b.To] = b.Channels
+		reaches[b.Agent+" "+b.Stream+" "+b.To] = b.Channels
 	}
 	assert.Equal(t, map[string][]string{
 		"bee stdout group:team":     {"chat"},
 		"bee stderr channel:local":  nil,
 		"wasp stdout channel:local": {"local"},
-	}, reach, "a group's channel, the channel named, and nothing for errors, which answer nothing")
+	}, reaches, "a group's channel, the channel named, and nothing for errors, which answer nothing")
 
 	r.layer.SetGroups(nil)
-	got, err = standingAPI{reg: reg, set: r.set}.Bindings(context.Background(), "bee")
+	got, err = newStandingAPI(nil, reg, r.set, owners{}).Bindings(context.Background(), reach.Admin, "bee")
 	require.NoError(t, err)
 	assert.Empty(t, got.Bindings[0].Channels, "a group no longer admitted reaches no channel")
 }

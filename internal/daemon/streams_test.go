@@ -20,6 +20,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
@@ -285,8 +286,8 @@ func TestLettingABindingGoDropsItsView(t *testing.T) {
 
 func TestTheOperatorsStreamIsTheOperatorsViewAndAViewerMismatchIsAConflict(t *testing.T) {
 	r := newStreamRig(t)
-	api := streamAPI{streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "alice"}}, node: "alice"}}
-	require.NoError(t, api.SetStream(context.Background(), access.Operator, "bee", "chat", 2))
+	api := newStreamAPI(nil, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "alice"}}, Node: "alice"})
+	require.NoError(t, api.SetStream(context.Background(), reach.Admin, "bee", "chat", 2))
 	_, viewer := r.sc.views.info("bee")
 	assert.Equal(t, operatorViewer, viewer, "the view is the operator's, so no one else's control takes")
 
@@ -476,20 +477,20 @@ func waitForBindingChange(t *testing.T, old *view) {
 
 func TestTaskOutputStreamRedirect(t *testing.T) {
 	r := newStreamRig(t)
-	o := owners{node: "owner", channels: []config.Channel{{Name: "chat", Owner: "owner"}}}
+	o := reach.Owners{Node: "owner", Channels: []config.Channel{{Name: "chat", Owner: "owner"}}}
 	r.sc.owners = &o
 	require.Error(t, r.sc.taskOutput("other", "chat"))
 	require.Error(t, r.sc.taskOutput("owner", "missing"))
 	require.NoError(t, r.sc.taskOutput("owner", "chat"))
 	require.NoError(t, r.reg.AddTemp(core.Profile{Name: "worker", User: "owner"}, registry.TempInfo{OneOff: true, Channel: "local"}))
-	api := streamAPI{auth: access.OperatorOnly{}, streams: r.sc, owners: o}
+	api := newStreamAPI(access.OperatorOnly{}, r.sc, nil, o)
 	require.NoError(t, r.layer.Bind("worker", "local"))
 	send := func(text string) {
 		_, err := r.layer.Send(t.Context(), "worker", core.Message{Sender: "worker", Kind: core.MessageContent, Text: text})
 		require.NoError(t, err)
 	}
 	send("first")
-	require.NoError(t, api.SetStream(t.Context(), access.Operator, "worker", "chat", 1))
+	require.NoError(t, api.SetStream(t.Context(), reach.Admin, "worker", "chat", 1))
 	send("second")
 	require.NoError(t, r.layer.Bind("worker", "local"))
 	r.sc.restore()
@@ -497,11 +498,11 @@ func TestTaskOutputStreamRedirect(t *testing.T) {
 	require.Equal(t, []string{"first"}, r.local.texts())
 	require.Equal(t, []string{"second", "third"}, r.other.texts())
 	require.NoError(t, r.layer.Bind("worker", "local"))
-	o.channels[0].Owner = "other"
+	o.Channels[0].Owner = "other"
 	r.sc.restore()
 	require.Empty(t, r.sc.saved.all())
-	require.Error(t, api.SetStream(t.Context(), access.Operator, "worker", "chat", 1))
-	o.channels[0].Owner = "owner"
+	require.Error(t, api.SetStream(t.Context(), reach.Admin, "worker", "chat", 1))
+	o.Channels[0].Owner = "owner"
 	send("fourth")
 	require.Equal(t, []string{"first", "fourth"}, r.local.texts())
 }
@@ -510,13 +511,13 @@ const operatorViewer = "operator"
 
 func TestStreamKeepsTheCallerAsViewer(t *testing.T) {
 	r := newStreamRig(t)
-	api := streamAPI{auth: allowOnly(access.Watch), streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "alice"}}}}
-	owner := access.Person("alice")
+	api := newStreamAPI(allowOnly(access.Watch), r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "alice"}}})
+	owner := reach.Person("alice")
 	ctx := t.Context()
 	require.NoError(t, api.SetStream(ctx, owner, "bee", "chat", 2))
 	_, viewer := r.sc.views.info("bee")
-	require.Equal(t, owner.String(), viewer)
-	require.ErrorIs(t, api.View(ctx, access.Person("other"), "bee", "pause", 0, 0), apitypes.ErrNotFound)
+	require.Equal(t, owner.Subject().String(), viewer)
+	require.ErrorIs(t, api.View(ctx, reach.Person("other"), "bee", "pause", 0, 0), apitypes.ErrNotFound)
 	require.NoError(t, api.View(ctx, owner, "bee", "pause", 0, 0))
-	require.NoError(t, api.View(ctx, access.Operator, "bee", "resume", 0, 0))
+	require.NoError(t, api.View(ctx, reach.Admin, "bee", "resume", 0, 0))
 }

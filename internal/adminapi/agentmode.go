@@ -6,14 +6,14 @@ import (
 	"net/http"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
-// AgentModer reads and sets an agent's permission mode. Setting it is the
-// operator's act alone: the bearer token identifies only the operator, and no
-// agent reaches this surface, so no agent sets its own.
+// AgentModer reads and sets an agent's permission mode (agentops.Service), which
+// decides that only the admin does: the routes call it as the admin.
 type AgentModer interface {
-	AgentMode(ctx context.Context, name string) (apitypes.AgentModeJSON, error)
-	SetAgentMode(ctx context.Context, name, mode string) (apitypes.AgentModeJSON, error)
+	AgentMode(ctx context.Context, by reach.Caller, name string) (apitypes.AgentModeJSON, error)
+	SetAgentMode(ctx context.Context, by reach.Caller, name, mode string) (apitypes.AgentModeJSON, error)
 }
 
 // WithAgentMode serves the routes that read and set an agent's mode.
@@ -24,7 +24,7 @@ func (s *Server) registerAgentMode(mux routeRegistrar) {
 		return
 	}
 	mux.HandleFunc("GET /v1/agents/{name}/mode", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		m, err := s.agentMode.AgentMode(r.Context(), r.PathValue("name"))
+		m, err := s.agentMode.AgentMode(r.Context(), reach.Admin, r.PathValue("name"))
 		if err != nil {
 			writeError(w, tempStatus(err), err.Error())
 			return
@@ -37,7 +37,7 @@ func (s *Server) registerAgentMode(mux routeRegistrar) {
 			writeError(w, http.StatusBadRequest, "bad request body")
 			return
 		}
-		m, err := s.agentMode.SetAgentMode(r.Context(), r.PathValue("name"), req.Mode)
+		m, err := s.agentMode.SetAgentMode(r.Context(), reach.Admin, r.PathValue("name"), req.Mode)
 		if err != nil {
 			writeError(w, tempStatus(err), err.Error())
 			return

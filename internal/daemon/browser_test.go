@@ -15,9 +15,11 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 )
 
@@ -79,11 +81,11 @@ func TestTheBrowserCommandGivesALinkOnlyForAnAgentTheOperatorMayAddressWithABrow
 		"fresh": {Name: "fresh", Tags: []string{"home"}},
 		"other": {Name: "other", Tags: []string{"elsewhere"}},
 	}
-	c := chatCommands{auth: routeTag("home"), views: browserViews{handles: handles, upstreams: cat},
-		profiles: func(n string) (core.Profile, core.State, bool) {
+	c := chatCommands{agents: agentops.Service{Views: browserViews{handles: handles, upstreams: cat},
+		Reach: reach.Agents{Auth: routeTag("home"), Lookup: func(n string) (core.Profile, core.State, bool) {
 			p, ok := profiles[n]
 			return p, core.Running, ok
-		}}
+		}}}}
 
 	l, err := c.BrowserLink(context.Background(), command.By{Operator: true}, "vault")
 	require.NoError(t, err)
@@ -99,7 +101,7 @@ func TestTheBrowserCommandGivesALinkOnlyForAnAgentTheOperatorMayAddressWithABrow
 	_, ok := handles.Kept("fresh")
 	assert.False(t, ok, "asking made no handle for an agent that has none")
 
-	_, err = chatCommands{auth: routeTag("home"), profiles: c.profiles}.BrowserLink(context.Background(), command.By{Operator: true}, "vault")
+	_, err = chatCommands{agents: agentops.Service{Reach: c.agents.Reach}}.BrowserLink(context.Background(), command.By{Operator: true}, "vault")
 	require.Error(t, err, "a node with no view gives no link")
 }
 
@@ -114,10 +116,10 @@ func TestTheBrowserCommandSaysWhenTheServerFailed(t *testing.T) {
 	t.Cleanup(ts.Close)
 	cat := upstream.NewCatalog(upstream.New(config.MCPUpstream{Name: "browser", URL: ts.URL + "/mcp", PerAgent: true, View: true,
 		Tools: map[string]config.UpstreamTool{"q": {}}}, func() (string, error) { return "tok", nil }))
-	c := chatCommands{auth: routeTag("home"), views: browserViews{handles: handles, upstreams: cat},
-		profiles: func(string) (core.Profile, core.State, bool) {
+	c := chatCommands{agents: agentops.Service{Views: browserViews{handles: handles, upstreams: cat},
+		Reach: reach.Agents{Auth: routeTag("home"), Lookup: func(string) (core.Profile, core.State, bool) {
 			return core.Profile{Name: "vault", Tags: []string{"home"}}, core.Running, true
-		}}
+		}}}}
 	_, err = c.BrowserLink(context.Background(), command.By{Operator: true}, "vault")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "500")

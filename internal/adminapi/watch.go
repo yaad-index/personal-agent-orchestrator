@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
 // WatchAPI lets the operator follow an agent's local transcript (ADR-0131).
@@ -18,7 +18,7 @@ type WatchAPI interface {
 	// Watch calls opened once the watch is admitted, then emit for each line, until
 	// ctx is done (a nil return) or the watch cannot go on. An error before opened
 	// is why it was never admitted.
-	Watch(ctx context.Context, who access.Subject, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error
+	Watch(ctx context.Context, by reach.Caller, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error
 }
 
 // WithWatch serves the watch route.
@@ -89,7 +89,7 @@ func (s *Server) watchAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	started := false
-	err := s.watch.Watch(r.Context(), access.Operator, r.PathValue("agent"), level, entries, func() { started = true; opened() }, func(l apitypes.WatchLineJSON) error {
+	err := s.watch.Watch(r.Context(), reach.Admin, r.PathValue("agent"), level, entries, func() { started = true; opened() }, func(l apitypes.WatchLineJSON) error {
 		b, err := json.Marshal(l)
 		if err != nil {
 			return err

@@ -2,52 +2,30 @@ package daemon
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/answers"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/binds"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/streams"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
 )
 
-// chatCommands is what pao's chat commands run (ADR-0026 point 2): the operator
-// surface's own stream, binding, view, agent and gate operations, with the same checks, so a
-// command can do nothing from chat that the operator could not do at the node.
+// chatCommands is what pao's chat commands run (ADR-0026 point 2): the same
+// feature code the admin API calls, for whoever sends the command. It only
+// translates between the commands and the features: each feature decides what
+// the caller reaches (#1142), so a command can do nothing from chat that the
+// caller could not do at any other surface.
 type chatCommands struct {
-	nb         nodeBackends
-	prompts    *prompt.Pending
-	streams    *streamAPI
-	standing   *standingAPI
-	temps      *tempAPI
-	decider    *gate.Pending
-	acceptance *taskAcceptance
-	agents     interface{ Agents() []mcpsrv.AgentInfo }
-	auth       access.Authorizer
-	// profiles finds an agent of this node by name, for its working directory.
-	profiles func(name string) (core.Profile, core.State, bool)
-	// mode is an agent's permission mode (ADR-0094); nil shows none.
-	mode func(agent string) core.Mode
-	// modes reads and sets an agent's own mode (ADR-0094 point 6).
-	modes adminapi.AgentModer
-	// views gives links to an agent's browser view (ADR-0101); nil gives none.
-	views viewLinker
-	// owners says whose each channel is, for an agent's log channel.
-	owners owners
+	streams  streams.Service
+	standing binds.Service
+	agents   agentops.Service
+	answers  answers.Service
 }
 
-// viewLinker gives a fresh link to an agent's browser view.
-type viewLinker interface {
-	ViewLink(ctx context.Context, agent string) (upstream.ViewLink, error)
-}
+var _ command.Ops = chatCommands{}
 
 // browserViews asks the server marked view for a link, by the agent's handle.
 // An agent with no handle has used no per-agent server, so it has no browser:
@@ -65,131 +43,44 @@ func (b browserViews) ViewLink(ctx context.Context, agent string) (upstream.View
 	return b.upstreams.ViewLink(ctx, h)
 }
 
-// BrowserLink is a fresh link to the browser view of an agent of this node the
-// caller may address. Where there is none to give, the refusal does not say
-// whether the agent exists; a server that failed says so.
-func (c chatCommands) BrowserLink(ctx context.Context, by command.By, agent string) (command.BrowserLink, error) {
-	refused := fmt.Errorf("no browser of agent %q to show you: it has not used one, or you may not address it", agent)
-	p, _, ok := c.profiles(agent)
-	if !ok || !ownsAgent(subjectOf(by), p.User) || c.views == nil || !access.Allowed(c.auth, subjectOf(by), access.Route, access.AgentResource(p.Name, p.Tags)) {
-		return command.BrowserLink{}, refused
-	}
-	l, err := c.views.ViewLink(ctx, agent)
-	switch {
-	case errors.Is(err, upstream.ErrNoView):
-		return command.BrowserLink{}, refused
-	case err != nil:
-		return command.BrowserLink{}, err
-	}
-	return command.BrowserLink{URL: l.URL, Expires: l.Expires}, nil
-}
-
-// Mode is the operator surface's read, and with mode not empty set, of an
-// agent's permission mode.
-func (c chatCommands) Mode(ctx context.Context, by command.By, agent, mode string) (command.AgentMode, error) {
-	// Mode changes affect node policy, which only the operator may manage.
-	if !by.Operator {
-		return command.AgentMode{}, apitypes.ErrForbidden
-	}
-	if c.modes == nil {
-		return command.AgentMode{}, errors.New("this node does not set modes")
-	}
-	var (
-		m   apitypes.AgentModeJSON
-		err error
-	)
-	if mode == "" {
-		m, err = c.modes.AgentMode(ctx, agent)
-	} else {
-		m, err = c.modes.SetAgentMode(ctx, agent, mode)
-	}
-	if err != nil {
-		return command.AgentMode{}, err
-	}
-	return command.AgentMode{Set: m.Set, Mode: m.Mode, From: m.From, Unconfined: m.Unconfined}, nil
-}
-
-// maxFile is the largest file a command reads from a working directory. A
-// channel may carry less, and says so when it can't send one.
-const maxFile = 50 << 20
-
-var _ command.Ops = chatCommands{}
-
 func (c chatCommands) SetStream(ctx context.Context, by command.By, agent, channel string, level int) error {
-	return c.streams.setStreamBy(ctx, by, agent, channel, level)
+	return c.streams.SetStream(ctx, by, agent, channel, level)
 }
 
 func (c chatCommands) View(ctx context.Context, by command.By, agent, action string) error {
-	return c.streams.View(ctx, subjectOf(by), agent, action, 0, 0)
+	return c.streams.View(ctx, by, agent, action, 0, 0)
 }
 
 func (c chatCommands) Decide(ctx context.Context, by command.By, id, decision, reason string) error {
-	ans, ok := gate.ParseAnswer(decision, reason)
-	if !ok {
-		return fmt.Errorf(`decision must be "allow", "always" or "deny", not %q`, decision)
-	}
-	if c.acceptance != nil && task.ValidID(id) {
-		return c.acceptance.answer(ctx, subjectOf(by), id, ans)
-	}
-	return c.decider.Answer(subjectOf(by), id, ans)
+	return c.answers.Decide(ctx, by, id, decision, reason)
 }
 
 // Choose answers a menu an agent waits on.
 func (c chatCommands) Choose(ctx context.Context, by command.By, id, choice string) error {
-	// Menus are operator-only until the choice service can verify ownership by id.
-	if !by.Operator {
-		return apitypes.ErrForbidden
-	}
-	ch, ok := prompt.ParseChoice(choice)
-	if !ok {
-		return fmt.Errorf(`choose an option by its number, "leave" or "stop", not %q`, choice)
-	}
-	return c.prompts.Answer(ctx, id, ch)
+	return c.answers.Choose(ctx, by, id, choice)
 }
 
-// Agents lists the agents the caller owns or administers and may see.
-func (c chatCommands) Agents(_ context.Context, by command.By) ([]command.Agent, error) {
+// Agents lists the agents the caller may see.
+func (c chatCommands) Agents(ctx context.Context, by command.By) ([]command.Agent, error) {
 	var out []command.Agent
-	for _, a := range c.agents.Agents() {
-		if !by.Operator {
-			if c.profiles == nil {
-				continue
-			}
-			p, _, ok := c.profiles(a.Name)
-			if !ok || !ownsAgent(subjectOf(by), p.User) {
-				continue
-			}
-		}
-		if !access.Allowed(c.auth, subjectOf(by), access.List, access.AgentResource(a.Name, a.Tags)) {
-			continue
-		}
-		ca := command.Agent{Name: a.Name, Tags: a.Tags, State: a.State}
-		if c.mode == nil || c.profiles == nil {
-			out = append(out, ca)
-			continue
-		}
-		if _, _, ok := c.profiles(a.Name); ok {
-			if m := c.mode(a.Name); m != core.ModeAsk {
-				ca.Mode = string(m)
-			}
-		}
-		out = append(out, ca)
+	for _, a := range c.agents.List(ctx, by) {
+		out = append(out, command.Agent{Name: a.Name, Tags: a.Tags, State: a.State, Mode: a.Mode})
 	}
 	return out, nil
 }
 
 func (c chatCommands) Bind(ctx context.Context, by command.By, b command.Binding) (command.Binding, error) {
-	set, err := c.standing.bindBy(ctx, by, apitypes.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To, Level: b.Level, Prefix: b.Prefix})
+	set, err := c.standing.Bind(ctx, by, apitypes.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To, Level: b.Level, Prefix: b.Prefix})
 	return commandBinding(set), err
 }
 
 func (c chatCommands) Unbind(ctx context.Context, by command.By, b command.Binding) (command.Binding, error) {
-	gone, err := c.standing.unbindBy(ctx, by, apitypes.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To})
+	gone, err := c.standing.Unbind(ctx, by, apitypes.StandingJSON{Agent: b.Agent, Stream: b.Stream, To: b.To})
 	return commandBinding(gone), err
 }
 
 func (c chatCommands) Bindings(ctx context.Context, by command.By, agent string) ([]command.Binding, error) {
-	list, err := c.standing.bindingsBy(ctx, by, agent)
+	list, err := c.standing.Bindings(ctx, by, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -206,11 +97,11 @@ func commandBinding(b apitypes.StandingJSON) command.Binding {
 
 // Spawn requests an agent on this node for the caller.
 func (c chatCommands) Spawn(ctx context.Context, by command.By, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error) {
-	return c.temps.Spawn(ctx, subjectOf(by), apitypes.SpawnRequestJSON{Profile: profile, Name: name, Channel: channel, TakeOver: takeOver, Seed: seed, Tags: tags})
+	return c.agents.Spawn(ctx, by, apitypes.SpawnRequestJSON{Profile: profile, Name: name, Channel: channel, TakeOver: takeOver, Seed: seed, Tags: tags})
 }
 
 func (c chatCommands) Kill(ctx context.Context, by command.By, name string, noCollect bool) (command.Killed, error) {
-	k, err := c.temps.Kill(ctx, subjectOf(by), name, noCollect)
+	k, err := c.agents.Kill(ctx, by, name, noCollect)
 	if err != nil {
 		return command.Killed{}, err
 	}
@@ -221,23 +112,37 @@ func (c chatCommands) Kill(ctx context.Context, by command.By, name string, noCo
 	return out, nil
 }
 
-// File reads a file from an agent's working directory for the caller, who may
-// have it if they may address the agent (ADR-0052 point 2). An agent out of
-// reach and a path that may not be read all get the
-// one refusal, so neither who exists nor what is on disk shows (ADR-0012 point
-// 4, ADR-0052 point 3).
-func (c chatCommands) File(_ context.Context, by command.By, agent, path string) (command.File, error) {
-	refused := fmt.Errorf("no file %q for agent %q that you may have", path, agent)
-	p, _, ok := c.profiles(agent)
-	if !ok || (!by.Operator && by.Person == "") || !access.Allowed(c.auth, subjectOf(by), access.Route, access.AgentResource(p.Name, p.Tags)) {
-		return command.File{}, refused
-	}
-	f, err := workfile.Read(p.Workdir, path, c.nb.keptDirs, maxFile)
-	switch {
-	case errors.Is(err, workfile.ErrTooLarge):
-		return command.File{}, fmt.Errorf("%s in agent %q's working directory is larger than %d MB", path, agent, maxFile>>20)
-	case err != nil:
-		return command.File{}, refused
+// File reads a file from an agent's working directory for the caller.
+func (c chatCommands) File(ctx context.Context, by command.By, agent, path string) (command.File, error) {
+	f, err := c.agents.File(ctx, by, agent, path)
+	if err != nil {
+		return command.File{}, err
 	}
 	return command.File{Name: f.Name, Data: f.Data}, nil
+}
+
+// BrowserLink is a fresh link to the browser view of an agent for the caller.
+func (c chatCommands) BrowserLink(ctx context.Context, by command.By, agent string) (command.BrowserLink, error) {
+	l, err := c.agents.BrowserLink(ctx, by, agent)
+	if err != nil {
+		return command.BrowserLink{}, err
+	}
+	return command.BrowserLink{URL: l.URL, Expires: l.Expires}, nil
+}
+
+// Mode reads, and with mode not empty sets, an agent's permission mode.
+func (c chatCommands) Mode(ctx context.Context, by command.By, agent, mode string) (command.AgentMode, error) {
+	var (
+		m   apitypes.AgentModeJSON
+		err error
+	)
+	if mode == "" {
+		m, err = c.agents.AgentMode(ctx, by, agent)
+	} else {
+		m, err = c.agents.SetAgentMode(ctx, by, agent, mode)
+	}
+	if err != nil {
+		return command.AgentMode{}, err
+	}
+	return command.AgentMode{Set: m.Set, Mode: m.Mode, From: m.From, Unconfined: m.Unconfined}, nil
 }

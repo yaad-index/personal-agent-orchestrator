@@ -8,9 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
 type agentList []mcpsrv.AgentInfo
@@ -27,14 +29,14 @@ func (m listOnly) Allow(s access.Subject, a access.Action, r access.Resource) bo
 // /pao agents lists what the operator may see under the access matrix; an agent
 // out of reach is left out, as if it did not exist (ADR-0012 point 4).
 func TestChatAgentsListsOnlyWhatTheOperatorMaySee(t *testing.T) {
-	c := chatCommands{
-		agents: agentList{
+	c := chatCommands{agents: agentops.Service{
+		Listed: agentList{
 			{Name: "bee", Tags: []string{"ops"}, State: "running"},
 			{Name: "hidden", Tags: []string{"secret"}, State: "running"},
 			{Name: "wasp", Tags: []string{}, State: "stopped"},
-		},
-		auth: listOnly{"bee": true, "wasp": true},
-	}
+		}.Agents,
+		Reach: reach.Agents{Auth: listOnly{"bee": true, "wasp": true}},
+	}}
 	got, err := c.Agents(context.Background(), command.By{Operator: true})
 	require.NoError(t, err)
 	assert.Equal(t, []command.Agent{
@@ -42,16 +44,16 @@ func TestChatAgentsListsOnlyWhatTheOperatorMaySee(t *testing.T) {
 		{Name: "wasp", Tags: []string{}, State: "stopped"},
 	}, got)
 
-	c.auth = nil
+	c.agents.Reach.Auth = nil
 	got, err = c.Agents(context.Background(), command.By{Operator: true})
 	require.NoError(t, err)
 	assert.Len(t, got, 3, "no authorizer is the operator-only fallback, which lets the operator see all")
 
 	// with modes: a mode other than ask is shown, for this node's agents only
-	c.profiles = func(n string) (core.Profile, core.State, bool) {
+	c.agents.Reach.Lookup = func(n string) (core.Profile, core.State, bool) {
 		return core.Profile{Name: n}, core.Running, n != "hidden"
 	}
-	c.mode = func(string) core.Mode { return core.ModeAuto }
+	c.agents.Mode = func(string) core.Mode { return core.ModeAuto }
 	got, err = c.Agents(context.Background(), command.By{Operator: true})
 	require.NoError(t, err)
 	modes := map[string]string{}
@@ -59,7 +61,7 @@ func TestChatAgentsListsOnlyWhatTheOperatorMaySee(t *testing.T) {
 		modes[a.Name] = a.Mode
 	}
 	assert.Equal(t, map[string]string{"bee": "auto", "hidden": "", "wasp": "auto"}, modes)
-	c.mode = func(string) core.Mode { return core.ModeAsk }
+	c.agents.Mode = func(string) core.Mode { return core.ModeAsk }
 	got, err = c.Agents(context.Background(), command.By{Operator: true})
 	require.NoError(t, err)
 	assert.Empty(t, got[0].Mode, "ask is not shown")

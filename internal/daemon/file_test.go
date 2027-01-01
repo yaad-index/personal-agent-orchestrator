@@ -11,9 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
 // onlyTag lets the operator reach the agents carrying tag, and nothing else.
@@ -48,10 +50,10 @@ func TestTheFileCommandReadsOnlyWhatTheOperatorMayHave(t *testing.T) {
 		"vault": {Name: "vault", Tags: []string{"home"}, Workdir: vault},
 		"other": {Name: "other", Tags: []string{"elsewhere"}, Workdir: other},
 	}
-	c := chatCommands{nb: compiledBackends(), auth: onlyTag("home"), profiles: func(n string) (core.Profile, core.State, bool) {
+	c := chatCommands{agents: agentops.Service{KeptDirs: compiledBackends().keptDirs, Reach: reach.Agents{Auth: onlyTag("home"), Lookup: func(n string) (core.Profile, core.State, bool) {
 		p, ok := profiles[n]
 		return p, core.Running, ok
-	}}
+	}}}}
 
 	f, err := c.File(context.Background(), command.By{Person: "alice", Operator: true}, "vault", "notes/a.md")
 	require.NoError(t, err)
@@ -68,7 +70,7 @@ func TestTheFileCommandReadsOnlyWhatTheOperatorMayHave(t *testing.T) {
 		assert.Equal(t, want, refusal(tc[0], tc[1]), "%v: one refusal for missing, forbidden, out of reach and absent", tc)
 	}
 
-	big := workdirWith(t, map[string]string{"big.bin": strings.Repeat("x", maxFile+1)})
+	big := workdirWith(t, map[string]string{"big.bin": strings.Repeat("x", agentops.MaxFile+1)})
 	profiles["vault"] = core.Profile{Name: "vault", Tags: []string{"home"}, Workdir: big}
 	_, err = c.File(context.Background(), command.By{Person: "alice", Operator: true}, "vault", "big.bin")
 	require.Error(t, err)

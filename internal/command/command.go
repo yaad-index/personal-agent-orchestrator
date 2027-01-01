@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
 // Prefix is the first word of a command.
@@ -135,15 +136,9 @@ type Agent struct {
 }
 
 // By is who runs an operation: the person, and whether they act as the
-// operator. What they may reach and which channels are theirs are decided
-// from it.
-type By struct {
-	// Person is the person the sender is bound to; empty where none is known,
-	// and then nothing that needs one is done.
-	Person string
-	// Operator is whether the caller's subject is routed as the operator.
-	Operator bool
-}
+// operator (reach.Caller). What they may reach and which channels are theirs
+// are decided from it, by the features, not here.
+type By = reach.Caller
 
 // Caller is who sent a command, and where from.
 type Caller struct {

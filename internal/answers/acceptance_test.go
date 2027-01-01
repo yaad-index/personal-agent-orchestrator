@@ -1,4 +1,4 @@
-package daemon
+package answers
 
 import (
 	"context"
@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 )
 
@@ -52,9 +52,9 @@ func TestTaskAcceptance(t *testing.T) {
 		t.Run(via, func(t *testing.T) {
 			c := &acceptanceChat{asked: make(chan core.Message, 1), delivered: make(chan struct{}), closed: make(chan string, 1)}
 			s := &task.Service{Store: &task.Store{Root: t.TempDir()}, Gate: acceptanceGate{}, Carries: func(string) []string { return []string{"admin"} }, TaskAdmin: func(tag string) bool { return tag == "admin" }, Notify: func(context.Context, string, core.Notice, string) { t.Fatal("duplicate notice") }}
-			a := &taskAcceptance{tasks: s, layer: c, label: func() string { return "pao" }}
+			a := &TaskAcceptance{tasks: s, layer: c, label: func() string { return "pao" }}
 			s.Acceptance = a
-			cmd := chatCommands{acceptance: a}
+			cmd := Service{Tasks: a}
 			ctx := t.Context()
 			made, err := s.CreateForOperator(ctx, access.Agent("helper"), task.New{Title: "Report", Description: "Private details", Done: "posted", Tags: []string{"reports"}, Profile: "writer"})
 			require.NoError(t, err)
@@ -70,14 +70,14 @@ func TestTaskAcceptance(t *testing.T) {
 			}
 			require.NotContains(t, m.Text, made.Description)
 			require.Equal(t, []core.Action{{Label: "Accept", Command: "/pao allow " + made.ID}, {Label: "Reject", Command: "/pao deny " + made.ID}}, m.Actions)
-			require.Error(t, cmd.Decide(ctx, command.By{Operator: true}, made.ID, "always", ""))
+			require.Error(t, cmd.Decide(ctx, reach.Caller{Operator: true}, made.ID, "always", ""))
 			require.Len(t, c.records, 1)
 			require.Contains(t, c.records[0].Text, made.Description)
 			actionLabel, restarted := strings.CutPrefix(via, "Restart")
 			if restarted {
-				fresh := &taskAcceptance{tasks: s, layer: c, label: a.label}
+				fresh := &TaskAcceptance{tasks: s, layer: c, label: a.label}
 				s.Acceptance = fresh
-				cmd.acceptance = fresh
+				cmd.Tasks = fresh
 			}
 			switch via {
 			case "UI":
@@ -88,7 +88,7 @@ func TestTaskAcceptance(t *testing.T) {
 				for _, action := range m.Actions {
 					if action.Label == actionLabel {
 						parts := strings.Fields(action.Command)
-						err = cmd.Decide(ctx, command.By{Operator: true}, parts[2], parts[1], "")
+						err = cmd.Decide(ctx, reach.Caller{Operator: true}, parts[2], parts[1], "")
 					}
 				}
 			}
@@ -108,7 +108,7 @@ func TestTaskAcceptance(t *testing.T) {
 			}
 			require.Len(t, c.records, 2)
 			require.Contains(t, c.records[1].Text, outcome)
-			require.ErrorIs(t, cmd.Decide(ctx, command.By{Operator: true}, made.ID, "allow", ""), gate.ErrNoSuchQuestion)
+			require.ErrorIs(t, cmd.Decide(ctx, reach.Caller{Operator: true}, made.ID, "allow", ""), gate.ErrNoSuchQuestion)
 			if restarted {
 				return
 			}
@@ -120,19 +120,4 @@ func TestTaskAcceptance(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestTaskAPIHidesAnotherCallersTask(t *testing.T) {
-	s := &task.Service{Store: &task.Store{Root: t.TempDir()}, Gate: acceptanceGate{}}
-	ctx := t.Context()
-	made, err := s.Create(ctx, access.Operator, task.New{Title: "Report", Description: "Private details", Done: "posted", Tags: []string{"reports"}, Profile: "writer"})
-	require.NoError(t, err)
-	api := taskAPI{svc: s}
-	other := access.Person("other")
-	_, err = api.Get(ctx, other, made.ID)
-	require.ErrorIs(t, err, task.ErrNotFound)
-	_, err = api.Cancel(ctx, other, made.ID, "cancel")
-	require.Error(t, err)
-	_, err = api.Get(ctx, access.Operator, made.ID)
-	require.NoError(t, err)
 }

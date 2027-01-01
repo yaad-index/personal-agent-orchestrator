@@ -8,31 +8,31 @@ import (
 	"net/http"
 	"path"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
 // TempAPI is the operator's surface for starting and ending agents. The server calls it on
 // behalf of the operator, the only caller the bearer token identifies.
 type TempAPI interface {
 	// Spawn returns the agent's name; on ErrNotReady it still returns the name.
-	Spawn(ctx context.Context, who access.Subject, req apitypes.SpawnRequestJSON) (string, error)
+	Spawn(ctx context.Context, by reach.Caller, req apitypes.SpawnRequestJSON) (string, error)
 	// Kill ends an agent, harvesting it first unless noCollect.
-	Kill(ctx context.Context, who access.Subject, name string, noCollect bool) (apitypes.KillJSON, error)
+	Kill(ctx context.Context, by reach.Caller, name string, noCollect bool) (apitypes.KillJSON, error)
 	// Collect harvests a stopped agent the operator launched without ending
 	// it (ADR-0121 point 3).
-	Collect(ctx context.Context, who access.Subject, name string) (harvest.Manifest, error)
-	Agents(access.Subject) []apitypes.AgentJSON
+	Collect(ctx context.Context, by reach.Caller, name string) (harvest.Manifest, error)
+	Agents(reach.Caller) []apitypes.AgentJSON
 	// Left lists the agents a restart left behind on this node.
-	Left(ctx context.Context, who access.Subject) ([]apitypes.LeftJSON, error)
-	Harvests(ctx context.Context, who access.Subject) ([]harvest.Manifest, error)
+	Left(ctx context.Context, by reach.Caller) ([]apitypes.LeftJSON, error)
+	Harvests(ctx context.Context, by reach.Caller) ([]harvest.Manifest, error)
 	// Lineage lists this node's harvests of agents spawned from profile,
 	// newest first: what a launch from it may be seeded from (ADR-0089).
-	Lineage(ctx context.Context, who access.Subject, profile string) ([]harvest.Manifest, error)
-	Harvest(ctx context.Context, who access.Subject, id string) (harvest.Manifest, error)
-	HarvestFile(ctx context.Context, who access.Subject, id, path string) ([]byte, error)
-	DeleteHarvest(ctx context.Context, who access.Subject, id string) error
+	Lineage(ctx context.Context, by reach.Caller, profile string) ([]harvest.Manifest, error)
+	Harvest(ctx context.Context, by reach.Caller, id string) (harvest.Manifest, error)
+	HarvestFile(ctx context.Context, by reach.Caller, id, path string) ([]byte, error)
+	DeleteHarvest(ctx context.Context, by reach.Caller, id string) error
 }
 
 // WithTemp serves the routes that start and end agents.
@@ -86,7 +86,7 @@ func (s *Server) spawn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a spawn request names a profile")
 		return
 	}
-	name, err := s.temp.Spawn(r.Context(), access.Operator, req)
+	name, err := s.temp.Spawn(r.Context(), reach.Admin, req)
 	if err != nil {
 		if name != "" {
 			// Created but not ready: the caller needs the name to inspect or kill it.
@@ -100,7 +100,7 @@ func (s *Server) spawn(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listTemp(w http.ResponseWriter, _ *http.Request) {
-	agents := s.temp.Agents(access.Operator)
+	agents := s.temp.Agents(reach.Admin)
 	if agents == nil {
 		agents = []apitypes.AgentJSON{}
 	}
@@ -108,7 +108,7 @@ func (s *Server) listTemp(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) listLeft(w http.ResponseWriter, r *http.Request) {
-	left, err := s.temp.Left(r.Context(), access.Operator)
+	left, err := s.temp.Left(r.Context(), reach.Admin)
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
@@ -129,7 +129,7 @@ func (s *Server) killTemp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "collect is true or false")
 		return
 	}
-	res, err := s.temp.Kill(r.Context(), access.Operator, r.PathValue("name"), noCollect)
+	res, err := s.temp.Kill(r.Context(), reach.Admin, r.PathValue("name"), noCollect)
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
@@ -138,7 +138,7 @@ func (s *Server) killTemp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) collectTemp(w http.ResponseWriter, r *http.Request) {
-	m, err := s.temp.Collect(r.Context(), access.Operator, r.PathValue("name"))
+	m, err := s.temp.Collect(r.Context(), reach.Admin, r.PathValue("name"))
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
@@ -151,7 +151,7 @@ func (s *Server) listHarvests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "harvests are local: omit node")
 		return
 	}
-	hs, err := s.temp.Harvests(r.Context(), access.Operator)
+	hs, err := s.temp.Harvests(r.Context(), reach.Admin)
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
@@ -163,7 +163,7 @@ func (s *Server) listHarvests(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listLineage(w http.ResponseWriter, r *http.Request) {
-	hs, err := s.temp.Lineage(r.Context(), access.Operator, r.PathValue("name"))
+	hs, err := s.temp.Lineage(r.Context(), reach.Admin, r.PathValue("name"))
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
@@ -175,7 +175,7 @@ func (s *Server) listLineage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getHarvest(w http.ResponseWriter, r *http.Request) {
-	m, err := s.temp.Harvest(r.Context(), access.Operator, r.PathValue("id"))
+	m, err := s.temp.Harvest(r.Context(), reach.Admin, r.PathValue("id"))
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
@@ -184,7 +184,7 @@ func (s *Server) getHarvest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getHarvestFile(w http.ResponseWriter, r *http.Request) {
-	data, err := s.temp.HarvestFile(r.Context(), access.Operator, r.PathValue("id"), r.URL.Query().Get("path"))
+	data, err := s.temp.HarvestFile(r.Context(), reach.Admin, r.PathValue("id"), r.URL.Query().Get("path"))
 	if err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
@@ -199,7 +199,7 @@ func (s *Server) getHarvestFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteHarvest(w http.ResponseWriter, r *http.Request) {
-	if err := s.temp.DeleteHarvest(r.Context(), access.Operator, r.PathValue("id")); err != nil {
+	if err := s.temp.DeleteHarvest(r.Context(), reach.Admin, r.PathValue("id")); err != nil {
 		writeError(w, tempStatus(err), err.Error())
 		return
 	}

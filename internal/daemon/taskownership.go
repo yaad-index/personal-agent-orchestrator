@@ -3,12 +3,13 @@ package daemon
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/trigger"
-	"slices"
-	"sync"
 )
 
 // Compare the sources of a grant independently. Neither a profile nor

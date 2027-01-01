@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
 // defaultsFile is the stored document of the channels' default agents, in the
@@ -125,13 +126,13 @@ func (a defaultsAPI) Assign(_ context.Context, channel, agent string, mirror boo
 		return apitypes.DefaultChangeJSON{}, err
 	}
 	ps, err := a.resolve(core.Target{Kind: core.ByName, Value: agent})
-	if err != nil || len(ps) != 1 || !access.Allowed(a.auth, subjectOf(a.by), access.Route, access.AgentResource(ps[0].Name, ps[0].Tags)) {
+	if err != nil || len(ps) != 1 || !access.Allowed(a.auth, a.by.Subject(), access.Route, access.AgentResource(ps[0].Name, ps[0].Tags)) {
 		return apitypes.DefaultChangeJSON{}, translated{apitypes.ErrNotFound, fmt.Errorf("no agent %q", agent)}
 	}
 	if err := a.notOwners(channel, agent); err != nil {
 		return apitypes.DefaultChangeJSON{}, err
 	}
-	if mirror && !access.Allowed(a.auth, subjectOf(a.by), access.Watch, access.AgentResource(agent, ps[0].Tags)) {
+	if mirror && !access.Allowed(a.auth, a.by.Subject(), access.Watch, access.AgentResource(agent, ps[0].Tags)) {
 		return apitypes.DefaultChangeJSON{}, translated{apitypes.ErrNotFound, fmt.Errorf("no agent %q", agent)}
 	}
 	c, err := a.store.Assign(channel, agent, mirror)
@@ -158,7 +159,7 @@ func (a defaultsAPI) ClearDefault(_ context.Context, channel string) (apitypes.D
 // steers checks that the caller owns the channel the default at key is set on;
 // one they do not own is answered as one that does not exist.
 func (a defaultsAPI) steers(key string) error {
-	return steers(a.by, a.owners[key], a.channels[key], noChatChannel(key))
+	return reach.Steers(a.by, a.owners[key], a.channels[key], noChatChannel(key))
 }
 
 func (a defaultsAPI) chatChannel(channel string) error {
