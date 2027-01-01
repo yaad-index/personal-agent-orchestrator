@@ -1536,13 +1536,24 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	go triggers.Run(budgetCtx, triggerEvery)
 	go skillsRef.run(budgetCtx)
 	hooks := &logHooks{orch: orch, agents: reg.All, carried: carried, person: tagPolicy.Person, send: func(ctx context.Context, a registry.AgentView, m core.Message) {
-		if p, id, ok := reg.Registration(a.Profile.Name); ok && id == a.Instance && p.User == a.Profile.User {
-			for _, result := range router.Deliver(ctx, []core.Profile{p}, m) {
-				if result.Err != nil {
-					slog.Warn("log hook delivery failed", "agent", p.Name, "error", result.Err)
-				}
-			}
+		// Hook traffic must never launch a stopped agent.
+		release, ok := router.TryHoldDelivery(a.Profile.Name)
+		if !ok {
+			return
 		}
+		defer release()
+		p, id, ok := reg.Registration(a.Profile.Name)
+		if !ok || id != a.Instance || p.User != a.Profile.User {
+			return
+		}
+		if _, state, ok := reg.Lookup(p.Name); !ok || state != core.Running {
+			return
+		}
+		if err := rt.Deliver(ctx, p, m); err != nil {
+			slog.Warn("log hook delivery failed", "agent", p.Name, "error", err)
+			return
+		}
+		reg.Touch(p.Name, time.Now(), true)
 	}}
 	go hooks.run(budgetCtx)
 	slog.Info("pao serving", "node", cfg.Orchestrator.Node, "listen", ln.Addr().String(), "agents", len(reg.All()))

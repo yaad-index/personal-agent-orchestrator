@@ -3,6 +3,9 @@ package daemon
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,10 +24,11 @@ func TestLogHooks(t *testing.T) {
 	tags := []string{"watch"}
 	var messages []string
 	admin := false
+	state := core.Running
 	h := logHooks{
 		orch: func() config.Orchestrator { return o },
 		agents: func() []registry.AgentView {
-			return []registry.AgentView{{Profile: core.Profile{Name: "watcher", User: "owner"}}}
+			return []registry.AgentView{{State: state, Profile: core.Profile{Name: "watcher", User: "owner"}}}
 		},
 		carried: func(string) []string { return tags },
 		person:  func(string) (bool, []string) { return admin, nil },
@@ -86,8 +90,49 @@ func TestLogHooks(t *testing.T) {
 	poll()
 	admin = true
 	poll()
+	calls := 0
+	original := h.carried
+	h.carried = func(string) []string {
+		calls++
+		if calls == 1 {
+			return tags
+		}
+		return nil
+	}
+	logger.Error("revoked before send")
+	poll()
+	require.Len(t, messages, 2)
+	h.carried = original
+	state = core.Stopped
+	logger.Error("while stopped")
+	poll()
+	require.Empty(t, h.cursors)
+	state = core.Running
+	poll()
+	require.Len(t, messages, 2)
+	logger.Error("kept")
+	logger.Error(strings.Repeat("x", maxLogRecordBytes))
+	logger.Error("discarded")
+	poll()
+	require.Len(t, messages, 3)
+	require.Contains(t, messages[2], "kept")
+	require.Contains(t, messages[2], "2 more records dropped")
+	require.Less(t, len(messages[2]), maxLogRecordBytes)
+	path := filepath.Join(o.StateDir, "node.log")
+	require.NoError(t, os.Rename(path, path+".expired"))
+	require.NoError(t, os.WriteFile(path, []byte("time=x level=ERROR msg=history\n"), 0600))
+	poll()
+	require.Len(t, messages, 3)
+	require.NoError(t, os.Rename(path, path+".saved"))
+	require.NoError(t, os.Symlink(path, path))
+	poll()
+	require.Empty(t, h.cursors)
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Rename(path+".saved", path))
+	poll()
+	require.Len(t, messages, 3)
 	delete(o.Tags, "watch")
 	logger.Error("removed")
 	poll()
-	require.Len(t, messages, 2)
+	require.Len(t, messages, 3)
 }

@@ -1411,8 +1411,8 @@ func (schema Schema) loadFolder(path string, override *Managed) (*Config, error)
 		errs.report("%s: profiles_dir is required", path)
 	}
 	switch {
-	case o.Logs.HookWindow < 0:
-		errs.report("%s: logs.hook_window cannot be negative", path)
+	case o.Logs.HookWindow != 0 && o.Logs.HookWindow < time.Second:
+		errs.report("%s: logs.hook_window must be at least 1s or zero for the default", path)
 	case o.Logs.MaxSizeMB < 0 || o.Logs.MaxSizeMB > MaxLogMaxSizeMB:
 		errs.report("%s: logs.max_size_mb must be 1 to %d, or 0 or left out for the default, %d", path, MaxLogMaxSizeMB, DefaultLogMaxSizeMB)
 	case o.Logs.Keep < 0 || o.Logs.Keep > MaxLogKeep:

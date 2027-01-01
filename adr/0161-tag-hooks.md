@@ -1,6 +1,6 @@
 # ADR 0161: Tags carry hooks on node streams
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Builds on:** ADR-0044, ADR-0147 and ADR-0148. **Relates to:** #1149 and #1150.
 
@@ -16,7 +16,9 @@ to intervene before an event reaches a person.
 A tag may declare a hook under `hooks`, keyed by stream. The node resolves
 each carrier's current tags and their live definitions. Every eligible carrier
 receives matching events. Removing a tag or hook ends the subscription.
-Exclude events caused by the receiving agent to prevent feedback.
+Deliver logs only to running agents. Hooks never start a stopped agent.
+To prevent feedback, exclude events caused by the receiving agent and task
+notices where it is the assignee or owner, even when another agent acts.
 
 User scope follows the agent owner's view of the stream. Node scope spans
 the node and makes the entire tag admin-only, including when someone other

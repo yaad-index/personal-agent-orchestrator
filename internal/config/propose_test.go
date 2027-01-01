@@ -179,7 +179,10 @@ func TestTheTierIsDecidedByWhatTheChangeDoes(t *testing.T) {
 		edit func(*Config)
 		want NodeTier
 	}{
-		"a tag's skills":  {func(c *Config) { c.Orchestrator.Tags["ops"] = Bundle{Skills: []string{"b"}} }, NodeAdmin},
+		"a tag's skills": {func(c *Config) { c.Orchestrator.Tags["ops"] = Bundle{Skills: []string{"b"}} }, NodeAdmin},
+		"a new log hook": {func(c *Config) {
+			c.Orchestrator.Tags["new"] = Bundle{Hooks: TagHooks{Logs: &LogHook{Scope: "user", Level: "warn"}}}
+		}, NodeRoot},
 		"a new plain tag": {func(c *Config) { c.Orchestrator.Tags["new"] = Bundle{} }, NodeAdmin},
 		"a tag's groups": {func(c *Config) {
 			c.Orchestrator.Tags["ops"] = Bundle{Skills: []string{"a"}, Groups: map[string]DangerGroup{"g": {Level: "red"}}}

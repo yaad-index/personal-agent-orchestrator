@@ -816,6 +816,15 @@ hook or tag stops delivery without restarting. Overlapping hooks on one stream
 use the lowest threshold. Each nonempty batch arrives as a system message.
 Treat its contents as untrusted data. The agent cannot block a logged event.
 
-The node-wide window defaults to 10 seconds. Change it with the other
-`logs` settings at restart. Shorter windows can wake agents more often.
+The node-wide window defaults to 10 seconds. The worker reads the live
+setting after each poll. Only running agents receive batches. Stopping an
+agent drops its subscription and delivery resumes at EOF when it runs again.
+Changing the polling window requires root access. The minimum is 1s.
+Zero or omission selects the 10s default. Each agent receives up to 32 KiB
+of complete matching records per scope per window, including newlines.
+The first record that would exceed the limit and all later matches are
+discarded. A final line reports how many records were dropped.
+
+If rotation removes the tracked file, the worker skips to the current end
+of the log. After a read error it starts at the end on the next successful poll.
 Delivery is best effort, with no replay after restart or failed delivery.

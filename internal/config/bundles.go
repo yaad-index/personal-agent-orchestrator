@@ -24,7 +24,6 @@ import (
 
 // Bundle is one tag's definition.
 type Bundle struct {
-	Hooks TagHooks `yaml:"hooks,omitempty"`
 	// Loopback permits local listeners in a confined shell.
 	Loopback bool `yaml:"loopback"`
 	// Env holds non-secret variables for the agent session.
@@ -33,6 +32,8 @@ type Bundle struct {
 	// server's tool as "<server>__<tool>", or the exec tool, which listed here
 	// reaches no host (ADR-0074 point 7).
 	Tools []string `yaml:"tools"`
+	// Hooks subscribes carriers to configured streams.
+	Hooks TagHooks `yaml:"hooks,omitempty"`
 	// Exec is the tag's command scope (ADR-0074 point 2): the hosts carrying
 	// the tag reaches with the exec tool, and the commands it may run there.
 	// A tag with one carries the exec tool.
@@ -662,13 +663,13 @@ func checkBundles(o Orchestrator) error {
 	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
 		b := o.Tags[name]
 		at := fmt.Sprintf("tags.%s", name)
+		if !namePattern.MatchString(name) {
+			return fmt.Errorf("%s: a tag must be lowercase letters, digits, '-' or '_'", at)
+		}
 		if h := b.Hooks.Logs; h != nil {
 			if !slices.Contains([]string{"info", "warn", "error"}, h.Level) || (h.Scope != "node" && h.Scope != "user") {
 				return fmt.Errorf("%s.hooks.logs requires level info, warn or error and scope user or node", at)
 			}
-		}
-		if !namePattern.MatchString(name) {
-			return fmt.Errorf("%s: a tag must be lowercase letters, digits, '-' or '_'", at)
 		}
 		if err := core.CheckMode(b.Mode); err != nil {
 			return fmt.Errorf("%s: %w", at, err)
@@ -814,10 +815,12 @@ func giveToolsTheirTags(o *Orchestrator) {
 	}
 }
 
+// TagHooks defines the streams a tag subscribes to.
 type TagHooks struct {
 	Logs *LogHook `yaml:"logs,omitempty"`
 }
 
+// LogHook selects a log scope and minimum severity.
 type LogHook struct {
 	Level string `yaml:"level" json:"level"`
 	Scope string `yaml:"scope" json:"scope"`

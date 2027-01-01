@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -120,6 +121,15 @@ func TestOnlyTheTagsRegistryDefinesATag(t *testing.T) {
 	tag, ok := o.UndefinedTag([]string{"reports", "reprots"})
 	assert.True(t, ok)
 	assert.Equal(t, "reprots", tag)
+}
+
+func TestLogHookWindow(t *testing.T) {
+	_, err := channelsConfig(t, "logs: {hook_window: 1ns}\n")
+	require.ErrorContains(t, err, "hook_window")
+	var after Config
+	after.Orchestrator.Logs.HookWindow = time.Second
+	tier, _ := ChangeTier(&Config{}, &after)
+	require.Equal(t, NodeRoot, tier)
 }
 
 func TestLogHookSettings(t *testing.T) {

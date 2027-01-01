@@ -94,6 +94,9 @@ func ChangeTier(before, after *Config) (NodeTier, []string) {
 		after = &Config{}
 	}
 	bo, ao := before.Orchestrator, after.Orchestrator
+	if bo.Logs.HookWindow != ao.Logs.HookWindow {
+		root("it changes the log hook polling interval")
+	}
 	if !sameYAML(bo.Secrets, ao.Secrets) {
 		root("it changes the secret entries")
 	}

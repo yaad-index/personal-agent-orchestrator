@@ -58,7 +58,7 @@
             <span class="name">{b.name}</span>
             <span class="summary" class:muted={!rowCounts(b).length}>{summaryText(b)}</span>
             {#each b.hooks ?? [] as hook}<span class="badge">Hook · {hook}</span>{/each}
-        {#if b.admin_only}<span class="badge warn">admin-only</span>{/if}
+            {#if b.admin_only}<span class="badge warn">admin-only</span>{/if}
           </button>
         </h2>
         {#if !b.declared && !b.secret_names?.length}<span class="badge">empty</span>{/if}

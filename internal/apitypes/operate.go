@@ -54,8 +54,7 @@ type TagJSON struct {
 // carries and its danger groups (ADR-0114), and what here carries it. A tag nothing defines is
 // listed too, with no tools: it is empty.
 type BundleJSON struct {
-	Hooks []string `json:"hooks,omitempty"`
-	Name  string   `json:"name"`
+	Name string `json:"name"`
 	// SecretNames lists only the configured names granted by this tag.
 	SecretNames []string `json:"secret_names,omitempty"`
 	// EnvNames lists the keys of the session variables configured on the tag.
@@ -118,6 +117,8 @@ type BundleJSON struct {
 	// Node is the node management level the tag gives (ADR-0137): "admin",
 	// "root", or empty for neither.
 	Node string `json:"node,omitempty"`
+	// Hooks contains one display string per hook.
+	Hooks []string `json:"hooks,omitempty"`
 	// AdminOnly includes restrictions implied by either node tier.
 	AdminOnly bool `json:"admin_only,omitempty"`
 }
