@@ -240,6 +240,8 @@ func TestPersonalChatControl(t *testing.T) {
 		require.Contains(t, run(person, "browser worker").Reply, "no browser")
 	}
 	refused("other")
+	const discard = "kill worker --no-collect"
+	require.Equal(t, `no agent "worker"`, run("other", discard).Reply)
 	tags = nil
 	refused("owner")
 	tags = []string{"team"}
@@ -259,5 +261,10 @@ func TestPersonalChatControl(t *testing.T) {
 	tags = nil
 	require.Nil(t, run("owner", read).File)
 	tags = []string{"team"}
+	require.Contains(t, run("owner", discard).Reply, "worker is ended without collecting")
+	after, err := store.List(access.Person("owner"))
+	require.NoError(t, err)
+	require.Equal(t, ms, after)
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "worker", User: "owner", Tags: []string{"team"}, Workdir: t.TempDir()}, registry.TempInfo{}))
 	require.Contains(t, run("owner", "kill worker").Reply, "worker is killed")
 }

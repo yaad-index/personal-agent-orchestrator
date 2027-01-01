@@ -96,7 +96,7 @@ Setting a channel's default agent is refused unless the agent's `user` is the ch
 
 A channel's owner steers it, whether or not they are an operator (ADR-0128). What they write there reaches the agents they reach. An operator reaches what the operator is granted. Other people reach only their own agents carrying at least one tag they hold. Use `pao identity tags <user> --add <tag>` after reviewing the [whole bundle](tags.md).
 
-An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings` and `view`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Use `/pao profiles` to see your tags and available profiles. Use `/pao spawn <profile> --tag <tag>` on your channel to launch for yourself. Stopping agents and answering gate questions require operator access.
+An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings` and `view`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Use `/pao profiles` to see your tags and available profiles. Use `/pao spawn <profile> --tag <tag>` on your channel to launch for yourself. You can [start and stop your own agents](tags.md#control-after-launch) while you hold one of their tags. Answering gate questions and node administration require operator access.
 
 With managed configuration enabled, `/pao channels` lists channels you added and still own. A channel assigned to you by an administrator does not appear here.
 
