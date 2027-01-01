@@ -1,16 +1,16 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { Board } from "../lib/me.svelte";
+  import { Board, type Count } from "../lib/me.svelte";
   import { questions as loadQuestions, answer, type Decision, type Question } from "../lib/userApi";
 
-  let { onLost, onCount }: { onLost: (err: unknown) => void; onCount: () => (n: number) => void } = $props();
+  let { onLost, onCount }: { onLost: (err: unknown) => void; onCount: () => Count } = $props();
 
   // the session's own: a late answer after a sign-out reaches no one
   const [lost, count] = untrack(() => [onLost, onCount]);
-  // the badge follows only the list the board keeps
+  // the badge follows only the refreshes the board keeps, failures included
   const board = new Board<Question>(loadQuestions, lost, () => {
-    const set = count();
-    return (q) => set(q.length);
+    const c = count();
+    return { kept: (q) => c.set(q.length), failed: c.fail };
   });
   // the reason typed for a denial, by question
   let reasons: Record<string, string> = $state({});

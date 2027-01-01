@@ -25,6 +25,13 @@ class Released extends Error {}
 export const reason = (err: unknown, fallback = unanswered) =>
   err instanceof APIError || err instanceof TimedOut ? err.message : fallback;
 
+// Count takes one badge count's answer: how many questions are waiting, or
+// why the count failed.
+export interface Count {
+  set: (n: number) => void;
+  fail: (err: unknown) => void;
+}
+
 interface Read<T> {
   done: Promise<T>;
   release: () => void;
@@ -70,7 +77,7 @@ export class MeSession {
   waiting = $state(0);
   // why the last sign-out or session check failed
   error = $state("");
-  // why the last badge count failed; the badge may be out of date
+  // why the badge count asked for last failed; the badge may be out of date
   countError = $state("");
   leaving = $state(false);
   #generation = 0;
@@ -147,22 +154,17 @@ export class MeSession {
   // count reads the number of questions waiting, for the tab's badge.
   // A count replaces the shell's count still on its way.
   count() {
-    const set = this.onCount();
+    const c = this.onCount();
     const mine = this.bind((f: () => void) => f());
     this.#release();
     const read = deadlined((signal) => this.#api.questions(signal), this.#deadline);
     this.#counting = read;
     read.done
-      .then((q) => {
-        set(q.length);
-        mine(() => (this.countError = ""));
+      .then((q) => c.set(q.length))
+      .catch((err) => {
+        if (err instanceof Unauthorized) mine(() => this.lost(err));
+        else if (!(err instanceof Released)) c.fail(err);
       })
-      .catch((err) =>
-        mine(() => {
-          if (err instanceof Unauthorized) this.lost(err);
-          else if (!(err instanceof Released)) this.countError = reason(err);
-        }),
-      )
       .finally(() => {
         if (this.#counting === read) this.#counting = null;
       });
@@ -189,15 +191,26 @@ export class MeSession {
   }
 
   // onCount, for this generation, starts a badge count: call it when asking
-  // for the list, and call what it returns with the answer. Only the count
-  // asked for last is shown, so a slow answer never replaces a newer one.
-  get onCount(): () => (n: number) => void {
+  // for the list, and give what it returns the answer or the failure. Only
+  // the count asked for last is shown, its failure included: a slow answer or
+  // error never replaces a newer one, and a count that works clears the
+  // warning, whether the shell or the Approvals page asked.
+  get onCount(): () => Count {
     const g = this.#generation;
+    const none: Count = { set: () => {}, fail: () => {} };
     return () => {
-      if (g !== this.#generation) return () => {};
+      if (g !== this.#generation) return none;
       const t = ++this.#counts;
-      return (n: number) => {
-        if (g === this.#generation && t === this.#counts) this.waiting = n;
+      const last = () => g === this.#generation && t === this.#counts;
+      return {
+        set: (n) => {
+          if (!last()) return;
+          this.waiting = n;
+          this.countError = "";
+        },
+        fail: (err) => {
+          if (last()) this.countError = reason(err);
+        },
       };
     };
   }
@@ -227,6 +240,12 @@ export class MeSession {
   }
 }
 
+// Outcome hears how a kept refresh ended.
+export interface Outcome<T> {
+  kept: (list: T[]) => void;
+  failed: (err: unknown) => void;
+}
+
 // Board is a page's list: loaded on mount and on a timer, with the actions
 // taken on it. A failed refresh says so until the next one works; a failed
 // action keeps its reason through later refreshes. Each action runs under its
@@ -235,7 +254,8 @@ export class MeSession {
 // dropped, and its request let go. The page refreshes after an action whose
 // answer changes the list, and that refresh replaces any poll started before
 // it. A timer poll never replaces a refresh: it waits for it. Each read gives
-// up at its deadline and says so, and dispose lets go of the one on its way.
+// up at its deadline and says so. dispose lets go of the one on its way and
+// ends the board: no refresh starts after it.
 export class Board<T> {
   list: T[] = $state([]);
   loaded = $state(false);
@@ -246,20 +266,22 @@ export class Board<T> {
   pending: Record<string, boolean> = $state({});
   #load: (signal: AbortSignal) => Promise<T[]>;
   #lost: (err: unknown) => void;
-  #begin?: () => (list: T[]) => void;
+  #begin?: () => Outcome<T>;
   // bumped by each refresh; a refresh whose number is no longer current is
   // superseded
   #round = 0;
   // the current refresh's read, while it is on its way
   #reading: Read<T[]> | null = null;
   #deadline: number;
+  #disposed = false;
 
-  // begin, if given, is called as each refresh starts; what it returns gets
-  // the list only if that refresh's answer is kept.
+  // begin, if given, is called as each refresh starts; what it returns hears
+  // how that refresh ended, only if it was not superseded: the list, or why it
+  // failed (a 401 goes to lost instead).
   constructor(
     load: (signal: AbortSignal) => Promise<T[]>,
     lost: (err: unknown) => void,
-    begin?: () => (list: T[]) => void,
+    begin?: () => Outcome<T>,
     deadline = readDeadline,
   ) {
     this.#load = load;
@@ -285,14 +307,17 @@ export class Board<T> {
   }
 
   // dispose lets go of the refresh on its way, for a page going away; its
-  // answer is dropped.
+  // answer is dropped. The board is done: a refresh asked for later, such as
+  // the one after an action that ends once the page is gone, does nothing.
   dispose() {
+    this.#disposed = true;
     this.#round++;
     this.#reading?.release();
     this.#reading = null;
   }
 
   async refresh() {
+    if (this.#disposed) return;
     const round = ++this.#round;
     // the refresh this one replaces: its answer would be dropped anyway
     this.#reading?.release();
@@ -305,11 +330,14 @@ export class Board<T> {
       this.list = list;
       this.loaded = true;
       this.stale = "";
-      publish?.(list);
+      publish?.kept(list);
     } catch (err) {
       if (round !== this.#round) return;
       if (err instanceof Unauthorized) this.#lost(err);
-      else this.stale = reason(err);
+      else {
+        this.stale = reason(err);
+        publish?.failed(err);
+      }
     } finally {
       if (this.#reading === read) this.#reading = null;
     }

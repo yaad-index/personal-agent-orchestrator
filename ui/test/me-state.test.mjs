@@ -3,12 +3,26 @@ import test from "node:test";
 import { createServer } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 
+// load gives the test a Board and a MeSession that are disposed when it ends,
+// so a read the test leaves out does not hold its deadline timer past it.
 async function load(t) {
   const server = await createServer({ configFile: false, plugins: [svelte()], server: { middlewareMode: true, hmr: false } });
   t.after(() => server.close());
   const state = await server.ssrLoadModule("/src/lib/me.svelte.ts");
   const api = await server.ssrLoadModule("/src/lib/userApi.ts");
-  return { ...state, ...api };
+  class Board extends state.Board {
+    constructor(...args) {
+      super(...args);
+      t.after(() => this.dispose());
+    }
+  }
+  class MeSession extends state.MeSession {
+    constructor(...args) {
+      super(...args);
+      t.after(() => this.dispose());
+    }
+  }
+  return { ...state, ...api, Board, MeSession };
 }
 
 // later returns a promise and the functions that settle it, for an answer
@@ -97,7 +111,7 @@ test("a late answer for the last person reaches neither the next person's badge 
   pending[0].resolve([1, 2, 3]);
   await settle();
   assert.equal(s.waiting, 0);
-  alicesCount()(5);
+  alicesCount().set(5);
   assert.equal(s.waiting, 0);
   alicesLost(new Unauthorized());
   assert.equal(s.phase, "in");
@@ -241,7 +255,7 @@ test("only the badge count asked for last is shown", async (t) => {
   s.enter({ person: "alice" });
   // the page starts a count after the shell's, and its answer comes first
   const fromPage = s.onCount();
-  fromPage(1);
+  fromPage.set(1);
   assert.equal(s.waiting, 1);
   pending[0].resolve([1, 2, 3]);
   await settle();
@@ -268,7 +282,7 @@ test("a refresh started before a later one or before an action ended is dropped 
       return l.promise;
     },
     (err) => lost.push(err),
-    () => (list) => shown.push(list.length),
+    () => ({ kept: (list) => shown.push(list.length), failed: () => {} }),
   );
   // a poll is on its way when the person answers a question
   const poll = b.refresh();
@@ -390,6 +404,7 @@ test("the badge timer waits for the count on its way", async (t) => {
   await settle();
   s.poll();
   assert.equal(pending.length, 4);
+  s.dispose();
 });
 
 // tracked is a load that records each request with its signal, settled when
@@ -494,4 +509,77 @@ test("a page going away or a new session lets go of the reads on their way", asy
   assert.equal(counts.reqs[1].signal.aborted, true);
   await settle();
   assert.equal(s.countError, "");
+});
+
+test("the badge warning follows the count asked for last, the Approvals list's included", async (t) => {
+  const { Board, MeSession, APIError } = await load(t);
+  const counts = tracked();
+  const s = new MeSession({ session: async () => ({ person: "alice" }), signOut: async () => {}, questions: counts.load });
+  await s.check();
+  // the shell's count fails, then the Approvals page's list arrives
+  counts.reqs[0].reject(new APIError(500, "store down"));
+  await settle();
+  assert.equal(s.countError, "store down");
+  const lists = tracked();
+  const b = new Board(lists.load, () => {}, () => {
+    const c = s.onCount();
+    return { kept: (q) => c.set(q.length), failed: c.fail };
+  });
+  const first = b.refresh();
+  lists.reqs[0].resolve([{ id: "q1" }, { id: "q2" }]);
+  await first;
+  assert.equal(s.waiting, 2);
+  assert.equal(s.countError, "");
+
+  // a shell count older than the page's refresh fails late: it is dropped
+  s.count();
+  const second = b.refresh();
+  lists.reqs[1].resolve([{ id: "q1" }]);
+  await second;
+  counts.reqs[1].reject(new APIError(500, "store down"));
+  await settle();
+  assert.equal(s.waiting, 1);
+  assert.equal(s.countError, "");
+
+  // a list refresh that fails puts the warning on the tab, and keeps the count
+  const third = b.refresh();
+  lists.reqs[2].reject(new APIError(503, "node busy"));
+  await third;
+  assert.equal(b.stale, "node busy");
+  assert.equal(s.countError, "node busy");
+  assert.equal(s.waiting, 1);
+});
+
+test("a list read given up at its deadline shows the ? on the tab", async (t) => {
+  const { Board, MeSession } = await load(t);
+  const s = new MeSession({ session: async () => ({ person: "alice" }), signOut: async () => {}, questions: async () => [] });
+  await s.check();
+  await settle();
+  const lists = tracked();
+  const b = new Board(lists.load, () => {}, () => {
+    const c = s.onCount();
+    return { kept: (q) => c.set(q.length), failed: c.fail };
+  }, 20);
+  await b.refresh();
+  assert.match(s.countError, /did not answer within/);
+});
+
+test("a disposed board starts no refresh, even one asked for after an action", async (t) => {
+  const { Board } = await load(t);
+  const { reqs, load: loadList } = tracked();
+  let begun = 0;
+  const b = new Board(loadList, () => {}, () => {
+    begun++;
+    return { kept: () => {}, failed: () => {} };
+  });
+  const decision = later();
+  const acting = b.act("q1", () => decision.promise);
+  b.dispose();
+  // the decision answers after the page is gone, and the page then refreshes
+  decision.resolve();
+  assert.equal(await acting, true);
+  await b.refresh();
+  await b.poll();
+  assert.equal(reqs.length, 0);
+  assert.equal(begun, 0);
 });
