@@ -87,6 +87,7 @@ Each line of `notices.jsonl` is one JSON object:
 - `task` and `title`: the task it is about, where there is one.
 - `trigger`: the trigger it is about, where there is one.
 - `agent`: the agent it is about, such as the one working the task.
+- `actor`: the agent that made the task change, when applicable.
 - `owner`: the owner of the task or trigger.
 - `text`: the notice's text as chat shows it, its label included, without the `(pao)(level):` mark before it: the level is in `level`.
 
@@ -165,3 +166,16 @@ one slot until removed, including a stopped agent that can restart. Recovery
 keeps existing reservations even above a lowered limit. A full account
 refuses new launches without using a task retry. The task-waiting reason
 names the account and any stopped agents holding slots. Priority and budget still govern task dispatch.
+
+## Following notices from an agent
+
+A [user log hook](tags.md#log-hooks) sends an agent batches of new records
+from its owner's operational folder. The hook has its own minimum level.
+For example, an agent can receive warnings even if the person receives
+only errors in chat. The hook leaves chat routing and retention unchanged.
+
+The node skips the agent's own entries. A task notice can identify both
+the assigned agent (`agent`) and the agent that acted (`actor`), for
+example when another agent edits the task. Neither gets that entry back.
+An agent that owns the task (`owner=agent:<name>`) also skips the entry.
+Node hooks require an admin owner and follow the node log instead.

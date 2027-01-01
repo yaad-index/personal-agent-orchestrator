@@ -1541,6 +1541,14 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	go triggers.Run(budgetCtx, triggerEvery)
 	go skillsRef.run(budgetCtx)
+	hooks := &logHooks{orch: orch, agents: reg.All, carried: carried, person: tagPolicy.Person, send: func(ctx context.Context, a registry.AgentView, m core.Message) {
+		if attempted, err := router.DeliverIfRunning(ctx, a, m); err != nil {
+			slog.Warn("log hook delivery failed", "agent", a.Profile.Name, "error", err)
+		} else if !attempted {
+			slog.Debug("log hook batch skipped during restart, stop or agent change", "agent", a.Profile.Name)
+		}
+	}}
+	go hooks.run(budgetCtx)
 	slog.Info("pao serving", "node", cfg.Orchestrator.Node, "listen", ln.Addr().String(), "agents", len(reg.All()))
 	// The node also updates its own build itself, outside any agent's
 	// confinement (#952). Once the node serves and has reported any update

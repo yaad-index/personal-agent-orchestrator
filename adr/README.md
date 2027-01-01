@@ -134,6 +134,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0158 — Mount paths in tag environment variables and skills](0158-mount-paths-in-tag-env-and-skills.md) (#1106)
 - [0159 — The operator can send files from the Agents page](0159-ui-inbox.md) (amends 0005 and 0047, #1104)
 - [0160 — People see their own agents and use held tags](0160-person-access-by-tag.md) (amends 0012, 0046, 0065, 0068, 0078, 0084, 0092, 0101 and 0121, #1118)
+- [0161 — Tags carry hooks on node streams](0161-tag-hooks.md) (#1149, #1150)
 
 ## Withdrawn
 

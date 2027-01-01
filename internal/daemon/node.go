@@ -331,6 +331,9 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			b.TaskAdmin = def.TaskAdmin
 			b.Node = def.Node
 			b.AdminOnly = def.IsAdminOnly()
+			if h := def.Hooks.Logs; h != nil {
+				b.Hooks = []string{"Logs · " + h.Scope + " · " + h.Level + " and above"}
+			}
 			b.Tools = append(b.Tools, def.Tools...)
 			for _, t := range def.Tools {
 				// a configuration naming a tool nothing offers is refused at load

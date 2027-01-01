@@ -128,6 +128,7 @@ var NoticeKindLevels = map[string]NoticeLevel{
 // Notice is what a notice of pao's is about, beside its text: its level, its
 // kind, and the task, trigger, agent and owner it concerns, where it has one.
 type Notice struct {
+	Actor   string // Agent that acted, which can differ from the task assignee.
 	Level   NoticeLevel
 	Kind    string
 	Task    string

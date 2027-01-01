@@ -203,3 +203,11 @@ func TestAPauseTellsTheOwnerAndTheOperatorOnceEach(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "agent:boss: Task "+agents.ID+" (Weekly report): resumed by operator, to be dispatched again.", n.all()[1])
 }
+
+func TestTaskNoticeSeparatesActorFromAssignee(t *testing.T) {
+	var got core.Notice
+	s := Service{Notify: func(_ context.Context, _ string, n core.Notice, _ string) { got = n }}
+	s.notify(t.Context(), Task{Owner: "operator", Assignee: "worker"}, "agent:editor", core.NoticeTaskComment, "edited")
+	require.Equal(t, "editor", got.Actor)
+	require.Equal(t, "worker", got.Agent)
+}

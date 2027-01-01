@@ -117,6 +117,8 @@ type BundleJSON struct {
 	// Node is the node management level the tag gives (ADR-0137): "admin",
 	// "root", or empty for neither.
 	Node string `json:"node,omitempty"`
+	// Hooks contains one display string per hook.
+	Hooks []string `json:"hooks,omitempty"`
 	// AdminOnly includes restrictions implied by either node tier.
 	AdminOnly bool `json:"admin_only,omitempty"`
 }

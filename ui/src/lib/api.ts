@@ -304,6 +304,7 @@ export interface Bundle {
   loopback?: boolean;
   task_admin?: boolean;
   node?: string;
+  hooks?: string[];
   admin_only?: boolean;
 }
 

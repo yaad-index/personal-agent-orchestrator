@@ -279,6 +279,7 @@ func TestEveryBundleFieldIsShownOnTheTag(t *testing.T) {
 		"TaskAdmin":   "task_admin",
 		"Node":        "node",
 		"AdminOnly":   "admin_only",
+		"Hooks":       "hooks",
 		"Mode":        "mode",
 		"SSH":         "ssh",
 		"Mounts":      "mounts",
@@ -292,4 +293,13 @@ func TestEveryBundleFieldIsShownOnTheTag(t *testing.T) {
 		_, ok := shown[ty.Field(i).Name]
 		assert.True(t, ok, "config.Bundle.%s is not shown on the tag: add it to BundleJSON and the tag dialog", ty.Field(i).Name)
 	}
+}
+
+func TestNodeLogHookIsShownAsAdminOnly(t *testing.T) {
+	o := config.Orchestrator{Tags: map[string]config.Bundle{
+		"watch": {Hooks: config.TagHooks{Logs: &config.LogHook{Level: "warn", Scope: "node"}}},
+	}}
+	b := bundlesByName(t, o, nil, nil)["watch"]
+	assert.True(t, b.AdminOnly)
+	assert.Equal(t, []string{"Logs · node · warn and above"}, b.Hooks)
 }
