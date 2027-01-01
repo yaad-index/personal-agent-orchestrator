@@ -339,8 +339,6 @@ func (m *Manager) authorize(ctx context.Context, who access.Subject, action acce
 	return nil
 }
 
-// denied refuses the operator's own act only where a deny rule refuses it
-// (ADR-0062 point 5): the operator is not asked.
 // launchDetail is what a deny rule reads of a launch from profile of the
 // agent named name carrying the tags the caller asked for. Spawn adds the
 // seed and checkout; Launchable decides on this much.
@@ -357,6 +355,8 @@ func (m *Manager) deniedLaunch(detail map[string]string) error {
 	return m.denied("pao."+string(access.Spawn), detail)
 }
 
+// denied refuses the operator's own act only where a deny rule refuses it
+// (ADR-0062 point 5): the operator is not asked.
 func (m *Manager) denied(tool string, detail map[string]string) error {
 	if m.Gate == nil {
 		return nil
@@ -1044,7 +1044,9 @@ func (m *Manager) Launchable(who access.Subject) (func(profile string) bool, err
 // the tags they hold, never on a grant naming an agent (ADR-0160), so a
 // person holding no tag is offered no profile, nor one a deny rule refuses
 // their launch from, as Spawn checks deny rules for a person too. The
-// operator may launch from every profile in set.
+// operator is offered every profile in set: a deny rule is not checked for
+// the operator here, so one on a profile still refuses the operator's launch
+// at Spawn.
 func (m *Manager) LaunchableIn(who access.Subject, set *launch.Set) func(profile string) bool {
 	none := func(string) bool { return false }
 	if set == nil {
