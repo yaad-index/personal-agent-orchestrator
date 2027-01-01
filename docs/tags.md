@@ -2,6 +2,23 @@
 
 A tag is how pao gives an agent anything: tools, skills, folders, a memory folder, hosts to reach, danger groups and a mode. An agent carries tags, and a person holds them. This page is what a tag carries and who may put one on an agent, and how the servers a tag's tools come from are set up.
 
+## Who can give and receive tags
+
+The configured node owner and anyone with the operator flag in People are admins.
+An admin holds every tag. Other people hold only the tags listed in their person record.
+An admin can give an ordinary tag to any agent, even if its owner does not hold it.
+
+Tags with `node: admin` or `node: root` require an admin owner. Set
+`admin_only: true` on any other tag to apply the same restriction. The Tags
+page marks these tags **admin-only**. Even an admin cannot give one to an
+agent owned by a non-admin. This applies at launch (including the profile tag
+and task one-offs), when changing an agent’s tags, and to task tags.
+
+These checks run only on entry. Changing a tag definition or removing the
+operator flag does not revoke tags on running agents. Restoring an agent
+after restart also skips this check. A tag change checks the entire resulting
+set, so remove any newly restricted tags in the same change or beforehand.
+
 ## Tags: what each tool belongs to
 
 A tag is a bundle of capability, defined once in `pao.yaml` (ADR-0065): the tools it carries, and the danger groups that come with them (ADR-0114).
@@ -17,6 +34,7 @@ mcp_upstreams:
 
 tags:
   ha:
+    admin_only: true  # Optional. Both node: admin and node: root imply this.
     tools: [ha__HassTurnOn, ha__HassTurnOff, ha__GetLiveContext]
     groups:
       fridge:

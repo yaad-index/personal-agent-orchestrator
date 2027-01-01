@@ -308,6 +308,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			b.Loopback = def.Loopback
 			b.TaskAdmin = def.TaskAdmin
 			b.Node = def.Node
+			b.AdminOnly = def.IsAdminOnly()
 			b.Tools = append(b.Tools, def.Tools...)
 			for _, t := range def.Tools {
 				// a configuration naming a tool nothing offers is refused at load

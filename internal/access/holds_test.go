@@ -35,3 +35,10 @@ func TestAnAgentHoldsATagOnlyWhenItCarriesItAndIsGrantedIt(t *testing.T) {
 	assert.False(t, Holder{Auth: Matrix{Grants: gs}}.Holds(Agent("a"), Spawn, "ha"), "no carried tags known: closed")
 	assert.False(t, h.Holds(Subject{}, Spawn, "ha"), "nobody holds nothing")
 }
+
+func TestPeopleHoldOnlyTheirTagsUnlessAdmin(t *testing.T) {
+	h := Holder{Policy: TagPolicy{Person: func(name string) (bool, []string) { return name == "admin", []string{"books"} }}}
+	assert.True(t, h.Holds(Person("admin"), Spawn, "other"))
+	assert.True(t, h.Holds(Person("reader"), Spawn, "books"))
+	assert.False(t, h.Holds(Person("reader"), Route, "other"))
+}

@@ -42,7 +42,8 @@ type Gate interface {
 // the access matrix decides who may create a task for which tags and who may
 // see one, and the gate judges an agent's request (ADR-0016 point 4).
 type Service struct {
-	Resolve ResolveAgent
+	TagPolicy access.TagPolicy
+	Resolve   ResolveAgent
 	// AgentOwner resolves an agent to its user subject, or empty if unknown.
 	AgentOwner func(string) string
 	// Acceptance tracks decisions on agent-made tasks. Calls are serialized
@@ -211,6 +212,13 @@ func (s *Service) create(ctx context.Context, who access.Subject, n New, fired *
 		return Task{}, err
 	}
 
+	owner, err := access.ParseSubject(t.Owner)
+	if err != nil {
+		return Task{}, err
+	}
+	if tag, blocked := s.restricted(owner, t.Tags); blocked {
+		return Task{}, creationRefusal(fmt.Sprintf("tag %q requires an admin owner", tag))
+	}
 	if err := s.checkCreationTags(who, t.Tags); err != nil {
 		return Task{}, err
 	}
@@ -627,19 +635,24 @@ func (s *Service) cancel(ctx context.Context, who access.Subject, id, reason str
 // holds every tag; an agent holds one it both carries and is granted by tag,
 // to route to every agent carrying it. Each tag is decided on its own.
 func (s *Service) unheld(who access.Subject, tags []string) (string, bool) {
-	return access.Holder{Auth: s.Auth, Carries: s.Carries}.Unheld(who, access.Route, tags)
+	if tag, blocked := s.restricted(who, tags); blocked {
+		return tag, true
+	}
+	return access.Holder{Policy: s.TagPolicy, Auth: s.Auth, Carries: s.Carries}.Unheld(who, access.Route, tags)
 }
 
 // Unauthorized reports a tag of t its owner no longer holds, read afresh, and
 // whether there is one: a task is no stronger than its owner at dispatch, as
 // at creation (ADR-0060 point 3). An owner that is not a subject holds none.
 func (s *Service) Unauthorized(t Task) (string, bool) {
-	if t.Grantor != "" {
-		return "", false
-	}
 	owner, err := access.ParseSubject(t.Owner)
 	if err != nil {
 		return "", true
+	}
+	if t.Grantor != "" {
+		// Standing grants survive changes to the grantor, but the owner
+		// must still be eligible for every admin-only tag.
+		return s.restricted(owner, t.Tags)
 	}
 	return s.unheld(owner, t.Tags)
 }

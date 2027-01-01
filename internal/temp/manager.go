@@ -106,6 +106,7 @@ type Surface func(ctx context.Context, who access.Subject, text string)
 // Manager spawns and kills agents. All fields but Auth, Follow,
 // Surface, Locate and Now are required.
 type Manager struct {
+	TagPolicy access.TagPolicy
 	MaxAgents func(string) uint
 	admission sync.Mutex
 	Registry  *registry.Registry
@@ -142,7 +143,8 @@ type Manager struct {
 	// for, so the user of every agent the operator spawns unless the spawn
 	// names another (ADR-0078). Nil, or empty, is no owner set.
 	NodeOwner func() string
-	// CheckOutput verifies a task's output destination at launch and adoption.
+	// CheckOutput verifies output at launch for tasks and direct person launches.
+	// Only tasks repeat the check when rebinding after a restart.
 	CheckOutput func(user, channel string) error
 	// Person reports whether name is a person on the node, one an agent may
 	// belong to. Nil knows no one.
@@ -207,7 +209,7 @@ type SpawnRequest struct {
 	Tags []string
 	// User names the person the agent belongs to. Only the operator names
 	// one; empty is found from who launches it: the node's owner for the
-	// operator, its own user for an agent (ADR-0078).
+	// operator, the caller for a person, its own user for an agent (ADR-0078).
 	User string
 	// TakeOver lets the operator's launch take a channel that has an agent:
 	// the launched agent answers there until it ends, and the channel's agent
@@ -296,14 +298,14 @@ func (m *Manager) lockFor(name string) *sync.Mutex {
 	return l
 }
 
-// authorize decides whether who may do action on res. Both the operator and an
-// agent need the access matrix to allow it; an agent then needs the approval gate
-// to approve it, while the operator's own act is not asked of anyone, only
+// authorize decides whether who may do action on res. All callers here
+// need the access matrix to allow it; an agent then needs the approval gate
+// to approve it, while a human's act is not asked of anyone, only
 // refused by a deny rule (ADR-0062 point 5). A refusal by the matrix reads as an
 // agent that does not exist; anything else, including a missing gate for an
 // agent, is a refusal.
 func (m *Manager) authorize(ctx context.Context, who access.Subject, action access.Action, res access.Resource, detail map[string]string) error {
-	if who.Kind == access.KindOperator {
+	if who.Kind == access.KindOperator || (who.Kind == access.KindPerson && action == access.Spawn) {
 		if !access.Allowed(m.Auth, who, action, res) {
 			return ErrNotFound
 		}
@@ -430,8 +432,19 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 			authz = withProfileTag(carried, rec.Name)
 		}
 	}
-	if _, missing := (access.Holder{Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, authz); missing {
+	if _, missing := (access.Holder{Policy: m.TagPolicy, Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, authz); missing {
 		return core.Profile{}, ErrNotFound
+	}
+	// Check access before revealing owner details, then recheck at the gate.
+	if req.Requester.Kind != access.KindOperator && !access.Allowed(m.Auth, req.Requester, access.Spawn, access.AgentResource(name, authz)) {
+		return core.Profile{}, ErrNotFound
+	}
+	user, err := m.userFor(req)
+	if err != nil {
+		return core.Profile{}, err
+	}
+	if tag, blocked := m.TagPolicy.Restricted(user, withProfileTag(carried, rec.Name)); blocked {
+		return core.Profile{}, fmt.Errorf("%w: tag %q requires an admin owner", ErrBadRequest, tag)
 	}
 	detail := map[string]string{"profile": rec.Name, "agent": name}
 	if len(carried) > 0 {
@@ -444,8 +457,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		detail["checkout"] = req.Checkout
 	}
 	if req.Requester.Kind == access.KindOperator {
-		// The operator holds every tag (ADR-0068 point 4); only a deny
-		// rule refuses its launch.
+		// The operator holds every tag for a launch (ADR-0068 point 4).
 		if err := m.denied("pao."+string(access.Spawn), detail); err != nil {
 			return core.Profile{}, err
 		}
@@ -457,11 +469,7 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if err != nil {
 		return core.Profile{}, err
 	}
-	user, err := m.userFor(req)
-	if err != nil {
-		return core.Profile{}, err
-	}
-	if req.OneOff && channel != "local" && m.CheckOutput != nil {
+	if (req.OneOff || req.Requester.Kind == access.KindPerson) && channel != "local" && m.CheckOutput != nil {
 		if err := m.CheckOutput(user, channel); err != nil {
 			return core.Profile{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
 		}
@@ -619,10 +627,16 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 // userFor is the user a spawned agent belongs to: every agent belongs to one,
 // found up the chain of who launched it (ADR-0078). An agent passes on its own
 // user. The operator acts for the node's owner, or for a person on the node a
-// spawn names. A spawn no user can be found for is refused.
+// spawn names. A person launches only for themselves and names no user.
+// A spawn no user can be found for is refused.
 func (m *Manager) userFor(req SpawnRequest) (string, error) {
 	person := func(name string) bool { return name != "" && m.Person != nil && m.Person(name) }
 	switch req.Requester.Kind {
+	case access.KindPerson:
+		if req.User != "" || !person(req.Requester.Name) {
+			return "", fmt.Errorf("%w: a registered person may launch only for themselves without naming a user", ErrBadRequest)
+		}
+		return req.Requester.Name, nil
 	case access.KindAgent:
 		if req.User != "" {
 			return "", fmt.Errorf("%w: an agent's spawn belongs to the agent's own user, and names none", ErrBadRequest)

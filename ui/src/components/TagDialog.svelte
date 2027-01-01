@@ -92,6 +92,7 @@
       <p class="text-sm opacity-70">Not set up in this node's configuration, so it gives nothing.</p>
     {:else}
       <div class="flex flex-col gap-2 overflow-y-auto">
+        {#if b.admin_only}<p class="text-sm font-medium">Admin-only · Only agents owned by an admin can carry this tag.</p>{/if}
         {#if b.mode || b.sandbox || b.loopback || b.task_admin || b.node}
           <div class="flex flex-col gap-1 rounded-box border border-base-300 px-4 py-2.5 text-sm">
             {#if b.mode}<div><span class="font-medium">Permission mode</span> <code class="rounded-field bg-base-200 px-1.5">{b.mode}</code> <span class="text-xs opacity-60">at most this permissive, whatever else the agent carries</span></div>{/if}

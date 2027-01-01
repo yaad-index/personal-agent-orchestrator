@@ -91,6 +91,44 @@ func TestRetagKeepsTheTagsARestartTakesBack(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestRestoreKeepsOwnerWhenBookWriteFails(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	b := withBook(t, e)
+	require.NoError(t, b.put(Record{Profile: core.Profile{Name: "tmp-a"}, Info: registry.TempInfo{Profile: "researcher"}}))
+	b.path = t.TempDir() // A directory cannot be replaced by the book file.
+	p, ok, err := e.m.Restore("tmp-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, e.m.NodeOwner(), p.User)
+}
+
+func TestRestoreRecordsNodeOwnerForOwnerlessAgent(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	b := withBook(t, e)
+	require.NoError(t, b.put(Record{Profile: core.Profile{Name: "tmp-a"}, Info: registry.TempInfo{Profile: "researcher"}}))
+	p, ok, err := e.m.Restore("tmp-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "alice", p.User)
+	rec, ok := reload(t, b).get("tmp-a")
+	require.True(t, ok)
+	assert.Equal(t, "alice", rec.Profile.User)
+}
+
+func TestRestoreWithoutNodeOwner(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	e.m.NodeOwner = func() string { return "" }
+	b := withBook(t, e)
+	require.NoError(t, b.put(Record{Profile: core.Profile{Name: "tmp-a"}, Info: registry.TempInfo{Profile: "researcher"}}))
+	p, ok, err := e.m.Restore("tmp-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Empty(t, p.User)
+	rec, ok := reload(t, b).get("tmp-a")
+	require.True(t, ok)
+	assert.Empty(t, rec.Profile.User)
+}
+
 func TestRestoreRegistersTheRecordedAgentAsItWas(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)

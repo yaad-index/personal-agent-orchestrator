@@ -237,7 +237,7 @@ func (m *Manager) Restore(name string) (p core.Profile, ok bool, err error) {
 	if rec.Cleanup {
 		return core.Profile{}, false, errors.New("profile cleanup pending")
 	}
-	if err := m.restoreLogin(&rec); err != nil {
+	if err := m.restoreProfile(&rec); err != nil {
 		return core.Profile{}, false, err
 	}
 	if err := m.Registry.AddTemp(rec.Profile, rec.Info); err != nil {
@@ -271,7 +271,7 @@ func (m *Manager) RestoreStopped(ctx context.Context) []string {
 		}
 		lock := m.lockFor(name)
 		lock.Lock()
-		err := m.restoreLogin(&rec)
+		err := m.restoreProfile(&rec)
 		if err == nil {
 			err = m.Registry.AddTemp(rec.Profile, rec.Info)
 		}
@@ -383,8 +383,18 @@ func (m *Manager) Left(ctx context.Context) ([]Left, error) {
 	return out, nil
 }
 
-func (m *Manager) restoreLogin(rec *Record) error {
+func (m *Manager) restoreProfile(rec *Record) error {
 	p := &rec.Profile
+	// Resolve a missing owner once so later node owner changes cannot
+	// transfer an existing agent.
+	if p.User == "" && m.NodeOwner != nil {
+		if owner := m.NodeOwner(); owner != "" {
+			p.User = owner
+			if err := m.Book.put(*rec); err != nil {
+				slog.Warn("could not save restored agent owner", "agent", p.Name, "error", err)
+			}
+		}
+	}
 	if !p.ProvisionedLogin {
 		return nil
 	}

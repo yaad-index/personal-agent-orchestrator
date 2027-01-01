@@ -872,7 +872,7 @@ func TestAMalformedTagIsABadRequest(t *testing.T) {
 	}
 }
 
-func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
+func TestADenyRuleRefusesMatchingHumanLaunches(t *testing.T) {
 	pol, err := gate.LoadPolicy(filepath.Join(t.TempDir(), "policy.json"),
 		gate.Rule{Tool: "pao." + string(access.Spawn), Match: `"agent":"forbidden"`, Effect: gate.EffectDeny})
 	require.NoError(t, err)
@@ -885,6 +885,9 @@ func TestADenyRuleRefusesTheOperatorsSpawnAndOnlyThatOne(t *testing.T) {
 	assert.Contains(t, err.Error(), "denied by policy")
 	assert.Empty(t, e.spawned())
 
+	e.m.Auth = personGrant("forbidden")
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "forbidden", Requester: access.Person("carol")})
+	require.ErrorIs(t, err, ErrDenied)
 	e.spawn(t, "allowed")
 	assert.Len(t, e.spawned(), 1, "a spawn no deny matches goes through unasked, as before")
 }
@@ -1024,6 +1027,63 @@ func TestEveryAgentTheOperatorSpawnsBelongsToTheNodesOwnerOrTheUserItNames(t *te
 	p, err = spawn("d", "carol")
 	require.NoError(t, err, "a named user needs no owner")
 	assert.Equal(t, "carol", p.User)
+}
+
+func personGrant(name string) access.Matrix {
+	return access.Matrix{Grants: grantsOf{{Subject: access.Person("carol"), Kind: access.ResourceAgent, Name: name}}}
+}
+
+func TestPersonLaunchRestrictions(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	req := SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Person("carol")}
+	e.m.Auth = access.Matrix{}
+	_, err := e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	e.m.Auth = personGrant(req.Name)
+	req.Tags = []string{"night"}
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrNotFound)
+	req.Tags = nil
+	e.m.Undefined = func([]string) (string, bool) { return "", false }
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	e.m.Undefined = nil
+	e.channels.names = append(e.channels.names, "private")
+	req.Channel = "private"
+	e.m.CheckOutput = func(user, channel string) error {
+		assert.Equal(t, req.Requester.Name, user)
+		assert.Equal(t, req.Channel, channel)
+		return errors.New("channel belongs to another person")
+	}
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorContains(t, err, "channel belongs to another person")
+	assert.Empty(t, e.spawned())
+}
+
+func TestPersonOwnsTheirLaunch(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	req := SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Person("carol")}
+	e.m.Auth = personGrant(req.Name)
+	p, err := e.m.Spawn(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, "carol", p.User)
+	v, ok := e.reg.TempOf("a")
+	require.True(t, ok)
+	assert.Equal(t, "carol", v.Profile.User)
+	assert.Equal(t, "person:carol", v.Info.Launcher)
+
+	req.Name, req.User = "b", "alice"
+	e.m.Auth = personGrant(req.Name)
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrBadRequest)
+	req.User, req.Requester = "", access.Person("unknown")
+	e.m.Auth = access.Matrix{Grants: grantsOf{{Subject: req.Requester, Kind: access.ResourceAgent, Name: req.Name}}}
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrBadRequest)
+	_, ok = e.reg.TempOf("b")
+	assert.False(t, ok)
 }
 
 func TestAnAgentPassesItsOwnUserToTheAgentsItSpawns(t *testing.T) {
@@ -1530,4 +1590,28 @@ func TestAnUndefinedRequestedTagIsStillRefusedAndTheProfileTagNeedsNoDefinition(
 	p, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "b", Tags: []string{"research"}, Requester: access.Operator})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"research", "researcher"}, p.Tags, "the profile's own tag is not one the caller named")
+}
+
+func TestLaunchChecksTagAgainstOwner(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	e.m.TagPolicy = access.TagPolicy{
+		Person:    func(name string) (bool, []string) { return name == "alice", []string{"node"} },
+		AdminOnly: func(tag string) bool { return tag == "node" },
+	}
+	req := SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Operator, User: "carol", Tags: []string{"node"}}
+	for _, req.OneOff = range []bool{false, true} {
+		_, err := e.m.Spawn(t.Context(), req)
+		require.ErrorContains(t, err, "requires an admin owner")
+	}
+	req.OneOff = false
+	req.User, req.Requester = "", access.Person("carol")
+	req.Tags = []string{"ordinary"}
+	_, err := e.m.Spawn(t.Context(), req)
+	require.ErrorIs(t, err, ErrNotFound)
+	req.User, req.Requester = "carol", access.Operator
+	_, err = e.m.Spawn(t.Context(), req)
+	require.NoError(t, err)
+	req.User, req.Name, req.Tags = "alice", "b", []string{"node"}
+	_, err = e.m.Spawn(t.Context(), req)
+	require.NoError(t, err)
 }

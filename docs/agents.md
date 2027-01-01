@@ -17,7 +17,11 @@ transcript:
   format: claude-code
 ```
 
-An agent is an instance of a profile, made when it is started: `pao spawn claude-code-sonnet --name notes --tag home`. What is its own is given then, never written in a file: its name (generated from the profile's if you give none), its tags, its person (the node's `owner` unless you name one), its channel and its mode. Configuration names no agent (ADR-0146).
+An agent is an instance of a profile, made when it is started: `pao spawn claude-code-sonnet --name notes --tag home`. What is its own is given then, never written in a file: its name (generated from the profile's if you give none), its tags, its owner, its channel and its mode. Configuration names no agent (ADR-0146).
+
+An operator launch belongs to the node's `owner` unless `--user` names another person. An agent passes its owner to any agent it launches. When pao restores an ownerless record, it saves the node's owner if configured. Otherwise the agent still restores without an owner. Changing the node's owner leaves recorded owners in place.
+
+The internal launch manager also accepts a registered person as the caller. That person owns the agent and needs a grant for its name. People hold no tags, so the profile must have no registry tag and the request cannot add tags. The current launch interfaces do not submit requests as a person.
 
 pao keeps each agent's record in its state directory, so an agent outlives a pao restart: a live session is taken back, and one whose session is gone is taken back stopped, with its working directory kept, and starts at its next message ([running.md](running.md#what-a-restart-keeps-and-what-it-doesnt)). A change to its mode or tags while it runs is kept in that record. `pao agent stop` and `pao agent start` stop and start it, keeping its working directory; `pao kill` ends it and keeps what its working directory holds as a harvest. A task's one-off is ended only, by its task or by `pao kill`.
 
