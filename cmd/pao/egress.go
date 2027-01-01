@@ -13,6 +13,8 @@ import (
 type EgressExecCmd struct {
 	PrivateHome string   `help:"Masked home to back with the private session directory."`
 	Socket      string   `required:"" help:"The egress proxy's socket."`
+	Tmp         string   `help:"A host directory mounted over /tmp."`
+	ShmSize     int64    `name:"shm-size" help:"Size in bytes of a private tmpfs over /dev/shm."`
 	Mask        []string `sep:"none" help:"A host path the command does not see; repeat for more."`
 	Keep        []string `sep:"none" help:"A path kept visible inside a masked one; repeat for more."`
 	ReadOnly    []string `name:"read-only" sep:"none" help:"A path kept visible but not writable; repeat for more."`
@@ -34,7 +36,7 @@ func (c EgressExecCmd) Run() error {
 	if len(command) == 0 {
 		return errors.New("egress-exec: no command")
 	}
-	spec := confine.Spec{Home: c.PrivateHome, Socket: c.Socket, Mask: c.Mask, Keep: c.Keep, ReadOnly: c.ReadOnly, Hide: c.Hide, PidFile: c.PidFile, Command: command}
+	spec := confine.Spec{Home: c.PrivateHome, Socket: c.Socket, Tmp: c.Tmp, ShmSize: c.ShmSize, Mask: c.Mask, Keep: c.Keep, ReadOnly: c.ReadOnly, Hide: c.Hide, PidFile: c.PidFile, Command: command}
 	for _, v := range c.Place {
 		pl, err := confine.ParsePlace(v)
 		if err != nil {

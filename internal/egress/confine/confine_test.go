@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -76,6 +77,43 @@ func inside(act string) int {
 		_, _ = fmt.Fprintln(c, "ping")
 		line, err := bufio.NewReader(c).ReadString('\n')
 		return check(err == nil && line == "pong\n", "forward answered %q, %v", line, err)
+	case "private-tmp":
+		// The host's /tmp and /dev/shm do not show; what is written to them
+		// lands in the command's own; a kept path and pao's socket under the
+		// host's /tmp still resolve.
+		for _, p := range []string{os.Getenv("HOST_TMP_MARK"), os.Getenv("HOST_SHM_MARK")} {
+			if p == "" {
+				continue
+			}
+			if _, err := os.Stat(p); err == nil {
+				return check(false, "%s, the host's, is visible", p)
+			}
+		}
+		// Exclusive creation under a name of this run's own: a host file
+		// left by anything else can neither fail the check nor be written.
+		name := os.Getenv("INSIDE_NAME")
+		if err := writeNew(filepath.Join("/tmp", name), "in"); err != nil {
+			return check(false, "write /tmp: %v", err)
+		}
+		var st unix.Statfs_t
+		if want, _ := strconv.ParseInt(os.Getenv("SHM_SIZE"), 10, 64); want > 0 {
+			if err := writeNew(filepath.Join("/dev/shm", name), "in"); err != nil {
+				return check(false, "write /dev/shm: %v", err)
+			}
+			if err := unix.Statfs("/dev/shm", &st); err != nil {
+				return check(false, "statfs /dev/shm: %v", err)
+			}
+			if st.Type != unix.TMPFS_MAGIC || int64(st.Blocks)*st.Bsize != want {
+				return check(false, "/dev/shm is type %x of %d bytes, want a tmpfs of %d", st.Type, int64(st.Blocks)*st.Bsize, want)
+			}
+		}
+		if err := unix.Statfs("/tmp", &st); err != nil || st.Flags&unix.ST_NOSUID == 0 || st.Flags&unix.ST_NODEV == 0 {
+			return check(false, "/tmp is not nosuid and nodev: flags %x, %v", st.Flags, err)
+		}
+		if b, err := os.ReadFile(os.Getenv("KEPT_FILE")); err != nil || string(b) != "kept" {
+			return check(false, "a kept file under the host's /tmp reads %q, %v", b, err)
+		}
+		return inside("bridge")
 	case "kept":
 		if _, err := os.Stat(os.Getenv("HIDDEN_FILE")); err == nil {
 			return check(false, "a file in the masked dir that is not kept is visible")
@@ -664,4 +702,100 @@ func TestAMountIsTakenBackWhileTheCommandRuns(t *testing.T) {
 	assert.Equal(t, "w", string(b), "the write before went to the folder itself")
 
 	assert.ErrorContains(t, Unmount(0, held), "no namespace to enter")
+}
+
+// A confined command given a temp folder has it as its /tmp, and a private
+// capped tmpfs as its /dev/shm: nothing of the host's shows, nothing it
+// writes there reaches the host's, and what pao keeps for it under the host's
+// /tmp, its proxy's socket among it, still resolves (#1153).
+func TestAPrivateTmpAndDevShm(t *testing.T) {
+	self := available(t)
+	// What pao keeps for the command, here under the host's /tmp, as a node
+	// whose state folder is there would have it. The namespace probe does
+	// not need the host's /tmp, so its absence is a skip, not a failure.
+	if st, err := os.Stat("/tmp"); err != nil || !st.IsDir() {
+		t.Skipf("the fixture needs the host's /tmp: %v", err)
+	}
+	hostSide, err := os.MkdirTemp("/tmp", "pao-confine-")
+	if err != nil {
+		t.Skipf("the fixture cannot use the host's /tmp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(hostSide) })
+	// Names of this run's own for what the command writes and for the
+	// missing mask, so no host file of a fixed name can be hit.
+	name := filepath.Base(hostSide)
+	sockDir := filepath.Join(hostSide, "egress")
+	require.NoError(t, os.Mkdir(sockDir, 0o700))
+	sock := filepath.Join(sockDir, "p.sock")
+	ln, err := net.Listen("unix", sock)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				if _, err := bufio.NewReader(c).ReadString('\n'); err == nil {
+					_, _ = fmt.Fprintln(c, "pong")
+				}
+			}()
+		}
+	}()
+	kept := filepath.Join(hostSide, "work")
+	require.NoError(t, os.Mkdir(kept, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(kept, "f"), []byte("kept"), 0o600))
+	hostMark := filepath.Join(hostSide, "host-only")
+	require.NoError(t, os.WriteFile(hostMark, nil, 0o600))
+	// /dev/shm is checked only where the host has one, as privateShm mounts
+	// one only there.
+	var shmMark string
+	var size int64
+	if st, err := os.Stat("/dev/shm"); err == nil && st.IsDir() {
+		size = 8 << 20
+		if f, err := os.CreateTemp("/dev/shm", "pao-confine-"); err == nil {
+			shmMark = f.Name()
+			_ = f.Close()
+			t.Cleanup(func() { _ = os.Remove(shmMark) })
+		}
+	}
+
+	own := t.TempDir()
+	missing := filepath.Join("/tmp", name+"-missing")
+	spec := Spec{Socket: sock, Tmp: own, ShmSize: size,
+		// pao masks its state folder and its tmux socket folder, here under
+		// the host's /tmp: the private /tmp hides them already.
+		Mask: []string{hostSide, missing},
+		Keep: []string{kept},
+		// The test binary, the command here, is built under the host's /tmp.
+		ReadOnly: []string{sockDir, filepath.Dir(self)}}
+	// setup returns to the working directory last; the checkout may sit
+	// under the host's /tmp, out of sight, so start from a kept folder.
+	t.Chdir(kept)
+	require.Equal(t, 0, run(t, self, spec, "private-tmp",
+		"HOST_TMP_MARK="+hostMark, "HOST_SHM_MARK="+shmMark, "KEPT_FILE="+filepath.Join(kept, "f"),
+		"SHM_SIZE="+strconv.FormatInt(size, 10), "INSIDE_NAME="+name+"-inside"))
+
+	b, err := os.ReadFile(filepath.Join(own, name+"-inside"))
+	require.NoError(t, err, "what it wrote to /tmp is in its temp folder")
+	assert.Equal(t, "in", string(b))
+	for _, p := range []string{filepath.Join("/tmp", name+"-inside"), filepath.Join("/dev/shm", name+"-inside"), missing} {
+		_, err := os.Lstat(p)
+		assert.ErrorIs(t, err, fs.ErrNotExist, "%s must not reach the host's", p)
+	}
+}
+
+// writeNew writes data to a file that must not exist yet.
+func writeNew(path, data string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }

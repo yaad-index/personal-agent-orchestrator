@@ -37,6 +37,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -293,13 +294,28 @@ func setup(s Spec) (err error) {
 		}
 		keeps = append(keeps, held{path: at[i], fd: fd, dir: st.Mode&unix.S_IFMT == unix.S_IFDIR, readOnly: readOnly[i], place: i >= len(s.Keep)+len(s.ReadOnly)})
 	}
+	// The command's own /tmp and /dev/shm go in before the masks: nothing of
+	// the host's /tmp shows under its own, so a mask there has nothing left
+	// to hide, and a kept path there is put back from its handle (#1153).
+	masks := s.Mask
+	if s.Tmp != "" {
+		if err := privateTmp(s.Tmp); err != nil {
+			return fmt.Errorf("private /tmp: %w", err)
+		}
+		masks = outsideTmp(s.Mask)
+	}
+	if s.ShmSize > 0 {
+		if err := privateShm(s.ShmSize); err != nil {
+			return fmt.Errorf("private /dev/shm: %w", err)
+		}
+	}
 	// A masked path that does not exist yet must not show if it is made
 	// while the command runs, so its directory is shadowed first; the masks
 	// of paths that exist go on top.
-	if err := shadowMissing(s.Mask); err != nil {
+	if err := shadowMissing(masks); err != nil {
 		return err
 	}
-	for _, p := range s.Mask {
+	for _, p := range masks {
 		if err := mask(p); err != nil {
 			return fmt.Errorf("mask %s: %w", p, err)
 		}
@@ -352,6 +368,43 @@ func setup(s Spec) (err error) {
 		}
 	}
 	return loopbackUp()
+}
+
+// privateTmp mounts the host directory dir over /tmp, writable, with no
+// set-user-ID programs or devices.
+func privateTmp(dir string) error {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return fmt.Errorf("%q is not a clean absolute path", dir)
+	}
+	fd, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	if err := unix.Mount(fmt.Sprintf("/proc/self/fd/%d", fd), "/tmp", "", unix.MS_BIND, ""); err != nil {
+		return err
+	}
+	return unix.MountSetattr(-1, "/tmp", unix.AT_SYMLINK_NOFOLLOW, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NODEV})
+}
+
+// privateShm mounts an empty tmpfs of size bytes over /dev/shm, where there
+// is one.
+func privateShm(size int64) error {
+	if _, err := os.Stat("/dev/shm"); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return unix.Mount("tmpfs", "/dev/shm", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, fmt.Sprintf("size=%d,mode=1777", size))
+}
+
+// outsideTmp is paths without those at or under /tmp.
+func outsideTmp(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if c := filepath.Clean(p); c != "/tmp" && !strings.HasPrefix(c, "/tmp/") {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // PolicyMounted checks the actual view of the namespace's first process.
