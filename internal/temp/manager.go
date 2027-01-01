@@ -489,9 +489,6 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	// The profile names the launch model, and the agent carries a tag of the
 	// same name, so a task can select that model by tag (#914).
 	carried = withProfileTag(carried, rec.Name)
-	if tag, blocked := m.TagPolicy.Restricted(user, carried); blocked {
-		return core.Profile{}, fmt.Errorf("%w: tag %q requires an admin owner", ErrBadRequest, tag)
-	}
 	var extra launch.Extra
 	if m.Launch != nil {
 		extra = m.Launch(rec.Backend, carried)

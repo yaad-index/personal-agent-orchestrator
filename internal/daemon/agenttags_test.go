@@ -90,7 +90,13 @@ func TestRetagChecksAgentOwner(t *testing.T) {
 		require.NoError(t, reg.AddTemp(core.Profile{Name: name, User: user}, registry.TempInfo{}))
 		_, err := a.ChangeAgentTags(t.Context(), name, apitypes.TagChangeJSON{Add: []string{"manage"}})
 		if user == "" {
-			require.ErrorContains(t, err, "has no owner")
+			require.ErrorContains(t, err, "requires an admin owner")
+			_, err = a.ChangeAgentTags(t.Context(), name, apitypes.TagChangeJSON{Add: []string{"ordinary", "keep"}})
+			require.NoError(t, err)
+			_, err = a.ChangeAgentTags(t.Context(), name, apitypes.TagChangeJSON{Remove: []string{"ordinary"}})
+			require.NoError(t, err)
+			updated, _, _ := reg.Lookup(name)
+			require.Equal(t, []string{"keep"}, updated.Tags)
 			continue
 		}
 		require.NoError(t, err)

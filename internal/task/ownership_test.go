@@ -89,12 +89,20 @@ func TestReconcilePastUnreadableTask(t *testing.T) {
 }
 
 func TestTaskTagsCheckResolvedOwner(t *testing.T) {
-	s := Service{Resolve: func(string) (string, string, string) { return "person:pat", "writer", "pat" },
-		TagPolicy: access.TagPolicy{AdminOnly: func(tag string) bool { return tag == "node" }}}
+	s, _ := service(t, grants{"agent:bee": {tagGrant("agent:bee", "node")}})
+	owner := "pat"
+	s.Resolve = func(string) (string, string, string) { return "person:" + owner, "writer", owner }
+	s.TagPolicy = access.TagPolicy{AdminOnly: func(tag string) bool { return tag == "node" }, Person: func(name string) (bool, []string) { return name == "admin", nil }}
+	require.ErrorContains(t, s.checkCreationTags(access.Person(owner), []string{"ordinary"}), "Add it to the person record")
 	_, err := s.Create(t.Context(), access.Agent("bee"), newTask("node"))
 	require.ErrorContains(t, err, "requires an admin owner")
 	task := Task{Owner: "person:pat", Grantor: "operator", Tags: []string{"node"}}
 	tag, blocked := s.Unauthorized(task)
 	require.True(t, blocked)
 	require.Equal(t, "node", tag)
+	owner = "admin"
+	created, err := s.Create(t.Context(), access.Agent("bee"), newTask("node"))
+	require.NoError(t, err)
+	_, blocked = s.Unauthorized(created)
+	require.False(t, blocked)
 }

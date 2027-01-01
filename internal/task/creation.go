@@ -46,7 +46,7 @@ func (s *Service) checkCreationTags(who access.Subject, tags []string) error {
 		return nil
 	}
 	if who.Kind == access.KindPerson {
-		return creationRefusal(fmt.Sprintf("owner %s does not hold tag %q", who, tag))
+		return creationRefusal(fmt.Sprintf("owner %s does not hold tag %q. Add it to the person record or use a tag the owner holds", who, tag))
 	}
 	why := "it lacks a route grant for that tag"
 	if !slices.Contains(carried, tag) {
