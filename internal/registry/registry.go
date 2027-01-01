@@ -426,6 +426,9 @@ type TempView struct {
 	LastActivity time.Time
 	// Received is whether any message has ever been delivered to the agent.
 	Received bool
+	// Stale is the agent's stale mark (see AgentView.Stale), of the same
+	// registration as the rest.
+	Stale bool
 }
 
 // Flag computes the agent's status flag at now.
@@ -499,7 +502,7 @@ func (r *Registry) TempOf(name string) (TempView, bool) {
 	}
 	p := e.profile
 	p.Tags = slices.Clone(p.Tags)
-	return TempView{Profile: p, State: e.state, Info: e.info, LastActivity: e.lastActive, Received: e.received}, true
+	return TempView{Profile: p, State: e.state, Info: e.info, LastActivity: e.lastActive, Received: e.received, Stale: e.stale}, true
 }
 
 // Temps returns a snapshot of every agent with its launch record, ordered by
@@ -511,7 +514,7 @@ func (r *Registry) Temps() []TempView {
 	for _, e := range r.agents {
 		p := e.profile
 		p.Tags = slices.Clone(p.Tags)
-		out = append(out, TempView{Profile: p, State: e.state, Info: e.info, LastActivity: e.lastActive, Received: e.received})
+		out = append(out, TempView{Profile: p, State: e.state, Info: e.info, LastActivity: e.lastActive, Received: e.received, Stale: e.stale})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Profile.Name < out[j].Profile.Name })
 	return out

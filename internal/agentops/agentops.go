@@ -119,7 +119,7 @@ func (s Service) Agents(c reach.Caller) []apitypes.AgentJSON {
 		}
 		out = append(out, apitypes.AgentJSON{
 			Name: st.Name, Profile: st.Profile, Channel: st.Channel, State: st.State.String(),
-			Flag: string(st.Flag), Created: st.Created, LastActivity: st.LastActivity, Stale: s.Registry.Stale(st.Name),
+			Flag: string(st.Flag), Created: st.Created, LastActivity: st.LastActivity, Stale: st.Stale,
 		})
 	}
 	return out
@@ -209,13 +209,21 @@ func (s Service) DeleteHarvest(_ context.Context, c reach.Caller, id string) err
 // (ADR-0052 point 2): a person's own agent only. An agent out of reach and a
 // path that may not be read get the one refusal, so neither who exists nor
 // what is on disk shows (ADR-0012 point 4, ADR-0052 point 3).
+//
+// The working directory is found by the agent's name, so what was read, or its
+// size, is given only if the agent decided for still holds the name once it is
+// read: the file of another agent registered under the name since, at the same
+// path, is never handed over.
 func (s Service) File(_ context.Context, c reach.Caller, agent, path string) (workfile.File, error) {
 	refused := fmt.Errorf("no file %q for agent %q that you may have", path, agent)
-	p, ok := s.Reach.Profile(c.Subject(), access.Route, agent)
+	p, instance, ok := s.Reach.Registration(c.Subject(), access.Route, agent)
 	if !ok {
 		return workfile.File{}, refused
 	}
 	f, err := workfile.Read(p.Workdir, path, s.KeptDirs, MaxFile)
+	if !s.Reach.Still(agent, instance) {
+		return workfile.File{}, refused
+	}
 	switch {
 	case errors.Is(err, workfile.ErrTooLarge):
 		return workfile.File{}, fmt.Errorf("%s in agent %q's working directory is larger than %d MB", path, agent, MaxFile>>20)

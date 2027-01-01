@@ -71,6 +71,12 @@ func TestAStaleMarkHoldsUntilTheLinkIsNewOrTheStateChanges(t *testing.T) {
 	all := r.All()
 	assert.True(t, all[0].Stale, "a snapshot carries it")
 	assert.False(t, all[1].Stale)
+	temps := r.Temps()
+	assert.True(t, temps[0].Stale, "a launch snapshot carries it")
+	assert.False(t, temps[1].Stale)
+	tv, ok := r.TempOf("a")
+	require.True(t, ok)
+	assert.True(t, tv.Stale, "so does one agent's launch snapshot")
 
 	assert.True(t, r.ClearStale("a"), "cleared, and it was set")
 	assert.False(t, r.Stale("a"))

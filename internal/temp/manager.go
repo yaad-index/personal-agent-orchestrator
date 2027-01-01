@@ -279,6 +279,8 @@ type Status struct {
 	Flag         registry.Flag
 	Created      time.Time
 	LastActivity time.Time
+	// Stale is the agent's stale mark, of the same registration as the rest.
+	Stale bool
 }
 
 func (m *Manager) now() time.Time {
@@ -891,7 +893,7 @@ func (m *Manager) List() []Status {
 	for _, v := range m.Registry.Temps() {
 		out = append(out, Status{
 			Name: v.Profile.Name, User: v.Profile.User, Tags: v.Profile.Tags, Profile: v.Info.Profile, Channel: v.Info.Channel, Answers: v.Info.Answers, State: v.State,
-			Flag: v.Flag(now, th), Created: v.Info.Created, LastActivity: v.LastActivity,
+			Flag: v.Flag(now, th), Created: v.Info.Created, LastActivity: v.LastActivity, Stale: v.Stale,
 		})
 	}
 	return out

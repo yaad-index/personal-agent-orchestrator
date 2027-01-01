@@ -1615,3 +1615,19 @@ func TestLaunchChecksTagAgainstOwner(t *testing.T) {
 	_, err = e.m.Spawn(t.Context(), req)
 	require.NoError(t, err)
 }
+
+// The listing carries the stale mark of the same registration as the rest of
+// its row, so a row read before the agent is removed still says it was stale
+// (#1142).
+func TestTheListingCarriesEachAgentsStaleMark(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	e.spawn(t, "bee")
+	e.reg.MarkStale("bee")
+	rows := e.listed()
+	require.Len(t, rows, 1)
+	require.NoError(t, e.reg.Remove("bee"))
+	assert.True(t, rows[0].Stale, "the row keeps the mark it was read with")
+	for _, s := range e.m.List() {
+		assert.False(t, s.Stale, "boss was never marked")
+	}
+}
