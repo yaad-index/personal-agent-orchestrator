@@ -57,7 +57,7 @@ func SandboxBinary(t *testing.T) (string, bool) {
 			return
 		}
 		paoBin = filepath.Join(dir, "pao")
-		// The sandbox probe needs no revision metadata. Git may be unavailable in the test environment.
+		// In a linked worktree, Go can try to stamp the probe using an inaccessible enclosing repository.
 		build := exec.Command("go", "build", "-buildvcs=false", "-o", paoBin, "github.com/yaad-index/personal-agent-orchestrator/cmd/pao")
 		build.Stderr = os.Stderr
 		if paoBinErr = build.Run(); paoBinErr == nil {

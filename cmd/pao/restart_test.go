@@ -32,7 +32,7 @@ func TestARestartedNodeIsTheSameProcessAndStillHasItsToken(t *testing.T) {
 	tmuxtest.Need(t)
 	dir := testdir.Short(t)
 	bin := filepath.Join(dir, "pao")
-	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()
+	out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".").CombinedOutput()
 	require.NoError(t, err, string(out))
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

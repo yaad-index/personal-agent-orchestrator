@@ -75,6 +75,7 @@ func Short(t testing.TB) string {
 // OutsideGit makes a temporary directory whose ancestors cannot make it
 // Git-sourced, even when TMPDIR is inside a checkout. Tests can still
 // initialize a repository in the directory itself.
+// It changes the process environment, so neither the test nor its parents may run in parallel.
 func OutsideGit(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
