@@ -30,8 +30,10 @@ type Service struct {
 }
 
 // HeldTags are the tags c may give an agent: every tag the node knows for the
-// admin, and for a person the tags their record gives them, one the node does
-// not know included (ADR-0068 point 3).
+// admin, and for a person the tags their record gives them that they still
+// hold, one the node does not know included (ADR-0068 point 3). A tag made
+// admin-only while it is still on a person's record is not theirs to give
+// (ADR-0160), so it is not offered.
 func (s Service) HeldTags(_ context.Context, c reach.Caller) ([]apitypes.TagJSON, error) {
 	var known []apitypes.TagJSON
 	if s.Tags != nil {
@@ -55,6 +57,9 @@ func (s Service) HeldTags(_ context.Context, c reach.Caller) ([]apitypes.TagJSON
 	}
 	out := []apitypes.TagJSON{}
 	for _, t := range held {
+		if !s.Policy.PersonHolds(false, held, t) {
+			continue
+		}
 		tag := apitypes.TagJSON{Name: t, Held: true}
 		if i := slices.IndexFunc(known, func(k apitypes.TagJSON) bool { return k.Name == t }); i >= 0 {
 			tag = known[i]

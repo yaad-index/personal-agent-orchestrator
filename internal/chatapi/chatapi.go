@@ -15,14 +15,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
@@ -660,19 +659,34 @@ func runKill(ctx context.Context, ops Ops, c Caller, args []string, _ string) (R
 	return Result{Reply: reply, Private: k.Report != ""}, true
 }
 
-// failedOnNode is the reply to a kill, collect or harvest that failed. An
-// error met on the node's disk, harvesting an agent or reading a harvest,
-// names files on the node by their absolute paths: it is logged on the node
-// for the admin, and the caller alone is told, in fixed words, that it failed.
-// Any other error, such as a refusal, keeps its own words.
+// failedOnNode is the reply to a kill, collect or harvest that failed. A
+// refusal of pao's own (the agent or harvest is not the caller's, the request
+// is wrong, the name is taken, the node is busy) keeps its own words. Any
+// other error, such as one met on the node's disk harvesting an agent or
+// reading a harvest, may name files on the node by their absolute paths: it is
+// logged on the node for the admin, and the caller alone is told, in fixed
+// words, that it failed.
 func failedOnNode(action, name string, err error) Result {
-	var pathErr *fs.PathError
-	var linkErr *os.LinkError
-	if !errors.As(err, &pathErr) && !errors.As(err, &linkErr) {
+	if refusedByPao(err) {
 		return Result{Reply: err.Error()}
 	}
 	slog.Warn("a command asked for in chat failed on the node", "command", action, "name", name, "error", err)
-	return Result{Reply: fmt.Sprintf("%s %s failed on the node; the admin can read why in the node's log", action, name), Private: true}
+	reply := fmt.Sprintf("%s %s failed on the node; the admin can read why in the node's log", action, name)
+	if action == "kill" {
+		reply += "\nif it failed harvesting, its workdir and registration are kept, so the kill can be retried"
+	}
+	return Result{Reply: reply, Private: true}
+}
+
+// refusedByPao says err is one of pao's own refusals, whose words name
+// nothing on the node's disk.
+func refusedByPao(err error) bool {
+	for _, kind := range []error{apitypes.ErrNotFound, apitypes.ErrForbidden, apitypes.ErrBadRequest, apitypes.ErrConflict, apitypes.ErrBusy} {
+		if errors.Is(err, kind) {
+			return true
+		}
+	}
+	return false
 }
 
 func runMode(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {

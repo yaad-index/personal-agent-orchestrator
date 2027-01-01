@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -234,7 +235,7 @@ func TestEveryCommandReachesItsFeatureAsWhoeverSentIt(t *testing.T) {
 		// where a command came from
 		c.PermissionChannel = !c.Operator
 		for _, text := range lines {
-			ops := &fakeOps{err: errors.New("refused by the feature")}
+			ops := &fakeOps{err: apitypes.Wrap(apitypes.ErrForbidden, errors.New("refused by the feature"))}
 			res := Run(context.Background(), ops, c, text)
 			require.Len(t, ops.calls, 1, "%q from %s", text, c.Person)
 			assert.Equal(t, []By{c.By}, ops.by, "%q is run as %s", text, c.Person)
@@ -583,7 +584,7 @@ func TestKill(t *testing.T) {
 	assert.Equal(t, "scout is killed; its outputs are harvested as h2\nharvested 1 file(s)\nthe workdir was kept", res.Reply)
 	assert.True(t, res.Private, "the report lists the harvested files, so it is the caller's alone")
 
-	ops = &fakeOps{err: errors.New(`no agent you may reach`)}
+	ops = &fakeOps{err: apitypes.Wrap(apitypes.ErrNotFound, errors.New(`no agent you may reach`))}
 	assert.Equal(t, `no agent you may reach`, Run(context.Background(), ops, operator, "/pao kill coder").Reply)
 }
 
@@ -595,6 +596,8 @@ func TestAFailureOnTheNodesDiskNamesNoFile(t *testing.T) {
 	failures := []error{
 		fmt.Errorf("harvest h1: %w", &fs.PathError{Op: "open", Path: secret, Err: fs.ErrNotExist}),
 		fmt.Errorf("harvest h1: %w", &os.LinkError{Op: "rename", Old: secret, New: secret + ".new", Err: fs.ErrPermission}),
+		// an error that names a path in its own words, with no typed path in it
+		fmt.Errorf("harvest h1: transcript %s is not a regular file", secret),
 	}
 	for _, err := range failures {
 		for _, cmd := range []string{"kill coder", "collect coder", "harvest h1", "harvest h1 a file"} {
@@ -604,9 +607,13 @@ func TestAFailureOnTheNodesDiskNamesNoFile(t *testing.T) {
 			assert.True(t, res.Private, cmd)
 		}
 	}
-	res := Run(context.Background(), &fakeOps{err: errors.New("no harvest h1 you may read")}, owner, "/pao harvest h1 a file")
+	res := Run(context.Background(), &fakeOps{err: apitypes.Wrap(apitypes.ErrNotFound, errors.New("no harvest h1 you may read"))}, owner, "/pao harvest h1 a file")
 	assert.Equal(t, "no harvest h1 you may read", res.Reply)
 	assert.False(t, res.Private)
+
+	// a failed kill still says it can be retried
+	res = Run(context.Background(), &fakeOps{err: failures[0]}, owner, "/pao kill coder")
+	assert.Contains(t, res.Reply, "the kill can be retried")
 }
 
 // An end without collecting is asked with --no-collect, and says nothing was

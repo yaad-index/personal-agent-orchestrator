@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -851,6 +852,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		MaxAgents: func(name string) uint { a, _ := orch().Account(name); return a.MaxAgents },
 		Loosens:   loosens(orch),
 		Undefined: func(tags []string) (string, bool) { return orch().UndefinedTag(tags) },
+		Defined:   func() []string { return slices.Sorted(maps.Keys(orch().Tags)) },
 		Launch: func(be string, tags []string) launchcfg.Extra {
 			o := orch()
 			x := launchcfg.Extra{Tools: o.LaunchToolsOf(tags)}

@@ -74,6 +74,25 @@ func TestAPersonIsOfferedTheirOwnTagsAndTheProfilesTheyMayLaunch(t *testing.T) {
 	assert.ErrorIs(t, err, reach.ErrNoPerson)
 }
 
+// A tag made admin-only while it stays on a person's record is no longer
+// theirs to give, so it is not offered; a tag the node does not know stays.
+func TestATagMadeAdminOnlyIsNotOfferedToAPerson(t *testing.T) {
+	s := service()
+	s.Policy.AdminOnly = func(tag string) bool { return tag == "ops" }
+	tags, err := s.HeldTags(context.Background(), reach.Person("bob"))
+	require.NoError(t, err)
+	assert.Equal(t, []apitypes.TagJSON{{Name: "bobs", Held: true}}, tags)
+	holder := access.Holder{Policy: s.Policy}
+	for _, tag := range tags {
+		assert.True(t, holder.Holds(access.Person("bob"), access.Spawn, tag.Name), "every tag offered is one a launch accepts: %s", tag.Name)
+	}
+	assert.False(t, holder.Holds(access.Person("bob"), access.Spawn, "ops"))
+
+	tags, err = s.HeldTags(context.Background(), reach.Person("alice"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ops", "secret"}, tagNames(tags), "an admin still holds an admin-only tag")
+}
+
 func TestAProfileLoadErrorIsNotAnEmptyList(t *testing.T) {
 	s := service()
 	s.Profiles = func(access.Subject) ([]apitypes.LaunchProfileJSON, func(string) bool, error) {

@@ -86,6 +86,58 @@ func TestLaunchableIsTheDecisionSpawnMakes(t *testing.T) {
 	}
 }
 
+// An admin person, such as the node's owner without the operator's flag,
+// holds every tag, but a profile with no tag of its own is still launched with
+// a tag Spawn takes: one the node defines, that gives no auto or skip mode.
+// With none such, they are offered no such profile, as Spawn refuses it.
+func TestAnAdminPersonIsOfferedAnUntaggedProfileOnlyWithATagSpawnTakes(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	var defined []string
+	e.m.Undefined = func(tags []string) (string, bool) {
+		for _, t := range tags {
+			if !slices.Contains(defined, t) {
+				return t, true
+			}
+		}
+		return "", false
+	}
+	e.m.Defined = func() []string { return defined }
+	e.m.Loosens = func(tags []string) (string, bool) {
+		if slices.Contains(tags, "loose") {
+			return "loose", true
+		}
+		return "", false
+	}
+	e.m.TagPolicy = access.TagPolicy{Person: func(name string) (bool, []string) { return name == "alice", []string{"stale"} }}
+	alice := access.Person("alice")
+
+	for _, tc := range []struct {
+		defined []string
+		why     string
+	}{
+		{nil, "no tag is defined"},
+		{[]string{"loose"}, "the one tag defined gives auto mode"},
+	} {
+		defined = tc.defined
+		assert.False(t, launchable(t, e.m, alice, "researcher"), tc.why)
+		_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Requester: alice})
+		require.ErrorIs(t, err, ErrNotFound, "Spawn refuses a launch with no tag when %s", tc.why)
+		for _, tag := range append([]string{"stale"}, tc.defined...) {
+			_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Tags: []string{tag}, Requester: alice})
+			require.ErrorIs(t, err, ErrBadRequest, "Spawn refuses %s when %s", tag, tc.why)
+		}
+	}
+
+	defined = []string{"loose", "crew"}
+	assert.True(t, launchable(t, e.m, alice, "researcher"), "crew is defined and gives no auto mode")
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Tags: []string{"crew"}, Requester: alice})
+	require.NoError(t, err, "Spawn takes the tag Launchable offered researcher on")
+
+	// where every tag is defined, an admin can always name one
+	e.m.Undefined, e.m.Defined = nil, nil
+	assert.True(t, launchable(t, e.m, alice, "researcher"))
+}
+
 // A person's launch is decided on the tags they hold (ADR-0160): a grant
 // naming an agent gives them nothing, so a person holding no tag is offered
 // no profile, and Spawn refuses them even the agent the grant names.

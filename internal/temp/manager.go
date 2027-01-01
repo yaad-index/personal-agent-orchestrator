@@ -116,6 +116,10 @@ type Manager struct {
 	// Undefined names a tag among tags that the node configuration's tags
 	// registry does not define (ADR-0136). Nil defines every tag.
 	Undefined func(tags []string) (string, bool)
+	// Defined lists the tags the node configuration's tags registry defines:
+	// the tags an admin person could name on a launch. Nil, with Undefined
+	// set, lists none.
+	Defined func() []string
 	// Launch says what the tags of a launch add to its profile: built-in
 	// tools, and a sandbox mode of the backend (#914). Nil adds nothing.
 	Launch   func(backend string, tags []string) launch.Extra
@@ -1070,15 +1074,24 @@ func (m *Manager) LaunchableIn(who access.Subject, set *launch.Set) func(profile
 // launch from profile of the agent named name, as Spawn decides it: their
 // record lists it, it is defined in the node configuration, it gives no auto
 // or skip mode, it lets them launch the agent, and it is not one only an
-// admin owner may carry. An admin holds every tag, so one the node defines
-// would do.
+// admin owner may carry. An admin holds every tag, so the candidates are the
+// tags the node defines, each put to the same checks: with none defined, or
+// none Spawn would take, an admin is offered no profile without a tag of its
+// own either. Where every tag is defined (Undefined is nil), an admin can
+// always name one.
 func (m *Manager) holdsALaunchTag(who access.Subject, user, profile, name string) bool {
 	if who.Kind != access.KindPerson || m.TagPolicy.Person == nil {
 		return false
 	}
 	admin, tags := m.TagPolicy.Person(who.Name)
 	if admin {
-		return true
+		if m.Undefined == nil {
+			return true
+		}
+		tags = nil
+		if m.Defined != nil {
+			tags = m.Defined()
+		}
 	}
 	return slices.ContainsFunc(tags, func(tag string) bool {
 		req := []string{tag}
