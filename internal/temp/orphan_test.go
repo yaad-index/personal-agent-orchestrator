@@ -305,3 +305,15 @@ func TestAnOwnerEndsALeftSessionOfARegisteredAgentWithAHarvest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, left)
 }
+
+func TestFailedOrphanHarvestMarksTheDirectoryIncomplete(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	e.m.Sessions = liveSessions()
+	dir := leftover(t, e, "tmp-a")
+	e.m.Harvests = harvest.New(filepath.Join(dir, "notes.txt", "store"), nil)
+	_, _, err := e.m.reclaimHarvest(context.Background(), "tmp-a")
+	require.Error(t, err)
+	left, err := e.m.Left(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []Left{{Name: "tmp-a", Reason: ReasonIncomplete}}, left)
+}

@@ -24,7 +24,7 @@ type TempAPI interface {
 	// it (ADR-0121 point 3).
 	Collect(ctx context.Context, by reach.Caller, name string) (harvest.Manifest, error)
 	Agents(reach.Caller) []apitypes.AgentJSON
-	// Left lists the agents a restart left behind on this node.
+	// Left lists kept workdirs and agents a restart left behind on this node.
 	Left(ctx context.Context, by reach.Caller) ([]apitypes.LeftJSON, error)
 	Harvests(ctx context.Context, by reach.Caller) ([]harvest.Manifest, error)
 	// Lineage lists this node's harvests of agents spawned from profile,

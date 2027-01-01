@@ -77,6 +77,7 @@ func (m *Manager) reclaimHarvest(ctx context.Context, name string) (harvest.Mani
 	rec, _ := m.Book.get(name)
 	manifest, err := m.Harvests.Harvest(ctx, name, rec.Info.Profile, harvest.Origin{Seed: rec.Info.Seed, Fresh: rec.Info.Fresh, Checkout: rec.Info.Checkout}, rec.Profile.Tags, dir, access.Operator)
 	if err != nil {
+		m.recordKept(name, ReasonIncomplete)
 		return harvest.Manifest{}, false, fmt.Errorf("harvest the workdir %s (it is kept): %w", dir, err)
 	}
 	// Its session is gone and its workdir harvested: its temp folder, never
@@ -383,7 +384,9 @@ func (m *Manager) keptReason(name string) string {
 type Left struct {
 	Name    string
 	Running bool
-	Reason  string
+	// Reason is ReasonNoRecord, ReasonNotVerified, ReasonIncomplete or
+	// ReasonRemovalFailed, or empty for an unmarked directory.
+	Reason string
 }
 
 // Why a session was left, as the operator reads it.
