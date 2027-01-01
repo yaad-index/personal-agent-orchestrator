@@ -176,4 +176,5 @@ only errors in chat. The hook leaves chat routing and retention unchanged.
 The node skips the agent's own entries. A task notice can identify both
 the assigned agent (`agent`) and the agent that acted (`actor`), for
 example when another agent edits the task. Neither gets that entry back.
+An agent that owns the task (`owner=agent:<name>`) also skips the entry.
 Node hooks require an admin owner and follow the node log instead.

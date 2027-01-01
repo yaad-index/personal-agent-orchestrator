@@ -118,12 +118,34 @@ func (r *Router) deliver(ctx context.Context, p core.Profile, m core.Message) Re
 	}
 	res.Launched = launched
 
+	res.Err = r.send(ctx, p, m)
+	return res
+}
+
+// DeliverIfRunning shares the delivery barrier with ordinary inputs but
+// skips a restart or changed registration without launching an agent.
+func (r *Router) DeliverIfRunning(ctx context.Context, a registry.AgentView, m core.Message) (bool, error) {
+	lock := r.deliveryLock(a.Profile.Name)
+	if !lock.TryRLock() {
+		return false, nil
+	}
+	defer lock.RUnlock()
+	p, id, ok := r.reg.Registration(a.Profile.Name)
+	if !ok || id != a.Instance || p.User != a.Profile.User {
+		return false, nil
+	}
+	if _, state, ok := r.reg.Lookup(p.Name); !ok || state != core.Running {
+		return false, nil
+	}
+	return true, r.send(ctx, p, m)
+}
+
+func (r *Router) send(ctx context.Context, p core.Profile, m core.Message) error {
 	if err := r.deliverer.Deliver(ctx, p, m); err != nil {
-		res.Err = fmt.Errorf("deliver to %q: %w", p.Name, err)
-		return res
+		return fmt.Errorf("deliver to %q: %w", p.Name, err)
 	}
 	r.reg.Touch(p.Name, r.now(), true)
-	return res
+	return nil
 }
 
 // Ensure launches the agent if it is not running and reports whether it did. It

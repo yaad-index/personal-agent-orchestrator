@@ -120,7 +120,9 @@ func (h *logHooks) poll(ctx context.Context) {
 				continue
 			}
 			next[key] = cur
-			if dropped > 0 {
+			if dropped == 1 {
+				batch.WriteString("1 more record dropped\n")
+			} else if dropped > 0 {
 				fmt.Fprintf(&batch, "%d more records dropped\n", dropped)
 			}
 			if batch.Len() > 0 && ctx.Err() == nil {
@@ -195,6 +197,9 @@ func (c *logCursor) read(file rotate.File, active bool, visit func(string)) erro
 			if found {
 				matched = true
 				start = last.Size()
+			}
+			if start >= info.Size() && !found {
+				continue
 			}
 			if start >= info.Size() {
 				break

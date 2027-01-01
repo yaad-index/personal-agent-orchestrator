@@ -828,3 +828,4 @@ discarded. A final line reports how many records were dropped.
 If rotation removes the tracked file, the worker skips to the current end
 of the log. After a read error it starts at the end on the next successful poll.
 Delivery is best effort, with no replay after restart or failed delivery.
+A restart holding the delivery lock can drop a batch. Ordinary input can arrive concurrently.

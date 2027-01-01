@@ -277,3 +277,29 @@ func TestRestartWaitsForDeliveryAndHoldsNewInput(t *testing.T) {
 	release()
 	require.NoError(t, (<-done).Err)
 }
+
+func TestDeliverIfRunning(t *testing.T) {
+	r, reg, l, d := newRouter(t, core.Profile{Name: "a"})
+	a := reg.All()[0]
+	check := func(want bool) {
+		t.Helper()
+		attempted, err := r.DeliverIfRunning(t.Context(), a, msg)
+		require.NoError(t, err)
+		require.Equal(t, want, attempted)
+	}
+	check(false)
+	require.NoError(t, reg.SetState("a", core.Running))
+	// Hold the same read lock as an in-flight input.
+	lock := r.deliveryLock("a")
+	lock.RLock()
+	check(true)
+	lock.RUnlock()
+	release, ok := r.TryHoldDelivery("a")
+	require.True(t, ok)
+	check(false)
+	release()
+	a.Instance++
+	check(false)
+	require.Len(t, d.got["a"], 1)
+	require.Zero(t, l.launches.Load())
+}
