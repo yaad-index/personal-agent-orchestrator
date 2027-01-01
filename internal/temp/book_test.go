@@ -120,7 +120,7 @@ func TestRestoreRecordsNodeOwnerForOwnerlessAgent(t *testing.T) {
 	p, ok, err = restarted.m.Restore("tmp-a")
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, rec.Profile.User, p.User, "changing the node owner must not transfer a restored agent")
+	assert.Equal(t, "alice", p.User, "changing the node owner must not transfer a restored agent")
 }
 
 func TestRestoreWithoutNodeOwner(t *testing.T) {
