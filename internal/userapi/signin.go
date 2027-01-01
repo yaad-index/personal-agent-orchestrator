@@ -35,6 +35,7 @@ const codeRefused = "that code does not sign you in: it is wrong, used or expire
 // pending is a code waiting to be entered, kept as its hash.
 type pending struct {
 	sum     [sha256.Size]byte
+	issued  time.Time
 	expires time.Time
 	tries   int
 }
@@ -63,7 +64,7 @@ func (c *codes) issue(person string) (string, error) {
 	defer c.mu.Unlock()
 	now := c.now()
 	c.prune(now)
-	c.waiting[person] = pending{sum: sha256.Sum256([]byte(code)), expires: now.Add(c.ttl)}
+	c.waiting[person] = pending{sum: sha256.Sum256([]byte(code)), issued: now, expires: now.Add(c.ttl)}
 	return code, nil
 }
 
@@ -76,9 +77,10 @@ func (c *codes) drop(person, code string) {
 	}
 }
 
-// redeem reports whether code is person's waiting code, and uses it up. A
-// wrong code counts against the waiting one, which is gone after maxTries.
-func (c *codes) redeem(person, code string) bool {
+// redeem reports whether code is person's waiting code, and when it was
+// issued, and uses it up. A wrong code counts against the waiting one, which
+// is gone after maxTries.
+func (c *codes) redeem(person, code string) (time.Time, bool) {
 	sum := sha256.Sum256([]byte(normalCode(code)))
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -86,11 +88,11 @@ func (c *codes) redeem(person, code string) bool {
 	c.prune(now)
 	p, ok := c.waiting[person]
 	if !ok {
-		return false
+		return time.Time{}, false
 	}
 	if subtle.ConstantTimeCompare(p.sum[:], sum[:]) == 1 {
 		delete(c.waiting, person)
-		return true
+		return p.issued, true
 	}
 	p.tries++
 	if p.tries >= maxTries {
@@ -98,7 +100,7 @@ func (c *codes) redeem(person, code string) bool {
 	} else {
 		c.waiting[person] = p
 	}
-	return false
+	return time.Time{}, false
 }
 
 func (c *codes) prune(now time.Time) {
@@ -207,8 +209,9 @@ type signInRequest struct {
 
 // askCode sends a sign-in code to the person named, privately, if there is
 // such a person and pao has a private chat with them. The reply is the same
-// whoever is named, and comes before the code is sent, so neither it nor how
-// long it takes says whether the name is anyone's.
+// whoever is named, and the handler returns it before anything depends on the
+// name: looking the person up, making the code and sending it happen after,
+// so neither the reply nor how long it takes says whether the name is anyone's.
 func (s *Server) askCode(w http.ResponseWriter, r *http.Request) {
 	var req nameRequest
 	if !decode(w, r, &req) {
@@ -223,8 +226,19 @@ func (s *Server) askCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "too many codes asked for: wait a few minutes and ask again")
 		return
 	}
+	ctx := context.WithoutCancel(r.Context())
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.sendCode(ctx, name)
+	}()
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": codeSent})
-	if !s.people.Known(name) {
+}
+
+// sendCode makes a code for the person named, if there is one, and sends it to
+// their private chat.
+func (s *Server) sendCode(ctx context.Context, name string) {
+	if _, known := s.people.Since(name); !known {
 		return
 	}
 	code, err := s.codes.issue(name)
@@ -232,18 +246,14 @@ func (s *Server) askCode(w http.ResponseWriter, r *http.Request) {
 		slog.Error("a sign-in code could not be made", "error", err)
 		return
 	}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
-		defer cancel()
-		text := fmt.Sprintf("Your pao sign-in code is %s-%s. It works once, for %s. If you did not ask for it, ignore it: no one can use it without this chat.", code[:4], code[4:], lasting(s.cfg.CodeTTL))
-		if err := s.sender.SendPrivate(ctx, name, text); err != nil {
-			// The code was never seen, so it is of no use to keep.
-			s.codes.drop(name, code)
-			slog.Warn("a sign-in code could not be sent to the person's private chat", "person", name, "error", err)
-		}
-	}()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	text := fmt.Sprintf("Your pao sign-in code is %s-%s. It works once, for %s. If you did not ask for it, ignore it: no one can use it without this chat.", code[:4], code[4:], lasting(s.cfg.CodeTTL))
+	if err := s.sender.SendPrivate(ctx, name, text); err != nil {
+		// The code was never seen, so it is of no use to keep.
+		s.codes.drop(name, code)
+		slog.Warn("a sign-in code could not be sent to the person's private chat", "person", name, "error", err)
+	}
 }
 
 // signIn opens a session for the person whose code this is.
@@ -257,7 +267,11 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "too many codes tried: wait a few minutes and try again")
 		return
 	}
-	if name == "" || !s.codes.redeem(name, req.Code) || !s.people.Known(name) {
+	// The code must be from after the person was added, so one asked for a
+	// person since removed and added again is not the new person's.
+	issued, redeemed := s.codes.redeem(name, req.Code)
+	since, known := s.people.Since(name)
+	if name == "" || !redeemed || !known || issued.Before(since) {
 		time.Sleep(s.failDelay)
 		writeError(w, http.StatusUnauthorized, codeRefused)
 		return

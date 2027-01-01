@@ -98,9 +98,10 @@ func (l *Layer) SendPrivate(ctx context.Context, person, text string) error {
 	defer l.routes.Delete(m.ID)
 	for _, c := range l.channels {
 		if c.Name() == ch {
-			// A channel that shows every message to all who follow it would
-			// show the text before the route is looked at (ADR-0162).
-			if _, broadcast := c.(Broadcaster); broadcast {
+			// Only a channel that says it delivers where the route says is
+			// handed the text: any other might show it to all who follow it
+			// before the route is looked at (ADR-0162).
+			if _, private := c.(PrivateChannel); !private {
 				return unreachable
 			}
 			if err := c.Send(ctx, m); err != nil {

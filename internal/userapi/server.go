@@ -95,9 +95,11 @@ type Features struct {
 }
 
 // People says who can sign in: a person the admin added, read afresh, so a
-// person removed is signed out at their next request.
+// person removed is signed out at their next request. Since is when the
+// person was added: a person removed and added again under the same name is
+// someone new, and a session or code from before then is not theirs.
 type People interface {
-	Known(name string) bool
+	Since(name string) (time.Time, bool)
 }
 
 // Sender sends text to a person's private chat alone (comm.Layer.SendPrivate).
@@ -130,7 +132,9 @@ type Server struct {
 	// the name asked for; entryLimit bounds entering them, by client address.
 	askLimit, nameLimit, entryLimit *limiter
 	failDelay                       time.Duration
-	wg                              sync.WaitGroup
+	// recheck is how often an open watch checks its session and person.
+	recheck time.Duration
+	wg      sync.WaitGroup
 }
 
 // New returns the user surface, its sessions in sessions and its page served by page.
@@ -146,6 +150,7 @@ func New(cfg Config, f Features, people People, sender Sender, sessions *webauth
 		nameLimit:  newLimiter(3, 15*time.Minute, now),
 		entryLimit: newLimiter(10, 15*time.Minute, now),
 		failDelay:  time.Second,
+		recheck:    recheck,
 	}
 }
 
@@ -217,17 +222,43 @@ func (s *Server) fromUI(next http.HandlerFunc) http.HandlerFunc {
 // whatever flag they carry: admin work is done on the admin surface.
 func (s *Server) signedIn(next func(http.ResponseWriter, *http.Request, reach.Caller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		sess, ok := s.sessions.Lookup(r)
-		if ok && !s.people.Known(sess.Subject) {
-			s.sessions.RevokeSubject(sess.Subject)
-			ok = false
-		}
+		sess, ok := s.current(r)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, "sign in first")
 			return
 		}
 		next(w, r, reach.Person(sess.Subject))
 	}
+}
+
+// NewHTTPServer serves h as the user listener does: meant for the internet,
+// so a request has a short while to arrive, headers are kept small and an idle
+// connection is closed. The read limit bounds reading the request alone, so a
+// watch, which only writes once it is read, goes on past it.
+func NewHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    16 << 10,
+	}
+}
+
+// current is the session the request carries, while it is live and of the
+// person the admin has now under that name. A session of a person since
+// removed, or removed and added again, is ended.
+func (s *Server) current(r *http.Request) (webauth.Session, bool) {
+	sess, ok := s.sessions.Lookup(r)
+	if !ok {
+		return webauth.Session{}, false
+	}
+	since, known := s.people.Since(sess.Subject)
+	if !known || sess.Started.Before(since) {
+		s.sessions.Revoke(sess.ID)
+		return webauth.Session{}, false
+	}
+	return sess, true
 }
 
 // agentJSON is one of the person's agents.

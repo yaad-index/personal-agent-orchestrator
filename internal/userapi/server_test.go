@@ -67,7 +67,7 @@ func TestAskingForACodeAnswersTheSameForAnyName(t *testing.T) {
 
 	// A code for no one, a wrong code and a code for another name are refused alike.
 	wrongName := n.do("POST", APIPrefix+"signin", map[string]string{"name": "mallory", "code": "12345678"}, nil)
-	wrongCode := n.do("POST", APIPrefix+"signin", map[string]string{"name": "alice", "code": "00000000"}, nil)
+	wrongCode := n.do("POST", APIPrefix+"signin", map[string]string{"name": "alice", "code": "x"}, nil)
 	assert.Equal(t, http.StatusUnauthorized, wrongName.Code)
 	assert.Equal(t, wrongName.Body.String(), wrongCode.Body.String())
 }
@@ -327,7 +327,7 @@ func TestAnotherPersonsThingsAreRefusedOnEveryRoute(t *testing.T) {
 
 func TestAnAdminSignedInHereIsAPersonNotTheAdmin(t *testing.T) {
 	n := newNode(t, Config{})
-	n.people["root"] = true
+	n.people.add("root")
 	root := n.signIn("root")
 	assert.Empty(t, decodeBody[[]agentJSON](t, n.do("GET", APIPrefix+"agents", nil, root)), "only their own agents, as in chat")
 	assert.Empty(t, decodeBody[[]apitypes.QuestionJSON](t, n.do("GET", APIPrefix+"questions", nil, root)))
@@ -339,9 +339,9 @@ func TestARemovedOrRevokedPersonIsSignedOut(t *testing.T) {
 	alice := n.signIn("alice")
 	bob := n.signIn("bob")
 
-	delete(n.people, "alice")
+	n.people.remove("alice")
 	assert.Equal(t, http.StatusUnauthorized, n.do("GET", APIPrefix+"agents", nil, alice).Code)
-	n.people["alice"] = true
+	n.people.add("alice")
 	assert.Equal(t, http.StatusUnauthorized, n.do("GET", APIPrefix+"agents", nil, alice).Code, "added again, they sign in again")
 
 	// The admin ends bob's sign-in (DELETE /v1/identity/subjects/bob/sessions).

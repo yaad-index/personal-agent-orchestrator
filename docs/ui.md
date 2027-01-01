@@ -74,9 +74,13 @@ The **Skills** page shows each local agent's skills: the ones its tags carry, ea
 
 The **Profiles** page lists every YAML file with its backend, model, account and any error. Edit profiles in the profiles directory. Open a valid profile to inspect the model, account, startup command and workdir source. **Start with this profile** opens the Agents form with that selection. Choose the full tag set for each launch, task or schedule, including registered tags that no running agent has. An agent's profile controls startup and its working directory.
 
+The UI acts as the operator, so keep it on localhost. To reach it from another machine, forward the port over SSH (`ssh -L 7744:127.0.0.1:7744 <host>`) rather than binding `listen` to a public address.
+
 ## The user UI at /me
 
 People the admin added have a surface of their own, the user UI, served at `/me` on its own address, `ui.user_listen`, apart from the admin UI and API (ADR-0162). Nothing of the admin's is served there: no `/v1` route, no `/ui`, no `/mcp`, no `/docs`. Leave `ui.user_listen` out and there is none.
+
+The pages at `/me` are not built yet: the node serves a placeholder page there, and the API below, which the pages will call, is ready.
 
 ```yaml
 ui:
@@ -85,13 +89,29 @@ ui:
   user_session_ttl: 12h   # how long a sign-in lasts; 12 hours when left out
 ```
 
-A person signs in with their name and a one-time code pao sends to their private chat (see [Sign-in codes](channels.md#sign-in-codes-for-the-user-ui)). There are no passwords and no sign-up: only a person in **People** can sign in, and the page answers the same whatever name is typed. A code works once; five wrong codes end it, and a new one must be asked for. Asking for codes is limited to 10 per address and 3 per name every 15 minutes, and entering them to 10 per address. A sign-in lasts `ui.user_session_ttl` and ends when pao restarts, when the person signs out, or when the admin removes the person or ends it.
+A person signs in with their name and a one-time code pao sends to their private chat (see [Sign-in codes](channels.md#sign-in-codes-for-the-user-ui)). There are no passwords and no sign-up: only a person in **People** can sign in, and the page answers the same whatever name is typed. A code works once; five wrong codes end it, and a new one must be asked for. Asking for codes is limited to 10 per address and 3 per name every 15 minutes, and entering them to 10 per address. The limit per name holds whoever asks, so someone who knows a person's name can use up that person's three and keep them from signing in for up to 15 minutes; each code asked for also replaces the one before. A sign-in lasts `ui.user_session_ttl` and ends when pao restarts, when the person signs out, or when the admin removes the person or ends it; a live watch ends with it. A person removed and added again under the same name is someone new: a sign-in or a code from before is not theirs.
 
 Signed in, a person acts as themselves and never as the admin, even with the admin flag: they see their own agents, conversations and tasks, watch their own agents, answer the approval questions the gate puts to them about their own agents, and start, stop, restart and launch their own agents from the profiles they may use, onto a channel of theirs. Each is the same operation chat and the admin API run, under the same checks (ADR-0160): another person's agent, task or question is not found.
 
-The API behind it is under `/me/api/`: `POST code` and `POST signin` (with `{"name", "code"}`), `POST signout`, `GET session`, `GET agents`, `POST agents` (`{"profile", "channel", "name", "tags"}`), `POST agents/{name}/start|stop|restart`, `GET agents/{name}/watch` (server-sent events, as `/v1/watch`), `GET launch` (the profiles, tags and channels a person may launch with), `GET conversations`, `GET tasks`, `GET tasks/{id}`, `GET questions` and `POST questions/{id}` (`{"decision": "allow"|"always"|"deny", "reason", "scope"}`). Every call needs the `X-Pao-UI: 1` header, and an Origin, if it names one, of the same site. The session cookie, `pao_me`, is `HttpOnly` and `SameSite=Strict`.
+The API behind it is under `/me/api/`. Every call needs the `X-Pao-UI: 1` header, and an Origin, if it names one, of the same site; every call but the first two needs the session cookie, `pao_me`, which is `HttpOnly` and `SameSite=Strict`.
 
-The admin sees people's sign-ins with `GET /v1/identity/sessions` on the admin API (each with `id`, `subject` and `expires`) and ends one with `DELETE /v1/identity/sessions/{id}`, or all of a person's with `DELETE /v1/identity/subjects/{name}/sessions`.
+| Call | Body | Does |
+| --- | --- | --- |
+| `POST code` | `{"name": "alice"}` | Sends a code to the person's private chat; always `202` with the same reply. |
+| `POST signin` | `{"name": "alice", "code": "1234-5678"}` | Signs in and sets the cookie; `401` for any code that does not sign in. |
+| `POST signout` | | Ends this sign-in. |
+| `GET session` | | `{"person": "alice"}` |
+| `GET agents` | | The person's agents. |
+| `POST agents` | `{"profile": "writer", "channel": "alice-chat", "name": "", "tags": ["work"]}` | Launches an agent; `name` empty for the profile's, `channel` empty for the node's own when the person is its owner. |
+| `POST agents/{name}/start`, `stop`, `restart` | | Starts, stops or restarts one of theirs. |
+| `GET agents/{name}/watch?level=1&entries=0` | | Follows the agent as server-sent events, as `/v1/watch` does; `level` is 1 when left out. |
+| `GET launch` | | The profiles, tags and channels they may launch with. |
+| `GET conversations` | | The channels they added. |
+| `GET tasks`, `GET tasks/{id}` | | Their tasks. |
+| `GET questions` | | The approval questions waiting on them. |
+| `POST questions/{id}` | `{"decision": "allow"}`, `{"decision": "always", "scope": "any"}` or `{"decision": "deny", "reason": "not now"}` | Answers one; `scope` is `"any"` to allow the program with any arguments where the gate offers it, and `reason` is read by the agent on a denial. |
+
+The admin sees people's sign-ins with `GET /v1/identity/sessions` on the admin API (each with `id`, `subject`, `started` and `expires`) and ends one with `DELETE /v1/identity/sessions/{id}`, or all of a person's with `DELETE /v1/identity/subjects/{name}/sessions`.
 
 ### Putting /me on the internet
 
@@ -104,6 +124,4 @@ ui:
   user_client_header: CF-Connecting-IP
 ```
 
-pao reads that header on the user listener only, and only with `ui.user_behind_proxy`; where it holds a list, as `X-Forwarded-For` does, the last address is taken, the one the proxy saw. It is used for the rate limits alone. Behind the proxy the cookie is also `Secure`. Make sure the proxy is the only way to reach the port, or anyone can set the header. The admin UI stays on localhost whatever is set here.
-
-The UI acts as the operator, so keep it on localhost. To reach it from another machine, forward the port over SSH (`ssh -L 7744:127.0.0.1:7744 <host>`) rather than binding `listen` to a public address.
+pao reads that header on the user listener only, and only with `ui.user_behind_proxy`; where it holds a list, as `X-Forwarded-For` does, the last address is taken, the one the proxy saw. It is used for the rate limits alone. Behind the proxy the cookie is also `Secure`. Make sure the proxy is the only way to reach the port, or anyone can set the header. The proxy must pass the original `Host` header through (Caddy and Cloudflare do by default): pao checks a call's Origin against it, and with another `Host` every call that changes something is refused with `403`. The admin UI stays on localhost whatever is set here.

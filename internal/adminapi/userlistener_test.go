@@ -15,7 +15,7 @@ import (
 
 type everyone struct{}
 
-func (everyone) Known(string) bool { return true }
+func (everyone) Since(string) (time.Time, bool) { return time.Time{}, true }
 
 type noChat struct{}
 

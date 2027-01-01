@@ -1892,7 +1892,6 @@ func CheckBindingOwner(b Binding, user string, chs []Channel, nodeOwner string) 
 // one stream.
 func (b Binding) Key() string { return b.Agent + "\x00" + b.Stream + "\x00" + b.To }
 
-// checkLoopback accepts only a host:port whose host is a loopback address.
 // check fills in the user surface's defaults and reports what is wrong with
 // it (ADR-0162): a user listener on a public address needs a proxy in front,
 // and the proxy's client-address header must be named.
@@ -1918,7 +1917,7 @@ func (u *UI) check(listen string) []string {
 	if _, _, err := net.SplitHostPort(u.UserListen); err != nil {
 		return append(out, fmt.Sprintf("ui.user_listen: %v", err))
 	}
-	if u.UserListen == listen {
+	if sameAddress(u.UserListen, listen) {
 		out = append(out, "ui.user_listen must not be the listen address: the admin API is served there")
 	}
 	if u.UserBehindProxy {
@@ -1938,6 +1937,32 @@ func (u *UI) check(listen string) []string {
 	return out
 }
 
+// sameAddress reports whether two listen addresses would take the same port:
+// the same port, on the same host written either way (localhost is
+// 127.0.0.1), or on any host where one of them listens on every address.
+// Port 0 is any free port, so it is the same as none.
+func sameAddress(a, b string) bool {
+	ah, ap, errA := net.SplitHostPort(a)
+	bh, bp, errB := net.SplitHostPort(b)
+	if errA != nil || errB != nil || ap != bp || ap == "0" {
+		return false
+	}
+	norm := func(h string) string {
+		if h == "localhost" {
+			return "127.0.0.1"
+		}
+		if ip := net.ParseIP(h); ip != nil {
+			if ip.IsUnspecified() {
+				return ""
+			}
+			return ip.String()
+		}
+		return h
+	}
+	ah, bh = norm(ah), norm(bh)
+	return ah == bh || ah == "" || bh == ""
+}
+
 // headerName is an HTTP header's name as a proxy sets one.
 var headerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
 
@@ -1947,6 +1972,7 @@ const (
 	DefaultUserSessionTTL = 12 * time.Hour
 )
 
+// checkLoopback accepts only a host:port whose host is a loopback address.
 func checkLoopback(addr string) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {

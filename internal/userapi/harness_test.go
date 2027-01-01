@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -81,12 +82,32 @@ func (l *lifeFake) Restart(_ context.Context, who access.Subject, name string) e
 	return l.act(who, name, "restart")
 }
 
-// watchControl is the node's stream mechanism: a watch emits one line.
-type watchControl struct{ streams.Control }
+// watchControl is the node's stream mechanism: a watch emits one line, or,
+// with lines set, each line sent on it until the watch ends. As the node's,
+// it refuses a level below 1.
+type watchControl struct {
+	streams.Control
+	lines chan string
+}
 
-func (watchControl) Watch(_ context.Context, _ access.Subject, p core.Profile, _, _ int, opened func(), emit func(apitypes.WatchLineJSON) error) error {
+func (c watchControl) Watch(ctx context.Context, _ access.Subject, p core.Profile, level, _ int, opened func(), emit func(apitypes.WatchLineJSON) error) error {
+	if level < 1 {
+		return fmt.Errorf("%w: a watch names the level to show, at least 1", apitypes.ErrBadRequest)
+	}
 	opened()
-	return emit(apitypes.WatchLineJSON{Text: "hello from " + p.Name})
+	if c.lines == nil {
+		return emit(apitypes.WatchLineJSON{Text: "hello from " + p.Name})
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case l := <-c.lines:
+			if err := emit(apitypes.WatchLineJSON{Text: l}); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 // convStore holds a channel each person added and owns.
@@ -130,10 +151,47 @@ func (a taskReader) Get(ctx context.Context, who access.Subject, id string) (api
 	return apitypes.TaskJSON{Task: e.Task, Folder: e.Folder}, nil
 }
 
-// people is who the admin added.
-type people map[string]bool
+// people is who the admin added, and when. A lookup waits for held, when
+// set, as a slow identity store would.
+type people struct {
+	mu    sync.Mutex
+	added map[string]time.Time
+	held  chan struct{}
+}
 
-func (p people) Known(name string) bool { return p[name] }
+func newPeople(names ...string) *people {
+	p := &people{added: map[string]time.Time{}}
+	for _, n := range names {
+		p.add(n)
+	}
+	return p
+}
+
+func (p *people) Since(name string) (time.Time, bool) {
+	p.mu.Lock()
+	held := p.held
+	p.mu.Unlock()
+	if held != nil {
+		<-held
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	at, ok := p.added[name]
+	return at, ok
+}
+
+// add adds the person anew, as someone new if the name was had before.
+func (p *people) add(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.added[name] = time.Now()
+}
+
+func (p *people) remove(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.added, name)
+}
 
 // chat is each person's private chat: what pao sent them.
 type chat struct {
@@ -173,20 +231,25 @@ type node struct {
 	h       http.Handler
 	chat    *chat
 	life    *lifeFake
-	people  people
+	people  *people
 	pending *gate.Pending
 	// tasks are each person's task id; questions each person's question id.
 	tasks, questions map[string]string
 	answered         chan gate.Answer
+	// lines, when set before the surface is made, are what a watch shows.
+	lines chan string
 }
 
-func newNode(t *testing.T, cfg Config) *node {
+func newNode(t *testing.T, cfg Config, opts ...func(*node)) *node {
 	t.Helper()
 	if cfg.CodeTTL == 0 {
 		cfg.CodeTTL = time.Minute
 	}
-	n := &node{t: t, chat: &chat{}, life: &lifeFake{}, people: people{"alice": true, "bob": true},
+	n := &node{t: t, chat: &chat{}, life: &lifeFake{}, people: newPeople("alice", "bob"),
 		tasks: map[string]string{}, questions: map[string]string{}, answered: make(chan gate.Answer, 4)}
+	for _, o := range opts {
+		o(n)
+	}
 
 	// The gate's questions: one waiting on each person's agent.
 	n.pending = gate.NewPending(gate.NotifyFunc(func(context.Context, string) error { return nil }))
@@ -225,7 +288,7 @@ func newNode(t *testing.T, cfg Config) *node {
 			},
 		},
 		Life:          n.life,
-		Watch:         streams.Service{Agents: agentsReach, Control: watchControl{}},
+		Watch:         streams.Service{Agents: agentsReach, Control: watchControl{lines: n.lines}},
 		Answers:       answers.Service{Gate: n.pending, Waiting: n.pending},
 		Catalog:       catalogFake{},
 		Conversations: chanconf.Service{Store: convStore{}},

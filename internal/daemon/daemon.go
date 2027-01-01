@@ -1547,7 +1547,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 				return fmt.Errorf("ui.user_listen: %w", err)
 			}
 		}
-		userSrv = &http.Server{Handler: userSurface.Handler(), ReadHeaderTimeout: 10 * time.Second}
+		userSrv = userapi.NewHTTPServer(userSurface.Handler())
 		go func() { serveErr <- userSrv.Serve(uln) }()
 		slog.Info("pao serving the user UI", "listen", uln.Addr().String(), "behind_proxy", ui.UserBehindProxy)
 	}

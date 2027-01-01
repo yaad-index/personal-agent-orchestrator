@@ -42,21 +42,29 @@ That chat can prove who someone is without pao keeping a password.
   Asking again replaces the code waiting. Five wrong codes end it.
 - Only people the admin added can sign in. There are no passwords and no
   sign-up. The reply to asking for a code is the same for any name, whether
-  or not it is a person, and whether or not pao can reach them; the code is
-  sent after the reply, so its timing says nothing either. A code that does
+  or not it is a person, and whether or not pao can reach them; the reply is
+  returned before anything depends on the name (the person is looked up, the
+  code made and sent after), so its timing says nothing either. A code that does
   not sign in is answered the same way for a wrong code, an expired one and a
   name that is no one's.
-- A channel that shows every message to all who follow it, such as the local
-  channel, is never sent a code: `SendPrivate` refuses it before it sends.
-  A person reached only there cannot sign in by code.
+- A code goes only through a channel that says it delivers each message to
+  the conversation the layer routes it to alone (`comm.PrivateChannel`, the
+  chat services' channels). Any other channel, such as the local channel,
+  which shows every message to all who follow it, or a wrapper that does not
+  say so, is refused before it is handed the text: the check fails closed. A
+  person reached only there cannot sign in by code.
 - A session lasts `ui.user_session_ttl` (12 hours by default), is kept in
   memory and ends when pao restarts. Its cookie (`pao_me`) is `HttpOnly` and
   `SameSite=Strict`, and `Secure` behind a proxy or on a TLS request.
   Every API call must carry `X-Pao-UI: 1` and, if it names an Origin, this
   site's, as the admin UI's calls do, so a page on another site cannot act
   with the cookie.
-- A person removed by the admin is signed out at their next request. The
-  admin lists people's sessions at `GET /v1/identity/sessions` and ends one
+- A person removed by the admin is signed out at their next request. A
+  person removed and added again under the same name is someone new: a
+  session or code from before they were added is refused, even with no
+  request in between. A watch ends with its session: it checks the session
+  before each line and, between lines, checks the session and the person
+  every second. The admin lists people's sessions at `GET /v1/identity/sessions` and ends one
   (`DELETE /v1/identity/sessions/{id}`) or all of a person's
   (`DELETE /v1/identity/subjects/{name}/sessions`).
 
@@ -100,7 +108,12 @@ sign in as them, as they could already command their agents there.
 
 Anyone can make pao send a person a code, up to the name limit, and can use
 up a person's code with wrong guesses. Neither lets them in. The limits keep
-both small; the admin can raise nothing here yet.
+both small; the admin can raise nothing here yet. The limit per name counts
+every asker, so someone who knows a person's name can use up its three codes
+and keep that person from asking for one for up to 15 minutes, each request
+replacing the code they were sent. Counting the limit per address and name
+instead would let many addresses fill the person's chat with codes; keeping
+their chat quiet is chosen over that lockout.
 
 A person whose only private conversation is the local channel, such as a
 node owner with no chat, cannot sign in at `/me`. They use the admin UI.

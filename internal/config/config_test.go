@@ -1107,6 +1107,8 @@ func TestUserSurfaceSettings(t *testing.T) {
 		{"  user_listen: 0.0.0.0:7745\n  user_behind_proxy: true\n  user_client_header: \"a b\"\n", "is not a header name"},
 		{"  user_behind_proxy: true\n", "need ui.user_listen"},
 		{"  user_listen: 127.0.0.1:7744\n", "must not be the listen address"},
+		{"  user_listen: localhost:7744\n", "must not be the listen address"},
+		{"  user_listen: 0.0.0.0:7744\n  user_behind_proxy: true\n  user_client_header: X-Real-IP\n", "must not be the listen address"},
 		{"  user_listen: nowhere\n", "ui.user_listen"},
 		{"  user_listen: 127.0.0.1:7745\n  user_code_ttl: 10ms\n", "ui.user_code_ttl"},
 		{"  user_listen: 127.0.0.1:7745\n  user_session_ttl: -1s\n", "ui.user_session_ttl"},

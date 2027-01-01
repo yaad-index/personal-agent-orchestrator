@@ -73,13 +73,16 @@ type Channel interface {
 	Send(ctx context.Context, m core.Message) error
 }
 
-// Broadcaster is a channel that hands every message to everyone following it,
-// whatever conversation the message is for, such as the local channel's
-// streams. It has no private conversation, so pao never sends it text meant
-// for one person alone (SendPrivate).
-type Broadcaster interface {
+// PrivateChannel is a channel that delivers each message only to the
+// conversations the layer picks for it (Handler.Destinations), so a message
+// routed to one person's private conversation reaches that person alone.
+// SendPrivate sends only through such a channel: a channel that shows every
+// message to all who follow it, as the local channel's streams do, or a
+// wrapper that does not say it delivers privately, is never handed text meant
+// for one person alone (ADR-0162).
+type PrivateChannel interface {
 	Channel
-	Broadcasts()
+	DeliversPrivately()
 }
 
 // ActionChannel is a channel that shows a message's actions as buttons (ADR-0027

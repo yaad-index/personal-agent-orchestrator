@@ -244,6 +244,12 @@ type Face struct {
 // Name is the channel's name.
 func (f *Face) Name() string { return f.name }
 
+// DeliversPrivately says the channel sends each message only to the
+// conversations the layer picks for it (comm.PrivateChannel).
+func (f *Face) DeliversPrivately() {}
+
+var _ comm.PrivateChannel = (*Face)(nil)
+
 // Send hands a message to the conversations the layer names for the channel.
 func (f *Face) Send(ctx context.Context, m core.Message) error {
 	_, err := f.SendNative(ctx, m)

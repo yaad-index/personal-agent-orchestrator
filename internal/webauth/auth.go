@@ -23,6 +23,7 @@ type Config struct {
 type Session struct {
 	ID      string    `json:"id"`
 	Subject string    `json:"subject"`
+	Started time.Time `json:"started"`
 	Expires time.Time `json:"expires"`
 }
 
@@ -61,7 +62,7 @@ func (s *Sessions) SignIn(w http.ResponseWriter, r *http.Request, subject string
 	s.mu.Lock()
 	now := s.now()
 	s.prune(now)
-	s.ids[id] = Session{ID: id, Subject: subject, Expires: now.Add(s.cfg.TTL)}
+	s.ids[id] = Session{ID: id, Subject: subject, Started: now, Expires: now.Add(s.cfg.TTL)}
 	s.mu.Unlock()
 	http.SetCookie(w, s.cookie(r, value, int(s.cfg.TTL/time.Second)))
 	return nil
