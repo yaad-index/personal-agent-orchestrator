@@ -75,6 +75,7 @@ func (h *logHooks) levels(o config.Orchestrator, p core.Profile) map[string]core
 }
 
 const maxLogRecordBytes = 32 << 10
+const logHookSendTimeout = 10 * time.Second
 
 func (h *logHooks) poll(ctx context.Context) {
 	next := map[subscription]logCursor{}
@@ -127,7 +128,7 @@ func (h *logHooks) poll(ctx context.Context) {
 			}
 			if batch.Len() > 0 && ctx.Err() == nil {
 				if now, ok := h.levels(h.orch(), a.Profile)[scope]; ok && now <= level {
-					sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+					sendCtx, cancel := context.WithTimeout(ctx, logHookSendTimeout)
 					h.send(sendCtx, a, core.Message{Sender: core.Pao, Kind: core.MessageSystemEvent, Text: batch.String()})
 					cancel()
 				}

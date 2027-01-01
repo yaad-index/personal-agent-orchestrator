@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
@@ -32,7 +33,12 @@ func TestLogHooks(t *testing.T) {
 		},
 		carried: func(string) []string { return tags },
 		person:  func(string) (bool, []string) { return admin, nil },
-		send:    func(_ context.Context, _ registry.AgentView, m core.Message) { messages = append(messages, m.Text) },
+		send: func(ctx context.Context, _ registry.AgentView, m core.Message) {
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok, "log hook delivery needs a deadline")
+			require.LessOrEqual(t, time.Until(deadline), 10*time.Second)
+			messages = append(messages, m.Text)
+		},
 	}
 	poll := func() { h.poll(t.Context()) }
 	folders := operationalFolders(o)
