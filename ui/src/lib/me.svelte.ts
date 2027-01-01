@@ -21,6 +21,11 @@ export interface SessionAPI {
   questions: () => Promise<unknown[]>;
 }
 
+// pollPatience is how many timer ticks a poll waits for a request on its way
+// before it asks again anyway. The fetches carry no timeout, so a request
+// stalled on the connection would otherwise stop the timer for good.
+export const pollPatience = 4;
+
 // MeSession is the page's sign-in state. Each sign-in and sign-out starts a new
 // generation, and a callback made for one generation does nothing in another:
 // a slow answer meant for the last person never shows them to the next one or
@@ -40,6 +45,8 @@ export class MeSession {
   #counts = 0;
   // the shell's counts still on their way, in this generation
   #counting = 0;
+  // timer ticks skipped since the last count started
+  #skipped = 0;
   // a 401 came while a sign-out was on its way
   #lostLeaving = false;
   #api: SessionAPI;
@@ -64,6 +71,7 @@ export class MeSession {
     this.waiting = 0;
     this.error = "";
     this.#counting = 0;
+    this.#skipped = 0;
   }
 
   // check asks whether the cookie still holds a session. Only a 401 sends the
@@ -98,6 +106,7 @@ export class MeSession {
     const lost = this.lost;
     const g = this.#generation;
     this.#counting++;
+    this.#skipped = 0;
     this.#api
       .questions()
       .then((q) => set(q.length))
@@ -109,9 +118,11 @@ export class MeSession {
 
   // poll is count for the timer: it asks only when no count is on its way,
   // so answers slower than the timer still land instead of each being
-  // replaced by the next before it arrives.
+  // replaced by the next before it arrives. A count that never answers
+  // holds the timer for at most pollPatience ticks, then a new one starts.
   poll() {
-    if (this.#counting === 0) this.count();
+    if (this.#counting > 0 && ++this.#skipped < pollPatience) return;
+    this.count();
   }
 
   // lost, for this generation, sends a page whose session ended back to the
@@ -188,6 +199,8 @@ export class Board<T> {
   #round = 0;
   // refreshes still on their way, current or superseded
   #loading = 0;
+  // timer ticks skipped since the last refresh started
+  #skipped = 0;
 
   // begin, if given, is called as each refresh starts; what it returns gets
   // the list only if that refresh's answer is kept.
@@ -207,13 +220,17 @@ export class Board<T> {
 
   // poll is refresh for a timer: it does nothing while a refresh is on its
   // way, so answers slower than the timer still land instead of each being
-  // replaced by the next before it arrives.
+  // replaced by the next before it arrives. A refresh that never answers
+  // holds the timer for at most pollPatience ticks, then a new one replaces
+  // it.
   async poll() {
-    if (this.#loading === 0) await this.refresh();
+    if (this.#loading > 0 && ++this.#skipped < pollPatience) return;
+    await this.refresh();
   }
 
   async refresh() {
     const round = ++this.#round;
+    this.#skipped = 0;
     const publish = this.#begin?.();
     this.#loading++;
     try {
