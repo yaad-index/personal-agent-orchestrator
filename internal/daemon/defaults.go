@@ -8,8 +8,8 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
@@ -36,7 +36,7 @@ type defaultsAPI struct {
 	// by is who sets a default here: the operator surface's caller, the node's
 	// owner. Only a channel's owner sets its default, the operator included
 	// (ADR-0128 point 3), and only to an agent they reach (point 2).
-	by   command.By
+	by   chatapi.By
 	auth access.Authorizer
 }
 

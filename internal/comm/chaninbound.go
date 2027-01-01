@@ -7,7 +7,8 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
@@ -229,7 +230,7 @@ type ChannelResult struct {
 	// File is a file a command sends to its caller alone (ADR-0052): the
 	// adapter sends it to the sender's own conversation, or answers that the
 	// channel can't carry files.
-	File *command.File
+	File *chatapi.File
 	// Private is a reply for the sender alone (ADR-0101): the adapter sends it
 	// to the sender's own conversation, also from a group, and says in a group
 	// at most that it could not.
@@ -324,13 +325,13 @@ func (l *Layer) ownsAChannel(person string) bool {
 }
 
 // caller is who a command from person on channel is made by.
-func (l *Layer) caller(channel, person string, operator bool) command.Caller {
+func (l *Layer) caller(channel, person string, operator bool) chatapi.Caller {
 	permission := false
 	if person != "" && !operator {
 		ask, _, ok := l.deliveryChannel(person, permissionAskChannel)
 		permission = ok && ask == channel
 	}
-	return command.Caller{Channel: channel, PermissionChannel: permission, By: command.By{Person: person, Operator: operator}, OwnsAChannel: person != "" && l.ownsAChannel(person), Later: l.later(channel, person)}
+	return chatapi.Caller{Channel: channel, PermissionChannel: permission, By: chatapi.By{Person: person, Operator: operator}, OwnsAChannel: person != "" && l.ownsAChannel(person), Later: l.later(channel, person)}
 }
 
 // SetIdentity gives the layer the identity store and the record of rejections that
@@ -485,19 +486,20 @@ func (l *Layer) receiveFromPerson(ctx context.Context, in ChannelInbound, subjec
 	if in.Media != "" {
 		return l.receiveMedia(ctx, in, subject)
 	}
-	if in.Press && !command.Is(in.Text) {
+	if in.Press && !chatapi.Is(in.Text) {
 		return ChannelResult{Reply: ReplyNotACommand}, l.reject(in, RecordMessage, "press not a command", in.Raw)
 	}
 
 	// A /pao command is pao's, whatever the target the adapter brings (ADR-0026
 	// point 1). One that addresses an agent or a tag routes its message there.
 	var addressed *core.Target
-	if command.Is(in.Text) {
-		res := command.Run(ctx, l.commandOps(), l.caller(in.Channel, subject, l.identity.IsOperator(subject)), in.Text)
+	if chatapi.Is(in.Text) {
+		res := chatapi.Run(ctx, l.commandOps(), l.caller(in.Channel, subject, l.identity.IsOperator(subject)), in.Text)
 		if res.Address == nil {
 			if res.File != nil {
 				if err := l.fileFits(in.Channel, config.FileKindDocument, len(res.File.Data)); err != nil {
-					return ChannelResult{Reply: fmt.Sprintf("%s: %v", res.File.Name, err)}, nil
+					// It names the file, so it goes where the file would have.
+					return ChannelResult{Reply: fmt.Sprintf("%s: %v", res.File.Name, err), Private: true}, nil
 				}
 			}
 			return ChannelResult{Reply: res.Reply, File: res.File, Private: res.Private}, nil
@@ -544,57 +546,74 @@ func (l *Layer) receiveFromPerson(ctx context.Context, in ChannelInbound, subjec
 // SetCommands gives the layer the operations pao's chat commands run (ADR-0026
 // point 2). Unset, a steering command is answered that it is not available. Call
 // it before the layer starts receiving.
-func (l *Layer) SetCommands(ops command.Ops) { l.commands = ops }
+func (l *Layer) SetCommands(ops chatapi.Ops) { l.commands = ops }
 
-func (l *Layer) commandOps() command.Ops {
+func (l *Layer) commandOps() chatapi.Ops {
 	if l.commands == nil {
 		return noCommands{}
 	}
 	return l.commands
 }
 
-// errNoCommands is the answer to a steering command on a layer given no operations.
-var errNoCommands = errors.New("this command is not available on this node")
+// errNoCommands is the answer to a steering command on a layer given no
+// operations. It is a refusal of pao's own, so chat answers it in its words.
+var errNoCommands = apitypes.Wrap(apitypes.ErrConflict, errors.New("this command is not available on this node"))
 
 type noCommands struct{}
 
-func (noCommands) SetStream(context.Context, command.By, string, string, int) error {
+func (noCommands) SetStream(context.Context, chatapi.By, string, string, int) error {
 	return errNoCommands
 }
-func (noCommands) View(context.Context, command.By, string, string) error { return errNoCommands }
-func (noCommands) BrowserLink(context.Context, command.By, string) (command.BrowserLink, error) {
-	return command.BrowserLink{}, errNoCommands
+func (noCommands) View(context.Context, chatapi.By, string, string) error { return errNoCommands }
+func (noCommands) BrowserLink(context.Context, chatapi.By, string) (chatapi.BrowserLink, error) {
+	return chatapi.BrowserLink{}, errNoCommands
 }
-func (noCommands) Log(context.Context, command.By, string, string) error { return errNoCommands }
-func (noCommands) Decide(context.Context, command.By, string, string, string) error {
+func (noCommands) Log(context.Context, chatapi.By, string, string) error { return errNoCommands }
+func (noCommands) Decide(context.Context, chatapi.By, string, string, string) error {
 	return errNoCommands
 }
 
-func (noCommands) Choose(context.Context, command.By, string, string) error { return errNoCommands }
-func (noCommands) Agents(context.Context, command.By) ([]command.Agent, error) {
+func (noCommands) Choose(context.Context, chatapi.By, string, string) error { return errNoCommands }
+func (noCommands) Agents(context.Context, chatapi.By) ([]chatapi.Agent, error) {
 	return nil, errNoCommands
 }
-func (noCommands) Bind(context.Context, command.By, command.Binding) (command.Binding, error) {
-	return command.Binding{}, errNoCommands
+func (noCommands) Bind(context.Context, chatapi.By, chatapi.Binding) (chatapi.Binding, error) {
+	return chatapi.Binding{}, errNoCommands
 }
-func (noCommands) Unbind(context.Context, command.By, command.Binding) (command.Binding, error) {
-	return command.Binding{}, errNoCommands
+func (noCommands) Unbind(context.Context, chatapi.By, chatapi.Binding) (chatapi.Binding, error) {
+	return chatapi.Binding{}, errNoCommands
 }
-func (noCommands) Bindings(context.Context, command.By, string) ([]command.Binding, error) {
+func (noCommands) Bindings(context.Context, chatapi.By, string) ([]chatapi.Binding, error) {
 	return nil, errNoCommands
 }
-func (noCommands) Spawn(context.Context, command.By, string, string, string, bool, string, ...string) (string, error) {
+func (noCommands) Spawn(context.Context, chatapi.By, string, string, string, bool, string, ...string) (string, error) {
 	return "", errNoCommands
 }
-func (noCommands) Kill(context.Context, command.By, string, bool) (command.Killed, error) {
-	return command.Killed{}, errNoCommands
+func (noCommands) Kill(context.Context, chatapi.By, string, bool) (chatapi.Killed, error) {
+	return chatapi.Killed{}, errNoCommands
 }
-func (noCommands) File(context.Context, command.By, string, string) (command.File, error) {
-	return command.File{}, errNoCommands
+func (noCommands) File(context.Context, chatapi.By, string, string) (chatapi.File, error) {
+	return chatapi.File{}, errNoCommands
 }
 
-func (noCommands) Mode(context.Context, command.By, string, string) (command.AgentMode, error) {
-	return command.AgentMode{}, errNoCommands
+func (noCommands) Mode(context.Context, chatapi.By, string, string) (chatapi.AgentMode, error) {
+	return chatapi.AgentMode{}, errNoCommands
+}
+func (noCommands) Tags(context.Context, chatapi.By) ([]chatapi.Tag, error) {
+	return nil, errNoCommands
+}
+func (noCommands) Profiles(context.Context, chatapi.By) ([]chatapi.Profile, error) {
+	return nil, errNoCommands
+}
+func (noCommands) Channels(context.Context, chatapi.By) ([]chatapi.Channel, error) {
+	return nil, errNoCommands
+}
+func (noCommands) ClaimChannel(context.Context, chatapi.By, chatapi.Channel) (chatapi.Claim, error) {
+	return chatapi.Claim{}, errNoCommands
+}
+func (noCommands) RemoveChannel(context.Context, chatapi.By, string) error { return errNoCommands }
+func (noCommands) Control(context.Context, chatapi.By, string, string, string) (chatapi.Result, error) {
+	return chatapi.Result{}, errNoCommands
 }
 
 // later is how a command's later answer reaches its sender: told to subject alone
@@ -613,12 +632,12 @@ func (l *Layer) later(channel, subject string) func(context.Context, string) {
 // message; any other command's answer is returned as reply, for the sender alone.
 // ok is false when in.Text is not a command.
 func (l *Layer) CommandAsOperator(ctx context.Context, in Inbound) (reply string, d *Delivery, ok bool, err error) {
-	if !command.Is(in.Text) {
+	if !chatapi.Is(in.Text) {
 		return "", nil, false, nil
 	}
 	c := l.caller(in.Source, l.localPerson, true)
 	c.Later = l.later(in.Source, "")
-	res := command.Run(ctx, l.commandOps(), c, in.Text)
+	res := chatapi.Run(ctx, l.commandOps(), c, in.Text)
 	if res.File != nil {
 		// The local channel carries text alone (ADR-0052 point 5).
 		return ReplyNoFiles, nil, true, nil

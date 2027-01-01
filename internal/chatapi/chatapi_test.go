@@ -1,9 +1,11 @@
-package command
+package chatapi
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -38,9 +41,16 @@ type fakeOps struct {
 	link BrowserLink
 	// by is who each operation that is told was run by.
 	by []By
+	// tags, profiles, channels and claim are what the catalog and channel
+	// operations return.
+	tags     []Tag
+	profiles []Profile
+	channels []Channel
+	claim    Claim
 }
 
-func (f *fakeOps) Agents(context.Context, By) ([]Agent, error) {
+func (f *fakeOps) Agents(_ context.Context, by By) ([]Agent, error) {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, "agents")
 	return f.agents, f.err
 }
@@ -58,11 +68,13 @@ func (f *fakeOps) View(_ context.Context, by By, agent, action string) error {
 }
 
 func (f *fakeOps) Decide(_ context.Context, by By, id, decision, reason string) error {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, "decide|"+id+"|"+decision+"|"+reason)
 	return f.err
 }
 
 func (f *fakeOps) Choose(_ context.Context, by By, id, choice string) error {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, "choose|"+id+"|"+choice)
 	return f.err
 }
@@ -90,6 +102,7 @@ func (f *fakeOps) Bindings(_ context.Context, by By, agent string) ([]Binding, e
 }
 
 func (f *fakeOps) Spawn(ctx context.Context, by By, profile, name, channel string, takeOver bool, seed string, tags ...string) (string, error) {
+	f.by = append(f.by, by)
 	call := strings.Join([]string{"spawn", profile, name, channel}, "|")
 	if takeOver {
 		call += "|take-over"
@@ -109,6 +122,7 @@ func (f *fakeOps) Spawn(ctx context.Context, by By, profile, name, channel strin
 }
 
 func (f *fakeOps) Kill(_ context.Context, by By, name string, noCollect bool) (Killed, error) {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, fmt.Sprintf("kill|%s|%t", name, noCollect))
 	return f.killed, f.err
 }
@@ -120,13 +134,51 @@ func (f *fakeOps) File(_ context.Context, by By, agent, path string) (File, erro
 }
 
 func (f *fakeOps) BrowserLink(_ context.Context, by By, agent string) (BrowserLink, error) {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, "browser|"+agent)
 	return f.link, f.err
 }
 
 func (f *fakeOps) Mode(_ context.Context, by By, agent, mode string) (AgentMode, error) {
+	f.by = append(f.by, by)
 	f.calls = append(f.calls, "mode|"+agent+"|"+mode)
 	return f.mode, f.err
+}
+
+func (f *fakeOps) Tags(_ context.Context, by By) ([]Tag, error) {
+	f.by = append(f.by, by)
+	f.calls = append(f.calls, "tags")
+	return f.tags, f.err
+}
+
+func (f *fakeOps) Profiles(_ context.Context, by By) ([]Profile, error) {
+	f.by = append(f.by, by)
+	f.calls = append(f.calls, "profiles")
+	return f.profiles, f.err
+}
+
+func (f *fakeOps) Channels(_ context.Context, by By) ([]Channel, error) {
+	f.by = append(f.by, by)
+	f.calls = append(f.calls, "channels")
+	return f.channels, f.err
+}
+
+func (f *fakeOps) ClaimChannel(_ context.Context, by By, c Channel) (Claim, error) {
+	f.by = append(f.by, by)
+	f.calls = append(f.calls, strings.Join([]string{"claim", c.Name, c.Provider, c.Target, c.Owner}, "|"))
+	return f.claim, f.err
+}
+
+func (f *fakeOps) RemoveChannel(_ context.Context, by By, name string) error {
+	f.by = append(f.by, by)
+	f.calls = append(f.calls, "remove|"+name)
+	return f.err
+}
+
+func (f *fakeOps) Control(_ context.Context, by By, action, name, path string) (Result, error) {
+	f.by = append(f.by, by)
+	f.calls = append(f.calls, action+"|"+name+"|"+path)
+	return Result{Reply: action + " " + name}, f.err
 }
 
 func itoa(n int) string { return string(rune('0' + n)) }
@@ -163,6 +215,40 @@ func TestTableMatchesReservedWords(t *testing.T) {
 	want := slices.Clone(core.CommandWords)
 	slices.Sort(want)
 	assert.Equal(t, want, got, "every command word must be reserved as an agent name, and only those")
+}
+
+// The surface checks nothing of who asks (#1143): every command reaches its
+// feature, as whoever sent it, the admin, a person who owns a channel and one
+// who owns none alike. What they may not do, the feature refuses, in its own
+// words.
+func TestEveryCommandReachesItsFeatureAsWhoeverSentIt(t *testing.T) {
+	lines := []string{
+		"/pao agents", "/pao stream coder", "/pao view coder pause", "/pao bind coder group:team",
+		"/pao unbind coder group:team", "/pao bindings", "/pao kill coder", "/pao mode coder",
+		"/pao file coder a.txt", "/pao browser coder", "/pao allow q1", "/pao deny q1", "/pao choose p1 2",
+		"/pao tags", "/pao profiles", "/pao channels", "/pao channel add mine tg private", "/pao channel remove mine",
+		"/pao start coder", "/pao stop coder", "/pao restart coder", "/pao collect coder", "/pao harvest h1 a file",
+	}
+	for _, c := range []Caller{operator, owner, other} {
+		// a person answers a gate question on their permission channel
+		// (ADR-0160): the one thing the surface checks, as only it knows
+		// where a command came from
+		c.PermissionChannel = !c.Operator
+		for _, text := range lines {
+			ops := &fakeOps{err: apitypes.Wrap(apitypes.ErrForbidden, errors.New("refused by the feature"))}
+			res := Run(context.Background(), ops, c, text)
+			require.Len(t, ops.calls, 1, "%q from %s", text, c.Person)
+			assert.Equal(t, []By{c.By}, ops.by, "%q is run as %s", text, c.Person)
+			assert.Equal(t, "refused by the feature", res.Reply, "%q: the refusal is the feature's", text)
+		}
+	}
+	// spawn runs in the background and tells its outcome later
+	c, got := laterCaller()
+	c.By = other.By
+	ops := &fakeOps{}
+	Run(context.Background(), ops, c, "/pao spawn helper --tag ops")
+	<-got
+	assert.Equal(t, []By{other.By}, ops.by, "a person's spawn is theirs, not the operator's")
 }
 
 func TestHelpIsFilteredByWhoAsks(t *testing.T) {
@@ -293,16 +379,6 @@ func TestFailureIsTheOperationsOwnWords(t *testing.T) {
 	}
 }
 
-// A steering command from a caller who is not the operator is answered exactly
-// as a word that is no command at all, and nothing is run.
-func TestOnlyTheOperatorAnswersAMenu(t *testing.T) {
-	for _, text := range []string{"/pao choose p1 2", "/pao choose p1 stop"} {
-		ops := &fakeOps{}
-		Run(context.Background(), ops, other, text)
-		assert.Empty(t, ops.calls, "%q from someone else reaches nothing", text)
-	}
-}
-
 // Log channels are withdrawn, and with them the command that paused one: log
 // is no command word, so it is read as an agent's name.
 func TestLogIsNoCommand(t *testing.T) {
@@ -312,39 +388,6 @@ func TestLogIsNoCommand(t *testing.T) {
 	assert.Equal(t, core.Target{Kind: core.ByName, Value: "log"}, *got.Address)
 	assert.Empty(t, ops.calls)
 	assert.NotContains(t, Help(operator), Prefix+" log ")
-}
-
-func TestOperatorCommandsRefusedAsUnknown(t *testing.T) {
-	for _, s := range table {
-		if s.who == whoAnyone {
-			continue
-		}
-		ops := &fakeOps{}
-		got := Run(context.Background(), ops, other, "/pao "+s.word)
-		assert.Empty(t, ops.calls, s.word)
-		assert.Equal(t, strings.ReplaceAll(Run(context.Background(), ops, other, "/pao nosuchword").Reply, "nosuchword", s.word), got.Reply, s.word)
-	}
-}
-
-func TestAnOwnerIsOfferedAChannelsSteeringAndNotTheOperatorsCommands(t *testing.T) {
-	help := Help(owner)
-	for _, s := range table {
-		if s.who == whoOperator {
-			assert.NotContains(t, help, Prefix+" "+s.word+" ", "an owner's help lists %q", s.word)
-			ops := &fakeOps{}
-			got := Run(context.Background(), ops, owner, "/pao "+s.word+" a b")
-			assert.Empty(t, ops.calls, s.word)
-			assert.Contains(t, got.Reply, fmt.Sprintf("unknown command %q", s.word), s.word)
-			continue
-		}
-		assert.Contains(t, help, usage(s), "an owner's help lists %q", s.word)
-	}
-	for _, text := range []string{"/pao stream coder", "/pao bind coder group:team", "/pao unbind coder group:team", "/pao bindings", "/pao view coder pause", "/pao file coder a.txt"} {
-		ops := &fakeOps{}
-		Run(context.Background(), ops, owner, text)
-		require.Len(t, ops.calls, 1, text)
-		assert.Equal(t, []By{{Person: "bob"}}, ops.by, "%q is run as the person who sent it, not as the operator", text)
-	}
 }
 
 func TestBind(t *testing.T) {
@@ -414,15 +457,6 @@ func TestBindings(t *testing.T) {
 
 	res = Run(context.Background(), &fakeOps{}, operator, "/pao bindings a b")
 	assert.True(t, strings.HasPrefix(res.Reply, "usage: /pao bindings"), res.Reply)
-}
-
-func TestBindingCommandsAreTheOperatorsOnly(t *testing.T) {
-	for _, text := range []string{"/pao bind coder group:team", "/pao unbind coder group:team", "/pao bindings"} {
-		ops := &fakeOps{}
-		res := Run(context.Background(), ops, other, text)
-		assert.Empty(t, ops.calls, "%q", text)
-		assert.Contains(t, res.Reply, "unknown command", "%q", text)
-	}
 }
 
 // laterCaller is the operator, with a later answer that lands on the channel
@@ -540,16 +574,69 @@ func TestASpawnWithFlagsItCannotReadIsAnsweredWithItsUsage(t *testing.T) {
 
 func TestKill(t *testing.T) {
 	ops := &fakeOps{killed: Killed{Harvest: "h1"}}
-	assert.Equal(t, "scout is killed; its outputs are harvested as h1", Run(context.Background(), ops, operator, "/pao kill scout").Reply)
+	res := Run(context.Background(), ops, operator, "/pao kill scout")
+	assert.Equal(t, "scout is killed; its outputs are harvested as h1", res.Reply)
+	assert.False(t, res.Private, "a reply that lists no files is answered where it was asked")
 	assert.Equal(t, []string{"kill|scout|false"}, ops.calls)
 
 	ops = &fakeOps{killed: Killed{Harvest: "h2", Report: "harvested 1 file(s)", WorkdirKept: true}}
-	assert.Equal(t, "scout is killed; its outputs are harvested as h2\nharvested 1 file(s)\nthe workdir was kept",
-		Run(context.Background(), ops, operator, "/pao kill scout").Reply)
+	res = Run(context.Background(), ops, operator, "/pao kill scout")
+	assert.Equal(t, "scout is killed; its outputs are harvested as h2\nharvested 1 file(s)\nthe workdir was kept", res.Reply)
+	assert.True(t, res.Private, "the report lists the harvested files, so it is the caller's alone")
 
-	ops = &fakeOps{err: errors.New(`no agent you may reach`)}
+	ops = &fakeOps{err: apitypes.Wrap(apitypes.ErrNotFound, errors.New(`no agent you may reach`))}
 	assert.Equal(t, `no agent you may reach`, Run(context.Background(), ops, operator, "/pao kill coder").Reply)
+}
 
+// A start, stop, restart, kill, collect or harvest that fails on the node may
+// name files there by their absolute paths, so the node logs why and the
+// caller alone is told that it failed; a refusal keeps its own words where it
+// was asked.
+func TestAFailureOnTheNodesDiskNamesNoFile(t *testing.T) {
+	const secret = "/srv/node/harvests/h1/files/a file"
+	failures := []error{
+		fmt.Errorf("harvest h1: %w", &fs.PathError{Op: "open", Path: secret, Err: fs.ErrNotExist}),
+		fmt.Errorf("harvest h1: %w", &os.LinkError{Op: "rename", Old: secret, New: secret + ".new", Err: fs.ErrPermission}),
+		// an error that names a path in its own words, with no typed path in it
+		fmt.Errorf("harvest h1: transcript %s is not a regular file", secret),
+	}
+	for _, err := range failures {
+		for _, cmd := range []string{"kill coder", "collect coder", "harvest h1", "harvest h1 a file"} {
+			res := Run(context.Background(), &fakeOps{err: err}, owner, "/pao "+cmd)
+			assert.NotContains(t, res.Reply, secret, cmd)
+			assert.Contains(t, res.Reply, "failed on the node; the admin can read why in the node's log", cmd)
+			assert.True(t, res.Private, cmd)
+		}
+	}
+	res := Run(context.Background(), &fakeOps{err: apitypes.Wrap(apitypes.ErrNotFound, errors.New("no harvest h1 you may read"))}, owner, "/pao harvest h1 a file")
+	assert.Equal(t, "no harvest h1 you may read", res.Reply)
+	assert.False(t, res.Private)
+
+	// a failed kill still says it can be retried
+	res = Run(context.Background(), &fakeOps{err: failures[0]}, owner, "/pao kill coder")
+	assert.Contains(t, res.Reply, "the kill can be retried")
+
+	// a start, stop or restart whose terminal session fails names its socket
+	const socket = "/srv/node/run/tmux.sock"
+	sockErr := fmt.Errorf("tmux new-session: error connecting to %s (Permission denied)", socket)
+	for _, cmd := range []string{"start coder", "stop coder", "restart coder"} {
+		res := Run(context.Background(), &fakeOps{err: sockErr}, owner, "/pao "+cmd)
+		assert.NotContains(t, res.Reply, socket, cmd)
+		assert.Contains(t, res.Reply, "failed on the node; the admin can read why in the node's log", cmd)
+		assert.NotContains(t, res.Reply, "retried", cmd)
+		assert.True(t, res.Private, cmd)
+
+		res = Run(context.Background(), &fakeOps{err: apitypes.Wrap(apitypes.ErrConflict, errors.New("coder is already running"))}, owner, "/pao "+cmd)
+		assert.Equal(t, "coder is already running", res.Reply, cmd)
+		assert.False(t, res.Private, cmd)
+	}
+
+	// a start or restart that times out waiting for the agent says so
+	for _, cmd := range []string{"start coder", "restart coder"} {
+		res := Run(context.Background(), &fakeOps{err: apitypes.Wrap(apitypes.ErrNotReady, errors.New(`agent "coder" not ready after 30s`))}, owner, "/pao "+cmd)
+		assert.Equal(t, `agent "coder" not ready after 30s`, res.Reply, cmd)
+		assert.False(t, res.Private, cmd)
+	}
 }
 
 // An end without collecting is asked with --no-collect, and says nothing was
@@ -568,6 +655,33 @@ func TestKillWithoutCollecting(t *testing.T) {
 		res := Run(context.Background(), ops, operator, text)
 		assert.True(t, strings.HasPrefix(res.Reply, "usage: "), "%s: %s", text, res.Reply)
 		assert.Empty(t, ops.calls, text)
+	}
+}
+
+// A person answers their agents' gate questions only on their permission
+// channel (ADR-0160); elsewhere the answer never reaches the gate.
+func TestAPersonAnswersOnlyOnTheirPermissionChannel(t *testing.T) {
+	for _, text := range []string{"/pao allow q1", "/pao always q1", "/pao deny q1"} {
+		ops := &fakeOps{}
+		assert.Equal(t, "answer on your permission channel", Run(context.Background(), ops, other, text).Reply, text)
+		assert.Empty(t, ops.calls, text)
+		c := other
+		c.PermissionChannel = true
+		Run(context.Background(), ops, c, text)
+		assert.Len(t, ops.calls, 1, text)
+	}
+}
+
+// The lifecycle words and harvest reach Control with their agent, or a
+// harvest's id and the path of a file in it, spaces and all.
+func TestControlReachesTheFeature(t *testing.T) {
+	ops := &fakeOps{}
+	for _, text := range []string{"/pao start a", "/pao stop a", "/pao restart a", "/pao collect a", "/pao harvest h1", "/pao harvest h1 a file"} {
+		Run(context.Background(), ops, other, text)
+	}
+	assert.Equal(t, []string{"start|a|", "stop|a|", "restart|a|", "collect|a|", "harvest|h1|", "harvest|h1|a file"}, ops.calls)
+	for _, text := range []string{"/pao start", "/pao stop a b", "/pao harvest"} {
+		assert.True(t, strings.HasPrefix(Run(context.Background(), &fakeOps{}, other, text).Reply, "usage: "), text)
 	}
 }
 
@@ -655,4 +769,89 @@ func TestModeShowsAndSetsAnAgentsMode(t *testing.T) {
 	assert.Contains(t, Run(ctx, ops, operator, "/pao mode coder auto now").Reply, "usage: /pao mode")
 	Run(ctx, ops, other, "/pao mode coder auto")
 	assert.Equal(t, []string{"mode|coder|auto"}, ops.calls)
+	assert.Contains(t, Help(other), "/pao mode", "a person sets their own agents' modes (ADR-0160)")
+}
+
+func TestTagsProfilesAndChannelsAreListed(t *testing.T) {
+	ctx := context.Background()
+	ops := &fakeOps{
+		tags:     []Tag{{Name: "ops", Registered: true, Carried: true}, {Name: "mine", Registered: true}, {Name: "loose"}},
+		profiles: []Profile{{Name: "coder", Backend: "claude-code", Model: "opus", Description: "writes code"}, {Name: "plain", Backend: "codex"}},
+		channels: []Channel{{Name: "tg", Provider: "bot", Owner: "bob", Target: "private", Applied: true}, {Name: "team", Provider: "bot", Owner: "bob", Target: "-100"}},
+	}
+	assert.Equal(t, "tags you hold:\nops: carried by an agent\nmine\nloose: not defined on this node", Run(ctx, ops, other, "/pao tags").Reply)
+	assert.Equal(t, "profiles you may launch an agent from:\ncoder: claude-code, opus; writes code\nplain: codex", Run(ctx, ops, other, "/pao profiles").Reply)
+	assert.Equal(t, "channels you manage:\ntg: bob's, private on bot\nteam: bob's, -100 on bot; applied when pao next starts", Run(ctx, ops, other, "/pao channels").Reply)
+
+	empty := &fakeOps{}
+	assert.Equal(t, "you hold no tags", Run(ctx, empty, other, "/pao tags").Reply)
+	assert.Equal(t, "no profiles you may launch an agent from", Run(ctx, empty, other, "/pao profiles").Reply)
+	assert.Equal(t, "no channels you manage", Run(ctx, empty, other, "/pao channels").Reply)
+	for _, text := range []string{"/pao tags x", "/pao profiles x", "/pao channels x"} {
+		assert.True(t, strings.HasPrefix(Run(ctx, empty, other, text).Reply, "usage: "), text)
+	}
+}
+
+// A list of what is the caller's own is sent to them alone, also when they ask
+// in a group: an admin's /pao channels names every owner and conversation
+// (#1143). Its failure and its usage are not the caller's to keep.
+func TestAListOfTheCallersOwnIsSentPrivately(t *testing.T) {
+	ctx := context.Background()
+	ops := &fakeOps{
+		agents:   []Agent{{Name: "wasp", State: "running"}},
+		tags:     []Tag{{Name: "ops", Registered: true}},
+		profiles: []Profile{{Name: "coder", Backend: "codex"}},
+		channels: []Channel{{Name: "tg", Provider: "bot", Owner: "bob", Target: "private", Applied: true}},
+	}
+	for _, text := range []string{"/pao agents", "/pao tags", "/pao profiles", "/pao channels"} {
+		for _, c := range []Caller{operator, other} {
+			assert.True(t, Run(ctx, ops, c, text).Private, "%s by %+v", text, c.By)
+			assert.True(t, Run(ctx, &fakeOps{}, c, text).Private, "%s, empty, by %+v", text, c.By)
+		}
+		assert.False(t, Run(ctx, ops, other, text+" x").Private, "%s usage", text)
+		// an error can name the caller's own agents, channels or files: it
+		// is theirs alone too
+		for _, c := range []Caller{operator, other} {
+			res := Run(ctx, &fakeOps{err: errors.New("failed")}, c, text)
+			assert.Equal(t, "failed", res.Reply, text)
+			assert.True(t, res.Private, "%s error by %+v", text, c.By)
+		}
+	}
+}
+
+func TestChannelAddGivesTheClaimPrivatelyAndRemoveRemoves(t *testing.T) {
+	ctx := context.Background()
+	exp := time.Date(2030, 1, 2, 3, 4, 0, 0, time.UTC)
+	ops := &fakeOps{claim: Claim{Token: "ABCD", Expires: exp}}
+	res := Run(ctx, ops, other, "/pao channel add home bot private")
+	assert.True(t, res.Private)
+	assert.Equal(t, "to define channel home, post this in its conversation before 2030-01-02 03:04 UTC:\n/claim ABCD", res.Reply)
+	res = Run(ctx, ops, operator, "/pao channel add fam bot -100 carol")
+	assert.Equal(t, "to define channel fam, carol posts this in its conversation before 2030-01-02 03:04 UTC:\n/claim ABCD", res.Reply)
+	res = Run(ctx, ops, operator, "/pao channel add open bot -100")
+	assert.Contains(t, res.Reply, "whoever will own it posts this")
+	assert.Contains(t, Run(ctx, ops, other, "/pao channel remove home").Reply, "channel home is removed")
+	assert.Equal(t, []string{"claim|home|bot|private|", "claim|fam|bot|-100|carol", "claim|open|bot|-100|", "remove|home"}, ops.calls)
+
+	for _, text := range []string{"/pao channel", "/pao channel add a b", "/pao channel remove", "/pao channel drop a", "/pao channel add a b c d e"} {
+		assert.True(t, strings.HasPrefix(Run(ctx, &fakeOps{}, other, text).Reply, "usage: /pao channel"), text)
+	}
+	assert.True(t, Run(ctx, ops, other, "/pao channel remove home").Private, "a removal is answered privately")
+	failed := &fakeOps{err: errors.New(`no channel "x" of yours`)}
+	res = Run(ctx, failed, other, "/pao channel remove x")
+	assert.Equal(t, `no channel "x" of yours`, res.Reply)
+	assert.True(t, res.Private, "a refusal is answered privately")
+	res = Run(ctx, failed, other, "/pao channel add x bot private")
+	assert.NotContains(t, res.Reply, "/claim", "a refusal carries no token")
+	assert.True(t, res.Private, "a refusal is answered privately")
+}
+
+// A node that offers no start, stop or restart from chat says so in its own
+// words, not as a failure on the node.
+func TestANodeWithoutLifecycleSaysSo(t *testing.T) {
+	for _, cmd := range []string{"start coder", "stop coder", "restart coder"} {
+		res := Run(context.Background(), Features{}, owner, "/pao "+cmd)
+		assert.Equal(t, "agent control is not available on this node", res.Reply, cmd)
+		assert.False(t, res.Private, cmd)
+	}
 }

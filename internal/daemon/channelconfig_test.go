@@ -66,7 +66,17 @@ func channelAPI(t *testing.T, pao string, env map[string]string) *channelConfigA
 // putIdentified defines c as its owner's claim would: a token issued for it,
 // posted by its owner in its conversation.
 func putIdentified(ctx context.Context, a *channelConfigAPI, c apitypes.ChannelConfigJSON) error {
-	token, _, err := a.claims.issue(c, where{c.Provider, c.Target, c.Owner})
+	return putClaimed(ctx, a, c, "")
+}
+
+// putPersonal defines c as its owner's own claim defines it: added by them
+// (ADR-0160), so theirs to see, change and remove.
+func putPersonal(ctx context.Context, a *channelConfigAPI, c apitypes.ChannelConfigJSON) error {
+	return putClaimed(ctx, a, c, c.Owner)
+}
+
+func putClaimed(ctx context.Context, a *channelConfigAPI, c apitypes.ChannelConfigJSON, forPerson string) error {
+	token, _, err := a.claims.issue(c, where{c.Provider, c.Target, c.Owner}, forPerson)
 	if err != nil {
 		return err
 	}
@@ -141,11 +151,11 @@ func TestOnlyTheManagedFilesChannelsAreChanged(t *testing.T) {
 	err = putIdentified(ctx, a, uiChannel(1, "mine", "free1"))
 	assert.ErrorIs(t, err, apitypes.ErrConflict)
 	assert.Contains(t, err.Error(), "change it there")
-	assert.ErrorIs(t, a.Delete(ctx, "mine"), apitypes.ErrConflict)
-	assert.ErrorIs(t, a.Delete(ctx, "nobody"), apitypes.ErrNotFound)
+	assert.ErrorIs(t, a.Delete(ctx, "mine", ""), apitypes.ErrConflict)
+	assert.ErrorIs(t, a.Delete(ctx, "nobody", ""), apitypes.ErrNotFound)
 
 	require.NoError(t, putIdentified(ctx, a, uiChannel(2, "ui", "free1")))
-	require.NoError(t, a.Delete(ctx, "ui"))
+	require.NoError(t, a.Delete(ctx, "ui", ""))
 	l, err := a.List(ctx)
 	require.NoError(t, err)
 	assert.Len(t, l.Channels, 1)
@@ -252,7 +262,12 @@ func TestANewChannelIsGivenAnIdNeverUsed(t *testing.T) {
 	reuse := uiChannel(7, "squatter", "free3")
 	err = putIdentified(ctx, a, reuse)
 	assert.ErrorIs(t, err, apitypes.ErrBadRequest)
-	assert.Contains(t, err.Error(), "never reused")
+	// a claim is answered in its conversation, so why it was refused is
+	// in the node's log, not in the answer
+	assert.Contains(t, err.Error(), refusedForChat)
+	var refused wouldNotLoad
+	require.ErrorAs(t, err, &refused)
+	assert.Contains(t, refused.Error(), "never reused")
 }
 
 func TestARestartIsRefusedWhenPaoWouldNotStart(t *testing.T) {

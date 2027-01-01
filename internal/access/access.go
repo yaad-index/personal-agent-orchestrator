@@ -231,7 +231,7 @@ func (m Matrix) Allow(s Subject, act Action, r Resource) bool {
 		}
 		admin, tags := m.Policy.Person(s.Name)
 		usable := func(tag string) bool {
-			return m.Policy.personHolds(admin, tags, tag)
+			return m.Policy.PersonHolds(admin, tags, tag)
 		}
 		if act == ListTag {
 			return len(r.Tags) == 1 && usable(r.Tags[0])

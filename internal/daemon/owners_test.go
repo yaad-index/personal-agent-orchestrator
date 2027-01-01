@@ -16,8 +16,8 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/binds"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
@@ -78,8 +78,8 @@ func newOwnedBindings(t *testing.T, saved ...config.Binding) ownedBindings {
 }
 
 var (
-	aliceOperator = command.By{Person: "alice", Operator: true}
-	bobPerson     = command.By{Person: "bob"}
+	aliceOperator = chatapi.By{Person: "alice", Operator: true}
+	bobPerson     = chatapi.By{Person: "bob"}
 )
 
 // A binding is made only by its destination's owner, of their own user's agent,
@@ -88,7 +88,7 @@ var (
 func TestOnlyADestinationsOwnerBindsTheirOwnAgentToIt(t *testing.T) {
 	o := newOwnedBindings(t)
 	ctx := context.Background()
-	bind := func(by command.By, agent, to string) error {
+	bind := func(by chatapi.By, agent, to string) error {
 		_, err := o.api.Bind(ctx, by, apitypes.StandingJSON{Agent: agent, To: to})
 		return err
 	}
@@ -103,7 +103,7 @@ func TestOnlyADestinationsOwnerBindsTheirOwnAgentToIt(t *testing.T) {
 	err = bind(aliceOperator, "hive", "group:team")
 	assert.ErrorIs(t, err, apitypes.ErrNotFound, "her own user's agent she does not reach is unknown")
 	assert.Equal(t, `no agent "hive"`, err.Error())
-	assert.ErrorIs(t, bind(command.By{Operator: true}, "bee", "group:team"), reach.ErrNoPerson, "a caller with no identity")
+	assert.ErrorIs(t, bind(chatapi.By{Operator: true}, "bee", "group:team"), reach.ErrNoPerson, "a caller with no identity")
 	assert.ErrorIs(t, bind(bobPerson, "bee", "group:crew"), apitypes.ErrNotFound, "an agent out of bob's reach")
 	assert.Empty(t, o.set.list(""), "nothing is bound")
 

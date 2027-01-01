@@ -16,7 +16,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
@@ -82,19 +82,19 @@ func TestTheBrowserCommandGivesALinkOnlyForAnAgentTheOperatorMayAddressWithABrow
 		"fresh": {Name: "fresh", Tags: []string{"home"}},
 		"other": {Name: "other", Tags: []string{"elsewhere"}},
 	}
-	c := chatCommands{agents: agentops.Service{Views: browserViews{handles: handles, upstreams: cat},
+	c := chatapi.Features{AgentFeature: agentops.Service{Views: browserViews{handles: handles, upstreams: cat},
 		Reach: reach.Agents{Auth: routeTag("home"), Lookup: func(n string) (core.Profile, core.State, bool) {
 			p, ok := profiles[n]
 			return p, core.Running, ok
 		}}}}
 
-	l, err := c.BrowserLink(context.Background(), command.By{Operator: true}, "vault")
+	l, err := c.BrowserLink(context.Background(), chatapi.By{Operator: true}, "vault")
 	require.NoError(t, err)
 	assert.Equal(t, "http://view.example:6080/v/"+vault+"/", l.URL, "asked by the agent's own handle")
 	assert.Equal(t, time.Unix(1900000000, 0), l.Expires)
 
 	for _, agent := range []string{"fresh", "other", "remote", "nobody"} {
-		_, err := c.BrowserLink(context.Background(), command.By{Operator: true}, agent)
+		_, err := c.BrowserLink(context.Background(), chatapi.By{Operator: true}, agent)
 		require.Error(t, err, agent)
 		assert.Contains(t, err.Error(), "no browser of agent \""+agent+"\" to show you", "one refusal for every case")
 	}
@@ -102,7 +102,7 @@ func TestTheBrowserCommandGivesALinkOnlyForAnAgentTheOperatorMayAddressWithABrow
 	_, ok := handles.Kept("fresh")
 	assert.False(t, ok, "asking made no handle for an agent that has none")
 
-	_, err = chatCommands{agents: agentops.Service{Reach: c.agents.Reach}}.BrowserLink(context.Background(), command.By{Operator: true}, "vault")
+	_, err = chatapi.Features{AgentFeature: agentops.Service{Reach: c.AgentFeature.Reach}}.BrowserLink(context.Background(), chatapi.By{Operator: true}, "vault")
 	require.Error(t, err, "a node with no view gives no link")
 }
 
@@ -117,11 +117,11 @@ func TestTheBrowserCommandSaysWhenTheServerFailed(t *testing.T) {
 	t.Cleanup(ts.Close)
 	cat := upstream.NewCatalog(upstream.New(config.MCPUpstream{Name: "browser", URL: ts.URL + "/mcp", PerAgent: true, View: true,
 		Tools: map[string]config.UpstreamTool{"q": {}}}, func() (string, error) { return "tok", nil }))
-	c := chatCommands{agents: agentops.Service{Views: browserViews{handles: handles, upstreams: cat},
+	c := chatapi.Features{AgentFeature: agentops.Service{Views: browserViews{handles: handles, upstreams: cat},
 		Reach: reach.Agents{Auth: routeTag("home"), Lookup: func(string) (core.Profile, core.State, bool) {
 			return core.Profile{Name: "vault", Tags: []string{"home"}}, core.Running, true
 		}}}}
-	_, err = c.BrowserLink(context.Background(), command.By{Operator: true}, "vault")
+	_, err = c.BrowserLink(context.Background(), chatapi.By{Operator: true}, "vault")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "500")
 }
@@ -155,7 +155,7 @@ func TestABrowserLinkDecidedForOneAgentIsNotIssuedForItsSuccessor(t *testing.T) 
 		})
 		return p, st, ok
 	}
-	c := chatCommands{agents: agentops.Service{Views: browserViews{handles: handles, upstreams: cat},
+	c := chatapi.Features{AgentFeature: agentops.Service{Views: browserViews{handles: handles, upstreams: cat},
 		Reach: reach.Agents{Auth: allowEvery{}, Lookup: lookup, Instance: reg.Instance}}}
 
 	_, err = c.BrowserLink(context.Background(), alicePerson, "vault")
@@ -164,7 +164,7 @@ func TestABrowserLinkDecidedForOneAgentIsNotIssuedForItsSuccessor(t *testing.T) 
 	require.NotEqual(t, alices, bobs, "the two agents hold distinct handles")
 	assert.Empty(t, asked(), "no link was asked for, for bob's handle or alice's")
 
-	l, err := c.BrowserLink(context.Background(), command.By{Person: "bob"}, "vault")
+	l, err := c.BrowserLink(context.Background(), chatapi.By{Person: "bob"}, "vault")
 	require.NoError(t, err)
 	assert.Equal(t, "http://view.example:6080/v/"+bobs+"/", l.URL, "bob still gets his own")
 }

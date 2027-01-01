@@ -22,6 +22,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/grants"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/skills"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
@@ -171,20 +172,41 @@ func launchProfileFailuresOf(dir string, m *temp.Manager) func() ([]apitypes.Lau
 // launchProfilesOf is the profiles an agent can be spawned from, for the UI.
 func (nb nodeBackends) launchProfilesOf(m *temp.Manager, defaults func() core.Tools) func() ([]apitypes.LaunchProfileJSON, error) {
 	return func() ([]apitypes.LaunchProfileJSON, error) {
-		out := []apitypes.LaunchProfileJSON{}
 		if m == nil || m.LaunchProfiles == nil {
-			return out, nil
+			return []apitypes.LaunchProfileJSON{}, nil
 		}
 		set, err := m.LaunchProfiles()
 		if err != nil {
 			return nil, err
 		}
-		for _, n := range set.Names() {
-			r, _ := set.Get(n)
-			out = append(out, apitypes.LaunchProfileJSON{Name: n, Description: r.Description, Backend: r.Backend, Model: r.Model, Account: r.Account, Instructions: r.Instructions, ShareLogin: r.ShareLogin, BuiltinTools: nb.builtinTools(r.Profile, defaults())})
-		}
-		return out, nil
+		return nb.profilesJSON(set, defaults), nil
 	}
+}
+
+// launchCatalogOf is the profiles an agent can be spawned from and which of
+// them who may launch from, both from one load of the profiles
+// (catalog.Service.Profiles).
+func (nb nodeBackends) launchCatalogOf(m *temp.Manager, defaults func() core.Tools) func(who access.Subject) ([]apitypes.LaunchProfileJSON, func(string) bool, error) {
+	return func(who access.Subject) ([]apitypes.LaunchProfileJSON, func(string) bool, error) {
+		if m == nil || m.LaunchProfiles == nil {
+			return []apitypes.LaunchProfileJSON{}, nil, nil
+		}
+		set, err := m.LaunchProfiles()
+		if err != nil {
+			return nil, nil, err
+		}
+		return nb.profilesJSON(set, defaults), m.LaunchableIn(who, set), nil
+	}
+}
+
+// profilesJSON is each profile of set as the UI shows it.
+func (nb nodeBackends) profilesJSON(set *launch.Set, defaults func() core.Tools) []apitypes.LaunchProfileJSON {
+	out := []apitypes.LaunchProfileJSON{}
+	for _, n := range set.Names() {
+		r, _ := set.Get(n)
+		out = append(out, apitypes.LaunchProfileJSON{Name: n, Description: r.Description, Backend: r.Backend, Model: r.Model, Account: r.Account, Instructions: r.Instructions, ShareLogin: r.ShareLogin, BuiltinTools: nb.builtinTools(r.Profile, defaults())})
+	}
+	return out
 }
 
 // taggedBy says what carries name as a tag other than as that person's owner

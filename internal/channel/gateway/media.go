@@ -17,7 +17,7 @@ import (
 	"github.com/disgoorg/disgo/rest"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -161,7 +161,7 @@ func (a *Adapter) mask(s string) string {
 
 // upload is a file as the service takes it, with the first piece of its
 // caption, marked as pao's, and the rest of the caption to send after it.
-func (a *Adapter) upload(f *command.File, caption string) (*model.File, string, []piece, error) {
+func (a *Adapter) upload(f *chatapi.File, caption string) (*model.File, string, []piece, error) {
 	if len(f.Data) > maxDocument {
 		return nil, "", nil, errFileTooLarge
 	}
@@ -174,7 +174,7 @@ func (a *Adapter) upload(f *command.File, caption string) (*model.File, string, 
 }
 
 // sendFile posts f to a conversation, with caption over it (ADR-0052 point 1).
-func (a *Adapter) sendFile(ctx context.Context, conversation string, f *command.File, caption string) error {
+func (a *Adapter) sendFile(ctx context.Context, conversation string, f *chatapi.File, caption string) error {
 	file, first, more, err := a.upload(f, caption)
 	if err != nil {
 		return err
@@ -198,7 +198,7 @@ func (a *Adapter) sendFile(ctx context.Context, conversation string, f *command.
 
 // answerFile writes a file into the acknowledgement of a press, which only the
 // presser sees, with caption over it.
-func (a *Adapter) answerFile(ctx context.Context, ci model.ComponentInteraction, f *command.File, caption string) error {
+func (a *Adapter) answerFile(ctx context.Context, ci model.ComponentInteraction, f *chatapi.File, caption string) error {
 	file, first, more, err := a.upload(f, caption)
 	if err != nil {
 		return err
