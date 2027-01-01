@@ -87,6 +87,7 @@ Each line of `notices.jsonl` is one JSON object:
 - `task` and `title`: the task it is about, where there is one.
 - `trigger`: the trigger it is about, where there is one.
 - `agent`: the agent it is about, such as the one working the task.
+- `actor`: the agent that made the task change, when applicable.
 - `owner`: the owner of the task or trigger.
 - `text`: the notice's text as chat shows it, its label included, without the `(pao)(level):` mark before it: the level is in `level`.
 

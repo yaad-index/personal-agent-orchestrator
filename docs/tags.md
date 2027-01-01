@@ -822,8 +822,9 @@ agent drops its subscription and delivery resumes at EOF when it runs again.
 Changing the polling window requires root access. The minimum is 1s.
 Zero or omission selects the 10s default. Each agent receives up to 32 KiB
 of complete matching records per scope per window, including newlines.
-The first record that would exceed the limit and all later matches are
-discarded. A final line reports how many records were dropped.
+Records that exceed the remaining space are skipped. Later matches that fit
+are included. A final line reports how many records were dropped.
+Each delivery has a 10s timeout.
 
 If rotation removes the tracked file, the worker skips to the current end
 of the log. After a read error it starts at the end on the next successful poll.

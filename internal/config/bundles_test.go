@@ -124,8 +124,9 @@ func TestOnlyTheTagsRegistryDefinesATag(t *testing.T) {
 }
 
 func TestLogHookWindow(t *testing.T) {
-	_, err := channelsConfig(t, "logs: {hook_window: 1ns}\n")
+	_, err := channelsConfig(t, "logs: {hook_window: 1ns, keep: -1}\n")
 	require.ErrorContains(t, err, "hook_window")
+	require.ErrorContains(t, err, "logs.keep")
 	var after Config
 	after.Orchestrator.Logs.HookWindow = time.Second
 	tier, _ := ChangeTier(&Config{}, &after)
