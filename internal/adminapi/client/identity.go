@@ -26,6 +26,11 @@ func (c *Client) RemoveSubject(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/identity/subjects/"+url.PathEscape(name), nil, http.StatusNoContent, nil)
 }
 
+// SignOutSubject ends every sign-in the person has to the user UI (ADR-0162).
+func (c *Client) SignOutSubject(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/identity/subjects/"+url.PathEscape(name)+"/sessions", nil, http.StatusNoContent, nil)
+}
+
 // SetOperator flags a subject as an operator, or clears the flag.
 func (c *Client) SetOperator(ctx context.Context, name string, on bool) error {
 	return c.do(ctx, http.MethodPut, "/v1/identity/subjects/"+url.PathEscape(name)+"/operator", apitypes.OperatorRequest{Operator: on}, http.StatusNoContent, nil)

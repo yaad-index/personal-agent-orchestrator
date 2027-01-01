@@ -182,7 +182,7 @@ func (s *Server) Handler() http.Handler {
 	api("POST "+APIPrefix+"signin", s.signIn)
 	api("POST "+APIPrefix+"signout", s.signOut)
 	me("GET "+APIPrefix+"session", func(w http.ResponseWriter, _ *http.Request, c reach.Caller) {
-		writeJSON(w, http.StatusOK, sessionJSON{Person: c.Person})
+		writeJSON(w, http.StatusOK, SessionJSON{Person: c.Person})
 	})
 
 	me("GET "+APIPrefix+"agents", s.listAgents)
@@ -273,8 +273,8 @@ func (s *Server) current(r *http.Request) (webauth.Session, bool) {
 	return sess, true
 }
 
-// agentJSON is one of the person's agents.
-type agentJSON struct {
+// AgentJSON is one of the person's agents.
+type AgentJSON struct {
 	Name  string   `json:"name"`
 	Tags  []string `json:"tags"`
 	State string   `json:"state"`
@@ -282,9 +282,9 @@ type agentJSON struct {
 }
 
 func (s *Server) listAgents(w http.ResponseWriter, r *http.Request, c reach.Caller) {
-	out := []agentJSON{}
+	out := []AgentJSON{}
 	for _, a := range s.f.Agents.List(r.Context(), c) {
-		out = append(out, agentJSON{Name: a.Name, Tags: a.Tags, State: a.State, Mode: a.Mode})
+		out = append(out, AgentJSON{Name: a.Name, Tags: a.Tags, State: a.State, Mode: a.Mode})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -298,7 +298,8 @@ type launchRequest struct {
 	Tags    []string `json:"tags,omitempty"`
 }
 
-type launchedJSON struct {
+// LaunchedJSON is the agent a launch started.
+type LaunchedJSON struct {
 	Name string `json:"name"`
 }
 
@@ -318,7 +319,7 @@ func (s *Server) launch(w http.ResponseWriter, r *http.Request, c reach.Caller) 
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, launchedJSON{Name: name})
+	writeJSON(w, http.StatusCreated, LaunchedJSON{Name: name})
 }
 
 func (s *Server) agentAction(w http.ResponseWriter, r *http.Request, c reach.Caller) {
@@ -341,8 +342,8 @@ func (s *Server) agentAction(w http.ResponseWriter, r *http.Request, c reach.Cal
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// launchJSON is what the person may launch with.
-type launchJSON struct {
+// LaunchJSON is what the person may launch with.
+type LaunchJSON struct {
 	Profiles []apitypes.LaunchProfileJSON `json:"profiles"`
 	Tags     []apitypes.TagJSON           `json:"tags"`
 	Channels []string                     `json:"channels"`
@@ -359,7 +360,7 @@ func (s *Server) launchOptions(w http.ResponseWriter, r *http.Request, c reach.C
 		fail(w, err)
 		return
 	}
-	out := launchJSON{Profiles: profiles, Tags: tags, Channels: s.f.Agents.LaunchChannels(c)}
+	out := LaunchJSON{Profiles: profiles, Tags: tags, Channels: s.f.Agents.LaunchChannels(c)}
 	if out.Profiles == nil {
 		out.Profiles = []apitypes.LaunchProfileJSON{}
 	}
@@ -369,9 +370,9 @@ func (s *Server) launchOptions(w http.ResponseWriter, r *http.Request, c reach.C
 	writeJSON(w, http.StatusOK, out)
 }
 
-// conversationJSON is a channel the person added and owns, without where the
+// ConversationJSON is a channel the person added and owns, without where the
 // node keeps it.
-type conversationJSON struct {
+type ConversationJSON struct {
 	Name     string `json:"name"`
 	Provider string `json:"provider"`
 	Target   string `json:"target,omitempty"`
@@ -379,7 +380,7 @@ type conversationJSON struct {
 }
 
 func (s *Server) conversations(w http.ResponseWriter, r *http.Request, c reach.Caller) {
-	out := []conversationJSON{}
+	out := []ConversationJSON{}
 	if s.f.Conversations == nil {
 		// a node with no file it manages has no channels a person added
 		writeJSON(w, http.StatusOK, out)
@@ -391,7 +392,7 @@ func (s *Server) conversations(w http.ResponseWriter, r *http.Request, c reach.C
 		return
 	}
 	for _, ch := range l.Channels {
-		out = append(out, conversationJSON{Name: ch.Name, Provider: ch.Provider, Target: ch.Target, Applied: ch.Applied})
+		out = append(out, ConversationJSON{Name: ch.Name, Provider: ch.Provider, Target: ch.Target, Applied: ch.Applied})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

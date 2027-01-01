@@ -134,6 +134,7 @@ A superseded ADR is never edited or deleted: it keeps a **Superseded-by** header
 - [0159 — The operator can send files from the Agents page](0159-ui-inbox.md) (amends 0005 and 0047, #1104)
 - [0160 — People see their own agents and use held tags](0160-person-access-by-tag.md) (amends 0012, 0046, 0065, 0068, 0078, 0084, 0092, 0101 and 0121, #1118)
 - [0161 — Tags carry hooks on node streams](0161-tag-hooks.md) (#1149, #1150)
+- [0162 — People sign in to their own surface with a code from chat](0162-user-surface-with-chat-code-sign-in.md) (amends 0005 point 4 for the user surface, #1111, #1122)
 
 The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0019 is the first to require it, for recording a rejected channel inbound, and a full audit-log ADR would follow when more of the role is needed.
 
@@ -145,7 +146,6 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0130 — pao is a personal orchestrator](0130-pao-is-a-personal-orchestrator.md) (#798)
 - [0133 — One configuration folder of text files, people as directories](0133-one-configuration-folder-of-text-files.md) (#801)
 - [0136 — Launch agents from profiles and tags](0136-launch-agents-from-profiles-and-tags.md) (#896)
-- [0162 — People sign in to their own surface with a code from chat](0162-user-surface-with-chat-code-sign-in.md) (amends 0005 point 4 for the user surface, #1111, #1122; the `/me` pages are still to come)
 
 ## Proposed
 

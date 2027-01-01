@@ -80,8 +80,6 @@ The UI acts as the operator, so keep it on localhost. To reach it from another m
 
 People the admin added have a surface of their own, the user UI, served at `/me` on its own address, `ui.user_listen`, apart from the admin UI and API (ADR-0162). Nothing of the admin's is served there: no `/v1` route, no `/ui`, no `/mcp`, no `/docs`. Leave `ui.user_listen` out and there is none.
 
-The pages at `/me` are not built yet: the node serves a placeholder page there, and the API below, which the pages will call, is ready.
-
 ```yaml
 ui:
   user_listen: 127.0.0.1:7745
@@ -90,6 +88,8 @@ ui:
 ```
 
 A person signs in with their name and a one-time code pao sends to their private chat (see [Sign-in codes](channels.md#sign-in-codes-for-the-user-ui)). There are no passwords and no sign-up: only a person in **People** can sign in, and the page answers the same whatever name is typed. A code works once; five wrong codes end it, and a new one must be asked for. Asking for codes is limited to 10 per address and 3 per name every 15 minutes, and entering them to 10 per address. The limit per name holds whoever asks, so someone who knows a person's name can use up that person's three and keep them from signing in for up to 15 minutes; each code asked for also replaces the one before. A sign-in lasts `ui.user_session_ttl` and ends when pao restarts, when the person signs out, or when the admin removes the person or ends it; a live watch ends with it. A person removed and added again under the same name is someone new: a sign-in or a code from before is not theirs.
+
+The page has four tabs. **Agents** lists the person's agents with their state, mode and tags, with **Start** or **Stop**, **Restart**, and **Watch live**, which follows the agent's output at the level chosen, as the admin's **Live** page does, until it is closed. **Launch an agent** picks one of the profiles open to them, the channel of theirs it answers on, an optional name and tags from those they hold. **Approvals** lists the questions waiting on them, with the count in the tab, and answers each: **Allow once**, **Always allow** (and, where the gate offers it, the program with any arguments), or **Deny** with a reason the agent reads. **Tasks** lists the tasks they own, the ended ones apart, each unfolding to what it asks, when it is done, and its log. **Conversations** lists the channels they added. Tasks and channels are still made and changed in chat. The sun and moon button switches the theme, remembered in that browser only.
 
 Signed in, a person acts as themselves and never as the admin, even with the admin flag: they see their own agents, conversations and tasks, watch their own agents, answer the approval questions the gate puts to them about their own agents, and start, stop, restart and launch their own agents from the profiles they may use, onto a channel of theirs. Each is the same operation chat and the admin API run, under the same checks (ADR-0160): another person's agent, task or question is not found.
 
@@ -111,7 +111,7 @@ The API behind it is under `/me/api/`. Every call needs the `X-Pao-UI: 1` header
 | `GET questions` | | The approval questions waiting on them. |
 | `POST questions/{id}` | `{"decision": "allow"}`, `{"decision": "always", "scope": "any"}` or `{"decision": "deny", "reason": "not now"}` | Answers one; `scope` is `"any"` to allow the program with any arguments where the gate offers it, and `reason` is read by the agent on a denial. |
 
-The admin sees people's sign-ins with `GET /v1/identity/sessions` on the admin API (each with `id`, `subject`, `started` and `expires`) and ends one with `DELETE /v1/identity/sessions/{id}`, or all of a person's with `DELETE /v1/identity/subjects/{name}/sessions`.
+The admin sees people's sign-ins with `GET /v1/identity/sessions` on the admin API (each with `id`, `subject`, `started` and `expires`) and ends one with `DELETE /v1/identity/sessions/{id}`, or all of a person's with `DELETE /v1/identity/subjects/{name}/sessions`, which is `pao identity signout <name>`.
 
 ### Putting /me on the internet
 

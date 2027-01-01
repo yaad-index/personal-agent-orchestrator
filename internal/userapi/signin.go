@@ -295,7 +295,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("a person signed in to the user UI", "person", name)
-	writeJSON(w, http.StatusOK, sessionJSON{Person: name})
+	writeJSON(w, http.StatusOK, SessionJSON{Person: name})
 }
 
 // signOut ends the session the request carries, if any: it answers 204 with
@@ -305,8 +305,8 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// sessionJSON is who is signed in.
-type sessionJSON struct {
+// SessionJSON is who is signed in.
+type SessionJSON struct {
 	Person string `json:"person"`
 }
 

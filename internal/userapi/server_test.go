@@ -21,7 +21,7 @@ func TestAPersonSignsInWithACodeSentToTheirPrivateChat(t *testing.T) {
 
 	w := n.do("POST", APIPrefix+"signin", map[string]string{"name": "alice", "code": code[:4] + "-" + code[4:]}, nil)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, "alice", decodeBody[sessionJSON](t, w).Person)
+	assert.Equal(t, "alice", decodeBody[SessionJSON](t, w).Person)
 	var cookie *http.Cookie
 	for _, c := range w.Result().Cookies() {
 		if c.Name == CookieName {
@@ -35,7 +35,7 @@ func TestAPersonSignsInWithACodeSentToTheirPrivateChat(t *testing.T) {
 
 	w = n.do("GET", APIPrefix+"session", nil, cookie)
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "alice", decodeBody[sessionJSON](t, w).Person)
+	assert.Equal(t, "alice", decodeBody[SessionJSON](t, w).Person)
 
 	// The code works once.
 	w = n.do("POST", APIPrefix+"signin", map[string]string{"name": "alice", "code": code}, nil)
@@ -230,7 +230,7 @@ func TestASignedInPersonSeesOnlyTheirOwn(t *testing.T) {
 	n := newNode(t, Config{})
 	alice := n.signIn("alice")
 
-	agents := decodeBody[[]agentJSON](t, n.do("GET", APIPrefix+"agents", nil, alice))
+	agents := decodeBody[[]AgentJSON](t, n.do("GET", APIPrefix+"agents", nil, alice))
 	require.Len(t, agents, 1)
 	assert.Equal(t, "alice-agent", agents[0].Name)
 
@@ -245,12 +245,12 @@ func TestASignedInPersonSeesOnlyTheirOwn(t *testing.T) {
 	assert.Equal(t, n.questions["alice"], questions[0].ID)
 	assert.Equal(t, "alice-agent", questions[0].Agent)
 
-	convs := decodeBody[[]conversationJSON](t, n.do("GET", APIPrefix+"conversations", nil, alice))
+	convs := decodeBody[[]ConversationJSON](t, n.do("GET", APIPrefix+"conversations", nil, alice))
 	require.Len(t, convs, 1)
 	assert.Equal(t, "alice-chat", convs[0].Name)
 	assert.NotContains(t, n.do("GET", APIPrefix+"conversations", nil, alice).Body.String(), "managed.yaml", "where the node keeps it is not the person's")
 
-	launch := decodeBody[launchJSON](t, n.do("GET", APIPrefix+"launch", nil, alice))
+	launch := decodeBody[LaunchJSON](t, n.do("GET", APIPrefix+"launch", nil, alice))
 	assert.Equal(t, []string{"alice-chat"}, launch.Channels)
 	require.Len(t, launch.Profiles, 1)
 	assert.Equal(t, "alice-profile", launch.Profiles[0].Name)
@@ -339,7 +339,7 @@ func TestAnAdminSignedInHereIsAPersonNotTheAdmin(t *testing.T) {
 	n := newNode(t, Config{})
 	n.people.add("root")
 	root := n.signIn("root")
-	assert.Empty(t, decodeBody[[]agentJSON](t, n.do("GET", APIPrefix+"agents", nil, root)), "only their own agents, as in chat")
+	assert.Empty(t, decodeBody[[]AgentJSON](t, n.do("GET", APIPrefix+"agents", nil, root)), "only their own agents, as in chat")
 	assert.Empty(t, decodeBody[[]apitypes.QuestionJSON](t, n.do("GET", APIPrefix+"questions", nil, root)))
 	assert.Equal(t, http.StatusNotFound, n.do("POST", APIPrefix+"agents/alice-agent/stop", nil, root).Code)
 }

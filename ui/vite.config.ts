@@ -16,8 +16,9 @@ export default defineConfig(({ mode }) => ({
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
   },
-  server: mode === "me" ? {} : {
-    // During development, the API calls go to a running node.
+  // During development, the API calls go to a running node: the user API on
+  // ui.user_listen, the admin API on listen.
+  server: mode === "me" ? { proxy: { "/me/api": "http://127.0.0.1:7745" } } : {
     proxy: { "/v1": "http://127.0.0.1:7744", "/ui/api": "http://127.0.0.1:7744" },
   },
 }));

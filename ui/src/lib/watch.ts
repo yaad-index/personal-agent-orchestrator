@@ -2,7 +2,8 @@
 // streams server-sent events. It is read with fetch rather than EventSource,
 // which cannot tell why a watch was refused.
 
-import { APIError, Unauthorized, type WatchLine } from "./api";
+import type { WatchLine } from "./api";
+import { APIError, Unauthorized } from "./client";
 
 // parseEvents takes the events complete in buf, returning them and what is left
 // over: an event ends at a blank line. A comment line (": …") is a keepalive.
@@ -30,20 +31,23 @@ export function parseEvents(buf: string): { events: { event: string; data: strin
 // watch follows the agent's output at level, showing first the last entries
 // (0 leaves both to the node), and calls onLine for each line until signal
 // aborts it (a normal return) or the node ends the watch (an Error with the
-// node's words).
+// node's words). url is the watch route: the admin API's by default, or the
+// user UI's for its own agents.
 export async function watch(
   agent: string,
   level: number,
   entries: number,
   onLine: (l: WatchLine) => void,
   signal: AbortSignal,
+  url = `/v1/watch/${encodeURIComponent(agent)}`,
 ): Promise<void> {
   const q = new URLSearchParams();
   if (level > 0) q.set("level", String(level));
   if (entries > 0) q.set("entries", String(entries));
   let res: Response;
   try {
-    res = await fetch(`/v1/watch/${encodeURIComponent(agent)}${q.size ? `?${q}` : ""}`, { credentials: "same-origin", signal });
+    // the header marks the call as the page's own, which the user UI requires of every call
+    res = await fetch(`${url}${q.size ? `?${q}` : ""}`, { credentials: "same-origin", signal, headers: { "X-Pao-UI": "1" } });
   } catch (err) {
     if (signal.aborted) return;
     throw err;

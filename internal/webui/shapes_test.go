@@ -16,6 +16,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/task"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/userapi"
 )
 
 // jsonFields are the JSON names a Go type sends, embedded structs flattened.
@@ -60,9 +61,9 @@ func tsFields(t *testing.T, src, name string) []string {
 // (the budget once showed "NaN%" this way).
 func TestTheUIReadsOnlyFieldsTheNodeSends(t *testing.T) {
 	checkFields(t, "api.ts", adminShapes())
-	// The shell consumes no JSON yet. Register its response types here
-	// when adding endpoints, even if they also exist in the admin API.
-	checkFields(t, "userApi.ts", map[string]reflect.Type{})
+	// Every interface of the user UI is registered, even one the admin
+	// API also sends.
+	checkFields(t, "userApi.ts", userShapes())
 }
 
 func checkFields(t *testing.T, file string, shapes map[string]reflect.Type) {
@@ -80,6 +81,20 @@ func checkFields(t *testing.T, file string, shapes map[string]reflect.Type) {
 		for _, f := range tsFields(t, src, ts) {
 			assert.True(t, sent[f], "%s %s.%s is not a field %s sends", file, ts, f, goType.Name())
 		}
+	}
+}
+
+func userShapes() map[string]reflect.Type {
+	return map[string]reflect.Type{
+		"Session":       reflect.TypeFor[userapi.SessionJSON](),
+		"MyAgent":       reflect.TypeFor[userapi.AgentJSON](),
+		"LaunchProfile": reflect.TypeFor[apitypes.LaunchProfileJSON](),
+		"HeldTag":       reflect.TypeFor[apitypes.TagJSON](),
+		"LaunchOptions": reflect.TypeFor[userapi.LaunchJSON](),
+		"Conversation":  reflect.TypeFor[userapi.ConversationJSON](),
+		"TaskLogEntry":  reflect.TypeFor[task.LogEntry](),
+		"MyTask":        reflect.TypeFor[apitypes.TaskJSON](),
+		"Question":      reflect.TypeFor[apitypes.QuestionJSON](),
 	}
 }
 
