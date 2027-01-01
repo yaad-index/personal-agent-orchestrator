@@ -97,7 +97,7 @@ test("a late answer for the last person reaches neither the next person's badge 
   pending[0].resolve([1, 2, 3]);
   await settle();
   assert.equal(s.waiting, 0);
-  alicesCount(5);
+  alicesCount()(5);
   assert.equal(s.waiting, 0);
   alicesLost(new Unauthorized());
   assert.equal(s.phase, "in");
@@ -183,4 +183,116 @@ test("a refresh that works clears the last failed refresh, but not a failed acti
   assert.equal(lost.length, 2);
   assert.equal(b.stale, "");
   assert.equal(b.error, "");
+});
+
+test("a 401 while the sign-out is on its way keeps the sign-in away until that answer settles", async (t) => {
+  const { MeSession, APIError, Unauthorized } = await load(t);
+  // the cookie jar: the sign-out's answer clears whatever cookie is set then
+  let cookie = "alice";
+  let slow = later();
+  let revoked = false;
+  const s = new MeSession({
+    session: async () => ({}),
+    signOut: () => slow.promise.then(() => (cookie = "")),
+    questions: () => (revoked ? Promise.reject(new Unauthorized()) : Promise.resolve([])),
+  });
+  s.enter({ person: "alice" });
+  await settle();
+  const lost = s.lost;
+  const leaving = s.leave();
+  revoked = true;
+  // the server revoked the session already: a poll and a page both hear 401
+  s.count();
+  await settle();
+  lost(new Unauthorized());
+  assert.equal(s.phase, "in");
+  assert.equal(s.leaving, true);
+  slow.resolve();
+  await leaving;
+  assert.equal(s.phase, "out");
+  // only now can the next person sign in, and their cookie survives
+  cookie = "bob";
+  s.enter({ person: "bob" });
+  assert.equal(cookie, "bob");
+
+  // a sign-out that fails after such a 401 still ends on the sign-in
+  slow = later();
+  const again = s.leave();
+  s.lost(new Unauthorized());
+  assert.equal(s.phase, "in");
+  slow.reject(new APIError(500, "store down"));
+  await again;
+  assert.equal(s.phase, "out");
+  assert.equal(s.error, "");
+});
+
+test("only the badge count asked for last is shown", async (t) => {
+  const { MeSession } = await load(t);
+  const pending = [];
+  const s = new MeSession({
+    session: async () => ({}),
+    signOut: async () => {},
+    questions: () => {
+      const l = later();
+      pending.push(l);
+      return l.promise;
+    },
+  });
+  s.enter({ person: "alice" });
+  // the page starts a count after the shell's, and its answer comes first
+  const fromPage = s.onCount();
+  fromPage(1);
+  assert.equal(s.waiting, 1);
+  pending[0].resolve([1, 2, 3]);
+  await settle();
+  assert.equal(s.waiting, 1);
+  // two shell counts answering in reverse order
+  s.count();
+  s.count();
+  pending[2].resolve([1, 2]);
+  await settle();
+  pending[1].resolve([1, 2, 3, 4]);
+  await settle();
+  assert.equal(s.waiting, 2);
+});
+
+test("a refresh started before a later one or before an action ended is dropped when it answers late", async (t) => {
+  const { Board, Unauthorized } = await load(t);
+  const loads = [];
+  const lost = [];
+  const shown = [];
+  const b = new Board(
+    () => {
+      const l = later();
+      loads.push(l);
+      return l.promise;
+    },
+    (err) => lost.push(err),
+    () => (list) => shown.push(list.length),
+  );
+  // a poll is on its way when the person answers a question
+  const poll = b.refresh();
+  assert.equal(await b.act("q1", async () => {}), true);
+  const after = b.refresh();
+  loads[1].resolve([]);
+  await after;
+  assert.deepEqual(b.list, []);
+  assert.deepEqual(shown, [0]);
+  // the old poll answers last, still holding the answered question
+  loads[0].resolve([{ id: "q1" }]);
+  await poll;
+  assert.deepEqual(b.list, []);
+  assert.deepEqual(shown, [0]);
+
+  // an older refresh's error is dropped too
+  const older = b.refresh();
+  const newer = b.refresh();
+  loads[3].resolve([{ id: "q2" }]);
+  await newer;
+  loads[2].reject(new Unauthorized());
+  await older;
+  assert.deepEqual(b.list, [{ id: "q2" }]);
+  assert.equal(b.stale, "");
+  assert.equal(lost.length, 0);
+  assert.deepEqual(shown, [0, 1]);
 });

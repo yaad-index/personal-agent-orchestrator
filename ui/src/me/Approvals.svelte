@@ -3,15 +3,15 @@
   import { Board } from "../lib/me.svelte";
   import { questions as loadQuestions, answer, type Decision, type Question } from "../lib/userApi";
 
-  let { onLost, onCount }: { onLost: (err: unknown) => void; onCount: (n: number) => void } = $props();
+  let { onLost, onCount }: { onLost: (err: unknown) => void; onCount: () => (n: number) => void } = $props();
 
   // the session's own: a late answer after a sign-out reaches no one
   const [lost, count] = untrack(() => [onLost, onCount]);
-  const board = new Board<Question>(async () => {
-    const q = await loadQuestions();
-    count(q.length);
-    return q;
-  }, lost);
+  // the badge follows only the list the board keeps
+  const board = new Board<Question>(loadQuestions, lost, () => {
+    const set = count();
+    return (q) => set(q.length);
+  });
   // the reason typed for a denial, by question
   let reasons: Record<string, string> = $state({});
 
@@ -26,7 +26,8 @@
   // decide answers q. Answered elsewhere, or no longer waiting: the node says
   // so, and the refresh after drops it from the list.
   async function decide(q: Question, d: Decision, scope = "") {
-    await board.act(q.id, () => answer(q.id, d, d === "deny" ? (reasons[q.id] ?? "").trim() : "", scope));
+    if (board.busy(q.id)) return;
+    if (await board.act(q.id, () => answer(q.id, d, d === "deny" ? (reasons[q.id] ?? "").trim() : "", scope))) delete reasons[q.id];
     await board.refresh();
   }
 

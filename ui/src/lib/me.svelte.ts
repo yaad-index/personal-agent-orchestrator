@@ -36,6 +36,10 @@ export class MeSession {
   error = $state("");
   leaving = $state(false);
   #generation = 0;
+  // the last badge count asked for; only its answer is shown
+  #counts = 0;
+  // a 401 came while a sign-out was on its way
+  #lostLeaving = false;
   #api: SessionAPI;
 
   constructor(api: SessionAPI = { session, signOut, questions }) {
@@ -87,7 +91,7 @@ export class MeSession {
 
   // count reads the number of questions waiting, for the tab's badge.
   count() {
-    const set = this.bind((n: number) => (this.waiting = n));
+    const set = this.onCount();
     const lost = this.lost;
     this.#api
       .questions()
@@ -97,15 +101,28 @@ export class MeSession {
 
   // lost, for this generation, sends a page whose session ended back to the
   // sign-in. Read it where a page is made, so the page gets that generation's.
+  // While a sign-out is on its way the sign-in waits for its answer: that
+  // answer clears the session cookie, and would clear the next person's.
   get lost(): (err: unknown) => void {
     return this.bind((err: unknown) => {
-      if (err instanceof Unauthorized) this.#next("out", null);
+      if (!(err instanceof Unauthorized)) return;
+      if (this.leaving) this.#lostLeaving = true;
+      else this.#next("out", null);
     });
   }
 
-  // onCount, for this generation, sets the badge from a page that read the list.
-  get onCount(): (n: number) => void {
-    return this.bind((n: number) => (this.waiting = n));
+  // onCount, for this generation, starts a badge count: call it when asking
+  // for the list, and call what it returns with the answer. Only the count
+  // asked for last is shown, so a slow answer never replaces a newer one.
+  get onCount(): () => (n: number) => void {
+    const g = this.#generation;
+    return () => {
+      if (g !== this.#generation) return () => {};
+      const t = ++this.#counts;
+      return (n: number) => {
+        if (g === this.#generation && t === this.#counts) this.waiting = n;
+      };
+    };
   }
 
   // leave signs out. The page shows the sign-in only once the node confirms
@@ -114,18 +131,21 @@ export class MeSession {
   async leave() {
     if (this.leaving) return;
     this.leaving = true;
+    this.#lostLeaving = false;
     this.error = "";
     const done = this.bind((f: () => void) => f());
     try {
       await this.#api.signOut();
       done(() => this.#next("out", null));
     } catch (err) {
+      // a 401, to this or to a request while it was on its way: the session is over
       done(() => {
-        if (err instanceof Unauthorized) this.#next("out", null);
+        if (err instanceof Unauthorized || this.#lostLeaving) this.#next("out", null);
         else this.error = `Not signed out: ${reason(err)}`;
       });
     } finally {
       this.leaving = false;
+      this.#lostLeaving = false;
     }
   }
 }
@@ -133,7 +153,9 @@ export class MeSession {
 // Board is a page's list: loaded on mount and on a timer, with the actions
 // taken on it. A failed refresh says so until the next one works; a failed
 // action keeps its reason through later refreshes. Each action runs under its
-// own key, and a key already running does not start again.
+// own key, and a key already running does not start again. Only the refresh
+// started last, and after the last action ended, counts: an older one's
+// answer or error, arriving late, is dropped.
 export class Board<T> {
   list: T[] = $state([]);
   loaded = $state(false);
@@ -144,10 +166,17 @@ export class Board<T> {
   pending: Record<string, boolean> = $state({});
   #load: () => Promise<T[]>;
   #lost: (err: unknown) => void;
+  #begin?: () => (list: T[]) => void;
+  // bumped by each refresh and each action's end; a refresh whose number is
+  // no longer current is superseded
+  #round = 0;
 
-  constructor(load: () => Promise<T[]>, lost: (err: unknown) => void) {
+  // begin, if given, is called as each refresh starts; what it returns gets
+  // the list only if that refresh's answer is kept.
+  constructor(load: () => Promise<T[]>, lost: (err: unknown) => void, begin?: () => (list: T[]) => void) {
     this.#load = load;
     this.#lost = lost;
+    this.#begin = begin;
   }
 
   busy(key: string): boolean {
@@ -159,11 +188,17 @@ export class Board<T> {
   }
 
   async refresh() {
+    const round = ++this.#round;
+    const publish = this.#begin?.();
     try {
-      this.list = await this.#load();
+      const list = await this.#load();
+      if (round !== this.#round) return;
+      this.list = list;
       this.loaded = true;
       this.stale = "";
+      publish?.(list);
     } catch (err) {
+      if (round !== this.#round) return;
       if (err instanceof Unauthorized) this.#lost(err);
       else this.stale = reason(err);
     }
@@ -184,6 +219,7 @@ export class Board<T> {
       return false;
     } finally {
       delete this.pending[key];
+      this.#round++;
     }
   }
 }
