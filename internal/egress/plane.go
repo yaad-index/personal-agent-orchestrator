@@ -390,6 +390,12 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 	}
 	spec.Keep = append([]string{p.Workdir, filepath.Join(e.runSecrets, p.Name), ownInbox}, spec.Keep...)
 	if p.TempDir != "" {
+		// Its temp folder is its /tmp, so what hard-codes /tmp lands there
+		// too, and its /dev/shm is its own, capped (#1153). TMPDIR stays the
+		// folder's own path, kept in view, since what is granted the folder
+		// by that path, a harness's own shell sandbox among it, must still
+		// reach it there.
+		spec.Tmp, spec.ShmSize = p.TempDir, ShmSize
 		spec.Keep = append(spec.Keep, p.TempDir)
 	}
 	if e.mounts != nil || policy {
@@ -960,6 +966,11 @@ func (e *Plane) RunningSecret(name string) (config.Secret, bool) {
 	}
 	return config.Secret{}, false
 }
+
+// ShmSize is the size of the private /dev/shm a confined agent with a temp
+// folder is given: room for a browser's or a test's shared memory, and a cap
+// on what one agent can hold in the node's memory there (#1153).
+const ShmSize = 1 << 30
 
 // withVar is env with key set to value: any entry env had for key is dropped,
 // so the one added is the one the agent sees.

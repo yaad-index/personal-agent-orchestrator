@@ -54,6 +54,20 @@ func startTempNode(t *testing.T, profiles map[string]string, thresholds config.T
 	}, optFns...)
 }
 
+// shippedProfileYAML is goodProfileYAML with the fake agent's script in the
+// agent's workdir: a confined temp agent's /tmp is its own, so the fixture's
+// folder under the host's /tmp is out of its sight (#1153).
+func shippedProfileYAML(name string) string {
+	var script strings.Builder
+	for _, l := range strings.SplitAfter(fakeAgent, "\n") {
+		if l != "" {
+			script.WriteString("      " + l)
+		}
+	}
+	return strings.Replace(tempProfileYAML("{workdir}/agent.sh", name, "READY>", "claude-code"),
+		"    README.md: hello\n", "    README.md: hello\n    agent.sh: |\n"+script.String(), 1)
+}
+
 func goodProfileYAML(name string) string {
 	return tempProfileYAML("@@SCRIPT@@", name, "READY>", "claude-code")
 }

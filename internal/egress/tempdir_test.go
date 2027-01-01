@@ -36,15 +36,31 @@ func TestAnAgentWithNoTempFolderKeepsItsTMPDIR(t *testing.T) {
 	assert.Equal(t, "/elsewhere", envVars(env)["TMPDIR"])
 }
 
-// A confined agent keeps its temp folder in sight, inside the masked state
-// folder, and its TMPDIR is that folder.
-func TestAConfinedAgentKeepsItsTempFolder(t *testing.T) {
+// A confined agent's temp folder is its /tmp, and its /dev/shm a private
+// capped tmpfs. The folder also stays in sight at its own path, inside the
+// masked state folder, and its TMPDIR is that path, which a writable Codex
+// shell's grant names (#1153).
+func TestAConfinedAgentsTempFolderIsItsTmp(t *testing.T) {
 	e, o := testPlane(t)
 	require.NoError(t, e.Register("one-1"))
 	t.Cleanup(func() { _ = e.Stop("one-1") })
 	tmp := filepath.Join(o.StateDir, "agent-tmp", "one-1")
-	cmd, env, err := e.wrap(core.Profile{Name: "one-1", Workdir: filepath.Join(o.StateDir, "temp", "one-1"), TempDir: tmp}, "claude", nil)
+	cmd, env, err := e.wrap(core.Profile{Name: "one-1", Workdir: filepath.Join(o.StateDir, "temp", "one-1"), TempDir: tmp}, "claude", []string{"TMPDIR=/elsewhere"})
 	require.NoError(t, err)
+	assert.Contains(t, cmd, "--tmp '"+tmp+"'")
+	assert.Contains(t, cmd, " --shm-size 1073741824 ")
 	assert.Contains(t, cmd, "--keep '"+tmp+"'")
 	assert.Equal(t, tmp, envVars(env)["TMPDIR"])
+	assert.Equal(t, 1, strings.Count(strings.Join(env, "\n"), "TMPDIR="))
+}
+
+// A confined agent with no temp folder keeps the host's /tmp and /dev/shm.
+func TestAConfinedAgentWithNoTempFolderKeepsTheHostsTmp(t *testing.T) {
+	e, o := testPlane(t)
+	require.NoError(t, e.Register("one-1"))
+	t.Cleanup(func() { _ = e.Stop("one-1") })
+	cmd, _, err := e.wrap(core.Profile{Name: "one-1", Workdir: filepath.Join(o.StateDir, "temp", "one-1")}, "claude", nil)
+	require.NoError(t, err)
+	assert.NotContains(t, cmd, "--tmp ")
+	assert.NotContains(t, cmd, "--shm-size ")
 }

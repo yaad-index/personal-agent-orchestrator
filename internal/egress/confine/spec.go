@@ -2,6 +2,7 @@ package confine
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/shell"
@@ -21,6 +22,21 @@ type Spec struct {
 	// Home is a masked directory that receives a fresh disk-backed root
 	// before any of the agent's allowed paths are restored.
 	Home string `json:"home,omitempty"`
+	// Tmp is a host directory mounted, writable, over /tmp, so the command
+	// has a temp folder of its own that programs hard-coding /tmp use too
+	// (#1153). Masked paths under /tmp are then left out: nothing of the
+	// host's /tmp shows. A kept, read-only or placed path under the host's
+	// /tmp is put back from a handle held before the mount, at its own path
+	// in the new /tmp; the empty folder or file it is mounted on is made in
+	// Tmp and stays there after the command ends, so Tmp should be a folder
+	// removed with the agent. /tmp takes Tmp's own mode, so a 0700 folder
+	// gives a /tmp only its owner can use, not the host's sticky 1777 one.
+	// Empty leaves /tmp as the host's.
+	Tmp string `json:"tmp,omitempty"`
+	// ShmSize, when set, is the size in bytes of a private tmpfs mounted
+	// over /dev/shm, so shared memory the command makes is its own, capped,
+	// and gone with it (#1153). Zero leaves /dev/shm as the host's.
+	ShmSize int64 `json:"shm_size,omitempty"`
 	// Keep lists paths that stay visible even inside a masked directory, such
 	// as the sockets of pao's own surfaces and the agent's own working
 	// directory. A missing path is left alone.
@@ -85,6 +101,12 @@ func PaneCommand(self string, s Spec, inner string) string {
 	b.WriteString("exec " + shell.Quote(self) + " egress-exec --socket " + shell.Quote(s.Socket))
 	if s.Home != "" {
 		b.WriteString(" --private-home " + shell.Quote(s.Home))
+	}
+	if s.Tmp != "" {
+		b.WriteString(" --tmp " + shell.Quote(s.Tmp))
+	}
+	if s.ShmSize > 0 {
+		b.WriteString(" --shm-size " + strconv.FormatInt(s.ShmSize, 10))
 	}
 	for _, m := range s.Mask {
 		b.WriteString(" --mask " + shell.Quote(m))

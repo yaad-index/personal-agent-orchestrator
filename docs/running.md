@@ -25,7 +25,9 @@ Programs put Unix sockets under `TMPDIR` too (Claude Code's go in `cc-socks/`), 
 
 A Codex agent whose shell may edit files may also write its temp folder, so the commands it runs can use `TMPDIR`. A read-only shell stays read-only there too.
 
-A few programs ignore `TMPDIR` and write to `/tmp` directly, Codex's `codex-daemon-<uid>` and `codex-bwrap-synthetic-mount-targets-<uid>` among them. An agent still writes those to the host's `/tmp`.
+A confined agent with a temp folder also sees that folder as `/tmp`, so programs that ignore `TMPDIR` and write to `/tmp` directly write into it too. Codex's `codex-daemon-<uid>` and `codex-bwrap-synthetic-mount-targets-<uid>` are two such folders. Its `TMPDIR` stays the folder's own path, which it also keeps in view, so what names the folder by that path (the Codex shell's write grant above among it) still reaches it. The folder is mode 0700, so this `/tmp` is not the world-writable, sticky `/tmp` of a host: only the agent's user can use it. Where the host has a `/dev/shm`, the agent's is a private tmpfs capped at 1 GiB, which goes away with the session. Nothing of the host's `/tmp` or `/dev/shm` shows inside, so a program installed under the host's `/tmp` can't be run from such an agent. What pao keeps in view for the agent stays reachable at its own path even when it sits under the host's `/tmp`: its workdir, its sockets, its proxy and its temp folder. When one of those sits under the host's `/tmp`, the empty folder or file it is mounted on is made inside the temp folder and stays there until pao removes the temp folder.
+
+A confined agent with no temp folder, and an agent running outside the sandbox, share the host's `/tmp` and `/dev/shm`; outside the sandbox only `TMPDIR` moves. Programs that write to `/tmp` directly, such as Codex, still write there on the host.
 
 ## Upgrading from a mesh
 
