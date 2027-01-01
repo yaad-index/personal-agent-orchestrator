@@ -139,7 +139,7 @@ func TestAPersonIsRefusedAnotherPersonsAgentByEveryChatOperation(t *testing.T) {
 			return out
 		}
 		assert.ElementsMatch(t, []string{"bee", "ant"}, names(alicePerson), "her own agents only")
-		assert.ElementsMatch(t, []string{"bee", "ant", "wasp"}, names(aliceAdmin))
+		assert.ElementsMatch(t, []string{"bee", "ant"}, names(aliceAdmin))
 	})
 
 	t.Run("stream", func(t *testing.T) {

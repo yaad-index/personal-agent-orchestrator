@@ -1,9 +1,10 @@
 // Package access is the access matrix (ADR-0005, ADR-0012): who may reach which
-// resource. Matrix decides from grants; OperatorOnly is the closed fallback used
+// resource. Matrix decides from tags and grants; OperatorOnly is the closed fallback used
 // where no matrix is given.
 package access
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -46,6 +47,8 @@ type Action string
 const (
 	// List shows that an agent exists (name, tags, state).
 	List Action = "list"
+	// ListTag shows a single held tag.
+	ListTag Action = "list_tag"
 	// ListLaunchProfiles shows which profiles an agent can be spawned from.
 	ListLaunchProfiles Action = "list_profiles"
 	// Route delivers a message to an agent (ADR-0003, ADR-0012 point 4).
@@ -160,6 +163,9 @@ type Grant struct {
 	Tag     string
 }
 
+// ErrPersonGrant identifies otherwise valid pre-migration grants.
+var ErrPersonGrant = errors.New("remove the person grant and assign reviewed tags on the person record with pao identity tags")
+
 // Validate reports whether the grant is well formed.
 func (g Grant) Validate() error {
 	if _, err := ParseSubject(g.Subject.String()); err != nil {
@@ -172,6 +178,8 @@ func (g Grant) Validate() error {
 		return fmt.Errorf("a grant names one resource or one tag, not both or neither")
 	case strings.ContainsAny(g.Name+g.Tag, " \t\n"):
 		return fmt.Errorf("a resource name or tag has no spaces")
+	case g.Subject.Kind == KindPerson:
+		return ErrPersonGrant
 	}
 	return nil
 }
@@ -192,14 +200,15 @@ type Grants interface {
 	Of(s Subject) []Grant
 }
 
-// Matrix allows a subject an action on a resource when one of the subject's
-// grants covers the resource; anything else is denied (ADR-0005 point 1). This
-// holds for the operator too: the operator administers the grants, and is not
-// itself granted anything it was not given (ADR-0012 point 2). The one reach no
-// grant gives is to an agent the subject launched, while that agent
-// exists (ADR-0078).
+// Matrix checks ownership and held tags for people. Agents and the operator
+// use grants and launcher rights. The admin agent list bypasses this check.
 type Matrix struct {
-	Grants Grants
+	// AgentUser returns the current owner. Missing ownership fails closed.
+	AgentUser func(string) string
+	// ProfileTag reports whether a profile has a registered tag of its name.
+	ProfileTag func(string) bool
+	Grants     Grants
+	Policy     TagPolicy
 	// Carries are the tags an agent carries that confer their bundles' tools
 	// (ADR-0065 point 2), read afresh at each decision. When set, an agent
 	// reaches a tool only through them, never through a grant; nil leaves
@@ -215,6 +224,42 @@ type Matrix struct {
 func (m Matrix) Allow(s Subject, act Action, r Resource) bool {
 	if _, err := ParseSubject(s.String()); err != nil {
 		return false
+	}
+	if s.Kind == KindPerson {
+		if m.Policy.Person == nil || (r.Kind != ResourceAgent && r.Kind != ResourceTool) {
+			return false
+		}
+		admin, tags := m.Policy.Person(s.Name)
+		usable := func(tag string) bool {
+			return m.Policy.personHolds(admin, tags, tag)
+		}
+		if act == ListTag {
+			return len(r.Tags) == 1 && usable(r.Tags[0])
+		}
+		if act == ListLaunchProfiles && r.Kind == ResourceAgent {
+			if r.Name == "" || m.ProfileTag == nil {
+				return false
+			}
+			if m.ProfileTag(r.Name) {
+				return usable(r.Name)
+			}
+			return admin || slices.ContainsFunc(tags, usable)
+		}
+		if r.Kind == ResourceAgent {
+			if m.AgentUser == nil || m.AgentUser(r.Name) != s.Name {
+				return false
+			}
+			switch act {
+			case List:
+				return true
+			case Route, Watch, Kill, Lifecycle, ReadHarvest:
+			default:
+				return false
+			}
+		} else if act != List && act != CallTool {
+			return false
+		}
+		return slices.ContainsFunc(r.Tags, usable)
 	}
 	// Profiles have no tags. Listing their public summaries requires a
 	// grant to launch by tag. Spawn checks each requested tag separately.
@@ -251,4 +296,18 @@ func (m Matrix) Allow(s Subject, act Action, r Resource) bool {
 		}
 	}
 	return false
+}
+
+// VisibleTags hides tags supplied by an administrator that a person cannot use.
+func VisibleTags(auth Authorizer, who Subject, tags []string) []string {
+	if who.Kind != KindPerson {
+		return tags
+	}
+	var out []string
+	for _, tag := range tags {
+		if Allowed(auth, who, ListTag, Resource{Kind: ResourceAgent, Tags: []string{tag}}) {
+			out = append(out, tag)
+		}
+	}
+	return out
 }

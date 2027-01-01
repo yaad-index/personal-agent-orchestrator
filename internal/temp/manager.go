@@ -241,8 +241,8 @@ type KillRequest struct {
 	// result: the task dispatcher supplies its own report.
 	NoReport bool
 	// NoCollect ends the agent without harvesting it: its working directory is
-	// removed and nothing of it is kept (ADR-0092). Only the operator may ask
-	// it, as only the operator may delete a harvest.
+	// removed and nothing of it is kept (ADR-0092). The operator or an authorized
+	// owner can request this (ADR-0160).
 	NoCollect bool
 	// Transcript is the path of the backend's transcript of the run. When set,
 	// it is copied into the harvest for audit, before the workdir and any
@@ -304,14 +304,15 @@ func (m *Manager) lockFor(name string) *sync.Mutex {
 	return l
 }
 
-// authorize decides whether who may do action on res. All callers here
+// authorize decides whether who may do action on res. Spawn checks personal
+// launches separately. People, operators and agents
 // need the access matrix to allow it; an agent then needs the approval gate
-// to approve it, while a human's act is not asked of anyone, only
+// to approve it, while the operator's act is not asked of anyone, only
 // refused by a deny rule (ADR-0062 point 5). A refusal by the matrix reads as an
 // agent that does not exist; anything else, including a missing gate for an
 // agent, is a refusal.
 func (m *Manager) authorize(ctx context.Context, who access.Subject, action access.Action, res access.Resource, detail map[string]string) error {
-	if who.Kind == access.KindOperator || (who.Kind == access.KindPerson && action == access.Spawn) {
+	if who.Kind == access.KindOperator || who.Kind == access.KindPerson {
 		if !access.Allowed(m.Auth, who, action, res) {
 			return ErrNotFound
 		}
@@ -441,8 +442,11 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if _, missing := (access.Holder{Policy: m.TagPolicy, Auth: m.Auth, Carries: m.Carries}).Unheld(req.Requester, access.Spawn, authz); missing {
 		return core.Profile{}, ErrNotFound
 	}
-	// Check access before revealing owner details, then recheck at the gate.
-	if req.Requester.Kind != access.KindOperator && !access.Allowed(m.Auth, req.Requester, access.Spawn, access.AgentResource(name, authz)) {
+	if req.Requester.Kind == access.KindPerson && len(authz) == 0 {
+		return core.Profile{}, ErrNotFound
+	}
+	// Check an agent's access before revealing owner details and again at the gate.
+	if req.Requester.Kind != access.KindOperator && req.Requester.Kind != access.KindPerson && !access.Allowed(m.Auth, req.Requester, access.Spawn, access.AgentResource(name, authz)) {
 		return core.Profile{}, ErrNotFound
 	}
 	user, err := m.userFor(req)
@@ -462,8 +466,8 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	if req.Checkout != "" {
 		detail["checkout"] = req.Checkout
 	}
-	if req.Requester.Kind == access.KindOperator {
-		// The operator holds every tag for a launch (ADR-0068 point 4).
+	if req.Requester.Kind == access.KindOperator || req.Requester.Kind == access.KindPerson {
+		// Human launches still obey deny rules after the tag checks above.
 		if err := m.denied("pao."+string(access.Spawn), detail); err != nil {
 			return core.Profile{}, err
 		}
@@ -720,21 +724,24 @@ func generateName(profileName string) (string, error) {
 	return profileName + "-" + hex.EncodeToString(b[:]), nil
 }
 
-// Collect harvests a stopped agent the operator launched without ending it
+// Collect harvests a stopped agent without ending it
 // (ADR-0121 point 3): its home is copied as a kill's harvest copies it, and
 // the agent, its workdir and its registration stay as they are, so it can be
-// started again. Only the operator may ask it. A task's one-off has no
+// started again. The operator or the owner may ask. A task's one-off has no
 // separate collect, as it is collected when it ends, and a running agent is
 // refused, so nothing writes while its home is copied.
 func (m *Manager) Collect(ctx context.Context, name string, requester access.Subject) (harvest.Manifest, error) {
-	if requester.Kind != access.KindOperator {
-		return harvest.Manifest{}, fmt.Errorf("%w: only the operator may collect an agent without ending it", ErrDenied)
+	if requester.Kind != access.KindOperator && requester.Kind != access.KindPerson {
+		return harvest.Manifest{}, fmt.Errorf("%w: only the operator or owner may collect an agent without ending it", ErrDenied)
 	}
 	lock := m.lockFor(name)
 	lock.Lock()
 	defer lock.Unlock()
 	view, ok := m.Registry.TempOf(name)
 	if !ok {
+		return harvest.Manifest{}, ErrNotFound
+	}
+	if requester.Kind == access.KindPerson && (requester.Name == "" || requester.Name != view.Profile.User || !access.Allowed(m.Auth, requester, access.ReadHarvest, access.AgentResource(name, view.Profile.Tags))) {
 		return harvest.Manifest{}, ErrNotFound
 	}
 	if view.Info.OneOff {
@@ -745,7 +752,7 @@ func (m *Manager) Collect(ctx context.Context, name string, requester access.Sub
 	} else if live {
 		return harvest.Manifest{}, fmt.Errorf("%w: %q is running: stop it first, so nothing writes while its home is collected", ErrBadRequest, name)
 	}
-	manifest, err := m.Harvests.Harvest(ctx, name, view.Info.Profile, harvest.Origin{Seed: view.Info.Seed, Fresh: view.Info.Fresh, Checkout: view.Info.Checkout}, view.Profile.Tags, view.Profile.Workdir, requester)
+	manifest, err := m.Harvests.Harvest(ctx, name, view.Info.Profile, harvest.Origin{User: view.Profile.User, Seed: view.Info.Seed, Fresh: view.Info.Fresh, Checkout: view.Info.Checkout}, view.Profile.Tags, view.Profile.Workdir, requester)
 	if err != nil {
 		return harvest.Manifest{}, fmt.Errorf("collect %q (its home is kept as it was): %w", name, err)
 	}
@@ -762,7 +769,7 @@ func (m *Manager) Collect(ctx context.Context, name string, requester access.Sub
 //
 // Whatever fails, nothing is lost: a failed harvest leaves the workdir and the
 // registration in place for a retry, and an incomplete one keeps the workdir.
-// The one exception is the operator's end without collecting (ADR-0092), which
+// The one exception is ending without collecting (ADR-0092, ADR-0160), which
 // skips step 2 and removes the workdir with nothing kept.
 func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error) {
 	lock := m.lockFor(req.Name)
@@ -770,10 +777,10 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 	defer lock.Unlock()
 
 	view, ok := m.Registry.TempOf(req.Name)
+	if req.NoCollect && req.Requester.Kind != access.KindOperator && req.Requester.Kind != access.KindPerson {
+		return KillResult{}, errNoCollectDenied()
+	}
 	if !ok {
-		if req.NoCollect && req.Requester.Kind != access.KindOperator {
-			return KillResult{}, errNoCollectOperator()
-		}
 		// An agent a restart left running is pao's to end, for the
 		// operator alone: its tags went with the process that spawned it, so
 		// no grant can name it (ADR-0084).
@@ -789,8 +796,8 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 		}
 		return res, nil
 	}
-	if req.NoCollect && req.Requester.Kind != access.KindOperator {
-		return KillResult{}, errNoCollectOperator()
+	if req.Requester.Kind == access.KindPerson && (req.Requester.Name == "" || req.Requester.Name != view.Profile.User) {
+		return KillResult{}, ErrNotFound
 	}
 	if err := m.authorize(ctx, req.Requester, access.Kill, access.AgentResource(view.Profile.Name, view.Profile.Tags),
 		map[string]string{"agent": view.Profile.Name}); err != nil {
@@ -817,7 +824,7 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 
 	res := KillResult{NotCollected: req.NoCollect}
 	if !req.NoCollect {
-		manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Info.Profile, harvest.Origin{Seed: view.Info.Seed, Fresh: view.Info.Fresh, Checkout: view.Info.Checkout}, view.Profile.Tags, view.Profile.Workdir, req.Requester)
+		manifest, err := m.Harvests.Harvest(ctx, req.Name, view.Info.Profile, harvest.Origin{User: view.Profile.User, Seed: view.Info.Seed, Fresh: view.Info.Fresh, Checkout: view.Info.Checkout}, view.Profile.Tags, view.Profile.Workdir, req.Requester)
 		if err != nil {
 			return KillResult{}, fmt.Errorf("harvest %q (its workdir and registration are kept, so the kill can be retried): %w", req.Name, err)
 		}
@@ -856,10 +863,9 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 	return res, nil
 }
 
-// errNoCollectOperator refuses an end without collecting to anyone but the
-// operator, where it removes a workdir pao made (ADR-0092).
-func errNoCollectOperator() error {
-	return fmt.Errorf("%w: only the operator may end an agent without collecting what it made", ErrDenied)
+// errNoCollectDenied refuses callers who must preserve the work.
+func errNoCollectDenied() error {
+	return fmt.Errorf("%w: ending this agent without collecting its work is not allowed", ErrDenied)
 }
 
 // report is what the requester of a kill is told of it.

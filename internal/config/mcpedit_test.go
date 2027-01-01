@@ -27,9 +27,9 @@ func TestFollowsNameFindsEveryGrantAndRuleKeyedOnTheName(t *testing.T) {
 		Access: []AccessGrant{
 			{Subject: "agent:bob", Kind: "tool", Name: "notes__search"},
 			{Subject: "agent:bob", Kind: "tool", Name: "barnotes__search"},
-			{Subject: "person:alice", Kind: "tool", Tag: "readers"},
+			{Subject: "operator", Kind: "tool", Tag: "readers"},
 		},
-		People: []Person{{Name: "op", Trusted: []gate.Rule{
+		People: []Person{{Name: "op", Tags: []string{"readers"}, Trusted: []gate.Rule{
 			{Tool: "pao.notes__search", Effect: gate.EffectAllow},
 			{Tool: "pao.other__x", Effect: gate.EffectAllow},
 		}}},
@@ -40,7 +40,8 @@ func TestFollowsNameFindsEveryGrantAndRuleKeyedOnTheName(t *testing.T) {
 		"tag strict's danger group w (red) names mcp__pao__notes__*",
 		`names pao.notes__write for input matching "delete"`,
 		"access grant: agent:bob may call notes__search",
-		"access grant: person:alice may use what tag readers carries",
+		"person:op holds tag readers",
+		"access grant: operator may use what tag readers carries",
 		"the gate's danger group proxied (yellow) names pao.*",
 		"the gate's red level names pao.notes__write",
 		"op's remembered allow on pao.notes__search",

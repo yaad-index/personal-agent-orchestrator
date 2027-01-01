@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -148,4 +149,38 @@ func TestASeedIsWrittenOnceIntoAnEmptyStoreOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.Error(t, fresh.Seed([]access.Grant{scope}), "never over grants made since")
 	assert.Error(t, (&Store{path: path(t)}).Seed([]access.Grant{{Subject: access.Operator, Kind: access.ResourceAgent}}), "a bad grant is refused")
+}
+
+func TestOpenRetiresPersonGrantsOnceWithoutConferringBundles(t *testing.T) {
+	p := path(t)
+	const old = `{"version":4,"grants":[
+ {"subject":"person:p","kind":"agent","name":"a"},
+ {"subject":"person:p","kind":"tool","name":"notes__read"},
+ {"subject":"person:p","kind":"tool","tag":"notes"},
+ {"subject":"person:p","kind":"agent","tag":"team"},
+ {"subject":"agent:a","kind":"agent","name":"b"}]}`
+	require.NoError(t, os.WriteFile(p, []byte(old), 0600))
+	stamp := time.Unix(1000000000, 0)
+	for i := range 2 {
+		s, err := Open(p)
+		require.NoError(t, err)
+		assert.Equal(t, Document{Version: 5, Grants: []Entry{EntryOf(cell)}}, s.Document())
+		b, err := os.ReadFile(p + ".v4.before-person-tags")
+		require.NoError(t, err)
+		assert.JSONEq(t, old, string(b))
+		current, err := os.ReadFile(p)
+		require.NoError(t, err)
+		assert.NotContains(t, string(current), "person:")
+		for _, file := range []string{p, p + ".v4.before-person-tags"} {
+			if i == 0 {
+				require.NoError(t, os.Chtimes(file, stamp, stamp))
+			} else {
+				info, err := os.Stat(file)
+				require.NoError(t, err)
+				assert.True(t, info.ModTime().Equal(stamp), file)
+			}
+		}
+		_, err = s.Add(access.Grant{Subject: access.Person("p"), Kind: access.ResourceTool, Name: "notes__read"})
+		require.ErrorIs(t, err, access.ErrPersonGrant)
+	}
 }

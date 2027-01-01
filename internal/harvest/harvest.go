@@ -81,6 +81,7 @@ func (m *Manifest) UnmarshalJSON(data []byte) error {
 type Manifest struct {
 	ID    string `json:"id"`
 	Agent string `json:"agent"`
+	User  string `json:"user,omitempty"` // Agent owner at collection, empty for older harvests.
 	// Profile is the profile. Migration may also set it on older runs.
 	Profile string `json:"profile,omitempty"`
 	// LegacyOrigin preserves the original provenance of historical manifests.
@@ -202,6 +203,7 @@ type Origin struct {
 	// Checkout is the ref a fresh workdir checked out; empty for its
 	// profile's own.
 	Checkout string
+	User     string // Agent owner at collection.
 }
 
 // Harvest copies the files under workdir into a new harvest of agent, spawned
@@ -222,7 +224,7 @@ func (s *Store) Harvest(ctx context.Context, agent, profile string, origin Origi
 		return Manifest{}, err
 	}
 	m := Manifest{
-		ID: id, Agent: agent, Profile: profile, Seed: origin.Seed, Fresh: origin.Fresh && origin.Seed == "", Checkout: origin.Checkout, Tags: slices.Clone(tags), Requester: requesterName(requester),
+		ID: id, User: origin.User, Agent: agent, Profile: profile, Seed: origin.Seed, Fresh: origin.Fresh && origin.Seed == "", Checkout: origin.Checkout, Tags: slices.Clone(tags), Requester: requesterName(requester),
 		Time: now, Complete: true, Files: []File{},
 	}
 
@@ -376,6 +378,11 @@ func (s *Store) load(id string) (Manifest, error) {
 }
 
 func (s *Store) allowed(who access.Subject, m Manifest) bool {
+	// Names can be reused after a kill. Use the owner at collection time
+	// and check current holdings even after the registration is gone.
+	if who.Kind == access.KindPerson {
+		return m.User != "" && who.Name == m.User && len(access.VisibleTags(s.auth, who, m.Tags)) > 0
+	}
 	// A harvest that carries no tags, as one a restart left of an agent pao
 	// had no record of, is the operator's alone to read (ADR-0084): no grant
 	// names it by a tag, so a grant would never reach it.

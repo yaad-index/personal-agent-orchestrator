@@ -79,9 +79,9 @@ func TestAgentAccessRequiresOwnershipEvenWithAGrant(t *testing.T) {
 	api := agentops.Service{Reach: reach.Agents{Auth: allowOnly(access.Kill), Lookup: reg.Lookup}, Registry: reg, Temps: &temp.Manager{Registry: reg, Auth: allowOnly(access.Kill)}}
 	_, err := api.Kill(t.Context(), reach.Person("other"), "bee", true)
 	require.ErrorIs(t, err, apitypes.ErrNotFound)
-	// Only the owner reaches the manager, which reserves NoCollect for the operator.
-	_, err = api.Kill(t.Context(), reach.Person("owner"), "bee", true)
-	require.ErrorIs(t, err, apitypes.ErrForbidden)
+	life := lifecycleAPI{auth: allowOnly(access.Lifecycle), life: lifecycle{reg: reg}}
+	_, err = life.Session(t.Context(), access.Person("owner"), "bee")
+	require.ErrorIs(t, err, apitypes.ErrNotFound)
 	for _, action := range []access.Action{access.Lifecycle, access.Watch} {
 		require.Error(t, locateFor(allowOnly(action), access.Person("other"), action, reg, "bee"))
 		require.NoError(t, locateFor(allowOnly(action), access.Person("owner"), action, reg, "bee"))

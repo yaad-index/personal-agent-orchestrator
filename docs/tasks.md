@@ -37,6 +37,8 @@ A task can also be created successfully and wait for an agent. Check its log for
 
 In the UI, select a runtime profile and registered tags for a task or trigger. The tags can belong to a new one-off even when no running agent has them. If a previously selected tag is removed from the registry, the editor marks it so you can correct it before saving. `GET /v1/tags` reports whether each tag is registered.
 
+A launch as a person requires at least one task tag or registered profile tag. Launching a one-off gives its owner no special access. If the agent carries no tags, or the owner holds none of its usable tags, a person who owns the task cannot message or watch that agent.
+
 ## When an agent exits
 
 On each dispatch pass (normally every five seconds), pao checks the

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
@@ -189,4 +191,33 @@ func TestAClaimForADefinitionThatNoLongerLoadsWritesNothing(t *testing.T) {
 	l, err := a.List(ctx)
 	require.NoError(t, err)
 	assert.Len(t, l.Channels, 2, "mine and other, not ui")
+}
+
+func TestPersonalChannelsRequireCreatorAndClaim(t *testing.T) {
+	a := claimNode(t)
+	c := chatCommands{channels: a}
+	ctx := context.Background()
+	run := func(person, args string) string {
+		return command.Run(ctx, c, command.Caller{By: command.By{Person: person}}, "/pao channels "+args).Reply
+	}
+	person := a.running[0].Owner
+	assert.NotContains(t, run(person, ""), "mine")
+	assert.Contains(t, run(person, "add fresh missing private"), "not running")
+	assert.Contains(t, run(person, "add fresh free1 group/topic"), "without a topic")
+	assert.Contains(t, run("other", "add fresh free1 private"), "register on this provider")
+	assert.Contains(t, chatCommands{}.PersonalChannels(ctx, command.By{Person: person}, nil), "management is off")
+	for _, action := range []string{"add", "set"} {
+		reply := run(person, action+" desk free1 private")
+		_, token, ok := strings.Cut(reply, "/claim ")
+		require.True(t, ok, reply)
+		_, err := a.Claim(ctx, comm.Claim{Provider: "free1", Subject: person, Token: token})
+		require.NoError(t, err)
+		assert.Contains(t, run(person, ""), "desk free1 private")
+		assert.NotContains(t, run("other", ""), "desk")
+		for _, args := range []string{"remove desk", "set desk free1 private", "add desk free1 private"} {
+			assert.Equal(t, "channel unavailable", run("other", args))
+		}
+	}
+	assert.Contains(t, run(person, "remove desk"), "removed")
+	assert.NotContains(t, run(person, ""), "desk")
 }

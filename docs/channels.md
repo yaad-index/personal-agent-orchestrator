@@ -84,7 +84,7 @@ owner: alice    # the person the operator's agents belong to
 
 At its first start, if no person of that name exists, pao adds the owner as a person and makes them an operator, and logs it. A person who already exists is left as they are. Until the owner has a channel of their own, pao asks and tells them on the local channel, which the UI shows.
 
-So an agent the operator spawns, from the command line, the UI, a chat command or a task the operator owns, is the owner's. `pao spawn --user <person>`, or the UI's "Belongs to", gives it to another person on the node instead; a name that is no person is refused. An agent passes its user to any agent it launches. For an internal launch request from a person, the manager assigns that person as the user. With no owner set and no user named, the operator's spawn is refused. Whoever launched an agent reaches it while it exists, with no grant: it can message it, watch it and kill it, an agent's kill still asking the gate. The Access page lists it under its launcher.
+So an agent the operator spawns, from the command line, the UI, a chat command or a task the operator owns, is the owner's. `pao spawn --user <person>`, or the UI's "Belongs to", gives it to another person on the node instead; a name that is no person is refused. An agent passes its user to any agent it launches. For an internal launch request from a person, the manager assigns that person as the user. With no owner set and no user named, the operator's spawn is refused. The operator or agent that launched an agent reaches it while it exists, with no grant: it can message it, watch it and kill it, an agent's kill still asking the gate. The Access page lists it under its launcher.
 
 An agent the operator launches onto a chat channel is that channel's agent too, from the one launch: it answers what is written there, as well as talking there (ADR-0079). The local channel has no default agent, so a launch onto it binds output only. A launch onto a channel that isn't its user's is refused before anything is made. A channel that already has an agent refuses the launch unless it says take over: `pao spawn --take-over`, `/pao spawn <profile> [name] --take-over`, or Take over in the UI's form, which shows which agent answers there now. A launch that takes over answers on the channel until it ends, by its kill, or by its session ending while pao is down, and the agent it took the channel from then gets it back, unless the channel's default was changed in the meantime. An agent's launch and a task's one-off stay output only. The operator can [choose a one-off's channel](tasks.md#choosing-a-tasks-output-channel) at task creation and redirect it while it runs.
 
@@ -94,9 +94,15 @@ Setting a channel's default agent is refused unless the agent's `user` is the ch
 
 ### A channel's owner steers it
 
-A channel's owner steers it, whether or not they are an operator (ADR-0128). What they write there reaches the agents they reach. An operator reaches what the operator is granted. Anyone else reaches what they are granted as a person, `person:<name>` (`pao access grant person:bob --agent wasp`, or the People page's Access tab), and nothing until then. An agent of their own user that they are not granted is unknown to them.
+A channel's owner steers it, whether or not they are an operator (ADR-0128). What they write there reaches the agents they reach. An operator reaches what the operator is granted. Other people reach only their own agents carrying at least one tag they hold. Use `pao identity tags <user> --add <tag>` after reviewing the [whole bundle](tags.md).
 
-An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings` and `view`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Starting and stopping agents, answering a gate question and administration stay the operator's.
+An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings` and `view`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Use `/pao profiles` to see your tags and available profiles. Use `/pao spawn <profile> --tag <tag>` on your channel to launch for yourself. Stopping agents and answering gate questions require operator access.
+
+With managed configuration enabled, `/pao channels` lists channels you added and still own. A channel assigned to you by an administrator does not appear here.
+
+- Send `/pao channels add <name> <provider> <target>` with a new name, a running provider you registered on and either `private` or a group ID.
+- To change the provider or target, use `/pao channels set <name> <provider> <target>`. For both commands, post the returned `/claim` command in the target conversation to confirm it.
+- Use `/pao channels remove <name>` to remove the definition. Changes take effect on restart. Once the node has served a channel, it reserves the name to protect the channel’s ID and history. Choose a new name when adding another channel. Removal leaves bindings and saved streams that refer to the channel unchanged.
 
 Binding an agent's output to a channel, by `/pao stream`, `/pao bind`, the UI or the API, and setting a channel's default agent are the owner's alone, the operator's included:
 

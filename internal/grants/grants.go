@@ -70,9 +70,14 @@ func Open(path string) (*Store, error) {
 	if err := json.Unmarshal(b, &d); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	migrate := false
 	seen := map[access.Grant]bool{}
 	for i, e := range d.Grants {
 		g, err := e.Grant()
+		if errors.Is(err, access.ErrPersonGrant) {
+			migrate = true
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: grants[%d]: %w", path, i, err)
 		}
@@ -84,6 +89,17 @@ func Open(path string) (*Store, error) {
 	}
 	s.version = d.Version
 	s.found = true
+	// A reach grant cannot safely confer the rest of a bundle. Preserve
+	// the original document for review before retiring these grants.
+	if migrate {
+		backup := fmt.Sprintf("%s.v%d.before-person-tags", path, d.Version)
+		if err := statefile.Write(backup, d); err != nil {
+			return nil, err
+		}
+		if err := s.commitLocked(s.grants); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 

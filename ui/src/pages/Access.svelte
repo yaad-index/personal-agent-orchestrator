@@ -232,7 +232,7 @@
     run(async () => {
       const out = await changePersonTags(p.name, add, remove);
       draftTags = [...out.tags];
-      return out.tags.length ? `${p.name} can now give ${out.tags.join(", ")}.` : `${p.name} can give no tags now.`;
+      return out.tags.length ? `${p.name} now holds ${out.tags.join(", ")}.` : `${p.name} holds no tags now.`;
     });
   }
 
@@ -343,12 +343,7 @@
   // a chip's deny and ask marks
   const marks = $derived(new Map(bundleList.map((b) => [b.name, tagRules(b, rules)])));
   const ruleCount = $derived(rules.length + execDenies.reduce((n, e) => n + e.deny.length, 0));
-  // the people who are not the operator, who reach what they are granted
-  // themselves: a channel's owner steers it within that reach (ADR-0128)
-  const personSubjects = $derived(
-    [...new Set([...grantList.map((g) => g.subject).filter((s) => s.startsWith("person:")), ...persons.filter((p) => !p.operator).map((p) => `person:${p.name}`)])].sort(),
-  );
-  const reachers = $derived(["operator", ...personSubjects, ...agentSubjects]);
+  const reachers = $derived(["operator", ...agentSubjects]);
 </script>
 
 {#snippet grantLine(g: Grant)}
@@ -418,7 +413,7 @@
                 </div>
               </div>
               <div class="flex flex-wrap gap-1.5">
-                {#each p.tags ?? [] as t (t)}<TagChip name={t} deny={marks.get(t)?.deny} ask={marks.get(t)?.ask} />{:else}<span class="text-xs opacity-60">gives no tags</span>{/each}
+                {#each p.tags ?? [] as t (t)}<TagChip name={t} deny={marks.get(t)?.deny} ask={marks.get(t)?.ask} />{:else}<span class="text-xs opacity-60">holds no tags</span>{/each}
               </div>
               <details class="d-collapse d-collapse-arrow border border-base-300" open={editing === p.name}>
                 <summary class="d-collapse-title min-h-0 py-2 text-xs opacity-80">
@@ -504,7 +499,7 @@
                     <span class="text-xs opacity-70">Every notice, at every level, is kept in {current.operational_dir ?? "their operational folder"}. Permission asks always show in chat.</span>
                   </div>
                   <div class="flex flex-col gap-1">
-                    <TagPicker bind:value={draftTags} mode="known" legend="Tags they can give" {onLost} />
+                    <TagPicker bind:value={draftTags} mode="known" legend="Tags for access and launch" {onLost} />
                     <div><button class="d-btn d-btn-sm" disabled={busy} onclick={() => saveTags(current)}>Save tags</button></div>
                   </div>
                   <label class="flex flex-col gap-1">
@@ -526,7 +521,7 @@
       <div class="flex flex-col gap-2">
         <h2 class="text-sm font-semibold">
           {whoText(subj)}
-          <span class="font-normal opacity-60">{subj === "operator" ? (operators.length ? `· also ${operators.join(", ")}` : "") : subj.startsWith("person:") ? "· person" : "· agent"}</span>
+          <span class="font-normal opacity-60">{subj === "operator" ? (operators.length ? `· also ${operators.join(", ")}` : "") : "· agent"}</span>
         </h2>
         {#if of(subj).length === 0 && launchedBy(subj).length === 0}
           <p class="text-sm opacity-60">reaches nothing yet</p>
@@ -549,7 +544,6 @@
         <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <select class="d-select d-select-sm w-full" aria-label="Who" bind:value={gSubject}>
             <option value="operator">you</option>
-            {#each persons.filter((p) => !p.operator) as p (p.name)}<option value={`person:${p.name}`}>person {p.name}</option>{/each}
             {#each agents as a (a.name)}<option value={`agent:${a.name}`}>agent {a.name}</option>{/each}
           </select>
           <select class="d-select d-select-sm w-full" aria-label="Reaches" bind:value={gKind}>

@@ -34,9 +34,7 @@ type Ops interface {
 	// Choose answers a menu an agent waits on (ADR-0067 point 3): choice is an
 	// option's number, "leave" or "stop".
 	Choose(ctx context.Context, by By, id, choice string) error
-	// Agents lists the agents the operator may reach under the access matrix,
-	// as the node's agent list shows them: an agent out of reach is left out, as
-	// if it did not exist (ADR-0012 point 4).
+	// Agents lists the caller’s own agents with visible tags.
 	Agents(ctx context.Context, by By) ([]Agent, error)
 	// Bind sets a standing binding (ADR-0029 point 8) and returns it as set,
 	// its defaults filled in.
@@ -213,16 +211,23 @@ var table = []spec{
 	{word: "help", about: "show the commands you may run"}, // run by Run itself: help reads the table
 	{word: "agent", args: "<name> <message>", about: "send a message to an agent (short form: /pao <name> <message>)", run: runAgent},
 	{word: "tag", args: "<tag> <message>", about: "send a message to every agent with a tag", run: runTag},
-	{word: "agents", about: "list the agents you may reach, with their tags and whether each is running", who: whoOperator, run: runAgents},
+	{word: "profiles", about: "list your launch profiles and tags", who: whoAnyone, run: runPersonal},
+	{word: "channels", args: "[add|set <name> <provider> <target> | remove <name>]", about: "manage channels you added", who: whoAnyone, run: runChannels},
+	{word: "agents", about: "list your agents, with their visible tags and whether each is running", who: whoAnyone, run: runAgents},
 	{word: "stream", args: "<agent> [channel] [level] | <agent> --clear", about: "send an agent's output to one channel (this one if none is named), at a level; --clear sends it to every channel again", who: whoOwner, run: runStream},
 	{word: "bind", args: "<agent> <destination> [stderr] [level|log] [prefix]", about: "make a destination (group:<name>, private:<subject>, channel:local) follow an agent's output, or with stderr its gate questions and notices", who: whoOwner, run: runBind},
 	{word: "unbind", args: "<agent> <destination> [stderr]", about: "remove a binding set with bind", who: whoOwner, run: runUnbind},
 	{word: "bindings", args: "[agent]", about: "list the standing bindings, and where each was set", who: whoOwner, run: runBindings},
-	{word: "spawn", args: "<profile> [name] [--tag <tag>...] [--take-over] [--seed <harvest|latest>]", about: "start an agent from a profile that answers on this channel; --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the profile's, or its latest; you are told when it is ready", who: whoOperator, run: runSpawn},
-	{word: "kill", args: "<agent> [--no-collect]", about: "harvest an agent's outputs, then remove it; --no-collect removes it with nothing kept", who: whoOperator, run: runKill},
+	{word: "spawn", args: "<profile> [name] [--tag <tag>...] [--take-over] [--seed <harvest|latest>]", about: "start an agent on this channel; operator-only flags: --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the profile's, or its latest; you are told when it is ready", who: whoAnyone, run: runSpawn},
+	{word: "start", args: "<agent>", about: "start a stopped agent", run: control("start")},
+	{word: "stop", args: "<agent>", about: "stop an agent", run: control("stop")},
+	{word: "restart", args: "<agent>", about: "restart an agent", run: control("restart")},
+	{word: "collect", args: "<agent>", about: "collect a stopped agent", run: control("collect")},
+	{word: "harvest", args: "<id> [path]", about: "show a harvest or read a file", run: control("harvest")},
+	{word: "kill", args: "<agent> [--no-collect]", about: "harvest an agent's outputs, then remove it; --no-collect removes it with nothing kept", who: whoAnyone, run: runKill},
 	{word: "mode", args: "<agent> [ask|auto|skip|plan]", about: "show an agent's permission mode or set it for the next action onward. A deny or ask rule comes first. Every mode asks about red. For remaining actions, ask prompts you, auto runs green and asks about yellow, skip runs green and yellow, and plan runs only reads", who: whoOperator, run: runMode},
 	{word: "file", args: "<agent> <path>", about: "send you a file from an agent's working directory", run: runFile},
-	{word: "browser", args: "<agent>", about: "send you, privately, a fresh link to an agent's browser view: whoever has it sees and drives that browser until it expires", who: whoOperator, run: runBrowser},
+	{word: "browser", args: "<agent>", about: "send you, privately, a fresh link to an agent's browser view: whoever has it sees and drives that browser until it expires", who: whoAnyone, run: runBrowser},
 	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", who: whoOwner, run: runView},
 	{word: "allow", args: "<question>", about: "allow what a gate question asks, once", who: whoOperator, run: decide("allow")},
 	{word: "always", args: "<question> [any]", about: "allow what a gate question asks, and remember it: exactly this, or with any for a command with any arguments", who: whoOperator, run: decide("always")},
@@ -499,6 +504,9 @@ func runSpawn(ctx context.Context, ops Ops, c Caller, args []string, _ string) (
 	if len(args) < 1 || len(args) > 2 {
 		return Result{}, false
 	}
+	if !c.Operator && (seed != "" || takeOver) {
+		return Result{Reply: "only the operator can seed or take over"}, true
+	}
 	if c.Later == nil {
 		return Result{Reply: "spawn is not available on this channel"}, true
 	}
@@ -532,6 +540,28 @@ func spawned(profile, name string, err error) string {
 
 // noCollect is the word that ends an agent without harvesting it (ADR-0092).
 const noCollect = "--no-collect"
+
+type controller interface {
+	Control(context.Context, By, string, string, string) (Result, error)
+}
+
+func control(action string) func(context.Context, Ops, Caller, []string, string) (Result, bool) {
+	return func(ctx context.Context, ops Ops, c Caller, args []string, rest string) (Result, bool) {
+		if len(args) == 0 || (action != "harvest" && len(args) != 1) {
+			return Result{}, false
+		}
+		api, ok := ops.(controller)
+		if !ok {
+			return Result{Reply: "agent control unavailable"}, true
+		}
+		_, path := cut(rest)
+		result, err := api.Control(ctx, c.By, action, args[0], strings.TrimSpace(path))
+		if err != nil {
+			return Result{Reply: err.Error()}, true
+		}
+		return result, true
+	}
+}
 
 func runKill(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	if len(args) < 1 || len(args) > 2 || (len(args) == 2 && args[1] != noCollect) {
@@ -712,4 +742,25 @@ func streamOf(b Binding) string {
 func isNumber(s string) bool {
 	_, err := strconv.Atoi(s)
 	return err == nil
+}
+
+func runPersonal(_ context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
+	if len(args) != 0 {
+		return Result{}, false
+	}
+	p, ok := ops.(interface{ PersonalProfiles(By) string })
+	if !ok {
+		return Result{Reply: "profiles unavailable"}, true
+	}
+	return Result{Reply: p.PersonalProfiles(c.By)}, true
+}
+
+func runChannels(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
+	p, ok := ops.(interface {
+		PersonalChannels(context.Context, By, []string) string
+	})
+	if !ok {
+		return Result{Reply: "channels unavailable"}, true
+	}
+	return Result{Reply: p.PersonalChannels(ctx, c.By, args)}, true
 }

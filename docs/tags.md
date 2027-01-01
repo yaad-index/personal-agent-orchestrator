@@ -4,7 +4,7 @@ A tag is how pao gives an agent anything: tools, skills, folders, a memory folde
 
 ## Who can give and receive tags
 
-The configured node owner and anyone with the operator flag in People are admins.
+For tag assignment, the configured node owner and anyone with the operator flag in People are admins.
 An admin holds every tag. Other people hold only the tags listed in their person record.
 An admin can give an ordinary tag to any agent, even if its owner does not hold it.
 
@@ -18,6 +18,32 @@ These checks run only on entry. Changing a tag definition or removing the
 operator flag does not revoke tags on running agents. Restoring an agent
 after restart also skips this check. A tag change checks the entire resulting
 set, so remove any newly restricted tags in the same change or beforehand.
+
+Admins define tags. In chat a person sees only their own tags
+and agents, even when they are an admin. Only the admin UI lists all
+agents without a tag or grant and lets an admin launch for someone else.
+A person can launch for themselves. Profiles with a registered tag are
+offered only to people who hold it. Typing an unheld tag is refused.
+
+A person can launch only if the request or the registered profile supplies
+at least one tag. They must hold all those tags and pass the deny rules.
+For access to agents and tools, removing the operator flag limits even the
+node owner to eligible tags on their record. The owner can still launch agents
+and create tasks with any tag, including admin-only tags.
+
+### Control after launch
+
+While you hold an eligible tag on an agent you own, you can message it,
+watch it, use its browser, start, stop, restart or kill it, and collect
+its files when stopped. This applies even if someone else launched it
+for you. Losing the last eligible tag ends control. To watch in chat,
+run `/pao stream <agent>` on a channel you own. Watching in the user
+UI is planned for #1122. People have no node login or terminal access.
+
+A harvest records the agent's owner and tags at collection. You can
+read it after the agent is gone if you were that owner and still hold
+one of those tags. Older harvests without an owner stay unavailable
+to personal accounts. See [chat commands](cli.md#chat-commands).
 
 ## Tags: what each tool belongs to
 
@@ -63,7 +89,9 @@ tags:
   - a one-off takes its task's tags, each of which the task's owner holds.
 
   No one else may, and never the agent itself.
-- **A person reaches a tool by a grant** naming a tag, as before: `pao access grant operator --tool-tag ha` reaches every tool `ha` carries.
+- **A person reaches tools through held tags.** Give a person a tag with `pao identity tags <user> --add <tag>`. Sharing a tag gives no access to another person's agents. People can call the tools the tag lists. For search alone, list `notes__search` and leave out `notes__write`. Review the entire bundle first. Their agents can carry everything it gives.
+
+  **Upgrading person grants.** A person grant in `access.yaml` prevents startup and reload. Remove those rows manually. Importing legacy grants skips person entries and logs why. When the node opens an older `grants.json` containing person grants it saves the original as `grants.json.v<version>.before-person-tags` beside it and removes those entries once. If the backup fails, startup stops. Review the saved names and scopes and assign suitable tags explicitly. Existing identity tags now give reach, so review those before upgrading too. The separate operator subject still uses grants.
 - **A tag with an `exec` block** carries the `exec` tool, and reaches the hosts its block names ([commands.md](commands.md)). Another tag may list `exec` too, which offers the tool and reaches no host: hosts come only from the `exec` blocks of the tags a subject carries.
 - **A tag's rules** are deny or ask only, never allow: the tools are the capability, and a rule only narrows it. A rule must name one of the tag's own tools. It binds that tool for every caller, the operator too, whichever tag gave them the tool. Rules join `policy.json`'s at start and are never written into it.
 - **A task-admin tag** has `task_admin: true` in its bundle (ADR-0071). An agent carrying it sees the tasks you may see and may cancel them; see [tasks.md](tasks.md#an-agent-that-looks-after-tasks).

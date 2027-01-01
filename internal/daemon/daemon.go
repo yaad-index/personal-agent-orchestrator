@@ -315,9 +315,23 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 		return task.Task{}, false
 	})
+	tagPolicy := access.TagPolicy{
+		Person:    tagPerson(cfg.Orchestrator.Owner, ids.Subjects),
+		AdminOnly: func(tag string) bool { return orch().Tags[tag].IsAdminOnly() },
+	}
 	auth := opts.Authorizer
 	if auth == nil {
-		auth = access.Matrix{Grants: grantStore, Carries: carried, Launched: launchedBy(reg)}
+		// Reach follows the current operator flag even for the node owner.
+		reach := tagPolicy
+		reach.Person = tagPerson("", ids.Subjects)
+		auth = access.Matrix{
+			AgentUser:  userIn(reg),
+			ProfileTag: func(name string) bool { _, ok := orch().Tags[name]; return ok },
+			Policy:     reach,
+			Grants:     grantStore,
+			Carries:    carried,
+			Launched:   launchedBy(reg),
+		}
 	}
 
 	// notices are the conditions the operator must know of, shown in the
@@ -605,7 +619,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	layer.SetOperatorAccess(func(p core.Profile) bool {
 		return access.Allowed(auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags))
 	})
-	// A channel's owner who is not the operator reaches what they are granted
+	// A channel's owner who is not the operator reaches only their own agents through held tags
 	// (ADR-0128 point 2, ADR-0012 point 1), and the node's own channel is its
 	// owner's (ADR-0078).
 	layer.SetPersonAccess(func(person string, p core.Profile) bool {
@@ -820,10 +834,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 
 	harvests := harvest.New(filepath.Join(cfg.Orchestrator.StateDir, "harvest"), auth)
 	check := nb.tempProfileCheck(orch)
-	tagPolicy := access.TagPolicy{
-		Person:    tagPerson(cfg.Orchestrator.Owner, ids.Subjects),
-		AdminOnly: func(tag string) bool { return orch().Tags[tag].IsAdminOnly() },
-	}
 	mgr := &temp.Manager{
 		TagPolicy: tagPolicy,
 		MaxAgents: func(name string) uint { a, _ := orch().Account(name); return a.MaxAgents },
@@ -1070,13 +1080,12 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// what its caller reaches (#1142).
 	acceptance := answers.NewTaskAcceptance(tasks, notifyLabel, layer)
 	answerOps := answers.Service{Gate: decider, Tasks: acceptance, Menus: prompts}
-	agentOps := agentops.Service{
+	agentOps := agentops.Service{Owners: ownersOf(cfg),
 		Reach: reach.Agents{Auth: auth, Lookup: reg.Lookup, Instance: reg.Instance}, Temps: mgr, Registry: reg, Store: harvests,
 		Listed: reg.All, Mode: gt.Mode, KeptDirs: nb.keptDirs,
 		Modes: agentModer{reg: reg, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)},
 		Views: browserViews{handles: handles, upstreams: proxy},
 	}
-	layer.SetCommands(chatCommands{streams: streamOps, standing: standingOps, agents: agentOps, answers: answerOps})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
@@ -1166,6 +1175,13 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		localOpts = append(localOpts, adminapi.WithChannelConfig(channelConfig), adminapi.WithRestartCheck(channelConfig.RestartCheck))
 	}
 	var restartCheck func() error
+	layer.SetCommands(chatCommands{life: lifeOps, channels: channelConfig, launchProfiles: ops.LaunchProfiles, tagNames: func() []string {
+		var names []string
+		for name := range orch().Tags {
+			names = append(names, name)
+		}
+		return names
+	}, streams: streamOps, standing: standingOps, agents: agentOps, answers: answerOps})
 	if channelConfig != nil {
 		restartCheck = channelConfig.RestartCheck
 	}

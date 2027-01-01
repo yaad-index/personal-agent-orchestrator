@@ -45,6 +45,7 @@ type ViewLinker interface {
 
 // Service is the agent feature.
 type Service struct {
+	Owners reach.Owners
 	// Agents decides who reaches which agent.
 	Reach reach.Agents
 	// Temps starts and ends agents; Registry holds them.
@@ -85,10 +86,13 @@ func (s Service) List(_ context.Context, c reach.Caller) []Agent {
 	}
 	for _, a := range s.Listed() {
 		p := a.Profile
-		if !reach.Owns(who, p.User) || !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(p.Name, p.Tags)) {
+		if c.Person != "" && c.Person != p.User {
 			continue
 		}
-		tags := p.Tags
+		if !c.Operator && (!reach.Owns(who, p.User) || !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(p.Name, p.Tags))) {
+			continue
+		}
+		tags := access.VisibleTags(s.Reach.Auth, who, p.Tags)
 		if tags == nil {
 			tags = []string{}
 		}
@@ -114,7 +118,7 @@ func (s Service) Agents(c reach.Caller) []apitypes.AgentJSON {
 	who := c.Subject()
 	var out []apitypes.AgentJSON
 	for _, st := range s.Temps.List() {
-		if !reach.Owns(who, st.User) || !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(st.Name, st.Tags)) {
+		if !reach.Owns(who, st.User) || (!c.Operator && !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(st.Name, st.Tags))) {
 			continue
 		}
 		out = append(out, apitypes.AgentJSON{
@@ -128,6 +132,14 @@ func (s Service) Agents(c reach.Caller) []apitypes.AgentJSON {
 // Spawn starts an agent for c and returns its name; on ErrNotReady it still
 // returns the name.
 func (s Service) Spawn(ctx context.Context, c reach.Caller, sr apitypes.SpawnRequestJSON) (string, error) {
+	if !c.Operator {
+		owner, ok := s.Owners.Channel(sr.Channel)
+		if !ok || owner != c.Person || sr.Seed != "" || sr.TakeOver || sr.User != "" || !access.Allowed(s.Reach.Auth, c.Subject(), access.ListLaunchProfiles, access.AgentResource(sr.Profile, nil)) {
+			return "", apitypes.ErrNotFound
+		}
+	} else if !c.Node && c.Person != "" {
+		sr.User = c.Person
+	}
 	p, err := s.Temps.Spawn(ctx, temp.SpawnRequest{Profile: sr.Profile, Name: sr.Name, Channel: sr.Channel, Tags: sr.Tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Mode: core.Mode(sr.Mode), Checkout: sr.Checkout, Requester: c.Subject()})
 	return p.Name, Translate(err)
 }
@@ -149,8 +161,8 @@ func (s Service) Kill(ctx context.Context, c reach.Caller, name string, noCollec
 	return apitypes.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected}, nil
 }
 
-// Collect harvests a stopped agent the caller launched on this node, leaving
-// it as it is (ADR-0121 point 3).
+// Collect harvests a stopped agent without removing
+// it (ADR-0121 point 3 and ADR-0160).
 func (s Service) Collect(ctx context.Context, c reach.Caller, name string) (harvest.Manifest, error) {
 	m, err := s.Temps.Collect(ctx, name, c.Subject())
 	if err != nil {

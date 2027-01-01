@@ -2,13 +2,19 @@ package daemon
 
 import (
 	"context"
+	"path/filepath"
+	"slices"
+	"strings"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agenthandle"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/answers"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/binds"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/streams"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 )
@@ -19,6 +25,11 @@ import (
 // the caller reaches (#1142), so a command can do nothing from chat that the
 // caller could not do at any other surface.
 type chatCommands struct {
+	life           *lifecycleAPI
+	channels       *channelConfigAPI
+	tagNames       func() []string
+	launchProfiles func() ([]mcpsrv.LaunchProfileInfo, error)
+
 	streams  streams.Service
 	standing binds.Service
 	agents   agentops.Service
@@ -143,4 +154,132 @@ func (c chatCommands) Mode(ctx context.Context, by command.By, agent, mode strin
 		return command.AgentMode{}, err
 	}
 	return command.AgentMode{Set: m.Set, Mode: m.Mode, From: m.From, Unconfined: m.Unconfined}, nil
+}
+
+func (c chatCommands) Control(ctx context.Context, by command.By, action, name, path string) (command.Result, error) {
+	who := by.Subject()
+	switch action {
+	case "start":
+		return command.Result{Reply: "started " + name}, c.life.Start(ctx, who, name)
+	case "stop":
+		return command.Result{Reply: "stopped " + name}, c.life.Stop(ctx, who, name)
+	case "restart":
+		return command.Result{Reply: "restarted " + name}, c.life.Restart(ctx, who, name)
+	case "collect":
+		m, err := c.agents.Collect(ctx, by, name)
+		if err != nil {
+			return command.Result{}, err
+		}
+		return command.Result{Reply: m.Summary()}, nil
+	case "harvest":
+		if path == "" {
+			m, err := c.agents.Harvest(ctx, by, name)
+			if err != nil {
+				return command.Result{}, err
+			}
+			return command.Result{Reply: m.Summary()}, nil
+		}
+		data, err := c.agents.HarvestFile(ctx, by, name, path)
+		if err != nil {
+			return command.Result{}, err
+		}
+		return command.Result{Reply: path, File: &command.File{Name: filepath.Base(path), Data: data}}, nil
+	default:
+		return command.Result{}, apitypes.ErrNotFound
+	}
+}
+
+func (c chatCommands) PersonalProfiles(by command.By) string {
+	if by.Person == "" || c.launchProfiles == nil || c.tagNames == nil {
+		return "profiles unavailable"
+	}
+	ps, err := c.launchProfiles()
+	if err != nil {
+		return "profiles unavailable"
+	}
+	var names []string
+	for _, p := range ps {
+		if by.Operator || access.Allowed(c.agents.Reach.Auth, by.Subject(), access.ListLaunchProfiles, access.AgentResource(p.Name, nil)) {
+			names = append(names, p.Name)
+		}
+	}
+	tags := access.VisibleTags(c.agents.Reach.Auth, by.Subject(), c.tagNames())
+	slices.Sort(tags)
+	slices.Sort(names)
+	return "profiles: " + strings.Join(names, ", ") + "\ntags: " + strings.Join(tags, ", ")
+}
+
+func (c chatCommands) PersonalChannels(ctx context.Context, by command.By, args []string) string {
+	const unavailable = "channel unavailable"
+	a := c.channels
+	if a == nil {
+		return "channel management is off on this node"
+	}
+	if by.Person == "" {
+		return unavailable
+	}
+	o, m, err := a.managed()
+	if err != nil {
+		return unavailable
+	}
+	var lines []string
+	var id int
+	for _, ch := range m.Channels {
+		if ch.AddedBy != by.Person || ch.Owner != by.Person {
+			continue
+		}
+		lines = append(lines, ch.Name+" "+ch.Provider+" "+ch.Target)
+		if len(args) > 1 && args[1] == ch.Name {
+			id = ch.ID
+		}
+	}
+	if len(args) == 0 {
+		return "channels:\n" + strings.Join(lines, "\n")
+	}
+	if len(args) == 2 && args[0] == "remove" {
+		if id == 0 {
+			return unavailable
+		}
+		err = a.change(func(_ config.Orchestrator, current *config.Managed) error {
+			for i, ch := range current.Channels {
+				if ch.Name == args[1] && ch.ID == id && ch.AddedBy == by.Person && ch.Owner == by.Person {
+					current.Channels = slices.Delete(current.Channels, i, i+1)
+					return nil
+				}
+			}
+			return apitypes.ErrNotFound
+		})
+		if err != nil {
+			return unavailable
+		}
+		return "channel removed; restart required"
+	}
+	if len(args) != 4 || (args[0] != "add" && args[0] != "set") {
+		return "use channels add|set <name> <provider> <target> or channels remove <name>"
+	}
+	in := apitypes.ChannelConfigJSON{ID: id, AddedBy: by.Person, Owner: by.Person, UpdateOnly: args[0] == "set", Name: args[1], Provider: args[2], Target: args[3]}
+	if personalClaimAllowed(o, &m, in) != nil {
+		return unavailable
+	}
+	if strings.Contains(in.Target, "/") {
+		return "use private or a group ID without a topic"
+	}
+	if _, ok := a.providers[in.Provider]; !ok {
+		return "provider is not running"
+	}
+	senders, err := a.senders(in.Provider, by.Person)
+	if err != nil {
+		return unavailable
+	}
+	if len(senders) == 0 {
+		return "register on this provider before claiming a channel"
+	}
+	if in.Target != config.TargetPrivate {
+		in.Groups = []apitypes.GroupConfigJSON{{ID: in.Target, Name: in.Name, Members: config.MembersOperators}}
+	}
+	token, err := a.IssueClaim(ctx, in)
+	if err != nil {
+		return unavailable
+	}
+	return "post in the target conversation: /claim " + token.Token
 }

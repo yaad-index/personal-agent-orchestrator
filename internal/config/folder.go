@@ -66,7 +66,7 @@ type Person struct {
 	// BaseChannel is the channel where pao asks about the person's agents and
 	// tells of them; empty means their private conversation.
 	BaseChannel string `yaml:"base_channel,omitempty"`
-	// Tags are the tags the person carries, which bound what they may give.
+	// Tags are the tags the person carries, which determine reach and what they may give.
 	Tags []string `yaml:"tags,omitempty"`
 	// Skills is the person's own skills source.
 	Skills string `yaml:"skills,omitempty"`

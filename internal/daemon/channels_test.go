@@ -130,7 +130,11 @@ func TestAConfiguredChannelIsBuiltRunStoppedAndItsCredentialIsKeptFromAgents(t *
 func TestInboundThroughAChannelIsRecordedRoutedAndAttributedBySubject(t *testing.T) {
 	t.Setenv("PAO_TEST_BOT_CRED", "x")
 	built := make(chan *botFake, 1)
-	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) { withChannel(cfg) },
+	n := startNodeWith(t, map[string]string{"bee": ""}, func(_, _ string, cfg *testConfig) {
+		withChannel(cfg)
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"team": {}}
+		cfg.Profiles[0].Tags = []string{"team"}
+	},
 		func(o *Options) { o.Adapters = fakeTable(built) })
 	bot := theBot(t, built)
 	ctx := context.Background()
@@ -157,14 +161,16 @@ func TestInboundThroughAChannelIsRecordedRoutedAndAttributedBySubject(t *testing
 	require.ErrorContains(t, err, "no agent you may reach", "registered and owning the channel, but as a person who is not the operator granted no agent")
 	assert.Nil(t, res.Delivery)
 
-	// granted bee as a person, alice reaches it without being the operator
+	// Only a shared tag gives the person reach.
 	_, err = n.client.AddGrant(ctx, apitypes.GrantJSON{Subject: "person:alice", Kind: "agent", Name: "bee"})
+	require.ErrorContains(t, err, "person grant")
+	_, err = n.client.ChangeSubjectTags(ctx, "alice", apitypes.TagChangeJSON{Add: []string{"team"}})
 	require.NoError(t, err)
 	res, err = bot.h.ReceiveFromChannel(ctx, comm.ChannelInbound{Channel: "chat", Sender: "900", Text: "hello", Target: core.Target{Kind: core.ByName, Value: "bee"}, Native: "54"})
 	require.NoError(t, err)
 	require.NotNil(t, res.Delivery, "the owner steers her channel, within her own reach")
 	assert.Equal(t, "alice", res.Delivery.Message.Sender)
-	_, err = n.client.RemoveGrant(ctx, apitypes.GrantJSON{Subject: "person:alice", Kind: "agent", Name: "bee"})
+	_, err = n.client.ChangeSubjectTags(ctx, "alice", apitypes.TagChangeJSON{Remove: []string{"team"}})
 	require.NoError(t, err)
 
 	require.NoError(t, n.client.SetOperator(ctx, "alice", true))

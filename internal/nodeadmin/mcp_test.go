@@ -36,7 +36,7 @@ const mcpYAML = "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: 
 	"  - name: browser\n    url: http://127.0.0.1:9222/mcp\n    per_agent: true\n    view: true\n    tools: {q: {}}\n" +
 	"  - name: formy\n    url: https://formy.example/mcp\n    forms: {allow: accept, deny: decline}\n    tools: {q: {}}\n"
 
-const mcpAccess = "grants:\n  - {subject: \"agent:bob\", kind: tool, name: notes__search}\n  - {subject: \"person:alice\", kind: tool, tag: notes-users}\n" +
+const mcpAccess = "grants:\n  - {subject: \"agent:bob\", kind: tool, name: notes__search}\n  - {subject: \"operator\", kind: tool, tag: notes-users}\n" +
 	"  - {subject: \"agent:bob\", kind: tool, name: legacy__q}\n"
 
 func newMCPFixture(t *testing.T) *fixture { return newMCPFixtureFrom(t, mcpYAML) }
@@ -168,7 +168,7 @@ func TestAURLMoveShowsTheGateEverythingThatFollowsTheName(t *testing.T) {
 	follows := strings.Join(r.FollowsName, "\n")
 	assert.Contains(t, follows, "agent:bob may call notes__search")
 	assert.Contains(t, follows, "tag notes-users carries the tool notes__search")
-	assert.Contains(t, follows, "person:alice may use what tag notes-users carries")
+	assert.Contains(t, follows, "operator may use what tag notes-users carries")
 	assert.Contains(t, follows, "danger group notes-writes (red) names pao.notes__write")
 	assert.NotContains(t, follows, "legacy__q", "another server's grants do not follow this name")
 	u, _ := f.upstream(t, "notes")

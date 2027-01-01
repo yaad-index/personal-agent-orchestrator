@@ -279,8 +279,8 @@ func TestAgents(t *testing.T) {
 	assert.Equal(t, "usage: /pao agents", Run(context.Background(), ops, operator, "/pao agents bee").Reply)
 	assert.Empty(t, ops.calls)
 
-	assert.Contains(t, Run(context.Background(), ops, other, "/pao agents").Reply, `unknown command "agents"`, "operator-only in the first build")
-	assert.NotContains(t, Help(other), Prefix+" agents")
+	assert.Contains(t, Help(other), Prefix+" agents")
+	assert.Contains(t, Help(other), Prefix+" spawn")
 	assert.Empty(t, ops.calls)
 }
 
@@ -571,15 +571,15 @@ func TestKillWithoutCollecting(t *testing.T) {
 	}
 }
 
-func TestSpawnAndKillAreTheOperatorsOnly(t *testing.T) {
-	for _, text := range []string{"/pao spawn helper", "/pao kill scout"} {
-		ops := &fakeOps{}
-		c := other
-		c.Later = func(context.Context, string) { t.Errorf("%q told a non-operator", text) }
-		res := Run(context.Background(), ops, c, text)
-		assert.Empty(t, ops.calls, "%q", text)
-		assert.Contains(t, res.Reply, "unknown command", "%q", text)
-	}
+func TestPeopleCanSpawnAndKill(t *testing.T) {
+	caller, result := laterCaller()
+	caller.By = other.By
+	require.Contains(t, Run(context.Background(), &fakeOps{}, caller, "/pao spawn helper").Reply, "spawning")
+	<-result
+	const text = "/pao kill scout"
+	ops := &fakeOps{}
+	Run(context.Background(), ops, other, text)
+	assert.Equal(t, []string{"kill|scout|false"}, ops.calls)
 }
 
 func TestFileSendsAFileToWhoeverMayAddressTheAgent(t *testing.T) {
@@ -624,12 +624,11 @@ func TestBrowserSendsTheOperatorAFreshLinkPrivately(t *testing.T) {
 		assert.False(t, res.Private)
 	}
 	res = Run(ctx, ops, other, "/pao browser vault")
-	assert.NotContains(t, res.Reply, link, "only the operator may ask for one")
-	assert.Contains(t, res.Reply, `unknown command "browser"`)
-	assert.False(t, res.Private)
-	assert.Empty(t, ops.calls)
+	assert.Contains(t, res.Reply, link)
+	assert.True(t, res.Private)
+	assert.Equal(t, []string{"browser|vault"}, ops.calls)
 	assert.Contains(t, Help(operator), "/pao browser <agent>")
-	assert.NotContains(t, Help(other), "/pao browser")
+	assert.Contains(t, Help(other), "/pao browser")
 }
 
 func TestModeShowsAndSetsAnAgentsMode(t *testing.T) {

@@ -30,7 +30,7 @@ func (h Holder) Holds(s Subject, act Action, tag string) bool {
 		// Without a person lookup, no tag holding can be established.
 		if h.Policy.Person != nil {
 			admin, tags := h.Policy.Person(s.Name)
-			return admin || slices.Contains(tags, tag)
+			return h.Policy.personHolds(admin, tags, tag)
 		}
 	case KindAgent:
 		if h.Carries == nil || !slices.Contains(h.Carries(s.Name), tag) {
@@ -75,4 +75,16 @@ func (p TagPolicy) Restricted(owner string, tags []string) (string, bool) {
 		}
 	}
 	return tags[i], true
+}
+
+// personHolds checks a single snapshot of the person's record. A tag
+// can become admin-only even while it remains on that record.
+func (p TagPolicy) personHolds(admin bool, tags []string, tag string) bool {
+	if tag == "" {
+		return false
+	}
+	if admin {
+		return true
+	}
+	return slices.Contains(tags, tag) && (p.AdminOnly == nil || !p.AdminOnly(tag))
 }
