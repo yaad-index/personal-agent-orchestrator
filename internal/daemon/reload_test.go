@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 const reloadBase = "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_env: PAO_TOKEN\n"
@@ -19,7 +20,7 @@ const reloadBase = "node: n1\nprofiles_dir: profiles\nstate_dir: state\ntoken_en
 // reloader holding what it loads.
 func reloadNode(t *testing.T, body string) (string, *Reloader) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testdir.OutsideGit(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "profiles"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "profiles", "cc.yaml"), []byte("backend: claude-code\nstartup:\n  command: run\n  ready_pattern: ready\n  ready_timeout: 30s\ntranscript:\n  format: claude-code\n"), 0o600))
 	path := filepath.Join(dir, "pao.yaml")

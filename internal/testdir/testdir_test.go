@@ -2,6 +2,7 @@ package testdir
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,4 +108,19 @@ func TestWhenNothingFitsNewSaysWhyAndShortSkips(t *testing.T) {
 		t.Error("Short returned a directory")
 	})
 	assert.True(t, skipped, "Short skips the test")
+}
+
+func TestOutsideGit(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, exec.Command("git", "init", "-q", root).Run())
+	t.Setenv("TMPDIR", root)
+	t.Run("nested", func(t *testing.T) {
+		dir := OutsideGit(t)
+		discover := func() error {
+			return exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Run()
+		}
+		require.Error(t, discover())
+		require.NoError(t, exec.Command("git", "init", "-q", dir).Run())
+		require.NoError(t, discover())
+	})
 }

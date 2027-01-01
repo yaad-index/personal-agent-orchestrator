@@ -17,6 +17,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/nodeadmin"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 )
 
@@ -35,7 +36,7 @@ workdir:
 
 func nodeToolServer(t *testing.T) (string, string, *config.Live, *lockedGate) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testdir.OutsideGit(t)
 	src := filepath.Join(dir, "skills")
 	require.NoError(t, os.Mkdir(src, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(src, "review.md"), []byte("Review"), 0600))

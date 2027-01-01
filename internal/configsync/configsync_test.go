@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/testdir"
 )
 
 func run(t *testing.T, dir string, args ...string) string {
@@ -258,7 +259,7 @@ func TestStateSaysWhereAGitFolderStands(t *testing.T) {
 	assert.Equal(t, run(t, clone, "rev-parse", "HEAD"), st.Commit)
 	assert.Equal(t, "main", st.Branch)
 
-	plain := t.TempDir()
+	plain := testdir.OutsideGit(t)
 	require.NoError(t, os.WriteFile(filepath.Join(plain, "pao.yaml"), []byte("good"), 0o600))
 	_, err = Folder{Config: filepath.Join(plain, "pao.yaml")}.State(context.Background())
 	assert.Error(t, err, "a folder outside git has no state to sync")

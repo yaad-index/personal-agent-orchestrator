@@ -43,7 +43,7 @@ func runConfiguredPair(t *testing.T, privateRight bool) {
 	_, _, native := npmFixture(t, home)
 	copyCodexPair(t, bin, native)
 	pao := filepath.Join(t.TempDir(), "pao")
-	output, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
+	output, err := exec.Command("go", "build", "-buildvcs=false", "-o", pao, "../../../cmd/pao").CombinedOutput()
 	require.NoError(t, err, string(output))
 	const workspace = "11111111-1111-4111-8111-111111111111"
 	serviceKey := rand.Text()

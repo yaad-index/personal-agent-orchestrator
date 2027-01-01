@@ -26,7 +26,7 @@ func TestConfinedNPM(t *testing.T) {
 		t.Skip("requires native Codex executable")
 	}
 	pao := filepath.Join(t.TempDir(), "pao")
-	out, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
+	out, err := exec.Command("go", "build", "-buildvcs=false", "-o", pao, "../../../cmd/pao").CombinedOutput()
 	require.NoError(t, err, string(out))
 	p, l := fixture(t, t.TempDir())
 	link, launcher, native := npmFixture(t, l.Home)

@@ -307,7 +307,7 @@ func runConfiguredCLI(t *testing.T, mode string, trial *ToolTrial, modes *modeTr
 	var pao, outside string
 	if editing || reading {
 		pao = filepath.Join(t.TempDir(), "pao")
-		output, err := exec.Command("go", "build", "-o", pao, "../../../cmd/pao").CombinedOutput()
+		output, err := exec.Command("go", "build", "-buildvcs=false", "-o", pao, "../../../cmd/pao").CombinedOutput()
 		require.NoError(t, err, string(output))
 		outside = filepath.Join(t.TempDir(), "outside")
 	}
