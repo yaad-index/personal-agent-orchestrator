@@ -144,6 +144,20 @@ func (r *Registry) Instance(name string) (uint64, bool) {
 	return e.instance, true
 }
 
+// Registration returns the profile of the named agent with its instance, read
+// together, so what is known of it is of the one registration.
+func (r *Registry) Registration(name string) (core.Profile, uint64, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, ok := r.agents[name]
+	if !ok {
+		return core.Profile{}, 0, false
+	}
+	p := e.profile
+	p.Tags = slices.Clone(p.Tags)
+	return p, e.instance, true
+}
+
 // ByTag returns every profile carrying tag, ordered by name.
 func (r *Registry) ByTag(tag string) []core.Profile {
 	r.mu.RLock()
@@ -446,6 +460,8 @@ type AgentView struct {
 	// of its reach until it is restarted. It is independent of the
 	// activity flag. An agent can be both idle and stale.
 	Stale bool
+	// Instance is the registration the view was taken of (see Instance).
+	Instance uint64
 }
 
 // Flag reports activity for the current run. Stopped agents retain their
@@ -466,7 +482,7 @@ func (r *Registry) All() []AgentView {
 		p := e.profile
 		p.Tags = slices.Clone(p.Tags)
 		out = append(out, AgentView{Profile: p, State: e.state, Stale: e.stale,
-			LastActivity: e.lastActive, Info: e.info, Received: e.received})
+			LastActivity: e.lastActive, Info: e.info, Received: e.received, Instance: e.instance})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Profile.Name < out[j].Profile.Name })
 	return out

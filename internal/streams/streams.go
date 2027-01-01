@@ -32,9 +32,12 @@ type Control interface {
 	SetStream(agent string, instance uint64, channel string, level int, by string) error
 	// ViewedBy is who saved the agent's current view binding.
 	ViewedBy(agent string) string
-	Pause(agent, viewer string) error
-	Resume(ctx context.Context, agent, viewer string) error
-	Backtrack(ctx context.Context, agent, viewer string, level, entries int) error
+	// Pause, Resume and Backtrack act on the agent's view for viewer. Like
+	// SetStream, each changes nothing unless the agent is still the instance
+	// given, checked as the view is selected.
+	Pause(agent string, instance uint64, viewer string) error
+	Resume(ctx context.Context, agent string, instance uint64, viewer string) error
+	Backtrack(ctx context.Context, agent string, instance uint64, viewer string, level, entries int) error
 	// Watch follows the transcript of agent p for who: the agent the caller
 	// was found to reach, not whichever holds its name by then.
 	Watch(ctx context.Context, who access.Subject, p core.Profile, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error
@@ -100,6 +103,12 @@ func (s Service) check(c reach.Caller, agent, user, channel string) error {
 // own the channel it is bound to.
 func (s Service) View(ctx context.Context, c reach.Caller, agent, action string, level, entries int) error {
 	who := c.Subject()
+	// As for SetStream, the instance is taken before the agent is checked, so
+	// an action decided for this agent is refused on a successor by its name.
+	instance, ok := s.Control.Instance(agent)
+	if !ok {
+		return apitypes.Wrap(apitypes.ErrNotFound, fmt.Errorf("no agent %q", agent))
+	}
 	if err := s.Agents.Agent(who, access.Watch, agent); err != nil {
 		return err
 	}
@@ -123,11 +132,11 @@ func (s Service) View(ctx context.Context, c reach.Caller, agent, action string,
 	}
 	switch action {
 	case "pause":
-		return s.Control.Pause(agent, viewer)
+		return s.Control.Pause(agent, instance, viewer)
 	case "resume":
-		return s.Control.Resume(ctx, agent, viewer)
+		return s.Control.Resume(ctx, agent, instance, viewer)
 	case "backtrack":
-		return s.Control.Backtrack(ctx, agent, viewer, level, entries)
+		return s.Control.Backtrack(ctx, agent, instance, viewer, level, entries)
 	}
 	return apitypes.Wrap(apitypes.ErrBadRequest, fmt.Errorf("a view action is pause, resume or backtrack, not %q", action))
 }

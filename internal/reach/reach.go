@@ -71,6 +71,36 @@ type Lookup func(name string) (core.Profile, core.State, bool)
 type Agents struct {
 	Auth   access.Authorizer
 	Lookup Lookup
+	// Instance tells the agent registered under a name now apart from any
+	// other registered under it before or after; nil tells none apart.
+	Instance func(name string) (uint64, bool)
+}
+
+// Registration is the agent named name if who may do act on it, with the
+// registration it was decided for. The instance is taken before the check,
+// so if the name is registered again in between, Still refuses it even where
+// the check passed on the successor.
+func (a Agents) Registration(who access.Subject, act access.Action, name string) (core.Profile, uint64, bool) {
+	var instance uint64
+	if a.Instance != nil {
+		i, ok := a.Instance(name)
+		if !ok {
+			return core.Profile{}, 0, false
+		}
+		instance = i
+	}
+	p, ok := a.Profile(who, act, name)
+	return p, instance, ok
+}
+
+// Still reports whether the agent named name is still the registration
+// instance: what was read of it by name in between is of the agent decided for.
+func (a Agents) Still(name string, instance uint64) bool {
+	if a.Instance == nil {
+		return true
+	}
+	now, ok := a.Instance(name)
+	return ok && now == instance
 }
 
 // Profile is the agent named name if who may do act on it. An agent out of

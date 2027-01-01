@@ -10,12 +10,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/streams"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
 // replacedAfterLookup is a lookup of reg that, the first time it finds name,
@@ -85,4 +87,50 @@ func TestAWatchReadsTheAgentDecidedOnNotItsSuccessor(t *testing.T) {
 	assert.Equal(t, alices.Transcript.Path, resolved[0].Transcript.Path)
 	p, _, _ := r.reg.Lookup("bee")
 	assert.Equal(t, "bob", p.User, "the successor is there")
+}
+
+// A pause, resume or backtrack is decided for one agent. If that agent is
+// unbound and removed and another is registered under its name and bound to
+// another channel, with a fresh view that has no viewer yet, the control is
+// refused and the successor's view is left as it is (#1142).
+func TestAViewControlDecidedForOneAgentLeavesItsSuccessorsViewAlone(t *testing.T) {
+	r := newStreamRig(t)
+	alice := access.Person("alice").String()
+	alices := instanceOf(r.sc, "bee")
+	require.NoError(t, r.sc.SetStream("bee", alices, "local", 1, alice))
+
+	b := bindings{Layer: r.layer, views: r.sc.views, saved: r.sc.saved}
+	b.Unbind("bee")
+	require.NoError(t, r.reg.Remove("bee"))
+	require.NoError(t, r.reg.AddTemp(core.Profile{Name: "bee", User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}, registry.TempInfo{}))
+	require.NoError(t, b.Bind("bee", "chat"))
+	r.write(t, `{"type":"assistant","message":{"content":[{"type":"text","text":"bob's work"}]}}`)
+
+	require.ErrorIs(t, r.sc.Pause("bee", alices, alice), temp.ErrNotFound)
+	require.ErrorIs(t, r.sc.Resume(t.Context(), "bee", alices, alice), temp.ErrNotFound)
+	require.ErrorIs(t, r.sc.Backtrack(t.Context(), "bee", alices, alice, 2, 0), temp.ErrNotFound)
+
+	assert.False(t, r.sc.views.hold("bee", core.Message{Sender: "bee", Text: "live"}), "bob's view is not paused")
+	assert.Empty(t, r.other.texts(), "nothing of bob's was replayed")
+}
+
+// The stream feature takes the instance before it checks the agent, so a view
+// control the check passed on a successor is still refused (#1142).
+func TestAViewActionOfTheFeatureIsRefusedOnASuccessor(t *testing.T) {
+	for _, action := range []string{"pause", "resume", "backtrack"} {
+		t.Run(action, func(t *testing.T) {
+			r := newStreamRig(t)
+			bobs := core.Profile{Name: "bee", User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}
+			s := streams.Service{
+				Agents:  reach.Agents{Lookup: replacedAfterLookup(t, r.reg, "bee", bobs)},
+				Control: streamBackend{streams: r.sc},
+				Owners:  reach.Owners{Node: "alice"},
+			}
+			err := s.View(t.Context(), reach.Admin, "bee", action, 2, 0)
+			require.ErrorIs(t, err, apitypes.ErrNotFound)
+			assert.False(t, r.sc.views.hold("bee", core.Message{Sender: "bee", Text: "live"}), "the successor's view is not paused")
+			p, _, _ := r.reg.Lookup("bee")
+			assert.Equal(t, "bob", p.User, "the successor is there")
+		})
+	}
 }

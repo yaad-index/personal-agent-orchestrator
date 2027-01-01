@@ -51,16 +51,16 @@ func (b streamBackend) ViewedBy(agent string) string {
 	return bound
 }
 
-func (b streamBackend) Pause(agent, viewer string) error {
-	return translate(b.streams.Pause(agent, viewer))
+func (b streamBackend) Pause(agent string, instance uint64, viewer string) error {
+	return translate(b.streams.Pause(agent, instance, viewer))
 }
 
-func (b streamBackend) Resume(ctx context.Context, agent, viewer string) error {
-	return translate(b.streams.Resume(ctx, agent, viewer))
+func (b streamBackend) Resume(ctx context.Context, agent string, instance uint64, viewer string) error {
+	return translate(b.streams.Resume(ctx, agent, instance, viewer))
 }
 
-func (b streamBackend) Backtrack(ctx context.Context, agent, viewer string, level, entries int) error {
-	return translate(b.streams.Backtrack(ctx, agent, viewer, level, entries))
+func (b streamBackend) Backtrack(ctx context.Context, agent string, instance uint64, viewer string, level, entries int) error {
+	return translate(b.streams.Backtrack(ctx, agent, instance, viewer, level, entries))
 }
 
 func (b streamBackend) Watch(ctx context.Context, who access.Subject, p core.Profile, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error {

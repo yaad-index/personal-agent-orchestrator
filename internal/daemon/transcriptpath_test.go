@@ -88,14 +88,14 @@ func TestBacktrackReadsTheResolvedPathNotTheStoredOne(t *testing.T) {
 		p.Transcript.Path = derived
 		return p, nil
 	}
-	require.NoError(t, r.sc.Backtrack(t.Context(), "bee", "alice", 2, 0))
+	require.NoError(t, r.sc.Backtrack(t.Context(), "bee", instanceOf(r.sc, "bee"), "alice", 2, 0))
 	got := strings.Join(r.other.texts(), "")
 	assert.Contains(t, got, "derived answer")
 	assert.NotContains(t, got, "stored answer")
 
 	r.sc.resolve = func(p core.Profile) (core.Profile, error) { return p, errors.New("no home") }
 	before := len(r.other.texts())
-	require.Error(t, r.sc.Backtrack(t.Context(), "bee", "alice", 2, 0))
+	require.Error(t, r.sc.Backtrack(t.Context(), "bee", instanceOf(r.sc, "bee"), "alice", 2, 0))
 	assert.Len(t, r.other.texts(), before, "an unresolvable agent is not replayed from the stored path")
 }
 

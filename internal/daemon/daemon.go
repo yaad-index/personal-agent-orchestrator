@@ -1071,8 +1071,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	acceptance := answers.NewTaskAcceptance(tasks, notifyLabel, layer)
 	answerOps := answers.Service{Gate: decider, Tasks: acceptance, Menus: prompts}
 	agentOps := agentops.Service{
-		Reach: reach.Agents{Auth: auth, Lookup: reg.Lookup}, Temps: mgr, Registry: reg, Store: harvests,
-		Listed: ops.Agents, Mode: gt.Mode, KeptDirs: nb.keptDirs,
+		Reach: reach.Agents{Auth: auth, Lookup: reg.Lookup, Instance: reg.Instance}, Temps: mgr, Registry: reg, Store: harvests,
+		Listed: reg.All, Mode: gt.Mode, KeptDirs: nb.keptDirs,
 		Modes: agentModer{reg: reg, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)},
 		Views: browserViews{handles: handles, upstreams: proxy},
 	}

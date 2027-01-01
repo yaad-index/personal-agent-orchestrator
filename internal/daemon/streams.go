@@ -221,9 +221,11 @@ func (c *streamControl) SetStream(agent string, instance uint64, channel string,
 	if !c.views.current(agent, w) {
 		return errViewer
 	}
-	// Checked under the binding's lock: removing the agent unbinds it first,
-	// which waits for this lock, so the instance cannot change before the
-	// binding below is kept.
+	// Checked under the binding's lock, which a kill's unbind waits for. A
+	// kill unbinds before it removes the agent, so a call that takes the lock
+	// between the two still finds the agent and keeps a binding for it, which
+	// then outlives it. That window is narrow and predates the instance check;
+	// what the check rules out is a binding landing on a successor.
 	if now, ok := c.reg.Instance(agent); !ok || now != instance {
 		return fmt.Errorf("%w: no agent %q on this node", temp.ErrNotFound, agent)
 	}
@@ -258,11 +260,15 @@ func (c *streamControl) apply(agent string, b savedStream) {
 	c.views.m[agent] = &view{level: b.Level, viewer: b.Viewer}
 }
 
-func (c *streamControl) check(agent, viewer string) (*view, error) {
-	// View selects the bound viewer up front. Recheck in case the binding changed.
-	if _, err := c.profile(agent); err != nil {
-		return nil, err
+// check runs under c.views.mu. It selects the agent's view only while the
+// agent is still the instance the caller was found to reach: a view control
+// decided for one agent never lands on another registered under its name
+// since, whose fresh view has no viewer yet.
+func (c *streamControl) check(agent string, instance uint64, viewer string) (*view, error) {
+	if now, ok := c.reg.Instance(agent); !ok || now != instance {
+		return nil, fmt.Errorf("%w: no agent %q on this node", temp.ErrNotFound, agent)
 	}
+	// View selects the bound viewer up front. Recheck in case the binding changed.
 	w := c.views.get(agent)
 	if w.viewer != "" && viewer != w.viewer {
 		return nil, fmt.Errorf("%w: %q's stream of %q is for %q", errViewer, agent, agent, w.viewer)
@@ -272,10 +278,10 @@ func (c *streamControl) check(agent, viewer string) (*view, error) {
 
 // Pause holds the agent's output back from the view. The agent keeps working and the
 // transcript keeps growing.
-func (c *streamControl) Pause(agent, viewer string) error {
+func (c *streamControl) Pause(agent string, instance uint64, viewer string) error {
 	c.views.mu.Lock()
 	defer c.views.mu.Unlock()
-	w, err := c.check(agent, viewer)
+	w, err := c.check(agent, instance, viewer)
 	if err != nil {
 		return err
 	}
@@ -286,9 +292,9 @@ func (c *streamControl) Pause(agent, viewer string) error {
 // Resume sends what the pause held, in order, then lets live output through. Output
 // that arrives while the held part is going out is held too and goes after it, so
 // the order is the agent's.
-func (c *streamControl) Resume(ctx context.Context, agent, viewer string) error {
+func (c *streamControl) Resume(ctx context.Context, agent string, instance uint64, viewer string) error {
 	c.views.mu.Lock()
-	w, err := c.check(agent, viewer)
+	w, err := c.check(agent, instance, viewer)
 	if err != nil {
 		c.views.mu.Unlock()
 		return err
@@ -372,16 +378,17 @@ func (c *streamControl) notice(ctx context.Context, agent, text string) error {
 // Backtrack re-renders the last entries of the agent's transcript that are visible
 // at level, for the viewer alone. The level changes only what is shown: the
 // transcript is read as it is on disk (ADR-0008 points 3 and 4).
-func (c *streamControl) Backtrack(ctx context.Context, agent, viewer string, level, entries int) error {
+func (c *streamControl) Backtrack(ctx context.Context, agent string, instance uint64, viewer string, level, entries int) error {
 	c.views.mu.Lock()
-	w, err := c.check(agent, viewer)
+	w, err := c.check(agent, instance, viewer)
 	c.views.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	p, err := c.profile(agent)
-	if err != nil {
-		return err
+	// The transcript read is of the instance checked, not of a successor.
+	p, now, ok := c.reg.Registration(agent)
+	if !ok || now != instance {
+		return fmt.Errorf("%w: no agent %q on this node", temp.ErrNotFound, agent)
 	}
 	switch {
 	case level < 1:

@@ -35,12 +35,10 @@ type browserViews struct {
 	upstreams *upstream.Catalog
 }
 
-func (b browserViews) ViewLink(ctx context.Context, agent string) (upstream.ViewLink, error) {
-	h, ok := b.handles.Kept(agent)
-	if !ok {
-		return upstream.ViewLink{}, upstream.ErrNoView
-	}
-	return b.upstreams.ViewLink(ctx, h)
+func (b browserViews) Handle(agent string) (string, bool) { return b.handles.Kept(agent) }
+
+func (b browserViews) ViewLink(ctx context.Context, handle string) (upstream.ViewLink, error) {
+	return b.upstreams.ViewLink(ctx, handle)
 }
 
 func (c chatCommands) SetStream(ctx context.Context, by command.By, agent, channel string, level int) error {

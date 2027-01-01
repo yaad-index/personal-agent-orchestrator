@@ -17,7 +17,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/control"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
@@ -38,7 +37,10 @@ type Moder interface {
 
 // ViewLinker gives a fresh link to an agent's browser view (ADR-0101).
 type ViewLinker interface {
-	ViewLink(ctx context.Context, agent string) (upstream.ViewLink, error)
+	// Handle is the agent's handle on the per-agent servers, if it has one.
+	Handle(agent string) (string, bool)
+	// ViewLink asks for a link to the browser of the agent holding handle.
+	ViewLink(ctx context.Context, handle string) (upstream.ViewLink, error)
 }
 
 // Service is the agent feature.
@@ -50,8 +52,9 @@ type Service struct {
 	Registry *registry.Registry
 	// Store holds what ended agents left.
 	Store *harvest.Store
-	// Listed is every agent of this node, as the agent list shows it.
-	Listed func() []mcpsrv.AgentInfo
+	// Listed is a snapshot of every agent of this node: each entry's owner,
+	// tags and state are of the one registration it names.
+	Listed func() []registry.AgentView
 	// Mode is an agent's permission mode in effect; nil shows none.
 	Mode func(agent string) core.Mode
 	// Modes reads and sets an agent's own mode; nil sets none.
@@ -71,21 +74,9 @@ type Agent struct {
 	Mode string
 }
 
-// lists reports whether who may see the agent named name, of tags.
-func (s Service) lists(who access.Subject, name string, tags []string) bool {
-	if who.Kind != access.KindOperator {
-		if s.Reach.Lookup == nil {
-			return false
-		}
-		p, _, ok := s.Reach.Lookup(name)
-		if !ok || !reach.Owns(who, p.User) {
-			return false
-		}
-	}
-	return access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(name, tags))
-}
-
 // List is the agents c may see: their own for a person (ADR-0012 point 4).
+// Whether an agent shows and what it shows come from one snapshot of its
+// registration, so a name registered again meanwhile lends it nothing.
 func (s Service) List(_ context.Context, c reach.Caller) []Agent {
 	who := c.Subject()
 	var out []Agent
@@ -93,15 +84,24 @@ func (s Service) List(_ context.Context, c reach.Caller) []Agent {
 		return nil
 	}
 	for _, a := range s.Listed() {
-		if !s.lists(who, a.Name, a.Tags) {
+		p := a.Profile
+		if !reach.Owns(who, p.User) || !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(p.Name, p.Tags)) {
 			continue
 		}
-		la := Agent{Name: a.Name, Tags: a.Tags, State: a.State}
-		if s.Mode != nil && s.Reach.Lookup != nil {
-			if _, _, ok := s.Reach.Lookup(a.Name); ok {
-				if m := s.Mode(a.Name); m != core.ModeAsk {
-					la.Mode = string(m)
-				}
+		tags := p.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		la := Agent{Name: p.Name, Tags: tags, State: a.State.String()}
+		if s.Mode != nil {
+			// The mode is read by name: it is of the agent listed only while
+			// that registration still holds the name once it has been read.
+			m := s.Mode(p.Name)
+			if !s.Reach.Still(p.Name, a.Instance) {
+				continue
+			}
+			if m != core.ModeAsk {
+				la.Mode = string(m)
 			}
 		}
 		out = append(out, la)
@@ -114,8 +114,7 @@ func (s Service) Agents(c reach.Caller) []apitypes.AgentJSON {
 	who := c.Subject()
 	var out []apitypes.AgentJSON
 	for _, st := range s.Temps.List() {
-		p, _, _ := s.Registry.Lookup(st.Name)
-		if !reach.Owns(who, p.User) || !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(st.Name, p.Tags)) {
+		if !reach.Owns(who, st.User) || !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(st.Name, st.Tags)) {
 			continue
 		}
 		out = append(out, apitypes.AgentJSON{
@@ -139,7 +138,8 @@ func (s Service) Kill(ctx context.Context, c reach.Caller, name string, noCollec
 	if who.Kind == access.KindPerson {
 		p, _, ok := s.Registry.Lookup(name)
 		if !ok || !reach.Owns(who, p.User) {
-			return apitypes.KillJSON{}, apitypes.ErrNotFound
+			// The same answer as for an agent that does not exist.
+			return apitypes.KillJSON{}, apitypes.Wrap(apitypes.ErrNotFound, fmt.Errorf("no agent %q", name))
 		}
 	}
 	res, err := s.Temps.Kill(ctx, temp.KillRequest{Name: name, Requester: who, NoCollect: noCollect})
@@ -175,26 +175,32 @@ func (s Service) Left(ctx context.Context, c reach.Caller) ([]apitypes.LeftJSON,
 	return out, nil
 }
 
+// Harvests lists the harvests c may read, newest first.
 func (s Service) Harvests(_ context.Context, c reach.Caller) ([]harvest.Manifest, error) {
 	ms, err := s.Store.List(c.Subject())
 	return ms, Translate(err)
 }
 
+// Lineage lists the harvests c may read of the agents started from profile,
+// newest first.
 func (s Service) Lineage(_ context.Context, c reach.Caller, profile string) ([]harvest.Manifest, error) {
 	ms, err := s.Store.Lineage(c.Subject(), profile)
 	return ms, Translate(err)
 }
 
+// Harvest is the harvest id, if c may read it.
 func (s Service) Harvest(_ context.Context, c reach.Caller, id string) (harvest.Manifest, error) {
 	m, err := s.Store.Get(c.Subject(), id)
 	return m, Translate(err)
 }
 
+// HarvestFile reads the file at path in the harvest id, if c may read it.
 func (s Service) HarvestFile(_ context.Context, c reach.Caller, id, path string) ([]byte, error) {
 	b, err := s.Store.Read(c.Subject(), id, path)
 	return b, Translate(err)
 }
 
+// DeleteHarvest deletes the harvest id, if c may.
 func (s Service) DeleteHarvest(_ context.Context, c reach.Caller, id string) error {
 	return Translate(s.Store.Delete(c.Subject(), id))
 }
@@ -222,12 +228,21 @@ func (s Service) File(_ context.Context, c reach.Caller, agent, path string) (wo
 // BrowserLink is a fresh link to the browser view of an agent c may address:
 // a person's own agent only. Where there is none to give, the refusal does not
 // say whether the agent exists; a server that failed says so.
+//
+// The handle is read by the agent's name, so it is passed on only if the agent
+// decided for still holds the name once it is read: a link is never issued for
+// the handle of another agent registered under the name since.
 func (s Service) BrowserLink(ctx context.Context, c reach.Caller, agent string) (upstream.ViewLink, error) {
 	refused := fmt.Errorf("no browser of agent %q to show you: it has not used one, or you may not address it", agent)
-	if _, ok := s.Reach.Profile(c.Subject(), access.Route, agent); !ok || s.Views == nil {
+	_, instance, ok := s.Reach.Registration(c.Subject(), access.Route, agent)
+	if !ok || s.Views == nil {
 		return upstream.ViewLink{}, refused
 	}
-	l, err := s.Views.ViewLink(ctx, agent)
+	h, ok := s.Views.Handle(agent)
+	if !ok || !s.Reach.Still(agent, instance) {
+		return upstream.ViewLink{}, refused
+	}
+	l, err := s.Views.ViewLink(ctx, h)
 	switch {
 	case errors.Is(err, upstream.ErrNoView):
 		return upstream.ViewLink{}, refused

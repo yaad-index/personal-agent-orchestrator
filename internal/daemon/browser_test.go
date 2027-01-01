@@ -20,6 +20,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
 )
 
@@ -123,4 +124,47 @@ func TestTheBrowserCommandSaysWhenTheServerFailed(t *testing.T) {
 	_, err = c.BrowserLink(context.Background(), command.By{Operator: true}, "vault")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "500")
+}
+
+// A browser link is decided for one agent. If another, with a handle of its
+// own, is registered under its name before the handle is read, no link is
+// asked for either handle (#1142).
+func TestABrowserLinkDecidedForOneAgentIsNotIssuedForItsSuccessor(t *testing.T) {
+	url, asked := browserServer(t)
+	handles, err := agenthandle.Load(filepath.Join(t.TempDir(), "agent-handles.json"))
+	require.NoError(t, err)
+	alices, err := handles.Handle("vault")
+	require.NoError(t, err)
+	cat := upstream.NewCatalog(upstream.New(config.MCPUpstream{Name: "browser", URL: url, PerAgent: true, View: true,
+		Tools: map[string]config.UpstreamTool{"q": {}}}, func() (string, error) { return "tok", nil }))
+	reg := registry.New()
+	require.NoError(t, reg.AddTemp(core.Profile{Name: "vault", User: "alice"}, registry.TempInfo{}))
+
+	var bobs string
+	var once sync.Once
+	lookup := func(n string) (core.Profile, core.State, bool) {
+		p, st, ok := reg.Lookup(n)
+		once.Do(func() {
+			// alice's vault is killed and its handle retired; bob's vault
+			// takes the name and uses a per-agent server.
+			require.NoError(t, reg.Remove("vault"))
+			require.NoError(t, handles.Retire("vault"))
+			require.NoError(t, reg.AddTemp(core.Profile{Name: "vault", User: "bob"}, registry.TempInfo{}))
+			bobs, err = handles.Handle("vault")
+			require.NoError(t, err)
+		})
+		return p, st, ok
+	}
+	c := chatCommands{agents: agentops.Service{Views: browserViews{handles: handles, upstreams: cat},
+		Reach: reach.Agents{Auth: allowEvery{}, Lookup: lookup, Instance: reg.Instance}}}
+
+	_, err = c.BrowserLink(context.Background(), alicePerson, "vault")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `no browser of agent "vault" to show you`)
+	require.NotEqual(t, alices, bobs, "the two agents hold distinct handles")
+	assert.Empty(t, asked(), "no link was asked for, for bob's handle or alice's")
+
+	l, err := c.BrowserLink(context.Background(), command.By{Person: "bob"}, "vault")
+	require.NoError(t, err)
+	assert.Equal(t, "http://view.example:6080/v/"+bobs+"/", l.URL, "bob still gets his own")
 }

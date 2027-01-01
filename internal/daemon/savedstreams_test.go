@@ -35,7 +35,7 @@ func (r *streamRig) restart(t *testing.T) *streamControl {
 func TestAStreamBindingIsKeptAcrossARestart(t *testing.T) {
 	r := newStreamRig(t)
 	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 3, operatorViewer))
-	require.NoError(t, r.sc.Pause("bee", operatorViewer))
+	require.NoError(t, r.sc.Pause("bee", instanceOf(r.sc, "bee"), operatorViewer))
 
 	sc := r.restart(t)
 	ch, ok := r.layer.Bound("bee")

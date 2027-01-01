@@ -18,7 +18,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/prompt"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
@@ -45,8 +44,10 @@ func (p *recordingPlane) Kill(_ context.Context, prof core.Profile) error {
 
 type linkEvery struct{}
 
-func (linkEvery) ViewLink(_ context.Context, agent string) (upstream.ViewLink, error) {
-	return upstream.ViewLink{URL: "http://view.example/" + agent, Expires: time.Unix(1, 0)}, nil
+func (linkEvery) Handle(agent string) (string, bool) { return agent, true }
+
+func (linkEvery) ViewLink(_ context.Context, handle string) (upstream.ViewLink, error) {
+	return upstream.ViewLink{URL: "http://view.example/" + handle, Expires: time.Unix(1, 0)}, nil
 }
 
 type modeEvery struct{}
@@ -88,18 +89,11 @@ func newTwoPeople(t *testing.T) twoPeople {
 	plane := &recordingPlane{}
 	pending := gate.NewPending(gate.NotifyFunc(func(context.Context, string) error { return nil }))
 	pending.Owner = userIn(r.reg)
-	listed := func() []mcpsrv.AgentInfo {
-		var out []mcpsrv.AgentInfo
-		for _, a := range r.reg.All() {
-			out = append(out, mcpsrv.AgentInfo{Name: a.Profile.Name, Tags: a.Profile.Tags, State: "running"})
-		}
-		return out
-	}
-	agents := reach.Agents{Auth: auth, Lookup: r.reg.Lookup}
+	agents := reach.Agents{Auth: auth, Lookup: r.reg.Lookup, Instance: r.reg.Instance}
 	c := chatCommands{
 		streams:  newStreamAPI(auth, r.sc, nil, o),
 		standing: newStandingAPI(auth, r.reg, set, o),
-		agents: agentops.Service{Reach: agents, Registry: r.reg, Listed: listed, Views: linkEvery{}, Modes: modeEvery{},
+		agents: agentops.Service{Reach: agents, Registry: r.reg, Listed: r.reg.All, Views: linkEvery{}, Modes: modeEvery{},
 			Temps: &temp.Manager{Registry: r.reg, Auth: auth, Plane: plane}},
 		answers: answers.Service{Gate: pending, Menus: prompt.NewPending(nil)},
 	}
