@@ -17,7 +17,7 @@ import (
 func TestAnUnconfinedAgentsTMPDIRIsItsTempFolder(t *testing.T) {
 	e, o := testPlane(t)
 	e.off = true
-	tmp := filepath.Join(o.StateDir, "tmp", "standing")
+	tmp := filepath.Join(o.StateDir, "agent-tmp", "standing")
 	_, env, err := e.wrap(core.Profile{Name: "standing", TempDir: tmp}, "claude", []string{"TMPDIR=/tmp", "A=1"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = e.Stop("standing") })
@@ -42,7 +42,7 @@ func TestAConfinedAgentKeepsItsTempFolder(t *testing.T) {
 	e, o := testPlane(t)
 	require.NoError(t, e.Register("one-1"))
 	t.Cleanup(func() { _ = e.Stop("one-1") })
-	tmp := filepath.Join(o.StateDir, "tmp", "one-1")
+	tmp := filepath.Join(o.StateDir, "agent-tmp", "one-1")
 	cmd, env, err := e.wrap(core.Profile{Name: "one-1", Workdir: filepath.Join(o.StateDir, "temp", "one-1"), TempDir: tmp}, "claude", nil)
 	require.NoError(t, err)
 	assert.Contains(t, cmd, "--keep '"+tmp+"'")

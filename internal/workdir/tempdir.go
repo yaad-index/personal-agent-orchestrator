@@ -8,6 +8,14 @@ import (
 	"path/filepath"
 )
 
+// The folders, under the node's state folder, that hold the agents' workdirs
+// and, beside them, their temp folders (#1153). The names differ by more than
+// a letter, so neither is taken for the other.
+const (
+	WorkdirsDir    = "temp"
+	TempFoldersDir = "agent-tmp"
+)
+
 // TempDir returns the directory the named agent's temp folder lives in, and
 // whether the provisioner keeps temp folders at all (#1153). The folder is
 // beside the agent's workdir, under TempRoot, never inside it, so a harvest

@@ -19,7 +19,9 @@ through a tag's mount.
 
 ## Temp folders
 
-Each agent pao spawns gets a temp folder of its own at `state_dir/tmp/<agent>`, beside its workdir (`state_dir/temp/<agent>`) and not inside it, and its `TMPDIR` points there. Claude Code's per-session folders (`claude-<uid>/`, `cc-socks/`), Codex's `TMPDIR` files, and the build and test output of the tools an agent runs all land there, not in the host's temp folder. A harvest never takes it. pao removes it when the agent ends, after the harvest, whether or not the workdir is kept. After a restart, the pass that reclaims left workdirs also removes every temp folder whose agent the node no longer holds and whose session no longer runs.
+Each agent pao spawns gets a temp folder of its own at `state_dir/agent-tmp/<agent>`, beside its workdir (`state_dir/temp/<agent>`) and not inside it, and its `TMPDIR` points there. Claude Code's per-session folders (`claude-<uid>/`, `cc-socks/`), Codex's `TMPDIR` files, and the build and test output of the tools an agent runs all land there, not in the host's temp folder. A harvest never takes it. pao removes it when the agent ends, after the harvest, whether or not the workdir is kept. After a restart, the pass that reclaims left workdirs also removes every temp folder whose agent the node no longer holds and whose session no longer runs.
+
+Programs put Unix sockets under `TMPDIR` too (Claude Code's go in `cc-socks/`), and a socket's path can be at most about 108 bytes. For an agent running outside the sandbox, keep `state_dir` short enough that `state_dir/agent-tmp/<agent>/cc-socks/` plus a socket name fits. A confined agent's `TMPDIR` is `/tmp`, which is always short (see below).
 
 A few programs ignore `TMPDIR` and write to `/tmp` directly, Codex's `codex-daemon-<uid>` and `codex-bwrap-synthetic-mount-targets-<uid>` among them. An agent running outside the sandbox still writes those to the host's `/tmp`.
 
