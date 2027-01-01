@@ -218,7 +218,8 @@ func TestPersonalChatControl(t *testing.T) {
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "worker", User: "owner", Tags: []string{"team"}, Workdir: dir}, registry.TempInfo{}))
 	tags := []string{"team"}
 	auth := access.Matrix{AgentUser: userIn(reg), Policy: access.TagPolicy{Person: func(string) (bool, []string) { return false, tags }}}
-	store := harvest.New(t.TempDir(), auth)
+	storeDir := t.TempDir()
+	store := harvest.New(storeDir, auth)
 	probe := &restartProbe{}
 	mgr := &temp.Manager{Registry: reg, Auth: auth, Harvests: store, Plane: probe, Channels: chatLaunch{}, Workdirs: &workdir.Provisioner{Root: t.TempDir()}}
 	life := lifecycle{reg: reg, plane: probe, follow: probe, router: route.New(reg, probe, nil)}
@@ -257,6 +258,16 @@ func TestPersonalChatControl(t *testing.T) {
 	read := "harvest " + ms[0].ID + " a file"
 	require.Nil(t, run("other", read).File)
 	require.Equal(t, &chatapi.File{Name: "a file", Data: []byte("output")}, run("owner", read).File)
+	// A harvested file gone from the archive while its manifest still lists it
+	// fails on the node's disk: the path of the archive is not told.
+	archived := filepath.Join(storeDir, ms[0].ID, "files", "a file")
+	require.NoError(t, os.Rename(archived, archived+".moved"))
+	gone := run("owner", read)
+	require.Nil(t, gone.File)
+	require.NotContains(t, gone.Reply, storeDir)
+	require.Contains(t, gone.Reply, "failed on the node")
+	require.True(t, gone.Private)
+	require.NoError(t, os.Rename(archived+".moved", archived))
 	tags = nil
 	require.NotNil(t, run("owner", read).File)
 	require.Nil(t, run("other", read).File)

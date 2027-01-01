@@ -13,7 +13,11 @@ package chatapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -617,6 +621,9 @@ func control(action string) func(context.Context, Ops, Caller, []string, string)
 		_, path := cut(rest)
 		result, err := ops.Control(ctx, c.By, action, args[0], strings.TrimSpace(path))
 		if err != nil {
+			if action == "collect" || action == "harvest" {
+				return failedOnNode(action, args[0], err), true
+			}
 			return Result{Reply: err.Error()}, true
 		}
 		return result, true
@@ -632,7 +639,7 @@ func runKill(ctx context.Context, ops Ops, c Caller, args []string, _ string) (R
 	}
 	k, err := ops.Kill(ctx, c.By, args[0], len(args) == 2)
 	if err != nil {
-		return Result{Reply: err.Error()}, true
+		return failedOnNode("kill", args[0], err), true
 	}
 	if k.NotCollected {
 		reply := args[0] + " is ended without collecting; nothing it made was kept"
@@ -651,6 +658,21 @@ func runKill(ctx context.Context, ops Ops, c Caller, args []string, _ string) (R
 	// A report lists the harvested files, so a reply with one is the caller's
 	// alone, as a harvest's summary is.
 	return Result{Reply: reply, Private: k.Report != ""}, true
+}
+
+// failedOnNode is the reply to a kill, collect or harvest that failed. An
+// error met on the node's disk, harvesting an agent or reading a harvest,
+// names files on the node by their absolute paths: it is logged on the node
+// for the admin, and the caller alone is told, in fixed words, that it failed.
+// Any other error, such as a refusal, keeps its own words.
+func failedOnNode(action, name string, err error) Result {
+	var pathErr *fs.PathError
+	var linkErr *os.LinkError
+	if !errors.As(err, &pathErr) && !errors.As(err, &linkErr) {
+		return Result{Reply: err.Error()}
+	}
+	slog.Warn("a command asked for in chat failed on the node", "command", action, "name", name, "error", err)
+	return Result{Reply: fmt.Sprintf("%s %s failed on the node; the admin can read why in the node's log", action, name), Private: true}
 }
 
 func runMode(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {

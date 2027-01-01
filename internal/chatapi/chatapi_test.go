@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -583,7 +585,28 @@ func TestKill(t *testing.T) {
 
 	ops = &fakeOps{err: errors.New(`no agent you may reach`)}
 	assert.Equal(t, `no agent you may reach`, Run(context.Background(), ops, operator, "/pao kill coder").Reply)
+}
 
+// A kill, collect or harvest that fails on the node's disk names files there
+// by their absolute paths, so the node logs why and the caller alone is told
+// that it failed; a refusal keeps its own words where it was asked.
+func TestAFailureOnTheNodesDiskNamesNoFile(t *testing.T) {
+	const secret = "/srv/node/harvests/h1/files/a file"
+	failures := []error{
+		fmt.Errorf("harvest h1: %w", &fs.PathError{Op: "open", Path: secret, Err: fs.ErrNotExist}),
+		fmt.Errorf("harvest h1: %w", &os.LinkError{Op: "rename", Old: secret, New: secret + ".new", Err: fs.ErrPermission}),
+	}
+	for _, err := range failures {
+		for _, cmd := range []string{"kill coder", "collect coder", "harvest h1", "harvest h1 a file"} {
+			res := Run(context.Background(), &fakeOps{err: err}, owner, "/pao "+cmd)
+			assert.NotContains(t, res.Reply, secret, cmd)
+			assert.Contains(t, res.Reply, "failed on the node; the admin can read why in the node's log", cmd)
+			assert.True(t, res.Private, cmd)
+		}
+	}
+	res := Run(context.Background(), &fakeOps{err: errors.New("no harvest h1 you may read")}, owner, "/pao harvest h1 a file")
+	assert.Equal(t, "no harvest h1 you may read", res.Reply)
+	assert.False(t, res.Private)
 }
 
 // An end without collecting is asked with --no-collect, and says nothing was
