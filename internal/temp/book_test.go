@@ -91,6 +91,17 @@ func TestRetagKeepsTheTagsARestartTakesBack(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestRestoreKeepsOwnerWhenBookWriteFails(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	b := withBook(t, e)
+	require.NoError(t, b.put(Record{Profile: core.Profile{Name: "tmp-a"}, Info: registry.TempInfo{Profile: "researcher"}}))
+	b.path = t.TempDir() // A directory cannot be replaced by the book file.
+	p, ok, err := e.m.Restore("tmp-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, e.m.NodeOwner(), p.User)
+}
+
 func TestRestoreRecordsNodeOwnerForOwnerlessAgent(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	b := withBook(t, e)

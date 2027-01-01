@@ -391,7 +391,7 @@ func (m *Manager) restoreProfile(rec *Record) error {
 		if owner := m.NodeOwner(); owner != "" {
 			p.User = owner
 			if err := m.Book.put(*rec); err != nil {
-				return err
+				slog.Warn("could not save restored agent owner", "agent", p.Name, "error", err)
 			}
 		}
 	}

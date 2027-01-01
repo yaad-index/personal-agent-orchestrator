@@ -142,7 +142,8 @@ type Manager struct {
 	// for, so the user of every agent the operator spawns unless the spawn
 	// names another (ADR-0078). Nil, or empty, is no owner set.
 	NodeOwner func() string
-	// CheckOutput verifies output for tasks and direct person launches.
+	// CheckOutput verifies output at launch for tasks and direct person launches.
+	// Only tasks repeat the check when rebinding after a restart.
 	CheckOutput func(user, channel string) error
 	// Person reports whether name is a person on the node, one an agent may
 	// belong to. Nil knows no one.
