@@ -1608,6 +1608,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		_ = httpSrv.Close()
 		if userSrv != nil {
 			_ = userSrv.Close()
+			userSurface.Close()
 		}
 		stopAdapters()
 		adaptersWG.Wait()
@@ -1628,8 +1629,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	_ = mcpSrv.Close()
 	if userSrv != nil {
 		// Closed, not drained: a person's watch holds its request open, and
-		// the sessions end with the node anyway.
+		// the sessions end with the node anyway. A code still being sent
+		// is stopped.
 		_ = userSrv.Close()
+		userSurface.Close()
 	}
 	err = httpSrv.Shutdown(shutdown)
 	if errors.Is(err, context.DeadlineExceeded) {

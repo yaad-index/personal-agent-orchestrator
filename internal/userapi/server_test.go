@@ -114,6 +114,16 @@ func TestAskingAndEnteringCodesAreRateLimited(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, n.do("POST", APIPrefix+"signin", map[string]string{"name": "alice", "code": "1"}, nil).Code)
 }
 
+// A name too long to be anyone's is refused before it is counted, so the
+// limit per name does not keep it.
+func TestAskingForACodeRefusesALongName(t *testing.T) {
+	n := newNode(t, Config{})
+	long := strings.Repeat("a", maxName+1)
+	assert.Equal(t, http.StatusBadRequest, n.do("POST", APIPrefix+"code", map[string]string{"name": long}, nil).Code)
+	assert.Empty(t, n.srv.nameLimit.hits)
+	assert.Equal(t, http.StatusAccepted, n.do("POST", APIPrefix+"code", map[string]string{"name": long[:maxName]}, nil).Code)
+}
+
 func TestTheLimiterLetsAKeyInAgainAfterItsWindow(t *testing.T) {
 	now := time.Now()
 	l := newLimiter(2, time.Minute, func() time.Time { return now })

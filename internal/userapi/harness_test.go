@@ -157,6 +157,9 @@ type people struct {
 	mu    sync.Mutex
 	added map[string]time.Time
 	held  chan struct{}
+	// afterRead, when set, runs once a lookup has read its answer, as an
+	// admin command landing just then would.
+	afterRead func(name string)
 }
 
 func newPeople(names ...string) *people {
@@ -175,8 +178,12 @@ func (p *people) Since(name string) (time.Time, bool) {
 		<-held
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	at, ok := p.added[name]
+	after := p.afterRead
+	p.mu.Unlock()
+	if after != nil {
+		after(name)
+	}
 	return at, ok
 }
 

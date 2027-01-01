@@ -61,10 +61,12 @@ That chat can prove who someone is without pao keeping a password.
   with the cookie.
 - A person removed by the admin is signed out at their next request. A
   person removed and added again under the same name is someone new: a
-  session or code from before they were added is refused, even with no
-  request in between. A watch ends with its session: it checks the session
-  before each line and, between lines, checks the session and the person
-  every second. The admin lists people's sessions at `GET /v1/identity/sessions` and ends one
+  session or code is bound to the person as pao read them when it was made
+  (when they were added), and one bound to an earlier person is refused,
+  even with no request in between and even if the person is replaced while
+  the sign-in is under way. A watch ends with its session: it checks the
+  session and the person before each line and, between lines, every second.
+  The admin lists people's sessions at `GET /v1/identity/sessions` and ends one
   (`DELETE /v1/identity/sessions/{id}`) or all of a person's
   (`DELETE /v1/identity/subjects/{name}/sessions`).
 

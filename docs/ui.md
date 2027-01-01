@@ -93,16 +93,16 @@ A person signs in with their name and a one-time code pao sends to their private
 
 Signed in, a person acts as themselves and never as the admin, even with the admin flag: they see their own agents, conversations and tasks, watch their own agents, answer the approval questions the gate puts to them about their own agents, and start, stop, restart and launch their own agents from the profiles they may use, onto a channel of theirs. Each is the same operation chat and the admin API run, under the same checks (ADR-0160): another person's agent, task or question is not found.
 
-The API behind it is under `/me/api/`. Every call needs the `X-Pao-UI: 1` header, and an Origin, if it names one, of the same site; every call but the first two needs the session cookie, `pao_me`, which is `HttpOnly` and `SameSite=Strict`.
+The API behind it is under `/me/api/`. Every call needs the `X-Pao-UI: 1` header, and an Origin, if it names one, of the same site; every call but the first three needs the session cookie, `pao_me`, which is `HttpOnly` and `SameSite=Strict`.
 
 | Call | Body | Does |
 | --- | --- | --- |
-| `POST code` | `{"name": "alice"}` | Sends a code to the person's private chat; always `202` with the same reply. |
-| `POST signin` | `{"name": "alice", "code": "1234-5678"}` | Signs in and sets the cookie; `401` for any code that does not sign in. |
-| `POST signout` | | Ends this sign-in. |
+| `POST code` | `{"name": "alice"}` | Sends a code to the person's private chat; within the limits, always `202` with the same reply, and `429` over them. |
+| `POST signin` | `{"name": "alice", "code": "1234-5678"}` | Signs in and sets the cookie; within the limit, `401` for any code that does not sign in, and `429` over it. |
+| `POST signout` | | Ends this sign-in; `204` even with no session cookie, so signing out twice is no error. |
 | `GET session` | | `{"person": "alice"}` |
 | `GET agents` | | The person's agents. |
-| `POST agents` | `{"profile": "writer", "channel": "alice-chat", "name": "", "tags": ["work"]}` | Launches an agent; `name` empty for the profile's, `channel` empty for the node's own when the person is its owner. |
+| `POST agents` | `{"profile": "writer", "channel": "alice-chat", "name": "", "tags": ["work"]}` | Launches an agent; `name` empty for the profile's, `channel` is `local` for the node's own when the person is its owner. |
 | `POST agents/{name}/start`, `stop`, `restart` | | Starts, stops or restarts one of theirs. |
 | `GET agents/{name}/watch?level=1&entries=0` | | Follows the agent as server-sent events, as `/v1/watch` does; `level` is 1 when left out. |
 | `GET launch` | | The profiles, tags and channels they may launch with. |

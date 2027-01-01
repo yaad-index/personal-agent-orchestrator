@@ -32,10 +32,15 @@ const codeSent = "if that name can sign in here, a code is on its way to their p
 // one that expired or was used, or a name no one has.
 const codeRefused = "that code does not sign you in: it is wrong, used or expired, or it was not asked for that name"
 
-// pending is a code waiting to be entered, kept as its hash.
+// maxName is the longest name asking for a code may carry, so the names kept
+// by the limit per name stay small.
+const maxName = 256
+
+// pending is a code waiting to be entered, kept as its hash, with when the
+// person it was made for was added.
 type pending struct {
 	sum     [sha256.Size]byte
-	issued  time.Time
+	since   time.Time
 	expires time.Time
 	tries   int
 }
@@ -53,8 +58,8 @@ func newCodes(ttl time.Duration, now func() time.Time) *codes {
 	return &codes{ttl: ttl, waiting: make(map[string]pending), now: now}
 }
 
-// issue makes a new code for person, replacing any waiting one.
-func (c *codes) issue(person string) (string, error) {
+// issue makes a new code for person, added at since, replacing any waiting one.
+func (c *codes) issue(person string, since time.Time) (string, error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(100_000_000))
 	if err != nil {
 		return "", err
@@ -64,7 +69,7 @@ func (c *codes) issue(person string) (string, error) {
 	defer c.mu.Unlock()
 	now := c.now()
 	c.prune(now)
-	c.waiting[person] = pending{sum: sha256.Sum256([]byte(code)), issued: now, expires: now.Add(c.ttl)}
+	c.waiting[person] = pending{sum: sha256.Sum256([]byte(code)), since: since, expires: now.Add(c.ttl)}
 	return code, nil
 }
 
@@ -77,8 +82,8 @@ func (c *codes) drop(person, code string) {
 	}
 }
 
-// redeem reports whether code is person's waiting code, and when it was
-// issued, and uses it up. A wrong code counts against the waiting one, which
+// redeem reports whether code is person's waiting code, and when the person it
+// was made for was added, and uses it up. A wrong code counts against the waiting one, which
 // is gone after maxTries.
 func (c *codes) redeem(person, code string) (time.Time, bool) {
 	sum := sha256.Sum256([]byte(normalCode(code)))
@@ -92,7 +97,7 @@ func (c *codes) redeem(person, code string) (time.Time, bool) {
 	}
 	if subtle.ConstantTimeCompare(p.sum[:], sum[:]) == 1 {
 		delete(c.waiting, person)
-		return p.issued, true
+		return p.since, true
 	}
 	p.tries++
 	if p.tries >= maxTries {
@@ -222,11 +227,15 @@ func (s *Server) askCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name the person signing in")
 		return
 	}
+	if len(name) > maxName {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("a name is at most %d bytes", maxName))
+		return
+	}
 	if !s.askLimit.allow(s.clientAddress(r)) || !s.nameLimit.allow(name) {
 		writeError(w, http.StatusTooManyRequests, "too many codes asked for: wait a few minutes and ask again")
 		return
 	}
-	ctx := context.WithoutCancel(r.Context())
+	ctx := s.ctx
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -236,12 +245,14 @@ func (s *Server) askCode(w http.ResponseWriter, r *http.Request) {
 }
 
 // sendCode makes a code for the person named, if there is one, and sends it to
-// their private chat.
+// their private chat. The code is bound to the person as read here, so it does
+// not sign in someone added under the name after.
 func (s *Server) sendCode(ctx context.Context, name string) {
-	if _, known := s.people.Since(name); !known {
+	since, known := s.people.Since(name)
+	if !known {
 		return
 	}
-	code, err := s.codes.issue(name)
+	code, err := s.codes.issue(name, since)
 	if err != nil {
 		slog.Error("a sign-in code could not be made", "error", err)
 		return
@@ -267,16 +278,19 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "too many codes tried: wait a few minutes and try again")
 		return
 	}
-	// The code must be from after the person was added, so one asked for a
-	// person since removed and added again is not the new person's.
-	issued, redeemed := s.codes.redeem(name, req.Code)
+	// The code must be for the person the name is now, so one asked for a
+	// person since removed and added again is not the new person's. The
+	// session is bound to that same person, as read here: if the person is
+	// replaced before the session is stored, the session is not the new
+	// person's either, and current ends it at its first use.
+	codeSince, redeemed := s.codes.redeem(name, req.Code)
 	since, known := s.people.Since(name)
-	if name == "" || !redeemed || !known || issued.Before(since) {
+	if name == "" || !redeemed || !known || !codeSince.Equal(since) {
 		time.Sleep(s.failDelay)
 		writeError(w, http.StatusUnauthorized, codeRefused)
 		return
 	}
-	if err := s.sessions.SignIn(w, r, name); err != nil {
+	if err := s.sessions.SignInSince(w, r, name, since); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not start a session")
 		return
 	}
@@ -284,7 +298,8 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sessionJSON{Person: name})
 }
 
-// signOut ends the session the request carries.
+// signOut ends the session the request carries, if any: it answers 204 with
+// no session too, so signing out twice is no error.
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) {
 	s.sessions.SignOut(w, r)
 	w.WriteHeader(http.StatusNoContent)

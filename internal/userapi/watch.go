@@ -54,17 +54,16 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request, c reach.Caller) {
 	// Every goroutine writing to w has returned before the handler does.
 	defer tasks.Wait()
 	defer cancel(nil)
-	// live is the full check, the person read afresh; each line asks only
-	// the session store, which a sign-out or revocation empties at once.
-	live := func(check func(*http.Request) bool) bool {
-		if check(r) {
+	// live checks the session and its person, read afresh, as each line goes
+	// out and on the recheck ticker when none is flowing, so no line follows
+	// a sign-out, a revocation or the person's removal.
+	live := func() bool {
+		if _, ok := s.current(r); ok {
 			return true
 		}
 		cancel(errSignedOut)
 		return false
 	}
-	current := func(r *http.Request) bool { _, ok := s.current(r); return ok }
-	session := func(r *http.Request) bool { _, ok := s.sessions.Lookup(r); return ok }
 	write := func(format string, args ...any) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -100,10 +99,10 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request, c reach.Caller) {
 		if s.cfg.Heartbeat > 0 {
 			every(s.cfg.Heartbeat, func() { write(": keepalive\n\n") })
 		}
-		every(s.recheck, func() { live(current) })
+		every(s.recheck, func() { live() })
 	}
 	err := s.f.Watch.Watch(ctx, c, r.PathValue("name"), level, entries, opened, func(l apitypes.WatchLineJSON) error {
-		if !live(session) {
+		if !live() {
 			return errSignedOut
 		}
 		b, err := json.Marshal(l)

@@ -134,7 +134,10 @@ type Server struct {
 	failDelay                       time.Duration
 	// recheck is how often an open watch checks its session and person.
 	recheck time.Duration
-	wg      sync.WaitGroup
+	// ctx is the codes being sent's, cancelled by Close; wg waits for them.
+	ctx  context.Context
+	stop context.CancelFunc
+	wg   sync.WaitGroup
 }
 
 // New returns the user surface, its sessions in sessions and its page served by page.
@@ -143,7 +146,9 @@ func New(cfg Config, f Features, people People, sender Sender, sessions *webauth
 	if cfg.CodeTTL <= 0 {
 		cfg.CodeTTL = config.DefaultUserCodeTTL
 	}
+	ctx, stop := context.WithCancel(context.Background())
 	return &Server{
+		ctx: ctx, stop: stop,
 		cfg: cfg, f: f, people: people, sender: sender, sessions: sessions, page: page,
 		codes:      newCodes(cfg.CodeTTL, now),
 		askLimit:   newLimiter(10, 15*time.Minute, now),
@@ -156,6 +161,13 @@ func New(cfg Config, f Features, people People, sender Sender, sessions *webauth
 
 // Wait waits for the codes being sent to be sent.
 func (s *Server) Wait() { s.wg.Wait() }
+
+// Close stops the codes being sent and waits for them to return. Call it once
+// the listener is closed, so no code is asked for after.
+func (s *Server) Close() {
+	s.stop()
+	s.wg.Wait()
+}
 
 // Handler serves the page at Prefix and the API at APIPrefix, and nothing
 // else: every other path is not found.
@@ -254,7 +266,7 @@ func (s *Server) current(r *http.Request) (webauth.Session, bool) {
 		return webauth.Session{}, false
 	}
 	since, known := s.people.Since(sess.Subject)
-	if !known || sess.Started.Before(since) {
+	if !known || !sess.Since.Equal(since) {
 		s.sessions.Revoke(sess.ID)
 		return webauth.Session{}, false
 	}

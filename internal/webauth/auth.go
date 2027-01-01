@@ -25,6 +25,11 @@ type Session struct {
 	Subject string    `json:"subject"`
 	Started time.Time `json:"started"`
 	Expires time.Time `json:"expires"`
+	// Since is when the subject the session was opened for came to be, as
+	// the caller read it while authenticating, so a subject replaced under
+	// the same name, even mid-sign-in, is told apart. Zero where a listener
+	// has no such notion.
+	Since time.Time `json:"-"`
 }
 
 // Sessions stores sign-ins in memory. Restarting signs everyone out.
@@ -53,6 +58,12 @@ func (s *Sessions) cookie(r *http.Request, value string, age int) *http.Cookie {
 // Each sign-in creates an independent session with no per-subject limit.
 // SignIn and List prune expired entries.
 func (s *Sessions) SignIn(w http.ResponseWriter, r *http.Request, subject string) error {
+	return s.SignInSince(w, r, subject, time.Time{})
+}
+
+// SignInSince is SignIn for the subject that came to be at since, which the
+// session keeps as Session.Since.
+func (s *Sessions) SignInSince(w http.ResponseWriter, r *http.Request, subject string, since time.Time) error {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return err
@@ -62,7 +73,7 @@ func (s *Sessions) SignIn(w http.ResponseWriter, r *http.Request, subject string
 	s.mu.Lock()
 	now := s.now()
 	s.prune(now)
-	s.ids[id] = Session{ID: id, Subject: subject, Started: now, Expires: now.Add(s.cfg.TTL)}
+	s.ids[id] = Session{ID: id, Subject: subject, Started: now, Expires: now.Add(s.cfg.TTL), Since: since}
 	s.mu.Unlock()
 	http.SetCookie(w, s.cookie(r, value, int(s.cfg.TTL/time.Second)))
 	return nil

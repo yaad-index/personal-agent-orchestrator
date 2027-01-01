@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,6 +36,41 @@ func TestAPersonRemovedAndAddedAgainIsSomeoneNew(t *testing.T) {
 	// The new alice signs in as anyone does.
 	again := n.signIn("alice")
 	assert.Equal(t, http.StatusOK, n.do("GET", APIPrefix+"agents", nil, again).Code)
+}
+
+// A person replaced while a sign-in is under way, after the sign-in read them
+// and before the session is stored, does not get the session: it is bound to
+// the person the sign-in read, and ends at its first use.
+func TestAPersonReplacedMidSignInDoesNotGetTheSession(t *testing.T) {
+	n := newNode(t, Config{})
+	code := n.askCode("alice")
+	require.NotEmpty(t, code)
+
+	var once sync.Once
+	n.people.mu.Lock()
+	n.people.afterRead = func(name string) {
+		once.Do(func() {
+			time.Sleep(time.Millisecond) // the clock moves on, as between two admin commands
+			n.people.remove(name)
+			n.people.add(name)
+		})
+	}
+	n.people.mu.Unlock()
+	w := n.do("POST", APIPrefix+"signin", map[string]string{"name": "alice", "code": code}, nil)
+	n.people.mu.Lock()
+	n.people.afterRead = nil
+	n.people.mu.Unlock()
+
+	// The code and the sign-in both saw the old alice, so a session was made.
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var cookie *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == CookieName {
+			cookie = c
+		}
+	}
+	require.NotNil(t, cookie)
+	assert.Equal(t, http.StatusUnauthorized, n.do("GET", APIPrefix+"session", nil, cookie).Code, "the session of the person replaced")
 }
 
 // stream opens a watch on a real server, as the page does, and returns its
@@ -88,6 +124,25 @@ func TestAWatchEndsTheMomentItsSessionIsRevoked(t *testing.T) {
 
 	// The admin ends alice's sign-ins; the next line is not shown.
 	n.srv.sessions.RevokeSubject("alice")
+	lines <- "after"
+	assert.Contains(t, event(t, r), "your session ended")
+	rest, _ := io.ReadAll(r)
+	assert.NotContains(t, string(rest), "after")
+}
+
+// A line that comes after the person is removed, before the next recheck,
+// is not shown.
+func TestAWatchShowsNoLineAfterItsPersonIsRemoved(t *testing.T) {
+	lines := make(chan string, 4)
+	n := newNode(t, Config{}, func(n *node) { n.lines = lines })
+	n.srv.recheck = time.Hour // only the line itself may notice
+	alice := n.signIn("alice")
+	r := stream(t, n, APIPrefix+"agents/alice-agent/watch?level=2", alice)
+
+	lines <- "before"
+	assert.Contains(t, event(t, r), `"text":"before"`)
+
+	n.people.remove("alice")
 	lines <- "after"
 	assert.Contains(t, event(t, r), "your session ended")
 	rest, _ := io.ReadAll(r)
