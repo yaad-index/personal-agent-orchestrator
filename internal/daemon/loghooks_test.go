@@ -135,6 +135,7 @@ func TestLogHooks(t *testing.T) {
 	poll()
 	require.Empty(t, messages)
 	require.NoError(t, os.Rename(path, path+".saved"))
+	// Force a read error with a symlink loop, then verify recovery starts at EOF.
 	require.NoError(t, os.Symlink(path, path))
 	poll()
 	require.Empty(t, h.cursors)
@@ -142,6 +143,12 @@ func TestLogHooks(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("time=x level=ERROR msg=missed\n"), 0600))
 	poll()
 	require.Empty(t, messages)
+	logger.Error("after recovery")
+	poll()
+	require.Len(t, messages, 1)
+	require.Contains(t, messages[0], "after recovery")
+	require.NotContains(t, messages[0], "missed")
+	messages = nil
 	delete(o.Tags, "watch")
 	logger.Error("removed")
 	poll()

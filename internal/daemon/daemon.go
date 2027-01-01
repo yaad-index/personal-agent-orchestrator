@@ -1539,7 +1539,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		if attempted, err := router.DeliverIfRunning(ctx, a, m); err != nil {
 			slog.Warn("log hook delivery failed", "agent", a.Profile.Name, "error", err)
 		} else if !attempted {
-			slog.Debug("log hook batch skipped during restart or agent change", "agent", a.Profile.Name)
+			slog.Debug("log hook batch skipped during restart, stop or agent change", "agent", a.Profile.Name)
 		}
 	}}
 	go hooks.run(budgetCtx)
