@@ -18,6 +18,7 @@
   let agents: Agent[] = $state([]);
   // the page is made anew for each agent it opens on, so the first value is the one
   let agent = $state(untrack(() => initial));
+  let selectedAgent = $derived(agents.find((a) => a.name === agent));
   let level = $state(1);
   let lines: WatchLine[] = $state([]);
   let dropped = $state(0);
@@ -101,7 +102,8 @@
         <select class="d-select d-select-sm" bind:value={agent} disabled={watching}>
           {#each agents as a (a.name)}<option value={a.name}>{a.name}{a.state === "running" ? "" : " (stopped)"}</option>{/each}
         </select>
-        <ProfileLabel profile={agents.find((a) => a.name === agent)?.profile} />
+        <ProfileLabel profile={selectedAgent?.profile} />
+        {#if selectedAgent?.user}<span class="wrap-any min-w-0 text-sm opacity-70">Belongs to {selectedAgent.user}</span>{/if}
       </label>
       <label class="flex flex-col gap-1 text-sm">
         <span class="opacity-70">Show</span>
