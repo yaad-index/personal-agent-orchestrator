@@ -862,7 +862,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			return x
 		},
 		Registry: reg, Plane: rt, Starter: router, Channels: bindings{layer, output.views, saved},
-		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp")},
+		Workdirs: &workdir.Provisioner{Root: filepath.Join(cfg.Orchestrator.StateDir, "temp"), TempRoot: filepath.Join(cfg.Orchestrator.StateDir, "tmp")},
 		Sessions: rt.Sessions,
 		Harvests: harvests, Auth: auth, Carries: carried,
 		LaunchProfiles: func() (*launchcfg.Set, error) {

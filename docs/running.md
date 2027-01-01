@@ -17,6 +17,12 @@ The usual backend and SSH mounts still apply. The service user's other
 files stay hidden. Anything an agent should keep across sessions comes in
 through a tag's mount.
 
+## Temp folders
+
+Each agent pao spawns gets a temp folder of its own at `state_dir/tmp/<agent>`, beside its workdir (`state_dir/temp/<agent>`) and not inside it, and its `TMPDIR` points there. Claude Code's per-session folders (`claude-<uid>/`, `cc-socks/`), Codex's `TMPDIR` files, and the build and test output of the tools an agent runs all land there, not in the host's temp folder. A harvest never takes it. pao removes it when the agent ends, after the harvest, whether or not the workdir is kept. After a restart, the pass that reclaims left workdirs also removes every temp folder whose agent the node no longer holds and whose session no longer runs.
+
+A few programs ignore `TMPDIR` and write to `/tmp` directly, Codex's `codex-daemon-<uid>` and `codex-bwrap-synthetic-mount-targets-<uid>` among them. An agent running outside the sandbox still writes those to the host's `/tmp`.
+
 ## Upgrading from a mesh
 
 Each installation now runs independently. Before restarting, remove `mesh_file`, `mesh_listen` and `mesh_key` from each configuration and run `pao config check /path/to/pao.yaml`. The loader rejects these keys. Retire the old listener and update any scripts using `pao mesh`, `--on` or node-qualified IDs. Run commands against the instance that owns the agent and use the IDs it returns. Check that each instance has its own channels and avoid polling the same bot from two instances.
