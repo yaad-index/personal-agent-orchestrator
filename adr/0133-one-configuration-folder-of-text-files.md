@@ -1,6 +1,6 @@
 # ADR 0133: One configuration folder of text files, people as directories
 
-**Status:** Proposed
+**Status:** Partly implemented (points 4, 5, 8 and 9 are not built: people, grants, invites and route files still live in pao's state, UI and chat edits bypass the folder, and the import never runs)
 
 **On acceptance, supersedes** the storage points of 0005, 0019, 0020, 0023, 0029, 0056, 0082, 0083, 0087 and 0088, and extends 0120 (a reload also follows pao's own writes). Refs #801.
 

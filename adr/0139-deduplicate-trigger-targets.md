@@ -1,6 +1,6 @@
 # ADR 0139: Skip repeated signals for an active target
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Supersedes:** ADR-0126 in full. Points 1 and 5 change how repeated signals create and queue work (#906). Points 2–4, 6 and 7 and the deferred decisions carry forward unchanged.
 

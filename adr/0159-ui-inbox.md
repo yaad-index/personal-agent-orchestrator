@@ -1,6 +1,6 @@
 # ADR 0159: The operator can send files from the Agents page
 
-**Status:** Proposed
+**Status:** Implemented
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR 0132: Budget exceptions follow task priority and harvest files stay fixed
 
-**Status:** Proposed
+**Status:** Implemented
 
 **On acceptance, supersedes** 0108 and the editing provisions of 0095. Builds on 0035, 0089 and 0113. Refs #800.
 

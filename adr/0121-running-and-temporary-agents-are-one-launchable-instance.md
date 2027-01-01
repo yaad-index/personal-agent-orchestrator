@@ -1,6 +1,6 @@
 # ADR 0121: running and temporary agents are one launchable instance
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Builds on:** 0065 (profiles are templates, agents are instances, tags are bundles), 0006 (temporary agents), 0078 (every agent belongs to a user and its launcher reaches it), 0092 (the operator may end an agent without collecting), 0085 (an agent owns the files of its working directory), 0033 (a provisioned working directory's settings are not loaded), 0023 (an agent's channel bindings), 0112 (a folder mounted into an agent that carries a tag), 0116 (an agent's memory folder on a mounted volume). **Amends:** 0092 (its collect, defined for a temporary agent as part of the end, is extended to operator-launched agents and separated from the end, point 3), 0112 (settles its open question of whether a tag may place a folder outside the agent's home: it may not, a mount goes inside the home, point 5), 0006 (its explicit end now covers every agent, not only a temporary one, point 3), 0051 (point 2 adopted only configured agents after a restart; a dynamic operator-launched agent is now adopted from pao's durable record of it, point 7). **Relates to:** 0041, 0084, 0093.
 

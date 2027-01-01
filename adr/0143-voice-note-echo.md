@@ -1,6 +1,6 @@
 # ADR 0143: Optional echo of voice notes
 
-**Status:** Proposed
+**Status:** Implemented
 
 Amends ADR-0066 point 4. Addresses #1025.
 

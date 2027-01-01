@@ -1,6 +1,6 @@
 # ADR 0044: The tag is the single capability primitive
 
-**Status:** Implemented, amended by ADR-0065, ADR-0075 (its shared memory by tag is not built)
+**Status:** Implemented, amended by ADR-0065, ADR-0075
 
 ## Context
 

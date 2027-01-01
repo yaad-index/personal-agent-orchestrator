@@ -1,6 +1,6 @@
 # ADR 0154: Blocked tasks release their agents
 
-**Status:** Proposed
+**Status:** Implemented
 
 Amends ADR-0036 point 4 and ADR-0072 points 2 and 3. Refs #1077.
 

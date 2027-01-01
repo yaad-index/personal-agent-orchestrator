@@ -1,6 +1,6 @@
 # ADR 0155: Tasks are owned by a user, and a Grantor carries their authorization
 
-**Status:** Proposed. Requires operator approval. Not built.
+**Status:** Implemented
 
 **Builds on:** 0036, 0068, 0071, 0072, 0073, 0078, 0130 point 4, 0146, 0150. **Amends:** 0036 (a task's owner is a user, never an agent); 0068 point 6 (a task's tags are bounded by its Grantor at creation, not by its owner afresh at each launch and dispatch); 0071 point 2 (a task-admin agent's view is its own user's tasks, not every operator task); 0072 point 1 (the agent that made a task keeps an owner's acts on it); 0073 (on its paths the operator is the Grantor). **Supersedes:** nothing. **Replaces:** the proposal in `docs/design/task-ownership.md` (#986), removed with this ADR. **Relates to:** #476, #807, #995, #1085.
 

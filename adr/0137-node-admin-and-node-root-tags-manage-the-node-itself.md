@@ -1,6 +1,6 @@
 # ADR 0137: Two tags let an agent manage the node itself — node-admin for its configuration, node-root for its keys
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Builds on:** 0044 (the tag is the single capability primitive), 0065 (profiles are templates, agents are instances, a tag is a capability bundle), 0133 (one configuration folder of text files, with one writer, `config.Store`, that checks a change and refuses it before writing), 0135 (a git-sourced configuration folder, which `pao config sync` refuses to move while it has uncommitted tracked changes), 0114 (a tag carries its danger groups and mode), 0131 (each pao instance runs independently), 0073 (a task-admin agent may ask to make the operator's tasks and triggers, each act approved at the gate), 0004 as kept by 0130 (the gate), 0105/0106 (the permission model: an action has a danger level, the mode decides what the gate does with it), 0074/0063 (one exec tool, authorized by a tag naming its hosts and command scopes), 0051 (agents outlive a pao restart), 0037 (a task's secret leaves nothing in the harness's record), 0097 (confinement is the security fence), 0049 (secrets and the egress proxy). **Amends:** 0133 point 6 (pao may now also rewrite the `tags:`, `gate:` and `secrets:` keys of `pao.yaml`, and every other key but `hosts:` and `listen:`, point 8) and 0135 point 1 (an agent's write to a git-sourced folder is refused rather than left as an uncommitted change, point 9). **Supersedes:** nothing.
 

@@ -1,6 +1,6 @@
 # ADR 0145 — Trigger templates belong in configuration
 
-**Status** Proposed. Refines ADR-0060 point 7 for #1035.
+**Status:** Implemented, refines ADR-0060 point 7
 
 ## Context
 

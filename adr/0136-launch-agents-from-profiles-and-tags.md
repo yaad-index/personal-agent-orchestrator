@@ -1,6 +1,6 @@
 # ADR 0136: Launch agents from profiles and tags
 
-**Status:** Proposed
+**Status:** Partly implemented (a running agent is matched by tags alone, not by the task's profile, and a launch adds a tag named after its profile)
 
 On acceptance, supersedes the recipe selection rules of 0107 and amends 0006, 0065, 0068, 0089, 0096 and 0126 where they refer to recipes. Refs #896.
 

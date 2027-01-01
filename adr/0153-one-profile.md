@@ -1,6 +1,6 @@
 # ADR 0153 — One profile for starting agents
 
-**Status** Proposed
+**Status:** Implemented
 
 Amends the naming in ADR-0065 points 5 and 7 and ADR-0146 point 4. Relates to #1070.
 

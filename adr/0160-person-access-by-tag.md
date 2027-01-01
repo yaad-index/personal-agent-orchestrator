@@ -1,6 +1,6 @@
 # ADR 0160: People see their own agents and use held tags
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Amends** ADR-0012 points 1–3 and 5, ADR-0046 point 5,
 ADR-0065 points 2, 3 and 9, ADR-0068 points 2–4, ADR-0078's launcher

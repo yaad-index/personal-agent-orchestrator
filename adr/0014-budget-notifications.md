@@ -1,6 +1,6 @@
 # ADR 0014: Budget and outbound notifications
 
-**Status:** Partially implemented
+**Status:** Implemented, amended by ADR-0157
 
 ## Context
 

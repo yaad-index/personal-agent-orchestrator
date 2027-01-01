@@ -1,6 +1,6 @@
 # ADR 0129: pao runs its tasks from a trusted external task manager through a pluggable TaskSource, per user, shared between instances, and the internal store can be switched off
 
-**Status:** Proposed
+**Status:** Withdrawn
 
 **Builds on:** 0037 (a task carries its definition, its how, its attachments and an owner; supersedes 0036), 0044 (the tag is the capability primitive), 0126 (a trigger fires a task, a question parks it), 0062 (standing authorization keys on the task owner), 0012 (humans are subjects in the access matrix), 0078 (every agent belongs to a user; the operator acts for the node owner), 0011 (a pluggable plane with its own contract test), 0120 (a config change's reload class), 0130 (pao is a personal orchestrator; a built-in may ride a tag; it carries forward the adapter contracts from the retired 0039-0043 and the task model and external-task-storage proposal retained from 0075). **Settles** the proposal 0130 retained from 0075: its deferred sync-direction, status-mapping and owner questions. **Amends**, for a configured external source only, ADR-0072 point 6's "synced non-operator text grants nothing / is accepted pao-side" — a source the operator configures is trusted (point 3); and, under an external source only, ADR-0126's pao-side time triggers, which the backend's repeating tasks and due dates replace (point 13) — the park-a-question behaviour is kept, now as the question bucket. **Relates to:** the "Support vikunja" milestone and the pao 1.0 plan's section on several machines without a mesh.
 

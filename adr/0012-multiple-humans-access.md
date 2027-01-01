@@ -1,6 +1,6 @@
 # ADR 0012: Multiple humans and tag-scoped access
 
-**Status:** Partially implemented; amended by ADR-0065, ADR-0071, ADR-0078
+**Status:** Partly implemented (channels are not access-matrix resources: point 1's channel column and point 3's channel tags are not built); amended by ADR-0065, ADR-0071, ADR-0078
 
 ## Context
 

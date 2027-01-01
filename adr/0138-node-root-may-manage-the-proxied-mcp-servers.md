@@ -1,6 +1,6 @@
 # ADR 0138: node-root may manage the proxied MCP servers
 
-**Status:** Proposed
+**Status:** Implemented
 
 **Builds on:** 0137 (two tags manage the node itself; node-root holds the keys), 0053 (a proxied MCP server whose credential is a secret pao holds), 0102 (an upstream's credential may be a refresh token pao renews), 0037 (a secret leaves nothing in the harness's record), 0049 (credential injection and the egress proxy), 0100 (a per-agent upstream), 0103 (an upstream whose forms pao answers), 0101 (a per-agent server shown to a person). **Amends:**
 - 0137: adds one surface, `mcp_upstreams`, to the node-root tier.

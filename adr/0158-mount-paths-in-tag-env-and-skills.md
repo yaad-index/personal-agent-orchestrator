@@ -1,6 +1,6 @@
 # ADR 0158: Mount paths in tag environment variables and skills
 
-**Status:** Proposed
+**Status:** Implemented
 
 Amends ADR-0112 point 5 and ADR-0152 point 3 for #1106.
 

@@ -1,6 +1,6 @@
 # ADR 0134: Explicit native memory handoff for disposable agents
 
-**Status:** Proposed. Requires operator agreement before implementation. Refs #661 and #806.
+**Status:** Proposed
 
 ## Context
 

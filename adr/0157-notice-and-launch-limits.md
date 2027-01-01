@@ -1,6 +1,6 @@
 # ADR 0157: Limit chat notices and reserve account slots
 
-**Status:** Proposed amendment to ADR-0014, points 1, 2 and 4 (#526)
+**Status:** Implemented, amends ADR-0014 points 1, 2 and 4
 
 ## Context
 

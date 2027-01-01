@@ -1,6 +1,6 @@
 # ADR 0010: The message model
 
-**Status:** Partially implemented
+**Status:** Partly implemented (point 3's quoted-snippet fallback for a human's reference is not filled by any chat adapter)
 
 ## Context
 
