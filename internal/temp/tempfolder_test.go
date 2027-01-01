@@ -57,6 +57,21 @@ func TestSpawnLeavesATempFolderALiveSessionUses(t *testing.T) {
 	assert.NoDirExists(t, e.prov.Dir("tmp-a"), "the workdir made for the spawn is taken back")
 }
 
+// When the node cannot say whether a session still uses the folder, the
+// spawn fails with that cause, not as a live session, and keeps the folder.
+func TestSpawnReportsAFailedSessionLookup(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	e.m.Sessions = func(context.Context) ([]string, error) { return nil, assert.AnError }
+	dir, _ := e.prov.TempDir("tmp-a")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "in-use"), nil, 0o600))
+	_, err := e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "tmp-a", Requester: access.Operator})
+	require.ErrorIs(t, err, assert.AnError)
+	assert.NotErrorIs(t, err, ErrSessionLives)
+	assert.FileExists(t, filepath.Join(dir, "in-use"))
+	assert.NoDirExists(t, e.prov.Dir("tmp-a"), "the workdir made for the spawn is taken back")
+}
+
 func TestAFailedLaunchRemovesTheTempFolder(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.starter.fail = assert.AnError
@@ -66,7 +81,9 @@ func TestAFailedLaunchRemovesTheTempFolder(t *testing.T) {
 	assert.NoDirExists(t, dir)
 }
 
-// A kill removes the temp folder after the harvest, which never takes it.
+// A kill stops the agent with its temp folder in place and removes the
+// folder once it ends; the harvest never takes it. That removal comes after
+// the harvest is what TestAFailedHarvestKeepsTheTempFolder shows.
 func TestKillRemovesTheTempFolderAfterTheHarvest(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	p := e.spawn(t, "tmp-a")
@@ -78,14 +95,14 @@ func TestKillRemovesTheTempFolderAfterTheHarvest(t *testing.T) {
 	require.NoError(t, os.Chmod(ro, 0o500))
 	require.NoError(t, os.Chmod(filepath.Dir(ro), 0o500))
 
-	var tempAtHarvest bool
+	var tempAtStop bool
 	e.plane.atKill = func(core.Profile) {
 		_, err := os.Stat(filepath.Join(p.TempDir, "scratch.log"))
-		tempAtHarvest = err == nil
+		tempAtStop = err == nil
 	}
 	res, err := e.m.Kill(context.Background(), KillRequest{Name: "tmp-a", Requester: access.Operator})
 	require.NoError(t, err)
-	assert.True(t, tempAtHarvest, "still there while the agent is stopped and harvested")
+	assert.True(t, tempAtStop, "still there when the agent is stopped")
 	assert.NoDirExists(t, p.TempDir, "gone once the agent ends")
 	_, err = e.store.Read(access.Operator, res.Harvest.ID, "scratch.log")
 	assert.Error(t, err, "nothing in the temp folder is harvested")

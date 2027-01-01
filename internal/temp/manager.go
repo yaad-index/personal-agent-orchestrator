@@ -568,7 +568,12 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 	// write to their temp folder, so none of it is left on the host (#1153).
 	if tmp, ok := m.Workdirs.TempDir(name); ok {
 		if _, err := os.Lstat(tmp); err == nil {
-			if live, err := m.sessionLives(ctx, name); err != nil || live {
+			live, err := m.sessionLives(ctx, name)
+			if err != nil {
+				undo()
+				return core.Profile{}, fmt.Errorf("provision temp folder: check for a live session before emptying %s: %w", tmp, err)
+			}
+			if live {
 				undo()
 				return core.Profile{}, fmt.Errorf("provision temp folder: %w in its temp folder %s", ErrSessionLives, tmp)
 			}

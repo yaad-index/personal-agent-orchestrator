@@ -120,17 +120,31 @@ func (a Adapter) checkSession(p core.Profile) error {
 	if err != nil {
 		return err
 	}
-	if p.LoginOwner != "" {
-		shared := filepath.Join(home, ".codex")
-		if dir == shared || strings.HasPrefix(dir, shared+"/") || strings.HasPrefix(shared, dir+"/") {
-			return errors.New("codex workdir overlaps the service login directory")
-		}
+	shared := filepath.Join(home, ".codex")
+	if p.LoginOwner != "" && overlaps(dir, shared) {
+		return errors.New("codex workdir overlaps the service login directory")
 	}
 	private := filepath.Join(home, ".pao.codex")
-	if dir != p.Workdir || dir == "/" || dir == private || strings.HasPrefix(private, dir+"/") || strings.HasPrefix(dir, private+"/") {
+	if dir != p.Workdir || dir == "/" || overlaps(dir, private) {
 		return errors.New("codex patches and shell commands require a dedicated canonical workdir separate from private Codex state")
 	}
+	// A writable shell may also write the agent's temp folder, where its
+	// TMPDIR points (#1153), so that folder gets the same separation.
+	if p.TempDir != "" && edits(p) && shellEnabled(p) {
+		tmp, err := filepath.EvalSymlinks(p.TempDir)
+		if err != nil {
+			return err
+		}
+		if tmp != p.TempDir || tmp == "/" || overlaps(tmp, private) || (p.LoginOwner != "" && overlaps(tmp, shared)) {
+			return errors.New("codex shell commands require a dedicated canonical temp folder separate from private Codex state")
+		}
+	}
 	return nil
+}
+
+// overlaps reports whether one of two canonical paths is, or holds, the other.
+func overlaps(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
 // SessionBinds exposes the agent home and any opted-in service login. The

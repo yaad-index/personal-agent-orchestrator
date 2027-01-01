@@ -203,6 +203,7 @@ func (a Adapter) Command(p core.Profile, l backend.Launch) (backend.Start, error
 		return zero, errors.New("invalid MCP server name")
 	}
 	if p.Name == "" || !filepath.IsAbs(l.Home) || !filepath.IsAbs(p.Workdir) || strings.ContainsAny(p.Workdir, "\n\r\x00") ||
+		(p.TempDir != "" && (!filepath.IsAbs(p.TempDir) || strings.ContainsAny(p.TempDir, "\n\r\x00"))) ||
 		p.Transcript.Format != Name || p.Transcript.Path != a.TranscriptDir(l.Home, p) {
 		return zero, errors.New("codex requires an absolute home and workdir and its own transcript directory")
 	}
@@ -294,6 +295,12 @@ wire_api = "responses"`, endpoint)
 ":minimal" = "read"
 %[2]q = "read"
 %[3]q = %[4]q`, profile, binary, p.Workdir, access)
+			// TMPDIR reaches the shell either way (core and the proxy list
+			// both carry it), so a shell that may write gets the agent's
+			// temp folder too (#1153). A read-only shell stays read-only.
+			if edits(p) && p.TempDir != "" {
+				provider += fmt.Sprintf("\n%q = \"write\"", p.TempDir)
+			}
 			network := len(l.ProxyEnv) > 0
 			if network {
 				for _, file := range l.ProxyFiles {

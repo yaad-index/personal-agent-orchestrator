@@ -557,3 +557,47 @@ func TestResumeKeepsActiveRollout(t *testing.T) {
 	_, err = a.Command(p, l)
 	require.Error(t, err)
 }
+
+// A writable shell may write the agent's temp folder, where its TMPDIR
+// points, with and without proxy networking; a read-only shell may not (#1153).
+func TestShellTempFolder(t *testing.T) {
+	for _, network := range []bool{false, true} {
+		for _, option := range []string{readShellOption, editOption + shellOption} {
+			p, l := fixture(t, t.TempDir())
+			p.TempDir = t.TempDir()
+			p.Startup.Command += option
+			t.Setenv("PATH", l.Home)
+			require.NoError(t, os.WriteFile(filepath.Join(l.Home, "codex"), nil, 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(l.Home, "codex-code-mode-host"), nil, 0700))
+			if network {
+				l.ProxyEnv = []string{"HTTPS_PROXY"}
+			}
+			start, err := (Adapter{}).Command(p, l)
+			require.NoError(t, err)
+			if network {
+				require.Contains(t, start.Command, `"TMPDIR"`, "the proxy list passes TMPDIR")
+			} else {
+				require.Contains(t, start.Command, "shell_environment_policy.inherit=core", "core passes TMPDIR")
+			}
+			cfg, err := os.ReadFile(filepath.Join(p.Transcript.Path, "live", "config.toml"))
+			require.NoError(t, err)
+			if option == readShellOption {
+				require.NotContains(t, string(cfg), `"`+p.TempDir+`"`)
+				require.NotContains(t, string(cfg), `= "write"`)
+			} else {
+				require.Contains(t, string(cfg), `"`+p.Workdir+`" = "write"`)
+				require.Contains(t, string(cfg), `"`+p.TempDir+`" = "write"`)
+			}
+		}
+	}
+	p, l := fixture(t, t.TempDir())
+	p.Startup.Command += editOption + shellOption
+	t.Setenv("PATH", l.Home)
+	require.NoError(t, os.WriteFile(filepath.Join(l.Home, "codex"), nil, 0700))
+	for _, bad := range []string{"relative", filepath.Join(l.Home, ".pao.codex", "tmp"), filepath.Join(l.Home, ".codex")} {
+		require.NoError(t, os.MkdirAll(filepath.Join(l.Home, ".pao.codex", "tmp"), 0700))
+		p.TempDir = bad
+		_, err := (Adapter{}).Command(p, l)
+		require.Error(t, err, bad)
+	}
+}
