@@ -239,8 +239,7 @@ func (c Features) Control(ctx context.Context, by By, action, name, path string)
 		}
 		return Result{Reply: done + " " + name}, nil
 	}
-	switch {
-	case c.LifeFeature == nil && (action == "start" || action == "stop" || action == "restart"):
+	if c.LifeFeature == nil && (action == "start" || action == "stop" || action == "restart") {
 		return Result{}, errNoLifecycle
 	}
 	switch action {
@@ -255,7 +254,8 @@ func (c Features) Control(ctx context.Context, by By, action, name, path string)
 		if err != nil {
 			return Result{}, err
 		}
-		return Result{Reply: m.Summary()}, nil
+		// The summary lists the agent's files, so it is the caller's alone.
+		return Result{Reply: m.Summary(), Private: true}, nil
 	case "harvest":
 		if path == "" {
 			m, err := c.AgentFeature.Harvest(ctx, by, name)

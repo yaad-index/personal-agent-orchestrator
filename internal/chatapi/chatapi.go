@@ -648,7 +648,9 @@ func runKill(ctx context.Context, ops Ops, c Caller, args []string, _ string) (R
 	if k.WorkdirKept {
 		reply += "\nthe workdir was kept"
 	}
-	return Result{Reply: reply}, true
+	// A report lists the harvested files, so a reply with one is the caller's
+	// alone, as a harvest's summary is.
+	return Result{Reply: reply, Private: k.Report != ""}, true
 }
 
 func runMode(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {

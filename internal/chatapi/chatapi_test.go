@@ -571,12 +571,15 @@ func TestASpawnWithFlagsItCannotReadIsAnsweredWithItsUsage(t *testing.T) {
 
 func TestKill(t *testing.T) {
 	ops := &fakeOps{killed: Killed{Harvest: "h1"}}
-	assert.Equal(t, "scout is killed; its outputs are harvested as h1", Run(context.Background(), ops, operator, "/pao kill scout").Reply)
+	res := Run(context.Background(), ops, operator, "/pao kill scout")
+	assert.Equal(t, "scout is killed; its outputs are harvested as h1", res.Reply)
+	assert.False(t, res.Private, "a reply that lists no files is answered where it was asked")
 	assert.Equal(t, []string{"kill|scout|false"}, ops.calls)
 
 	ops = &fakeOps{killed: Killed{Harvest: "h2", Report: "harvested 1 file(s)", WorkdirKept: true}}
-	assert.Equal(t, "scout is killed; its outputs are harvested as h2\nharvested 1 file(s)\nthe workdir was kept",
-		Run(context.Background(), ops, operator, "/pao kill scout").Reply)
+	res = Run(context.Background(), ops, operator, "/pao kill scout")
+	assert.Equal(t, "scout is killed; its outputs are harvested as h2\nharvested 1 file(s)\nthe workdir was kept", res.Reply)
+	assert.True(t, res.Private, "the report lists the harvested files, so it is the caller's alone")
 
 	ops = &fakeOps{err: errors.New(`no agent you may reach`)}
 	assert.Equal(t, `no agent you may reach`, Run(context.Background(), ops, operator, "/pao kill coder").Reply)

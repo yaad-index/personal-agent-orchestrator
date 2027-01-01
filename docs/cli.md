@@ -141,7 +141,7 @@ Chat is a surface beside the admin and user UIs, and runs the same features for 
 
 The chat surface checks nothing itself: a command you may not run is refused by the feature, in its own words.
 
-`agents`, `tags`, `profiles`, `channels` and a harvest's summary answer with what is yours, so their reply is sent to you privately, also when you ask in a group. The group is told only if it could not be sent.
+`agents`, `tags`, `profiles`, `channels`, a harvest's summary, and the `collect` and `kill` replies that list what was harvested answer with what is yours, so their reply is sent to you privately, also when you ask in a group. So is the reply that a file you asked for is too large to send, since it names the file. The group is told only if it could not be sent.
 
 `profiles` lists the profiles a `spawn` of yours would be allowed with no agent name: one whose own tag is registered while you hold that tag, and one with none while you hold a tag to give it with `--tag`. If the list or the tags cannot be read, the reply says only that, and the cause is in the node's log.
 

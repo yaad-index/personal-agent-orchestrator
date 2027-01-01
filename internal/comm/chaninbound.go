@@ -497,7 +497,8 @@ func (l *Layer) receiveFromPerson(ctx context.Context, in ChannelInbound, subjec
 		if res.Address == nil {
 			if res.File != nil {
 				if err := l.fileFits(in.Channel, config.FileKindDocument, len(res.File.Data)); err != nil {
-					return ChannelResult{Reply: fmt.Sprintf("%s: %v", res.File.Name, err)}, nil
+					// It names the file, so it goes where the file would have.
+					return ChannelResult{Reply: fmt.Sprintf("%s: %v", res.File.Name, err), Private: true}, nil
 				}
 			}
 			return ChannelResult{Reply: res.Reply, File: res.File, Private: res.Private}, nil

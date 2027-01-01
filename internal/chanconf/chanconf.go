@@ -2,8 +2,9 @@
 // manages (#1143, ADR-0055, ADR-0083). The admin manages every channel. A
 // person may add a channel of their own, and sees, changes and removes only
 // the channels that are theirs: those they added and still own (ADR-0160). A
-// channel the admin gave a person is theirs to use, not to redefine. The decision is made here, so the chat commands and the admin API both
-// call this and check nothing themselves.
+// channel the admin gave a person is theirs to use, not to redefine. The
+// decision is made here, so the chat commands and the admin API both call this
+// and check nothing themselves.
 package chanconf
 
 import (

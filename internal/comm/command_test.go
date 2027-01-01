@@ -19,6 +19,8 @@ type cmdOps struct {
 	noCommands
 	calls []string
 	file  []byte
+	// report is the report of every kill that collects.
+	report string
 	// by is who each operation that is told was run by.
 	by []chatapi.By
 }
@@ -74,7 +76,7 @@ func (c *cmdOps) Mode(_ context.Context, _ chatapi.By, agent, mode string) (chat
 
 func (c *cmdOps) Kill(_ context.Context, _ chatapi.By, name string, _ bool) (chatapi.Killed, error) {
 	c.calls = append(c.calls, "kill "+name)
-	return chatapi.Killed{Harvest: "h1"}, nil
+	return chatapi.Killed{Harvest: "h1", Report: c.report}, nil
 }
 func (c *cmdOps) File(_ context.Context, by chatapi.By, agent, path string) (chatapi.File, error) {
 	c.by = append(c.by, by)

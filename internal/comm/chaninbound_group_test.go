@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 )
 
 // groupSetup is chanSetup with group "-5", named "team", admitted on channel
@@ -208,4 +210,26 @@ func TestARegistrationInAnyGroupIsRecordedAsOneAndItsSecretIsNotKept(t *testing.
 	}
 	assert.Zero(t, id.registers)
 	assert.Equal(t, []rec{{"chat", "new", RecordRegistration, "from a group", ""}, {"chat", "new", RecordRegistration, "from a group", ""}, {"chat", "new", RecordRegistration, "from a group", ""}}, rc.got)
+}
+
+// A reply that lists an agent's files goes to the sender alone from a group:
+// the kill that harvests, and the refusal of a file too large to send, which
+// names it.
+func TestARepliesNamingFilesLeaveAGroupPrivately(t *testing.T) {
+	l, r, _, _ := groupSetup(t)
+	l.AddChannel(&fileChan{fakeChannel: fakeChannel{name: "chat"}, limit: 20 << 20})
+	l.SetOutboundFiles(config.OutboundFiles{MaxMB: map[string]int{config.FileKindDocument: 1}})
+	l.SetCommands(&cmdOps{report: "harvested 1 file(s)\n  notes.md", file: make([]byte, 1<<20+1)})
+
+	res, err := l.ReceiveFromChannel(context.Background(), inGroup("-5", "op", "/pao kill a"))
+	require.NoError(t, err)
+	assert.Contains(t, res.Reply, "notes.md")
+	assert.True(t, res.Private, "the kill's report")
+
+	res, err = l.ReceiveFromChannel(context.Background(), inGroup("-5", "op", "/pao file a big.bin"))
+	require.NoError(t, err)
+	assert.Nil(t, res.File)
+	assert.Equal(t, "big.bin: it is 1.1 MB, more than the 1 MB this node sends", res.Reply)
+	assert.True(t, res.Private, "the refusal names the file")
+	assert.Empty(t, r.routed)
 }

@@ -986,13 +986,10 @@ func (m *Manager) launchTags(profile string, carried []string) []string {
 	return carried
 }
 
-// mayLaunch is whether who may launch an agent named name carrying authz:
-// the tags the caller requested, and the profile's own tag where the registry
-// defines one, which the agent will carry and which then confers its bundle,
-// so selecting a profile grants no authority the caller lacks. They hold every
-// tag of it; a person supplies at least one (ADR-0160); an agent needs the
-// access matrix to let it spawn such an agent. The gate asks again at the
-// launch itself.
+// mayLaunch is whether who may launch an agent named name carrying authz (see
+// launchTags). The caller holds every tag of authz; a person needs at least one
+// (ADR-0160); an agent needs the access matrix to let it spawn such an agent.
+// The gate asks again at the launch itself.
 func (m *Manager) mayLaunch(who access.Subject, name string, authz []string) bool {
 	if _, missing := (access.Holder{Policy: m.TagPolicy, Auth: m.Auth, Carries: m.Carries}).Unheld(who, access.Spawn, authz); missing {
 		return false
