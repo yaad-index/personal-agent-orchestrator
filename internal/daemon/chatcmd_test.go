@@ -13,12 +13,11 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/mcpsrv"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
@@ -40,7 +39,7 @@ func (m listOnly) Allow(s access.Subject, a access.Action, r access.Resource) bo
 
 // The node operator lists every agent regardless of grants.
 func TestChatAgentsListsAllForNodeOperator(t *testing.T) {
-	c := chatCommands{agents: agentops.Service{
+	c := chatapi.Features{AgentFeature: agentops.Service{
 		Listed: agentList{
 			{Profile: core.Profile{Name: "bee", Tags: []string{"ops"}}, State: core.Running, Instance: 1},
 			{Profile: core.Profile{Name: "hidden", Tags: []string{"secret"}}, State: core.Running, Instance: 2},
@@ -48,35 +47,35 @@ func TestChatAgentsListsAllForNodeOperator(t *testing.T) {
 		}.Agents,
 		Reach: reach.Agents{Auth: listOnly{"bee": true, "wasp": true}},
 	}}
-	got, err := c.Agents(context.Background(), command.By{Operator: true})
+	got, err := c.Agents(context.Background(), chatapi.By{Operator: true})
 	require.NoError(t, err)
-	assert.Equal(t, []command.Agent{
+	assert.Equal(t, []chatapi.Agent{
 		{Name: "bee", Tags: []string{"ops"}, State: "running"},
 		{Name: "hidden", Tags: []string{"secret"}, State: "running"},
 		{Name: "wasp", Tags: []string{}, State: "stopped"},
 	}, got)
 
-	c.agents.Reach.Auth = nil
-	got, err = c.Agents(context.Background(), command.By{Operator: true})
+	c.AgentFeature.Reach.Auth = nil
+	got, err = c.Agents(context.Background(), chatapi.By{Operator: true})
 	require.NoError(t, err)
 	assert.Len(t, got, 3, "no authorizer is the operator-only fallback, which lets the operator see all")
 
 	// with modes: a mode other than ask is shown. The mode is read by name,
 	// so an agent whose name was registered again since the snapshot (hidden,
 	// now instance 9) is left out rather than shown with its successor's mode.
-	c.agents.Reach.Instance = func(n string) (uint64, bool) {
+	c.AgentFeature.Reach.Instance = func(n string) (uint64, bool) {
 		return map[string]uint64{"bee": 1, "hidden": 9, "wasp": 3}[n], true
 	}
-	c.agents.Mode = func(string) core.Mode { return core.ModeAuto }
-	got, err = c.Agents(context.Background(), command.By{Operator: true})
+	c.AgentFeature.Mode = func(string) core.Mode { return core.ModeAuto }
+	got, err = c.Agents(context.Background(), chatapi.By{Operator: true})
 	require.NoError(t, err)
 	modes := map[string]string{}
 	for _, a := range got {
 		modes[a.Name] = a.Mode
 	}
 	assert.Equal(t, map[string]string{"bee": "auto", "wasp": "auto"}, modes)
-	c.agents.Mode = func(string) core.Mode { return core.ModeAsk }
-	got, err = c.Agents(context.Background(), command.By{Operator: true})
+	c.AgentFeature.Mode = func(string) core.Mode { return core.ModeAsk }
+	got, err = c.Agents(context.Background(), chatapi.By{Operator: true})
 	require.NoError(t, err)
 	assert.Empty(t, got[0].Mode, "ask is not shown")
 }
@@ -86,7 +85,7 @@ func TestChatAgentsListsAllForNodeOperator(t *testing.T) {
 // for them after the snapshot, the agent of the snapshot is still not theirs
 // to see (#1142).
 func TestAPersonIsNotListedAnAgentWhoseNameTheyTookAfterTheSnapshot(t *testing.T) {
-	c := chatCommands{agents: agentops.Service{
+	c := chatapi.Features{AgentFeature: agentops.Service{
 		Listed: agentList{{Profile: core.Profile{Name: "bee", User: "bob", Tags: []string{"bobs"}}, State: core.Running, Instance: 1}}.Agents,
 		Reach: reach.Agents{Auth: allowEvery{},
 			Lookup: func(n string) (core.Profile, core.State, bool) {
@@ -97,9 +96,9 @@ func TestAPersonIsNotListedAnAgentWhoseNameTheyTookAfterTheSnapshot(t *testing.T
 	got, err := c.Agents(context.Background(), alicePerson)
 	require.NoError(t, err)
 	assert.Empty(t, got, "bob's bee of the snapshot is not listed to alice")
-	got, err = c.Agents(context.Background(), command.By{Person: "bob"})
+	got, err = c.Agents(context.Background(), chatapi.By{Person: "bob"})
 	require.NoError(t, err)
-	assert.Equal(t, []command.Agent{{Name: "bee", Tags: []string{"bobs"}, State: "running"}}, got)
+	assert.Equal(t, []chatapi.Agent{{Name: "bee", Tags: []string{"bobs"}, State: "running"}}, got)
 }
 
 func TestNamedChatCallerSeesOnlyOwnAgents(t *testing.T) {
@@ -107,40 +106,25 @@ func TestNamedChatCallerSeesOnlyOwnAgents(t *testing.T) {
 		AgentUser: func(name string) string { return name },
 		Policy:    access.TagPolicy{Person: func(string) (bool, []string) { return false, []string{"team"} }},
 	}
-	c := chatCommands{agents: agentops.Service{
+	c := chatapi.Features{AgentFeature: agentops.Service{
 		Listed: agentList{
 			{Profile: core.Profile{Name: "mine", User: "mine", Tags: []string{"team", "private"}}},
 			{Profile: core.Profile{Name: "other", User: "other", Tags: []string{"team"}}},
 		}.Agents,
 		Reach: reach.Agents{Auth: auth},
 	}}
-	reply := command.Run(context.Background(), c, command.Caller{By: command.By{Person: "mine"}}, "/pao agents").Reply
+	reply := chatapi.Run(context.Background(), c, chatapi.Caller{By: chatapi.By{Person: "mine"}}, "/pao agents").Reply
 	assert.Contains(t, reply, "mine")
 	assert.NotContains(t, reply, "other")
 	assert.NotContains(t, reply, "private")
-	got, err := c.Agents(context.Background(), command.By{Person: "mine"})
+	got, err := c.Agents(context.Background(), chatapi.By{Person: "mine"})
 	require.NoError(t, err)
-	assert.Equal(t, []command.Agent{{Name: "mine", State: "stopped", Tags: []string{"team"}}}, got)
-	c.agents.Reach.Auth = access.Matrix{}
-	got, err = c.Agents(context.Background(), command.By{Person: "mine", Operator: true})
+	assert.Equal(t, []chatapi.Agent{{Name: "mine", State: "stopped", Tags: []string{"team"}}}, got)
+	c.AgentFeature.Reach.Auth = access.Matrix{}
+	got, err = c.Agents(context.Background(), chatapi.By{Person: "mine", Operator: true})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "mine", got[0].Name)
-}
-
-func TestChatProfilesRequireHeldTags(t *testing.T) {
-	c := chatCommands{
-		agents: agentops.Service{Reach: reach.Agents{Auth: access.Matrix{
-			ProfileTag: func(string) bool { return true },
-			Policy:     access.TagPolicy{Person: func(string) (bool, []string) { return false, []string{"team"} }},
-		}}},
-		tagNames: func() []string { return []string{"team", "hidden"} },
-		launchProfiles: func() ([]mcpsrv.LaunchProfileInfo, error) {
-			return []mcpsrv.LaunchProfileInfo{{Name: "team"}, {Name: "hidden"}}, nil
-		},
-	}
-	reply := command.Run(context.Background(), c, command.Caller{By: command.By{Person: "mine"}}, "/pao profiles").Reply
-	assert.Equal(t, "profiles: team\ntags: team", reply)
 }
 
 type chatLaunch struct{}
@@ -165,16 +149,16 @@ func TestPersonalChatSpawn(t *testing.T) {
 		Workdirs:       &workdir.Provisioner{Root: t.TempDir()},
 		LaunchProfiles: func() (*launch.Set, error) { return launch.LoadDir(dir) },
 	}
-	c := chatCommands{
-		agents: agentops.Service{Temps: mgr,
+	c := chatapi.Features{
+		AgentFeature: agentops.Service{Temps: mgr,
 			Owners: owners{Channels: []config.Channel{{Name: "mine", Owner: "caller"}, {Name: "other", Owner: "another"}}},
 			Reach:  reach.Agents{Auth: access.Matrix{Policy: policy, ProfileTag: func(string) bool { return true }}}},
 	}
 	spawn := func(channel, profile string) string {
 		t.Helper()
 		done := make(chan string, 1)
-		caller := command.Caller{By: command.By{Person: "caller", Operator: false}, Channel: channel, Later: func(_ context.Context, msg string) { done <- msg }}
-		res := command.Run(t.Context(), c, caller, "/pao spawn "+profile+" scout")
+		caller := chatapi.Caller{By: chatapi.By{Person: "caller", Operator: false}, Channel: channel, Later: func(_ context.Context, msg string) { done <- msg }}
+		res := chatapi.Run(t.Context(), c, caller, "/pao spawn "+profile+" scout")
 		require.Contains(t, res.Reply, "spawning")
 		select {
 		case msg := <-done:
@@ -185,8 +169,8 @@ func TestPersonalChatSpawn(t *testing.T) {
 		}
 	}
 	for _, flag := range []string{"--seed latest", "--take-over"} {
-		by := command.By{Person: "caller"}
-		res := command.Run(t.Context(), c, command.Caller{By: by, Channel: "mine"}, "/pao spawn team "+flag)
+		by := chatapi.By{Person: "caller"}
+		res := chatapi.Run(t.Context(), c, chatapi.Caller{By: by, Channel: "mine"}, "/pao spawn team "+flag)
 		require.Contains(t, res.Reply, "only the operator")
 		// The command parser rejects both flags before dispatch. Exercise the daemon guard too.
 		seed := ""
@@ -197,8 +181,8 @@ func TestPersonalChatSpawn(t *testing.T) {
 		require.ErrorIs(t, err, apitypes.ErrNotFound)
 	}
 	anonymous := c
-	anonymous.agents.Reach.Auth = allowAll{}
-	_, err := anonymous.Spawn(t.Context(), command.By{}, "team", "scout", "unknown", false, "")
+	anonymous.AgentFeature.Reach.Auth = allowAll{}
+	_, err := anonymous.Spawn(t.Context(), chatapi.By{}, "team", "scout", "unknown", false, "")
 	require.ErrorIs(t, err, apitypes.ErrNotFound)
 	require.Contains(t, spawn("unknown", "team"), "failed: not found")
 	require.Contains(t, spawn("other", "team"), "failed: not found")
@@ -214,7 +198,7 @@ func TestPersonalChatSpawn(t *testing.T) {
 	}{
 		{named, "self", "", "caller"}, {named, "override", "another", "caller"}, {reach.Admin, "assigned", "another", "another"},
 	} {
-		_, err := c.agents.Spawn(t.Context(), tc.by, apitypes.SpawnRequestJSON{Profile: "team", Name: tc.name, Channel: "mine", User: tc.user})
+		_, err := c.AgentFeature.Spawn(t.Context(), tc.by, apitypes.SpawnRequestJSON{Profile: "team", Name: tc.name, Channel: "mine", User: tc.user})
 		require.NoError(t, err)
 		got, _, ok := mgr.Registry.Lookup(tc.name)
 		require.True(t, ok)
@@ -238,12 +222,12 @@ func TestPersonalChatControl(t *testing.T) {
 	probe := &restartProbe{}
 	mgr := &temp.Manager{Registry: reg, Auth: auth, Harvests: store, Plane: probe, Channels: chatLaunch{}, Workdirs: &workdir.Provisioner{Root: t.TempDir()}}
 	life := lifecycle{reg: reg, plane: probe, follow: probe, router: route.New(reg, probe, nil)}
-	c := chatCommands{
-		agents: agentops.Service{Reach: reach.Agents{Auth: auth, Lookup: reg.Lookup, Instance: reg.Instance}, Views: chatLaunch{}, Registry: reg, Temps: mgr, Store: store},
-		life:   &lifecycleAPI{auth: auth, life: life},
+	c := chatapi.Features{
+		AgentFeature: agentops.Service{Reach: reach.Agents{Auth: auth, Lookup: reg.Lookup, Instance: reg.Instance}, Views: chatLaunch{}, Registry: reg, Temps: mgr, Store: store},
+		LifeFeature:  &lifecycleAPI{auth: auth, life: life},
 	}
-	run := func(person, text string) command.Result {
-		return command.Run(t.Context(), c, command.Caller{By: command.By{Person: person}}, "/pao "+text)
+	run := func(person, text string) chatapi.Result {
+		return chatapi.Run(t.Context(), c, chatapi.Caller{By: chatapi.By{Person: person}}, "/pao "+text)
 	}
 	refused := func(person string) {
 		t.Helper()
@@ -270,7 +254,7 @@ func TestPersonalChatControl(t *testing.T) {
 	require.Len(t, ms, 1)
 	read := "harvest " + ms[0].ID + " a file"
 	require.Nil(t, run("other", read).File)
-	require.Equal(t, &command.File{Name: "a file", Data: []byte("output")}, run("owner", read).File)
+	require.Equal(t, &chatapi.File{Name: "a file", Data: []byte("output")}, run("owner", read).File)
 	tags = nil
 	require.NotNil(t, run("owner", read).File)
 	require.Nil(t, run("other", read).File)

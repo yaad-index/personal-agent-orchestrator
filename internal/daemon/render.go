@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/markdown"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
@@ -90,7 +90,7 @@ func (nb nodeBackends) fileActions(p core.Profile, text string) []core.Action {
 		if _, err := workfile.Resolve(p.Workdir, path, nb.keptDirs); err != nil {
 			continue
 		}
-		out = append(out, core.Action{Label: "📎 " + filepath.Base(path), Command: command.Prefix + " file " + p.Name + " " + path})
+		out = append(out, core.Action{Label: "📎 " + filepath.Base(path), Command: chatapi.Prefix + " file " + p.Name + " " + path})
 	}
 	return out
 }

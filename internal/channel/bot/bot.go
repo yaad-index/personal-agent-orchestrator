@@ -33,8 +33,8 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -836,7 +836,7 @@ const fileNotSentPrivately = "the file could not be sent to you privately; start
 
 // sendFile posts f to a chat as a document, with caption under it, marked as
 // pao's.
-func (b *Bot) sendFile(ctx context.Context, at addr, f *command.File, caption string) error {
+func (b *Bot) sendFile(ctx context.Context, at addr, f *chatapi.File, caption string) error {
 	if len(f.Data) > maxDocument {
 		return errFileTooLarge
 	}

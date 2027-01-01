@@ -9,90 +9,91 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
 // cmdOps records the operations chat commands run. file, when set, is the
 // content of every file a command reads.
 type cmdOps struct {
+	noCommands
 	calls []string
 	file  []byte
 	// by is who each operation that is told was run by.
-	by []command.By
+	by []chatapi.By
 }
 
-func (c *cmdOps) SetStream(_ context.Context, by command.By, agent, channel string, _ int) error {
+func (c *cmdOps) SetStream(_ context.Context, by chatapi.By, agent, channel string, _ int) error {
 	c.by = append(c.by, by)
 	c.calls = append(c.calls, "stream "+agent+" "+channel)
 	return nil
 }
 
-func (c *cmdOps) Bind(_ context.Context, by command.By, b command.Binding) (command.Binding, error) {
+func (c *cmdOps) Bind(_ context.Context, by chatapi.By, b chatapi.Binding) (chatapi.Binding, error) {
 	c.by = append(c.by, by)
 	c.calls = append(c.calls, "bind "+b.Agent+" "+b.To)
 	return b, nil
 }
 
-func (c *cmdOps) Unbind(_ context.Context, by command.By, b command.Binding) (command.Binding, error) {
+func (c *cmdOps) Unbind(_ context.Context, by chatapi.By, b chatapi.Binding) (chatapi.Binding, error) {
 	c.by = append(c.by, by)
 	c.calls = append(c.calls, "unbind "+b.Agent+" "+b.To)
 	return b, nil
 }
 
-func (c *cmdOps) Bindings(context.Context, command.By, string) ([]command.Binding, error) {
+func (c *cmdOps) Bindings(context.Context, chatapi.By, string) ([]chatapi.Binding, error) {
 	return nil, nil
 }
 
-func (c *cmdOps) View(_ context.Context, by command.By, agent, action string) error {
+func (c *cmdOps) View(_ context.Context, by chatapi.By, agent, action string) error {
 	c.by = append(c.by, by)
 	c.calls = append(c.calls, "view "+agent+" "+action)
 	return nil
 }
 
-func (c *cmdOps) Log(_ context.Context, by command.By, agent, action string) error {
+func (c *cmdOps) Log(_ context.Context, by chatapi.By, agent, action string) error {
 	c.by = append(c.by, by)
 	c.calls = append(c.calls, "log "+agent+" "+action)
 	return nil
 }
 
-func (c *cmdOps) Agents(context.Context, command.By) ([]command.Agent, error) {
+func (c *cmdOps) Agents(context.Context, chatapi.By) ([]chatapi.Agent, error) {
 	c.calls = append(c.calls, "agents")
-	return []command.Agent{{Name: "a", State: "running"}}, nil
+	return []chatapi.Agent{{Name: "a", State: "running"}}, nil
 }
 
-func (c *cmdOps) Spawn(_ context.Context, _ command.By, profile, name, channel string, _ bool, _ string, _ ...string) (string, error) {
+func (c *cmdOps) Spawn(_ context.Context, _ chatapi.By, profile, name, channel string, _ bool, _ string, _ ...string) (string, error) {
 	c.calls = append(c.calls, "spawn "+profile+" "+channel)
 	return profile + "-1", nil
 }
 
-func (c *cmdOps) Mode(_ context.Context, _ command.By, agent, mode string) (command.AgentMode, error) {
+func (c *cmdOps) Mode(_ context.Context, _ chatapi.By, agent, mode string) (chatapi.AgentMode, error) {
 	c.calls = append(c.calls, "mode "+agent+" "+mode)
-	return command.AgentMode{Set: mode, Mode: mode}, nil
+	return chatapi.AgentMode{Set: mode, Mode: mode}, nil
 }
 
-func (c *cmdOps) Kill(_ context.Context, _ command.By, name string, _ bool) (command.Killed, error) {
+func (c *cmdOps) Kill(_ context.Context, _ chatapi.By, name string, _ bool) (chatapi.Killed, error) {
 	c.calls = append(c.calls, "kill "+name)
-	return command.Killed{Harvest: "h1"}, nil
+	return chatapi.Killed{Harvest: "h1"}, nil
 }
-func (c *cmdOps) File(_ context.Context, by command.By, agent, path string) (command.File, error) {
+func (c *cmdOps) File(_ context.Context, by chatapi.By, agent, path string) (chatapi.File, error) {
 	c.by = append(c.by, by)
 	if c.file != nil {
-		return command.File{Name: path, Data: c.file}, nil
+		return chatapi.File{Name: path, Data: c.file}, nil
 	}
-	return command.File{Name: path, Data: []byte(agent)}, nil
+	return chatapi.File{Name: path, Data: []byte(agent)}, nil
 }
 
-func (c *cmdOps) BrowserLink(_ context.Context, _ command.By, agent string) (command.BrowserLink, error) {
-	return command.BrowserLink{URL: "http://view.example/v/" + agent + "/", Expires: time.Now().Add(10 * time.Minute)}, nil
+func (c *cmdOps) BrowserLink(_ context.Context, _ chatapi.By, agent string) (chatapi.BrowserLink, error) {
+	return chatapi.BrowserLink{URL: "http://view.example/v/" + agent + "/", Expires: time.Now().Add(10 * time.Minute)}, nil
 }
 
-func (c *cmdOps) Choose(_ context.Context, _ command.By, id, choice string) error {
+func (c *cmdOps) Choose(_ context.Context, _ chatapi.By, id, choice string) error {
 	c.calls = append(c.calls, "choose "+id+" "+choice)
 	return nil
 }
 
-func (c *cmdOps) Decide(_ context.Context, _ command.By, id, decision, _ string) error {
+func (c *cmdOps) Decide(_ context.Context, _ chatapi.By, id, decision, _ string) error {
 	c.calls = append(c.calls, decision+" "+id)
 	return nil
 }
@@ -133,10 +134,10 @@ func TestACommandThatAddressesRoutesItsMessageThere(t *testing.T) {
 	assert.Nil(t, res.Addressed)
 }
 
-// A subject that is not the operator is refused before any command is read: in
-// the first build every command is the operator's. One that is not the
-// channel's owner is told nothing at all.
-func TestAChannelsOwnerWhoIsNotTheOperatorRunsItsSteeringAndNotTheOperators(t *testing.T) {
+// A channel's owner who is not the operator runs every command as
+// themselves: the surface refuses nothing, and each feature gives them only
+// what is theirs (#1143). Help lists them what would not be refused.
+func TestAChannelsOwnerWhoIsNotTheOperatorRunsCommandsAsThemselves(t *testing.T) {
 	l, r, _, _ := chanSetup(t)
 	ops := &cmdOps{}
 	l.SetCommands(ops)
@@ -150,13 +151,14 @@ func TestAChannelsOwnerWhoIsNotTheOperatorRunsItsSteeringAndNotTheOperators(t *t
 
 	help := send("/pao help").Reply
 	assert.Contains(t, help, "/pao bind ", "an owner is offered a channel's steering")
-	assert.Contains(t, help, "/pao agents")
-	assert.Contains(t, send("/pao choose m1 1").Reply, "unknown command")
+	assert.Contains(t, help, "/pao agents", "and their own agents")
+	assert.Contains(t, help, "/pao mode", "and their own agents' modes (ADR-0160)")
+	assert.NotContains(t, help, "/pao choose", "and not the operator's menus")
 	assert.Empty(t, ops.calls)
 
 	send("/pao stream a")
 	assert.Equal(t, []string{"stream a chat"}, ops.calls)
-	assert.Equal(t, []command.By{{Person: "bob"}}, ops.by, "run as bob, not as the operator")
+	assert.Equal(t, []chatapi.By{{Person: "bob"}}, ops.by, "run as bob, not as the operator")
 
 	require.NotNil(t, send("/pao agent a hi").Delivery)
 	require.Len(t, r.routed, 1)

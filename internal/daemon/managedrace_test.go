@@ -36,7 +36,7 @@ func TestAChannelDeleteKeepsAChannelASyncAddedUnderIt(t *testing.T) {
 		writes++
 		return write()
 	}
-	require.NoError(t, a.Delete(ctx, "ui"))
+	require.NoError(t, a.Delete(ctx, "ui", ""))
 	assert.Equal(t, 2, writes, "made again to what the sync installed")
 
 	cfg, err := config.Load(pao)

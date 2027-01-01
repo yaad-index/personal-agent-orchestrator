@@ -96,13 +96,7 @@ Setting a channel's default agent is refused unless the agent's `user` is the ch
 
 A channel's owner steers it, whether or not they are an operator (ADR-0128). What they write there reaches the agents they reach. An operator reaches what the operator is granted. Other people reach only their own agents carrying at least one tag they hold. Use `pao identity tags <user> --add <tag>` after reviewing the [whole bundle](tags.md).
 
-An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings` and `view`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Use `/pao profiles` to see your tags and available profiles. Use `/pao spawn <profile> --tag <tag>` on your channel to launch for yourself. You can [start and stop your own agents](tags.md#control-after-launch) while you hold one of their tags. Answer your agents’ gate questions on your permission channel. The operator handles node administration.
-
-With managed configuration enabled, `/pao channels` lists channels you added and still own. A channel assigned to you by an administrator does not appear here.
-
-- Send `/pao channels add <name> <provider> <target>` with a new name, a running provider you registered on and either `private` or a group ID.
-- To change the provider or target, use `/pao channels set <name> <provider> <target>`. For both commands, post the returned `/claim` command in the target conversation to confirm it.
-- Use `/pao channels remove <name>` to remove the definition. Changes take effect on restart. Once the node has served a channel, it reserves the name to protect the channel’s ID and history. Choose a new name when adding another channel. Removal leaves bindings and saved streams that refer to the channel unchanged.
+An owner may run a channel's steering commands: `/pao stream`, `bind`, `unbind`, `bindings` and `view`. Each is refused on a channel they don't own, as if it did not exist, and so is any agent they don't reach. Use `/pao tags` and `/pao profiles` to see your tags and the profiles you may launch from, and `/pao spawn <profile> --tag <tag>` on your channel to launch for yourself. You can [control your own agents](tags.md#control-after-launch) while you hold one of their tags, and answer their gate questions on your permission channel. The operator handles node administration ([cli.md](cli.md), "Chat commands").
 
 Binding an agent's output to a channel, by `/pao stream`, `/pao bind`, the UI or the API, and setting a channel's default agent are the owner's alone, the operator's included:
 
@@ -125,6 +119,19 @@ A conversation becomes a channel only by a claim (ADR-0083, ADR-0128 point 4). A
 - **Left open, for a group or a topic.** The first person pao knows who posts it there owns the channel. pao knows a person once they have registered with an invitation (`/register`). A sender bound to no one, or to an agent, cannot claim. An open token is given only for a conversation that is no channel yet, under a name no channel has. A private conversation is always one person's, so its owner is named.
 
 A claim never takes a channel that exists. To give a channel another owner, the operator names the new owner on the Conversations page. That gives a token only the new owner completes, by posting it in the channel's conversation; the current owner can't. Until they do, nothing changes. When they do, every binding, stream and default agent on the channel that names an agent of the former owner is cleared. If pao cannot clear them all then, it tries again each time it starts, and only ever clears the former owner's, so what the new owner sets meanwhile is kept.
+
+A person can get a token in chat too, with managed configuration on: `/pao channel add <name> <provider> <target>` gives one, privately, for a channel of their own, on a running provider they registered on. They post it in that conversation as any claim. The same command moves a channel of theirs to another conversation or provider, and `/pao channel remove <name>` removes one. `/pao channels` lists theirs. A person's channel is one they added and still own (ADR-0160): a channel the admin gave them is theirs to steer, but it is not listed there and they may not change or remove it. The admin may do all of this for any channel, and may name another owner or leave a group's claim open.
+
+What a person may not do:
+
+- Changing or removing another person's channel is answered as if it did not exist.
+- Adding one under a name another channel has is refused as a name that is taken. So is a name the node has served a channel under before, even after that channel was removed: the name keeps its channel's id and history, so choose a new one. A removal leaves bindings and saved streams that name the channel as they are.
+- A person's token waiting to be posted holds its channel name and its group or topic: another person's request for either is refused until it is posted or expires. The admin's token is the exception: it replaces any waiting token, a person's included.
+- If the channel becomes someone else's before a person's token is posted, posting it changes nothing. The admin's token is not checked that way: it defines the channel as the admin asked.
+
+For a group or a topic target, the channel lists that group. A channel that moves within its group keeps the group's name and settings; otherwise the group is named after the channel.
+
+The replies to these commands, errors included, go to the one who asked, privately, also when asked in a group. An error names no file on the node. When the configuration cannot be read or written, or would not load with the change, the reply says only that, and why is in the node's log for the admin.
 
 A refused claim is answered only with "that claim was not accepted.", and every claim is in the record of rejected messages.
 

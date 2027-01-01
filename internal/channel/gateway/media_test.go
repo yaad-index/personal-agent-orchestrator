@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 )
 
 // attached is an attachment as the gateway describes it, served by the fake's
@@ -149,7 +149,7 @@ func TestAFileAskedForInAGroupChannelGoesToTheSenderPrivately(t *testing.T) {
 	t.Parallel()
 	s, h := newService(t), newHandler()
 	s.people["42"] = true
-	h.set(comm.ChannelResult{Reply: "notes/a.txt", File: &command.File{Name: "a.txt", Data: []byte("hello")}}, nil)
+	h.set(comm.ChannelResult{Reply: "notes/a.txt", File: &chatapi.File{Name: "a.txt", Data: []byte("hello")}}, nil)
 	start(t, s, h)
 	s.push(inGuild(msg("1", "300", "42", "/pao file notes a.txt")))
 	posts := s.sentEventually(t, 1)
@@ -164,7 +164,7 @@ func TestAFileThatCannotReachTheSenderSaysSoWithoutNamingIt(t *testing.T) {
 	t.Parallel()
 	s, h := newService(t), newHandler()
 	s.dmStatus = 403
-	h.set(comm.ChannelResult{Reply: "secret-plan.txt", File: &command.File{Name: "secret-plan.txt", Data: []byte("x")}}, nil)
+	h.set(comm.ChannelResult{Reply: "secret-plan.txt", File: &chatapi.File{Name: "secret-plan.txt", Data: []byte("x")}}, nil)
 	start(t, s, h)
 	s.push(inGuild(msg("1", "300", "42", "/pao file notes secret-plan.txt")))
 	posts := s.sentEventually(t, 1)
@@ -176,7 +176,7 @@ func TestAFileThatCannotReachTheSenderSaysSoWithoutNamingIt(t *testing.T) {
 func TestAFileTooLargeAskedForPrivatelySaysWhy(t *testing.T) {
 	t.Parallel()
 	s, h := newService(t), newHandler()
-	h.set(comm.ChannelResult{File: &command.File{Name: "big", Data: make([]byte, maxDocument+1)}}, nil)
+	h.set(comm.ChannelResult{File: &chatapi.File{Name: "big", Data: make([]byte, maxDocument+1)}}, nil)
 	start(t, s, h)
 	s.push(msg("1", "71", "42", "/pao file notes big"))
 	posts := s.sentEventually(t, 1)
@@ -188,7 +188,7 @@ func TestAFilesLongCaptionGoesOnAfterIt(t *testing.T) {
 	t.Parallel()
 	s, h := newService(t), newHandler()
 	caption := strings.Repeat("line of caption\n", 200)
-	h.set(comm.ChannelResult{Reply: caption, File: &command.File{Name: "a", Data: []byte("x")}}, nil)
+	h.set(comm.ChannelResult{Reply: caption, File: &chatapi.File{Name: "a", Data: []byte("x")}}, nil)
 	start(t, s, h)
 	s.push(msg("1", "71", "42", "/pao file notes a"))
 	posts := s.sentEventually(t, 2)

@@ -23,8 +23,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -319,8 +319,8 @@ func (h *handler) ReceiveFromChannel(_ context.Context, in comm.ChannelInbound) 
 	h.got = append(h.got, in)
 	res := h.res
 	// As the layer does: a command that addresses an agent or a tag says so.
-	if res.Delivery != nil && command.Is(in.Text) {
-		res.Addressed = command.Run(context.Background(), nil, command.Caller{By: command.By{Operator: true}}, in.Text).Address
+	if res.Delivery != nil && chatapi.Is(in.Text) {
+		res.Addressed = chatapi.Run(context.Background(), nil, chatapi.Caller{By: chatapi.By{Operator: true}}, in.Text).Address
 	}
 	return res, h.err
 }

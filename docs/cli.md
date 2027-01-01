@@ -122,21 +122,33 @@ pao config migrate-workflows pao.yaml --name reviewer=codex-reviews --apply
 
 ## Chat commands
 
-**Upgrade note.** Chat now reserves `channels`, `profiles`, `start`,
-`stop`, `restart`, `collect` and `harvest`.
+**Upgrade note.** Chat now reserves `channel`, `channels`, `profiles`,
+`tags`, `start`, `stop`, `restart`, `collect` and `harvest`.
 Before upgrading, rename any configured profile or persistent agent
 with one of these names. Otherwise the node cannot load its
 configuration. Existing temporary agents with these names can keep
 running, but `/pao <name> <message>` no longer reaches them.
 
-In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot sees only commands addressed to it). `/pao help` lists the ones you may run. You can [control your own agents](tags.md#control-after-launch) while you hold an eligible tag they carry. On a channel you own, you can use `stream`, `bind`, `unbind`, `bindings` and `view` for agents you reach. People can also list their own agents, profiles and tags, launch for themselves and manage channels they added ([channels.md](channels.md), "A channel's owner steers it").
+In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot sees only commands addressed to it). `/pao help` lists the ones you may run.
+
+Chat is a surface beside the admin and user UIs, and runs the same features for whoever sends the command. The admin gets what the admin UI gives, except that `agents` lists only the admin's own agents: every agent is listed only in the admin UI. A person who is not an admin gets what the user UI gives (ADR-0160):
+
+- **Agents.** `agents` lists only their own agents. `spawn` launches for themselves only, with at least one tag they hold; `--seed` and `--take-over` are the operator's. While they hold an eligible tag an agent of theirs carries, they [control it](tags.md#control-after-launch): message it, `stream` it on a channel of theirs, `stop`, `start`, `restart`, `kill` it, `collect` it when stopped, read its `file`s and `browser`, and set its `mode`. They answer its gate questions with `allow`, `always` or `deny` on their permission channel. There is no attach from chat. Another person's agent is answered as one that does not exist.
+- **Harvests.** `harvest <id> [path]` shows one of their own harvests, or sends them a file from it. A harvest is its owner's, recorded when it was collected, also after they lose the agent's tags.
+- **Tags and profiles.** `tags` lists only the tags they hold (every tag for a person who is an admin), and a launch with a tag they don't hold is refused. `profiles` lists only the profiles they may launch from.
+- **Channels.** `channel add` adds a channel for themselves. `channels`, changing a channel with `channel add` and `channel remove` reach only the channels they added and still own. While they own a channel they may also steer it: `stream`, `bind`, `unbind`, `bindings` and `view`, each on a channel of theirs and for agents they reach ([channels.md](channels.md), "A channel's owner steers it").
+- **The rest** is the admin's: `choose`, launching for someone else, and answering a question about the node's policy.
+
+The chat surface checks nothing itself: a command you may not run is refused by the feature, in its own words.
+
+`agents`, `tags`, `profiles`, `channels` and a harvest's summary answer with what is yours, so their reply is sent to you privately, also when you ask in a group. The group is told only if it could not be sent.
+
+`profiles` lists the profiles a `spawn` of yours would be allowed with no agent name: one whose own tag is registered while you hold that tag, and one with none while you hold a tag to give it with `--tag`. If the list or the tags cannot be read, the reply says only that, and the cause is in the node's log.
 
 | Command | What it does |
 |---|---|
 | `/pao <agent> <message>`, `/pao tag <tag> <message>` | Message one agent, or every agent with a tag. |
 | `/pao agents` | List your own agents. |
-| `/pao profiles` | List available profiles and held tags. |
-| `/pao channels` | List channels you added. See [channel management](channels.md) for add, set and remove. |
 | `/pao spawn <profile> [--tag <tag>...] [name] [--take-over] [--seed <harvest\|latest>]` | Start an agent for yourself on this channel. Only operators can use `--take-over` and `--seed`. |
 | `/pao start <agent>`, `/pao stop <agent>`, `/pao restart <agent>` | Change the running state of an agent. |
 | `/pao collect <agent>` | Harvest a stopped agent and leave it registered. |
@@ -149,5 +161,12 @@ In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot s
 | `/pao browser <agent>` | Get a short-lived link to an agent's browser view. |
 | `/pao stream`, `bind`, `unbind`, `bindings` | Send an agent's output somewhere, and list where it goes. |
 | `/pao view <agent> pause\|resume` | Hold or release an agent's output. |
+| `/pao tags` | List the tags you hold, which you may launch an agent with. |
+| `/pao profiles` | List the profiles you may launch an agent from. |
+| `/pao channels` | List the channels you manage (for a person, those they added and still own), with each one's owner and conversation. |
+| `/pao channel add <name> <provider> <target> [owner]` | Add a channel, or move one you manage to another conversation. `target` is `private`, a group's id, or `<group id>/<topic id>`. A group or topic target lists its group, named after the channel unless the channel keeps the group it had. You are sent a claim token privately, to post in that conversation as `/claim <token>`. Only the admin names another owner. |
+| `/pao channel remove <name>` | Remove a channel you manage. |
 
 Two more are not `/pao` commands: `/register <secret>` answers an invitation, and `/claim <token>` makes a conversation a channel defined in the UI, or gives a channel the owner the UI named ([channels.md](channels.md), "Claiming a channel").
+
+A list that cannot be read (the profiles directory, say, or the channel configuration) is answered with a short message that names no file on the node; the cause is in the node's log for the admin.

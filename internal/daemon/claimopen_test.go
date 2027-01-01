@@ -36,7 +36,7 @@ func TestAnOpenTokenIsTakenByTheFirstPersonWhoPostsItInItsConversation(t *testin
 	a := claimNode(t)
 	a.isAgent = func(s string) bool { return s == "wasp" }
 	ctx := context.Background()
-	tok, err := a.IssueClaim(ctx, teamGroup("team", "-5"))
+	tok, err := a.IssueClaim(ctx, teamGroup("team", "-5"), "")
 	require.NoError(t, err)
 
 	for name, c := range map[string]comm.Claim{
@@ -67,7 +67,7 @@ func TestAnAgentNeverClaimsAnOpenToken(t *testing.T) {
 	a := claimNode(t)
 	a.isAgent = func(s string) bool { return s == "wasp" }
 	ctx := context.Background()
-	tok, err := a.IssueClaim(ctx, teamGroup("team", "-5"))
+	tok, err := a.IssueClaim(ctx, teamGroup("team", "-5"), "")
 	require.NoError(t, err)
 	_, err = a.Claim(ctx, comm.Claim{Provider: "free1", Conversation: "-5", Subject: "wasp", Token: tok.Token})
 	assert.ErrorContains(t, err, "only a person claims")
@@ -88,14 +88,14 @@ func TestAnOpenTokenIsIssuedOnlyForAConversationThatIsNoChannel(t *testing.T) {
 	owned.Owner = "alice"
 	require.NoError(t, putIdentified(ctx, a, owned))
 
-	_, err := a.IssueClaim(ctx, teamGroup("again", "-5"))
+	_, err := a.IssueClaim(ctx, teamGroup("again", "-5"), "")
 	assert.ErrorIs(t, err, apitypes.ErrBadRequest, "the conversation is channel team")
 	assert.Contains(t, err.Error(), `already channel "team"`)
-	_, err = a.IssueClaim(ctx, teamGroup("team", "-9"))
+	_, err = a.IssueClaim(ctx, teamGroup("team", "-9"), "")
 	assert.ErrorIs(t, err, apitypes.ErrConflict, "the name is a channel's")
-	_, err = a.IssueClaim(ctx, teamGroup("mine", "-9"))
+	_, err = a.IssueClaim(ctx, teamGroup("mine", "-9"), "")
 	assert.ErrorIs(t, err, apitypes.ErrConflict, "the name is pao.yaml's channel's")
-	_, err = a.IssueClaim(ctx, apitypes.ChannelConfigJSON{Name: "dm", Provider: "free1", Target: config.TargetPrivate})
+	_, err = a.IssueClaim(ctx, apitypes.ChannelConfigJSON{Name: "dm", Provider: "free1", Target: config.TargetPrivate}, "")
 	assert.ErrorIs(t, err, apitypes.ErrBadRequest, "a private conversation is one person's")
 	assert.Empty(t, a.claims.by, "no token was issued")
 }
@@ -103,13 +103,13 @@ func TestAnOpenTokenIsIssuedOnlyForAConversationThatIsNoChannel(t *testing.T) {
 func TestAnOpenClaimNeverTakesAChannelMadeWhileItsTokenWaits(t *testing.T) {
 	a := claimNode(t)
 	ctx := context.Background()
-	tok, err := a.IssueClaim(ctx, teamGroup("team", "-5"))
+	tok, err := a.IssueClaim(ctx, teamGroup("team", "-5"), "")
 	require.NoError(t, err)
 	owned := teamGroup("team", "-6")
 	owned.Owner = "alice"
 	// written as a completed claim writes it, without taking the open token
 	require.NoError(t, a.change(func(o config.Orchestrator, m *config.Managed) error {
-		_, _, err := a.put(o, m, owned)
+		_, _, err := a.put(o, m, owned, "")
 		return err
 	}))
 	_, err = a.Claim(ctx, comm.Claim{Provider: "free1", Conversation: "-5", Subject: "carol", Token: tok.Token})
@@ -121,9 +121,9 @@ func TestAnOpenClaimNeverTakesAChannelMadeWhileItsTokenWaits(t *testing.T) {
 
 func TestANewTokenForAConversationReplacesTheOneBefore(t *testing.T) {
 	c := newClaimTokens(time.Now)
-	first, _, err := c.issue(teamGroup("team", "-5"), where{"free1", "-5", ""})
+	first, _, err := c.issue(teamGroup("team", "-5"), where{"free1", "-5", ""}, "")
 	require.NoError(t, err)
-	second, _, err := c.issue(teamGroup("crew", "-5"), where{"free1", "-5", ""})
+	second, _, err := c.issue(teamGroup("crew", "-5"), where{"free1", "-5", ""}, "")
 	require.NoError(t, err)
 	_, err = c.take("free1", "-5", "carol", false, first)
 	assert.Error(t, err, "the conversation's earlier token, under another name, is gone")
@@ -152,7 +152,7 @@ func TestANewOwnerIsNamedByATokenOnlyTheyComplete(t *testing.T) {
 
 	c, _ := channelNamed(t, a, "team")
 	team.ID, team.Owner = c.ID, "bob"
-	tok, err := a.IssueClaim(ctx, team)
+	tok, err := a.IssueClaim(ctx, team, "")
 	require.NoError(t, err)
 	for _, who := range []string{"alice", "carol"} {
 		_, err := a.Claim(ctx, comm.Claim{Provider: "free1", Conversation: "-5", Subject: who, Token: tok.Token})
@@ -199,7 +199,7 @@ func TestAClaimWhoseClearingFailsLeavesItsChangeForTheNextStart(t *testing.T) {
 	require.NoError(t, putIdentified(ctx, a, team))
 	c, _ := channelNamed(t, a, "team")
 	team.ID, team.Owner = c.ID, "bob"
-	tok, err := a.IssueClaim(ctx, team)
+	tok, err := a.IssueClaim(ctx, team, "")
 	require.NoError(t, err)
 
 	got, err := a.Claim(ctx, comm.Claim{Provider: "free1", Conversation: "-5", Subject: "bob", Token: tok.Token})
@@ -227,7 +227,7 @@ func TestAClaimWhoseClearingFailsLeavesItsChangeForTheNextStart(t *testing.T) {
 	a.ownerChanged = func(config.Channel, string) error { return nil }
 	team.Owner = "carol"
 	a.senders = func(provider, subject string) ([]string, error) { return []string{"4444"}, nil }
-	tok, err = a.IssueClaim(ctx, team)
+	tok, err = a.IssueClaim(ctx, team, "")
 	require.NoError(t, err)
 	_, err = a.Claim(ctx, comm.Claim{Provider: "free1", Conversation: "-5", Subject: "carol", Token: tok.Token})
 	require.NoError(t, err)

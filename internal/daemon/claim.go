@@ -51,6 +51,9 @@ type pendingClaim struct {
 	def     apitypes.ChannelConfigJSON
 	hash    [32]byte
 	expires time.Time
+	// forPerson is the person who asked for the token, "" for the admin: their
+	// claim is redeemed only while the channel is new or still theirs.
+	forPerson string
 }
 
 // claimTokens holds the tokens issued, by channel name: one each, the latest.
@@ -65,10 +68,16 @@ func newClaimTokens(now func() time.Time) *claimTokens {
 	return &claimTokens{now: now, by: map[string]pendingClaim{}}
 }
 
+// errClaimPending refuses a person a token that would replace one issued to
+// someone else and not yet used.
+var errClaimPending = errors.New("a claim for that channel or conversation is already waiting to be posted: try again once it is used or expired")
+
 // issue makes a new token for the channel def defines, at at, replacing any
 // before it for that channel or that conversation, and returns it with its
-// expiry.
-func (c *claimTokens) issue(def apitypes.ChannelConfigJSON, at where) (string, time.Time, error) {
+// expiry. forPerson is the person asking, "" for the admin: the admin replaces
+// any token, a person only their own, so no one can void a claim someone else
+// is waiting on.
+func (c *claimTokens) issue(def apitypes.ChannelConfigJSON, at where, forPerson string) (string, time.Time, error) {
 	b := make([]byte, tokenGroups*tokenGroup)
 	if _, err := rand.Read(b); err != nil {
 		return "", time.Time{}, err
@@ -85,21 +94,21 @@ func (c *claimTokens) issue(def apitypes.ChannelConfigJSON, at where) (string, t
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
-	exp := now.Add(claimTTL)
-	// A personal request cannot cancel another caller's pending claim.
-	if def.AddedBy != "" {
+	replaced := func(n string, p pendingClaim) bool { return n == def.Name || p.at.sameConversation(at) }
+	if forPerson != "" {
 		for n, p := range c.by {
-			if (n == def.Name || p.at.sameConversation(at)) && p.def.AddedBy != def.AddedBy && now.Before(p.expires) {
-				return "", time.Time{}, apitypes.ErrConflict
+			if replaced(n, p) && !now.After(p.expires) && p.forPerson != forPerson {
+				return "", time.Time{}, translated{apitypes.ErrConflict, errClaimPending}
 			}
 		}
 	}
+	exp := now.Add(claimTTL)
 	for n, p := range c.by {
-		if p.at.sameConversation(at) {
+		if replaced(n, p) {
 			delete(c.by, n)
 		}
 	}
-	c.by[def.Name] = pendingClaim{at: at, def: def, hash: sha256.Sum256([]byte(normalToken(token))), expires: exp}
+	c.by[def.Name] = pendingClaim{at: at, def: def, hash: sha256.Sum256([]byte(normalToken(token))), expires: exp, forPerson: forPerson}
 	return token, exp, nil
 }
 
@@ -202,16 +211,17 @@ func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error
 	}
 	var before *config.Channel
 	if err := a.change(func(o config.Orchestrator, m *config.Managed) error {
-		if p.def.AddedBy != "" {
-			if err := personalClaimAllowed(o, m, p.def); err != nil {
-				return err
-			}
-		}
 		if i := slices.IndexFunc(o.Channels, func(x config.Channel) bool { return x.Name == p.def.Name }); i >= 0 {
 			if p.at.open() {
-				return fmt.Errorf("channel %q exists, and an open claim never takes a channel", p.def.Name)
+				return translated{apitypes.ErrConflict, fmt.Errorf("channel %q exists, and an open claim never takes a channel", p.def.Name)}
 			}
 			was := o.Channels[i]
+			if err := ownedBy(o, p.def.Name, p.forPerson); err != nil {
+				// a person's claim moves only a channel still theirs: the
+				// channel may have been given to someone else since the
+				// token was issued
+				return err
+			}
 			before = &was
 			if was.Owner != p.def.Owner && a.pending != nil {
 				if err := a.pending.begin(was, p.def.Owner); err != nil {
@@ -219,10 +229,10 @@ func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error
 				}
 			}
 		}
-		_, _, err := a.put(o, m, p.def)
+		_, _, err := a.put(o, m, p.def, p.forPerson)
 		return err
 	}); err != nil {
-		return "", fmt.Errorf("channel %q could not be written: %w", p.def.Name, err)
+		return "", fmt.Errorf("channel %q could not be written: %w", p.def.Name, forChat(err))
 	}
 	if before != nil && before.Owner != p.def.Owner && a.ownerChanged != nil {
 		if err := a.ownerChanged(*before, p.def.Owner); err != nil {

@@ -1,9 +1,15 @@
-// Package command is pao's own chat commands (ADR-0026): a message whose first
-// word is /pao is read here and never reaches an agent. Each command is an
-// operation the node already offers its operator surface, run through the same
-// checks. Help and dispatch come from one table, so help cannot list a command
-// that does not exist or miss one that does.
-package command
+// Package chatapi is pao's chat commands (ADR-0026), the third thin surface
+// beside the admin API and the user API (#1143): a message whose first word is
+// /pao is read here and never reaches an agent. It only parses a command,
+// calls the feature it names for whoever sent it, and words the reply. It
+// holds no feature logic and no access check: each feature decides what its
+// caller reaches, so a person in chat gets what the user surface gives them
+// and the admin what the admin surface gives. The one exception is where a
+// command came from, which only chat knows: a person answers a gate question
+// on their permission channel alone (ADR-0160). Help and dispatch come from one
+// table, so help cannot list a command that does not exist or miss one that
+// does.
+package chatapi
 
 import (
 	"context"
@@ -20,7 +26,8 @@ import (
 // Prefix is the first word of a command.
 const Prefix = "/pao"
 
-// Ops is what the commands do: the operator surface's own operations.
+// Ops is what the commands do: the features the other surfaces call, each
+// deciding what its caller reaches. Features implements it.
 type Ops interface {
 	// SetStream binds the agent's output to channel at level; an empty channel
 	// clears the binding.
@@ -68,6 +75,62 @@ type Ops interface {
 	// caller may not address, and one with no browser to show, are both a
 	// refusal that says nothing about which.
 	BrowserLink(ctx context.Context, by By, agent string) (BrowserLink, error)
+	// Tags lists the tags the caller holds: every tag for the admin and for a
+	// person who is an admin, a person's own for any other person (ADR-0068
+	// point 3).
+	Tags(ctx context.Context, by By) ([]Tag, error)
+	// Profiles lists the profiles the caller may launch an agent from.
+	Profiles(ctx context.Context, by By) ([]Profile, error)
+	// Channels lists the channels the caller manages: every one for the
+	// admin, a person's own for a person.
+	Channels(ctx context.Context, by By) ([]Channel, error)
+	// ClaimChannel gives a token that defines c once its owner posts it in
+	// c's conversation (ADR-0083): a new channel, or one moved. A person
+	// claims only for themselves.
+	ClaimChannel(ctx context.Context, by By, c Channel) (Claim, error)
+	// RemoveChannel removes a channel the caller manages.
+	RemoveChannel(ctx context.Context, by By, name string) error
+	// Control starts, stops, restarts or collects an agent the caller
+	// controls, or reads one of the caller's harvests (action "harvest", name
+	// the harvest's id, path a file in it or empty for its summary)
+	// (ADR-0160).
+	Control(ctx context.Context, by By, action, name, path string) (Result, error)
+}
+
+// Tag is a tag as /pao tags lists it.
+type Tag struct {
+	Name string
+	// Registered is whether the node's tag registry defines it.
+	Registered bool
+	// Carried is whether an agent carries it.
+	Carried bool
+}
+
+// Profile is a profile as /pao profiles lists it.
+type Profile struct {
+	Name        string
+	Description string
+	Backend     string
+	Model       string
+}
+
+// Channel is a channel pao manages as the channel commands show it.
+type Channel struct {
+	Name     string
+	Provider string
+	Owner    string
+	// Target is the one conversation it is: "private", a group's id, or
+	// "<group id>/<topic id>".
+	Target string
+	// Applied is whether the running node uses it as it is; false until pao
+	// next starts.
+	Applied bool
+}
+
+// Claim is a token to post in a channel's conversation as /claim <token>.
+type Claim struct {
+	Token   string
+	Expires time.Time
 }
 
 // AgentMode is an agent's permission mode as /pao mode shows it.
@@ -172,18 +235,19 @@ type Result struct {
 	Private bool
 }
 
-// who is who may run a command.
+// who is who help lists a command to. It decides nothing: every command is
+// run for whoever sends it, and the feature it calls refuses what the caller
+// may not do (#1143). It only keeps help to what would not be refused.
 type who int
 
 const (
-	// whoAnyone may run it: it reaches only what the caller reaches.
+	// whoAnyone is listed to everyone: each feature gives the caller only what
+	// is theirs.
 	whoAnyone who = iota
-	// whoOwner is a channel's steering: the operator, or a person who owns a
-	// channel, and each operation checks the channel it names (ADR-0128
-	// point 2).
+	// whoOwner is a channel's steering, listed to the admin and to a person who
+	// owns a channel (ADR-0128 point 2).
 	whoOwner
-	// whoOperator is for menus and administration: the
-	// operator's alone (ADR-0046 points 3 to 5).
+	// whoOperator is node policy, listed to the admin alone.
 	whoOperator
 )
 
@@ -196,9 +260,8 @@ type spec struct {
 	run   func(ctx context.Context, ops Ops, c Caller, args []string, rest string) (Result, bool)
 }
 
-// may reports whether c may run s. A command c may not run is answered as one
-// that does not exist (ADR-0012 point 4).
-func (s spec) may(c Caller) bool {
+// listed reports whether help lists s to c.
+func (s spec) listed(c Caller) bool {
 	switch s.who {
 	case whoOwner:
 		return c.Operator || c.OwnsAChannel
@@ -213,27 +276,29 @@ var table = []spec{
 	{word: "help", about: "show the commands you may run"}, // run by Run itself: help reads the table
 	{word: "agent", args: "<name> <message>", about: "send a message to an agent (short form: /pao <name> <message>)", run: runAgent},
 	{word: "tag", args: "<tag> <message>", about: "send a message to every agent with a tag", run: runTag},
-	{word: "profiles", about: "list your launch profiles and tags", who: whoAnyone, run: runPersonal},
-	{word: "channels", args: "[add|set <name> <provider> <target> | remove <name>]", about: "manage channels you added", who: whoAnyone, run: runChannels},
-	{word: "agents", about: "list your agents, with their visible tags and whether each is running", who: whoAnyone, run: runAgents},
+	{word: "agents", about: "list your agents, with their tags and whether each is running", run: runAgents},
 	{word: "stream", args: "<agent> [channel] [level] | <agent> --clear", about: "send an agent's output to one channel (this one if none is named), at a level; --clear sends it to every channel again", who: whoOwner, run: runStream},
 	{word: "bind", args: "<agent> <destination> [stderr] [level|log] [prefix]", about: "make a destination (group:<name>, private:<subject>, channel:local) follow an agent's output, or with stderr its gate questions and notices", who: whoOwner, run: runBind},
 	{word: "unbind", args: "<agent> <destination> [stderr]", about: "remove a binding set with bind", who: whoOwner, run: runUnbind},
 	{word: "bindings", args: "[agent]", about: "list the standing bindings, and where each was set", who: whoOwner, run: runBindings},
-	{word: "spawn", args: "<profile> [name] [--tag <tag>...] [--take-over] [--seed <harvest|latest>]", about: "start an agent on this channel; operator-only flags: --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the profile's, or its latest; you are told when it is ready", who: whoAnyone, run: runSpawn},
+	{word: "spawn", args: "<profile> [name] [--tag <tag>...] [--take-over] [--seed <harvest|latest>]", about: "start an agent from a profile that answers on this channel; --take-over takes the channel from its agent until the new one ends; --seed makes its working directory from a harvest of the profile's, or its latest; you are told when it is ready", run: runSpawn},
 	{word: "start", args: "<agent>", about: "start a stopped agent", run: control("start")},
 	{word: "stop", args: "<agent>", about: "stop an agent", run: control("stop")},
 	{word: "restart", args: "<agent>", about: "restart an agent", run: control("restart")},
-	{word: "collect", args: "<agent>", about: "collect a stopped agent", run: control("collect")},
-	{word: "harvest", args: "<id> [path]", about: "show a harvest or read a file", run: control("harvest")},
-	{word: "kill", args: "<agent> [--no-collect]", about: "harvest an agent's outputs, then remove it; --no-collect removes it with nothing kept", who: whoAnyone, run: runKill},
-	{word: "mode", args: "<agent> [ask|auto|skip|plan]", about: "show an agent's permission mode or set it for the next action onward. A deny or ask rule comes first. Every mode asks about red. For remaining actions, ask prompts you, auto runs green and asks about yellow, skip runs green and yellow, and plan runs only reads", who: whoAnyone, run: runMode},
+	{word: "collect", args: "<agent>", about: "collect a stopped agent's work without ending it", run: control("collect")},
+	{word: "harvest", args: "<id> [path]", about: "show one of your harvests, or send you a file from it", run: control("harvest")},
+	{word: "kill", args: "<agent> [--no-collect]", about: "harvest an agent's outputs, then remove it; --no-collect removes it with nothing kept", run: runKill},
+	{word: "mode", args: "<agent> [ask|auto|skip|plan]", about: "show an agent's permission mode or set it for the next action onward. A deny or ask rule comes first. Every mode asks about red. For remaining actions, ask prompts you, auto runs green and asks about yellow, skip runs green and yellow, and plan runs only reads", run: runMode},
 	{word: "file", args: "<agent> <path>", about: "send you a file from an agent's working directory", run: runFile},
-	{word: "browser", args: "<agent>", about: "send you, privately, a fresh link to an agent's browser view: whoever has it sees and drives that browser until it expires", who: whoAnyone, run: runBrowser},
+	{word: "browser", args: "<agent>", about: "send you, privately, a fresh link to an agent's browser view: whoever has it sees and drives that browser until it expires", run: runBrowser},
 	{word: "view", args: "<agent> pause|resume", about: "hold an agent's output back, or send what was held and let it through again", who: whoOwner, run: runView},
-	{word: "allow", args: "<question>", about: "allow what a gate question asks, once", who: whoAnyone, run: decide("allow")},
-	{word: "always", args: "<question> [any]", about: "allow what a gate question asks, and remember it: exactly this, or with any for a command with any arguments", who: whoAnyone, run: decide("always")},
-	{word: "deny", args: "<question> [reason]", about: "deny what a gate question asks", who: whoAnyone, run: decide("deny")},
+	{word: "allow", args: "<question>", about: "allow what a gate question asks, once", run: decide("allow")},
+	{word: "always", args: "<question> [any]", about: "allow what a gate question asks, and remember it: exactly this, or with any for a command with any arguments", run: decide("always")},
+	{word: "deny", args: "<question> [reason]", about: "deny what a gate question asks", run: decide("deny")},
+	{word: "tags", about: "list the tags you hold, which you may launch an agent with", run: runTags},
+	{word: "profiles", about: "list the profiles you may launch an agent from", run: runProfiles},
+	{word: "channels", about: "list the channels you manage, with each one's owner and conversation", run: runChannels},
+	{word: "channel", args: "add <name> <provider> <target> [owner] | remove <name>", about: "add a channel, or move one you manage to another conversation: target is private, a group's id, or <group id>/<topic id>; you are sent a token for the owner to post there as /claim <token>. remove removes a channel you manage", run: runChannel},
 	{word: "choose", args: "<question> <option>|leave|stop", about: "answer a menu an agent waits on: send the keys of an option by its number, send nothing, or stop the agent", who: whoOperator, run: runChoose},
 }
 
@@ -263,9 +328,9 @@ func lookup(word string) (spec, bool) {
 	return spec{}, false
 }
 
-// Run reads and runs one command. It never fails: what goes wrong is the reply. A
-// command the caller may not run is answered as one that does not exist, so the
-// answer does not reveal what exists (ADR-0026 point 3).
+// Run reads and runs one command for c. It never fails: what goes wrong is the
+// reply. It checks nothing of who c is: the feature a command calls refuses
+// what c may not do, in its own words.
 func Run(ctx context.Context, ops Ops, c Caller, text string) Result {
 	text = strings.TrimSpace(text)
 	_, rest, _ := strings.Cut(text, " ")
@@ -280,9 +345,6 @@ func Run(ctx context.Context, ops Ops, c Caller, text string) Result {
 			return Result{Reply: fmt.Sprintf("unknown command %q.\n%s", word, Help(c))}
 		}
 		return address(core.ByName, word, rest)
-	}
-	if !s.may(c) {
-		return Result{Reply: fmt.Sprintf("unknown command %q.\n%s", word, Help(c))}
 	}
 	args := strings.Fields(rest)
 	if s.run == nil {
@@ -316,12 +378,13 @@ func usage(s spec) string {
 	return u
 }
 
-// Help lists the commands the caller may run (ADR-0026 point 6).
+// Help lists the commands the caller may run (ADR-0026 point 6): those whose
+// feature would not refuse them outright.
 func Help(c Caller) string {
 	var b strings.Builder
 	b.WriteString("pao commands:")
 	for _, s := range table {
-		if !s.may(c) {
+		if !s.listed(c) {
 			continue
 		}
 		fmt.Fprintf(&b, "\n%s: %s", usage(s), s.about)
@@ -355,10 +418,10 @@ func runAgents(ctx context.Context, ops Ops, c Caller, args []string, _ string) 
 	}
 	agents, err := ops.Agents(ctx, c.By)
 	if err != nil {
-		return Result{Reply: err.Error()}, true
+		return Result{Reply: err.Error(), Private: true}, true
 	}
 	if len(agents) == 0 {
-		return Result{Reply: "no agents you may reach"}, true
+		return Result{Reply: "no agents you may reach", Private: true}, true
 	}
 	agents = slices.Clone(agents)
 	slices.SortFunc(agents, func(a, b Agent) int { return strings.Compare(a.Name, b.Name) })
@@ -373,7 +436,7 @@ func runAgents(ctx context.Context, ops Ops, c Caller, args []string, _ string) 
 			fmt.Fprintf(&b, "; tags %s", strings.Join(a.Tags, ", "))
 		}
 	}
-	return Result{Reply: b.String()}, true
+	return Result{Reply: b.String(), Private: true}, true
 }
 
 func runStream(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
@@ -461,6 +524,8 @@ func decide(decision string) func(context.Context, Ops, Caller, []string, string
 			return Result{}, false
 		}
 		_, reason := cut(rest)
+		// where the answer comes from is chat's to check: the gate decides
+		// whose question it is
 		if !c.Operator && (!c.PermissionChannel || c.Person == "") {
 			return Result{Reply: "answer on your permission channel"}, true
 		}
@@ -543,30 +608,23 @@ func spawned(profile, name string, err error) string {
 	}
 }
 
-// noCollect is the word that ends an agent without harvesting it (ADR-0092).
-const noCollect = "--no-collect"
-
-type controller interface {
-	Control(context.Context, By, string, string, string) (Result, error)
-}
-
+// control runs a lifecycle action, or reads a harvest, through Ops.Control.
 func control(action string) func(context.Context, Ops, Caller, []string, string) (Result, bool) {
 	return func(ctx context.Context, ops Ops, c Caller, args []string, rest string) (Result, bool) {
 		if len(args) == 0 || (action != "harvest" && len(args) != 1) {
 			return Result{}, false
 		}
-		api, ok := ops.(controller)
-		if !ok {
-			return Result{Reply: "agent control unavailable"}, true
-		}
 		_, path := cut(rest)
-		result, err := api.Control(ctx, c.By, action, args[0], strings.TrimSpace(path))
+		result, err := ops.Control(ctx, c.By, action, args[0], strings.TrimSpace(path))
 		if err != nil {
 			return Result{Reply: err.Error()}, true
 		}
 		return result, true
 	}
 }
+
+// noCollect is the word that ends an agent without harvesting it (ADR-0092).
+const noCollect = "--no-collect"
 
 func runKill(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
 	if len(args) < 1 || len(args) > 2 || (len(args) == 2 && args[1] != noCollect) {
@@ -749,23 +807,106 @@ func isNumber(s string) bool {
 	return err == nil
 }
 
-func runPersonal(_ context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
-	if len(args) != 0 {
+func runTags(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
+	if len(args) > 0 {
 		return Result{}, false
 	}
-	p, ok := ops.(interface{ PersonalProfiles(By) string })
-	if !ok {
-		return Result{Reply: "profiles unavailable"}, true
+	tags, err := ops.Tags(ctx, c.By)
+	if err != nil {
+		return Result{Reply: err.Error(), Private: true}, true
 	}
-	return Result{Reply: p.PersonalProfiles(c.By)}, true
+	if len(tags) == 0 {
+		return Result{Reply: "you hold no tags", Private: true}, true
+	}
+	var b strings.Builder
+	b.WriteString("tags you hold:")
+	for _, t := range tags {
+		b.WriteString("\n" + t.Name)
+		switch {
+		case !t.Registered:
+			b.WriteString(": not defined on this node")
+		case t.Carried:
+			b.WriteString(": carried by an agent")
+		}
+	}
+	return Result{Reply: b.String(), Private: true}, true
+}
+
+func runProfiles(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
+	if len(args) > 0 {
+		return Result{}, false
+	}
+	ps, err := ops.Profiles(ctx, c.By)
+	if err != nil {
+		return Result{Reply: err.Error(), Private: true}, true
+	}
+	if len(ps) == 0 {
+		return Result{Reply: "no profiles you may launch an agent from", Private: true}, true
+	}
+	var b strings.Builder
+	b.WriteString("profiles you may launch an agent from:")
+	for _, p := range ps {
+		fmt.Fprintf(&b, "\n%s: %s", p.Name, p.Backend)
+		if p.Model != "" {
+			fmt.Fprintf(&b, ", %s", p.Model)
+		}
+		if p.Description != "" {
+			fmt.Fprintf(&b, "; %s", p.Description)
+		}
+	}
+	return Result{Reply: b.String(), Private: true}, true
 }
 
 func runChannels(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
-	p, ok := ops.(interface {
-		PersonalChannels(context.Context, By, []string) string
-	})
-	if !ok {
-		return Result{Reply: "channels unavailable"}, true
+	if len(args) > 0 {
+		return Result{}, false
 	}
-	return Result{Reply: p.PersonalChannels(ctx, c.By, args)}, true
+	cs, err := ops.Channels(ctx, c.By)
+	if err != nil {
+		return Result{Reply: err.Error(), Private: true}, true
+	}
+	if len(cs) == 0 {
+		return Result{Reply: "no channels you manage", Private: true}, true
+	}
+	var b strings.Builder
+	b.WriteString("channels you manage:")
+	for _, ch := range cs {
+		fmt.Fprintf(&b, "\n%s: %s's, %s on %s", ch.Name, ch.Owner, ch.Target, ch.Provider)
+		if !ch.Applied {
+			b.WriteString("; applied when pao next starts")
+		}
+	}
+	return Result{Reply: b.String(), Private: true}, true
+}
+
+// runChannel reads /pao channel add <name> <provider> <target> [owner] and
+// /pao channel remove <name>. A claim's token goes to the caller alone: who
+// posts it in the conversation defines the channel there.
+func runChannel(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
+	switch {
+	case len(args) == 2 && args[0] == "remove":
+		if err := ops.RemoveChannel(ctx, c.By, args[1]); err != nil {
+			return Result{Reply: err.Error(), Private: true}, true
+		}
+		return Result{Reply: fmt.Sprintf("channel %s is removed; pao stops serving it when it next starts", args[1]), Private: true}, true
+	case (len(args) == 4 || len(args) == 5) && args[0] == "add":
+		ch := Channel{Name: args[1], Provider: args[2], Target: args[3]}
+		if len(args) == 5 {
+			ch.Owner = args[4]
+		}
+		cl, err := ops.ClaimChannel(ctx, c.By, ch)
+		if err != nil {
+			return Result{Reply: err.Error(), Private: true}, true
+		}
+		who := ch.Owner + " posts"
+		switch {
+		case ch.Owner == "" && c.Operator:
+			who = "whoever will own it posts"
+		case ch.Owner == "" || ch.Owner == c.Person:
+			who = "post"
+		}
+		return Result{Reply: fmt.Sprintf("to define channel %s, %s this in its conversation before %s UTC:\n/claim %s",
+			ch.Name, who, cl.Expires.UTC().Format("2006-01-02 15:04"), cl.Token), Private: true}, true
+	}
+	return Result{}, false
 }
