@@ -1061,3 +1061,13 @@ func TestTheFleetMarksATasksOneOff(t *testing.T) {
 	}
 	assert.Equal(t, map[string]bool{"job": true, "temp": false}, oneOff)
 }
+
+func TestOneOffResultReportsKeptWorkdir(t *testing.T) {
+	res := temp.KillResult{WorkdirKept: true}
+	res.Harvest.ID = "h-1"
+	assert.Equal(t, task.OneOffResult{Harvest: "h-1", WorkdirReason: "the harvest was incomplete"}, oneOffResult(res))
+	res.Harvest.Complete = true
+	assert.Equal(t, "removal failed", oneOffResult(res).WorkdirReason)
+	res.WorkdirKept = false
+	assert.Empty(t, oneOffResult(res).WorkdirReason)
+}

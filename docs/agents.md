@@ -249,6 +249,8 @@ Choose `workdir.files` with relative paths, or `workdir.git` with a URL and opti
 
 **Moving a former-workflow profile.** `pao config migrate-workflows <config>` plans, and with `--apply` does, the reduction of each profile that carries instructions text, tools beyond `Bash` and `Read`, or a sandbox mode: its instructions become a skill, its extra tools and sandbox a tag, and the profile a basic one shared with every other of the same backend, model and account. Triggers and tasks still to run are pointed at the basic profile with the tag added. See the [command](cli.md#reducing-profiles-to-provider-model-pairs). Mounts were never on a profile: they stay on tags.
 
+On **Agents**, **Kept working directories** lists files that remain after an agent ends. **Harvest incomplete** means some files may be missing from the harvest. **Removal failed** means pao could not delete the directory. Save any files you need before choosing **End without collect**. **End and harvest** retries collection. The operator’s `/temp/left` response identifies these entries by `reason` (`kept-harvest-incomplete` or `kept-removal-failed`). **Left by a restart** lists the other entries.
+
 ### Continuing a harvest
 
 Use `pao harvests list --profile researcher` to inspect the lineage. Run `pao spawn researcher --tag reports --seed latest` to continue its newest complete, readable local harvest. Use a harvest ID in place of `latest` to pin a specific run. Only files carry over. The selected profile supplies the runtime, and the launch tags replace all prior tags.

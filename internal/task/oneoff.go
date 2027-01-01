@@ -26,6 +26,14 @@ type Profile struct {
 	Checkouts bool
 }
 
+// OneOffResult records cleanup outcomes independently of task success.
+type OneOffResult struct {
+	Harvest       string
+	Gone          bool
+	TranscriptErr error
+	WorkdirReason string
+}
+
 // OneOffs spawns and kills the agents pao starts for tasks
 // (ADR-0036 point 1). Both act for the task's owner as requester, so the
 // access matrix and the gate judge them as they would the owner's own spawn or
@@ -41,11 +49,11 @@ type OneOffs interface {
 	// Only the explicitly requested task tags are passed to the launch.
 	Spawn(ctx context.Context, owner access.Subject, profile, secret, checkout, channel string, tags []string, starting func(string)) (core.Profile, error)
 	// Kill tears agent down, harvesting first, and returns the harvest's id.
-	// gone says there was no such agent to kill.
+	// Gone says there was no such agent to kill.
 	// A non-empty transcript is the path of the agent's transcript, kept with
-	// the harvest for audit (#618). kept is why that copy failed, nil when it
+	// the harvest for audit (#618). TranscriptErr is why that copy failed, nil when it
 	// was made or not asked for; a failed copy does not fail the kill.
-	Kill(ctx context.Context, owner access.Subject, agent, transcript string) (harvest string, gone bool, kept, err error)
+	Kill(ctx context.Context, owner access.Subject, agent, transcript string) (OneOffResult, error)
 	// Forget removes a killed agent's transcript and confirms it is gone. A
 	// transcript it cannot find, or cannot remove, is an error.
 	Forget(agent, transcript string) error
@@ -313,7 +321,7 @@ func (d *Dispatcher) injected(secret string) (string, []string, bool) {
 
 // kill tears down a one-off that never took its task, logging a failure.
 func (d *Dispatcher) kill(ctx context.Context, owner access.Subject, name string) {
-	if _, _, _, err := d.OneOffs.Kill(ctx, owner, name, ""); err != nil {
+	if _, err := d.OneOffs.Kill(ctx, owner, name, ""); err != nil {
 		slog.Warn("dispatch: could not kill a one-off that took no task", "agent", name, "error", err)
 	}
 }
@@ -337,7 +345,7 @@ func (d *Dispatcher) remove(ctx context.Context, id string) {
 	if t.Attachments.Secret == "" {
 		keep = t.Transcript
 	}
-	harvest, gone, kept, err := d.OneOffs.Kill(ctx, owner, t.Assignee, keep)
+	result, err := d.OneOffs.Kill(ctx, owner, t.Assignee, keep)
 	if err != nil {
 		d.mu.Lock()
 		d.retryAt[id] = d.Svc.now().Add(retryRemoval)
@@ -345,12 +353,15 @@ func (d *Dispatcher) remove(ctx context.Context, id string) {
 		d.note(id, fmt.Sprintf("one-off %s could not be removed: %v", t.Assignee, err))
 		return
 	}
-	text := fmt.Sprintf("one-off %s removed; its outputs are in harvest %s", t.Assignee, harvest)
-	if gone {
+	text := fmt.Sprintf("one-off %s removed; its outputs are in harvest %s", t.Assignee, result.Harvest)
+	if result.WorkdirReason != "" {
+		text += "; its workdir was kept because " + result.WorkdirReason
+	}
+	if result.Gone {
 		text = fmt.Sprintf("one-off %s was already gone", t.Assignee)
 	} else if keep != "" {
-		if kept != nil {
-			text += fmt.Sprintf("; its transcript could NOT be kept for audit: %v", kept)
+		if result.TranscriptErr != nil {
+			text += fmt.Sprintf("; its transcript could NOT be kept for audit: %v", result.TranscriptErr)
 		} else {
 			text += "; its transcript is kept with it for audit"
 		}

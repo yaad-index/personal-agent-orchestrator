@@ -445,7 +445,7 @@ func oneOffName(profile string) (string, error) {
 	return profile + "-" + hex.EncodeToString(b[:]), nil
 }
 
-func (o taskOneOffs) Kill(ctx context.Context, owner access.Subject, agent, transcript string) (string, bool, error, error) {
+func (o taskOneOffs) Kill(ctx context.Context, owner access.Subject, agent, transcript string) (task.OneOffResult, error) {
 	// The harvest goes in the task's log, so no one else is told of it.
 	if owner.Kind == access.KindPerson {
 		owner = access.Operator
@@ -453,13 +453,24 @@ func (o taskOneOffs) Kill(ctx context.Context, owner access.Subject, agent, tran
 	res, err := o.mgr.Kill(ctx, temp.KillRequest{Name: agent, Requester: owner, NoReport: true, Transcript: transcript})
 	if errors.Is(err, temp.ErrNotFound) {
 		if _, ok := o.mgr.Registry.TempOf(agent); !ok {
-			return "", true, nil, nil
+			return task.OneOffResult{Gone: true}, nil
 		}
 	}
 	if err != nil {
-		return "", false, nil, err
+		return task.OneOffResult{}, err
 	}
-	return res.Harvest.ID, false, res.TranscriptErr, nil
+	return oneOffResult(res), nil
+}
+
+func oneOffResult(res temp.KillResult) task.OneOffResult {
+	out := task.OneOffResult{Harvest: res.Harvest.ID, TranscriptErr: res.TranscriptErr}
+	switch res.KeptReason() {
+	case temp.ReasonIncomplete:
+		out.WorkdirReason = "the harvest was incomplete"
+	case temp.ReasonRemovalFailed:
+		out.WorkdirReason = "removal failed"
+	}
+	return out
 }
 
 // taskLiveness says an assignee has gone quiet when

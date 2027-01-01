@@ -2,16 +2,19 @@ package temp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/harvest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/statefile"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
 )
 
@@ -74,19 +77,22 @@ func (m *Manager) reclaimHarvest(ctx context.Context, name string) (harvest.Mani
 	rec, _ := m.Book.get(name)
 	manifest, err := m.Harvests.Harvest(ctx, name, rec.Info.Profile, harvest.Origin{Seed: rec.Info.Seed, Fresh: rec.Info.Fresh, Checkout: rec.Info.Checkout}, rec.Profile.Tags, dir, access.Operator)
 	if err != nil {
-		return harvest.Manifest{}, false, fmt.Errorf("harvest the workdir %s left by a restart (it is kept): %w", dir, err)
+		return harvest.Manifest{}, false, fmt.Errorf("harvest the workdir %s (it is kept): %w", dir, err)
 	}
 	// Its session is gone and its workdir harvested: its temp folder, never
 	// harvested, is not kept with the workdir (#1153).
 	m.removeTemp(name)
 	if !manifest.Complete {
-		return manifest, false, fmt.Errorf("%w: the workdir %s left by a restart was harvested only in part, as harvest %s, so it is kept; move it away to spawn the name again", workdir.ErrExists, dir, manifest.ID)
+		m.recordKept(name, ReasonIncomplete)
+		return manifest, false, fmt.Errorf("%w: the workdir %s was harvested only in part, as harvest %s, so it is kept; move it away to spawn the name again", workdir.ErrExists, dir, manifest.ID)
 	}
 	if err := m.Workdirs.Remove(name); err != nil {
+		m.recordKept(name, ReasonRemovalFailed)
 		return manifest, false, fmt.Errorf("harvested as %s, but the workdir %s could not be removed: %w", manifest.ID, dir, err)
 	}
+	m.recordKept(name, "")
 	m.forget(name)
-	slog.Info("an agent's workdir left by a restart was harvested and removed", "agent", name, "harvest", manifest.ID)
+	slog.Info("an agent's workdir was harvested and removed", "agent", name, "harvest", manifest.ID)
 	return manifest, true, nil
 }
 
@@ -131,6 +137,7 @@ func (m *Manager) killOrphan(ctx context.Context, name string, noCollect bool) (
 		} else {
 			m.forget(name)
 		}
+		m.recordKept(name, res.KeptReason())
 		return res, nil
 	}
 	manifest, done, err := m.reclaimHarvest(ctx, name)
@@ -197,7 +204,7 @@ func (m *Manager) ReclaimOrphans(ctx context.Context) {
 		case errors.Is(err, ErrSessionLives):
 			// left as ADR-0084 point 1 leaves it, while its session runs
 		case err != nil:
-			slog.Warn("an agent's workdir left by a restart was kept", "agent", e.Name(), "error", err)
+			slog.Warn("an agent's workdir was kept", "agent", e.Name(), "error", err)
 		}
 	}
 	m.sweepTemps(ctx)
@@ -309,14 +316,74 @@ func (m *Manager) Rebind() {
 	}
 }
 
-// Left is an agent a restart left behind: its workdir, and whether its
-// session still runs.
+// Keep the marker beside the workdir, outside the agent's files and harvest.
+func (m *Manager) keptPath(name string) string {
+	return filepath.Join(m.Workdirs.Root, ".kept-"+name)
+}
+
+// Reasons for a kept workdir in the operator listing.
+const (
+	ReasonIncomplete    = "kept-harvest-incomplete"
+	ReasonRemovalFailed = "kept-removal-failed"
+)
+
+// KeptReason reports why the agent's workdir remains, if it does.
+func (r KillResult) KeptReason() string {
+	if !r.WorkdirKept {
+		return ""
+	}
+	if !r.NotCollected && !r.Harvest.Complete {
+		return ReasonIncomplete
+	}
+	return ReasonRemovalFailed
+}
+
+func (m *Manager) recordKept(name, reason string) {
+	if !namePattern.MatchString(name) {
+		return
+	}
+	path := m.keptPath(name)
+	var err error
+	if reason == "" {
+		err = os.Remove(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+	} else {
+		err = statefile.Write(path, reason)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err == nil {
+		delete(m.unsavedKept, name)
+	} else {
+		if m.unsavedKept == nil {
+			m.unsavedKept = make(map[string]string)
+		}
+		m.unsavedKept[name] = reason
+		slog.Warn("could not update workdir status", "agent", name, "error", err)
+	}
+}
+
+func (m *Manager) keptReason(name string) string {
+	m.mu.Lock()
+	reason, ok := m.unsavedKept[name]
+	m.mu.Unlock()
+	if ok {
+		return reason
+	}
+	data, err := os.ReadFile(m.keptPath(name))
+	if err == nil && json.Unmarshal(data, &reason) == nil && (reason == ReasonIncomplete || reason == ReasonRemovalFailed) {
+		return reason
+	}
+	return ""
+}
+
+// Left describes a kept workdir or an agent left by a restart.
 type Left struct {
 	Name    string
 	Running bool
-	// Reason says why the session was not taken back: ReasonNoRecord, or
-	// ReasonNotVerified. Empty for a workdir whose session is gone.
-	Reason string
+	Reason  string
 }
 
 // Why a session was left, as the operator reads it.
@@ -329,7 +396,7 @@ const (
 	ReasonNotVerified = "not-verified"
 )
 
-// Left lists the agents a restart left behind, by name, for the
+// Left lists kept workdirs and agents a restart left behind, by name, for the
 // operator to end (ADR-0084).
 func (m *Manager) Left(ctx context.Context) ([]Left, error) {
 	entries, err := os.ReadDir(m.Workdirs.Root)
@@ -354,6 +421,8 @@ func (m *Manager) Left(ctx context.Context) ([]Left, error) {
 		l := Left{Name: e.Name(), Running: running}
 		if running {
 			l.Reason = ReasonNoRecord
+		} else {
+			l.Reason = m.keptReason(e.Name())
 		}
 		out = append(out, l)
 	}

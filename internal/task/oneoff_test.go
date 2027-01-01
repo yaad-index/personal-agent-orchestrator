@@ -29,6 +29,7 @@ type fakeOneOffs struct {
 	gone      bool
 	forgot    []string
 	retained  []string
+	reason    string
 	keepErr   error // why the copy of a transcript failed
 	forgetErr error
 	block     chan struct{}
@@ -80,17 +81,17 @@ func (f *fakeOneOffs) Forget(agent, transcript string) error {
 	f.forgot = append(f.forgot, agent+" "+transcript)
 	return f.forgetErr
 }
-func (f *fakeOneOffs) Kill(_ context.Context, owner access.Subject, agent, transcript string) (string, bool, error, error) {
+func (f *fakeOneOffs) Kill(_ context.Context, owner access.Subject, agent, transcript string) (OneOffResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if transcript != "" {
 		f.retained = append(f.retained, transcript)
 	}
 	if f.killErr != nil {
-		return "", false, nil, f.killErr
+		return OneOffResult{}, f.killErr
 	}
 	f.killed = append(f.killed, owner.String()+" "+agent)
-	return "h-1", f.gone, f.keepErr, nil
+	return OneOffResult{Harvest: "h-1", Gone: f.gone, TranscriptErr: f.keepErr, WorkdirReason: f.reason}, nil
 }
 func (f *fakeOneOffs) snapshot() ([]string, []string) {
 	f.mu.Lock()
@@ -288,7 +289,7 @@ func TestAOneOffThatCannotBeToldIsKilledAndTheTaskOpenAgain(t *testing.T) {
 
 func TestAOneOffWhoseTranscriptCouldNotBeKeptSaysSo(t *testing.T) {
 	fleet := &fakeFleet{}
-	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, keepErr: errors.New("no such file")}
+	o := &fakeOneOffs{profiles: []Profile{{Name: "writer", Account: "sub"}}, reason: "the harvest was incomplete", keepErr: errors.New("no such file")}
 	g := opGrants("r")
 	g["agent:boss"] = []access.Grant{tagGrant("agent:boss", "r")}
 	d, s := oneOffDispatcher(t, g, fleet, headroomOf{"sub": true}, o)
@@ -298,7 +299,7 @@ func TestAOneOffWhoseTranscriptCouldNotBeKeptSaysSo(t *testing.T) {
 	require.NoError(t, err)
 	passUntil(t, d, func() bool { return get(t, s, tk.ID).Removed })
 	got := get(t, s, tk.ID)
-	assert.Equal(t, "one-off writer-a removed; its outputs are in harvest h-1; its transcript could NOT be kept for audit: no such file", got.Log[len(got.Log)-1].Text)
+	assert.Equal(t, "one-off writer-a removed; its outputs are in harvest h-1; its workdir was kept because the harvest was incomplete; its transcript could NOT be kept for audit: no such file", got.Log[len(got.Log)-1].Text)
 }
 
 func TestAOneOffIsKilledWhenItsTaskIsOverAndTheHarvestNoted(t *testing.T) {
@@ -944,7 +945,7 @@ func (r *registeredOneOffs) Spawn(ctx context.Context, owner access.Subject, pro
 	return p, err
 }
 
-func (r *registeredOneOffs) Kill(ctx context.Context, owner access.Subject, agent, transcript string) (string, bool, error, error) {
+func (r *registeredOneOffs) Kill(ctx context.Context, owner access.Subject, agent, transcript string) (OneOffResult, error) {
 	close(r.killing)
 	<-r.kill
 	r.fleet.mu.Lock()
