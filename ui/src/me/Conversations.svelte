@@ -1,21 +1,15 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { conversations as loadConversations, APIError, type Conversation } from "../lib/userApi";
+  import { onMount, untrack } from "svelte";
+  import { Board } from "../lib/me.svelte";
+  import { conversations as loadConversations, type Conversation } from "../lib/userApi";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
 
-  let list: Conversation[] = $state([]);
-  let loaded = $state(false);
-  let error = $state("");
+  // the session's own: a late answer after a sign-out reaches no one
+  const board = new Board<Conversation>(loadConversations, untrack(() => onLost));
 
-  onMount(async () => {
-    try {
-      list = await loadConversations();
-      loaded = true;
-    } catch (err) {
-      onLost(err);
-      error = err instanceof APIError ? err.message : "The node did not answer.";
-    }
+  onMount(() => {
+    board.refresh();
   });
 </script>
 
@@ -24,10 +18,10 @@
     <h1 class="text-2xl font-bold tracking-tight">Your conversations</h1>
     <p class="mt-1 max-w-2xl opacity-70">The chat channels you added and still own. Add and remove them in chat with <code>/pao channels</code>.</p>
   </div>
-  {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
-  {#if loaded && list.length === 0}<p class="opacity-70">You have added no channels.</p>{/if}
+  {#if board.stale}<div class="d-alert d-alert-error d-alert-soft" role="alert">{board.stale}</div>{/if}
+  {#if board.loaded && board.list.length === 0}<p class="opacity-70">You have added no channels.</p>{/if}
   <ul class="flex flex-col gap-2">
-    {#each list as c (c.name)}
+    {#each board.list as c (c.name)}
       <li class="d-card d-card-border bg-base-100">
         <div class="d-card-body flex-row flex-wrap items-center gap-2 p-3">
           <span class="font-semibold">{c.name}</span>

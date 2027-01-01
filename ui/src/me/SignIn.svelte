@@ -1,6 +1,7 @@
 <script lang="ts">
   import SignInHeader from "../components/SignInHeader.svelte";
-  import { askCode, signIn, APIError, type Session } from "../lib/userApi";
+  import { askCode, signIn, type Session } from "../lib/userApi";
+  import { codeRefused, reason } from "../lib/me.svelte";
 
   let { onSignedIn }: { onSignedIn: (s: Session) => void } = $props();
   let name = $state("");
@@ -10,10 +11,9 @@
   let error = $state("");
   let busy = $state(false);
 
-  const reason = (err: unknown, fallback: string) => (err instanceof APIError ? err.message : fallback);
-
   async function ask(e: SubmitEvent) {
     e.preventDefault();
+    if (busy) return;
     error = "";
     busy = true;
     try {
@@ -21,7 +21,7 @@
       asked = true;
       code = "";
     } catch (err) {
-      error = reason(err, "The node did not answer.");
+      error = reason(err);
     } finally {
       busy = false;
     }
@@ -29,6 +29,7 @@
 
   async function enter(e: SubmitEvent) {
     e.preventDefault();
+    if (busy) return;
     error = "";
     busy = true;
     try {
@@ -36,7 +37,7 @@
       code = "";
       onSignedIn(s);
     } catch (err) {
-      error = reason(err, "The node did not answer.");
+      error = codeRefused(err);
     } finally {
       busy = false;
     }
@@ -50,7 +51,7 @@
         <SignInHeader message="Sign in with a one-time code pao sends to your private chat." />
         <label class="d-floating-label">
           <span>Your name on this node</span>
-          <input class="d-input w-full" type="text" name="username" placeholder="Your name on this node" autocomplete="username" bind:value={name} required />
+          <input class="d-input w-full" type="text" name="username" placeholder="Your name on this node" autocomplete="username" bind:value={name} disabled={busy} required />
         </label>
         {#if error}<div class="d-alert d-alert-error d-alert-soft text-sm" role="alert">{error}</div>{/if}
         <button class="d-btn d-btn-primary" type="submit" disabled={busy || !name.trim()}>{busy ? "Asking…" : "Send me a code"}</button>
@@ -62,11 +63,11 @@
         <SignInHeader message="If {name.trim()} can sign in here, a code is on its way to their private chat. It works once, for a few minutes." />
         <label class="d-floating-label">
           <span>Code</span>
-          <input class="d-input w-full font-mono tracking-widest" type="text" name="code" inputmode="numeric" placeholder="1234-5678" autocomplete="one-time-code" bind:value={code} required />
+          <input class="d-input w-full font-mono tracking-widest" type="text" name="code" inputmode="numeric" placeholder="1234-5678" autocomplete="one-time-code" bind:value={code} disabled={busy} required />
         </label>
         {#if error}<div class="d-alert d-alert-error d-alert-soft text-sm" role="alert">{error}</div>{/if}
         <button class="d-btn d-btn-primary" type="submit" disabled={busy || !code.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
-        <button class="d-btn d-btn-ghost d-btn-sm" type="button" onclick={() => { asked = false; error = ""; }}>Use another name, or ask for a new code</button>
+        <button class="d-btn d-btn-ghost d-btn-sm" type="button" disabled={busy} onclick={() => { asked = false; error = ""; }}>Use another name, or ask for a new code</button>
       </div>
     </form>
   {/if}

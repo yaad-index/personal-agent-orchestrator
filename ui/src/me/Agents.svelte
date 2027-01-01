@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { tagColour } from "../lib/tagcolor";
   import WatchAgent from "./WatchAgent.svelte";
-  import { agents as loadAgents, agentAction, launch, launchOptions, APIError, type AgentAction, type LaunchOptions, type MyAgent } from "../lib/userApi";
+  import { Board } from "../lib/me.svelte";
+  import { agents as loadAgents, agentAction, launch, launchOptions, type AgentAction, type LaunchOptions, type MyAgent } from "../lib/userApi";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
 
-  let list: MyAgent[] = $state([]);
-  let loaded = $state(false);
-  let error = $state("");
+  // the session's own: a late answer after a sign-out reaches no one
+  const lost = untrack(() => onLost);
+  const board = new Board<MyAgent>(loadAgents, lost);
   let notice = $state("");
-  let busy = $state("");
   // the agent whose watch is open
   let watching = $state("");
 
@@ -21,70 +21,42 @@
   let name = $state("");
   let chosen: string[] = $state([]);
 
-  const reason = (err: unknown) => (err instanceof APIError ? err.message : "The node did not answer.");
-
-  async function refresh() {
-    try {
-      list = await loadAgents();
-      loaded = true;
-    } catch (err) {
-      onLost(err);
-      error = reason(err);
-    }
-  }
-
   onMount(() => {
-    refresh();
+    board.refresh();
     const every = setInterval(() => {
-      if (!document.hidden && !busy) refresh();
+      if (!document.hidden && board.idle) board.refresh();
     }, 30_000);
     return () => clearInterval(every);
   });
 
   async function act(agent: string, action: AgentAction) {
-    busy = agent;
-    error = notice = "";
-    try {
-      await agentAction(agent, action);
+    notice = "";
+    if (await board.act(agent, () => agentAction(agent, action), agent)) {
       notice = `${agent}: ${action === "stop" ? "stopped" : action === "start" ? "started" : "restarted"}.`;
-      await refresh();
-    } catch (err) {
-      onLost(err);
-      error = `${agent}: ${reason(err)}`;
-    } finally {
-      busy = "";
+      await board.refresh();
     }
   }
 
   async function openLaunch() {
-    error = notice = "";
-    try {
+    notice = "";
+    await board.act("options", async () => {
       options = await launchOptions();
       profile = options.profiles[0]?.name ?? "";
       channel = options.channels[0] ?? "";
       name = "";
       chosen = [];
       launching = true;
-    } catch (err) {
-      onLost(err);
-      error = reason(err);
-    }
+    });
   }
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    busy = "launch";
-    error = notice = "";
-    try {
-      const got = await launch(profile, channel, name.trim(), chosen);
-      notice = `${got.name} is starting.`;
+    notice = "";
+    let got = "";
+    if (await board.act("launch", async () => (got = (await launch(profile, channel, name.trim(), chosen)).name))) {
+      notice = `${got} is starting.`;
       launching = false;
-      await refresh();
-    } catch (err) {
-      onLost(err);
-      error = reason(err);
-    } finally {
-      busy = "";
+      await board.refresh();
     }
   }
 
@@ -99,9 +71,10 @@
       <h1 class="text-2xl font-bold tracking-tight">Your agents</h1>
       <p class="mt-1 max-w-2xl opacity-70">The agents that belong to you and carry a tag you hold.</p>
     </div>
-    {#if !launching}<button class="d-btn d-btn-sm d-btn-primary" onclick={openLaunch}>Launch an agent</button>{/if}
+    {#if !launching}<button class="d-btn d-btn-sm d-btn-primary" disabled={board.busy("options")} onclick={openLaunch}>Launch an agent</button>{/if}
   </div>
-  {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
+  {#if board.stale}<div class="d-alert d-alert-warning d-alert-soft" role="alert">The list may be out of date: {board.stale}</div>{/if}
+  {#if board.error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{board.error}</div>{/if}
   {#if notice}<div class="d-alert d-alert-success d-alert-soft" role="status">{notice}</div>{/if}
 
   {#if launching && options}
@@ -141,18 +114,18 @@
           {/if}
         {/if}
         <div class="flex gap-2">
-          <button class="d-btn d-btn-sm d-btn-primary" type="submit" disabled={busy === "launch" || !profile || !channel}>{busy === "launch" ? "Launching…" : "Launch"}</button>
-          <button class="d-btn d-btn-sm d-btn-ghost" type="button" onclick={() => (launching = false)}>Cancel</button>
+          <button class="d-btn d-btn-sm d-btn-primary" type="submit" disabled={board.busy("launch") || !profile || !channel}>{board.busy("launch") ? "Launching…" : "Launch"}</button>
+          <button class="d-btn d-btn-sm d-btn-ghost" type="button" disabled={board.busy("launch")} onclick={() => (launching = false)}>Cancel</button>
         </div>
       </div>
     </form>
   {/if}
 
-  {#if loaded && list.length === 0}
+  {#if board.loaded && board.list.length === 0}
     <p class="opacity-70">You have no agents on this node.</p>
   {/if}
   <ul class="flex flex-col gap-3">
-    {#each list as a (a.name)}
+    {#each board.list as a (a.name)}
       <li class="d-card d-card-border bg-base-100">
         <div class="d-card-body gap-2 p-4">
           <div class="flex flex-wrap items-center gap-2">
@@ -163,14 +136,14 @@
           </div>
           <div class="flex flex-wrap gap-2">
             {#if a.state === "stopped"}
-              <button class="d-btn d-btn-xs" disabled={busy === a.name} onclick={() => act(a.name, "start")}>Start</button>
+              <button class="d-btn d-btn-xs" disabled={board.busy(a.name)} onclick={() => act(a.name, "start")}>Start</button>
             {:else}
-              <button class="d-btn d-btn-xs" disabled={busy === a.name} onclick={() => act(a.name, "stop")}>Stop</button>
+              <button class="d-btn d-btn-xs" disabled={board.busy(a.name)} onclick={() => act(a.name, "stop")}>Stop</button>
             {/if}
-            <button class="d-btn d-btn-xs" disabled={busy === a.name} onclick={() => act(a.name, "restart")}>Restart</button>
+            <button class="d-btn d-btn-xs" disabled={board.busy(a.name)} onclick={() => act(a.name, "restart")}>Restart</button>
             <button class="d-btn d-btn-xs d-btn-ghost" onclick={() => (watching = watching === a.name ? "" : a.name)}>{watching === a.name ? "Close watch" : "Watch live"}</button>
           </div>
-          {#if watching === a.name}<WatchAgent agent={a.name} {onLost} />{/if}
+          {#if watching === a.name}<WatchAgent agent={a.name} onLost={lost} />{/if}
         </div>
       </li>
     {/each}

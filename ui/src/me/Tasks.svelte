@@ -1,29 +1,25 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { tasks as loadTasks, APIError, type MyTask } from "../lib/userApi";
+  import { onMount, untrack } from "svelte";
+  import { Board } from "../lib/me.svelte";
+  import { tasks as loadTasks, type MyTask } from "../lib/userApi";
 
   let { onLost }: { onLost: (err: unknown) => void } = $props();
 
-  let list: MyTask[] = $state([]);
-  let loaded = $state(false);
-  let error = $state("");
+  // the session's own: a late answer after a sign-out reaches no one
+  const board = new Board<MyTask>(loadTasks, untrack(() => onLost));
   // the task unfolded
   let open = $state("");
 
-  onMount(async () => {
-    try {
-      list = await loadTasks();
-      loaded = true;
-    } catch (err) {
-      onLost(err);
-      error = err instanceof APIError ? err.message : "The node did not answer.";
-    }
+  onMount(() => {
+    board.refresh();
+    const every = setInterval(() => !document.hidden && board.refresh(), 30_000);
+    return () => clearInterval(every);
   });
 
   const when = (t: string) => new Date(t).toLocaleString();
   const ended = (s: string) => s === "done" || s === "failed" || s === "canceled";
-  let current = $derived(list.filter((t) => !ended(t.status)));
-  let past = $derived(list.filter((t) => ended(t.status)));
+  let current = $derived(board.list.filter((t) => !ended(t.status)));
+  let past = $derived(board.list.filter((t) => ended(t.status)));
 </script>
 
 {#snippet card(t: MyTask)}
@@ -56,10 +52,10 @@
 <section class="flex flex-col gap-4">
   <div>
     <h1 class="text-2xl font-bold tracking-tight">Your tasks</h1>
-    <p class="mt-1 max-w-2xl opacity-70">The tasks you own, newest first. Create and change them in chat for now.</p>
+    <p class="mt-1 max-w-2xl opacity-70">The tasks you own, newest first, refreshed every half minute. Create and change them in chat for now.</p>
   </div>
-  {#if error}<div class="d-alert d-alert-error d-alert-soft" role="alert">{error}</div>{/if}
-  {#if loaded && list.length === 0}<p class="opacity-70">You have no tasks.</p>{/if}
+  {#if board.stale}<div class="d-alert d-alert-warning d-alert-soft" role="alert">The list may be out of date: {board.stale}</div>{/if}
+  {#if board.loaded && board.list.length === 0}<p class="opacity-70">You have no tasks.</p>{/if}
   {#if current.length}<ul class="flex flex-col gap-3">{#each current as t (t.id)}{@render card(t)}{/each}</ul>{/if}
   {#if past.length}
     <h2 class="font-semibold opacity-80">Ended</h2>
