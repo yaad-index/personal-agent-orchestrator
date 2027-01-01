@@ -129,9 +129,11 @@ func (a Adapter) checkSession(p core.Profile) error {
 		return errors.New("codex patches and shell commands require a dedicated canonical workdir separate from private Codex state")
 	}
 	// A writable shell may also write the agent's temp folder, where its
-	// TMPDIR points (#1153), so that folder gets the same separation.
-	if p.TempDir != "" && edits(p) && shellEnabled(p) {
-		tmp, err := filepath.EvalSymlinks(p.TempDir)
+	// TMPDIR points (#1153), so that folder gets the same separation. A
+	// restart may have lost the folder: BindTranscript makes it again once
+	// this check passed, so its path is judged through what exists of it.
+	if writesTemp(p) {
+		tmp, err := canonical(p.TempDir)
 		if err != nil {
 			return err
 		}
@@ -140,6 +142,28 @@ func (a Adapter) checkSession(p core.Profile) error {
 		}
 	}
 	return nil
+}
+
+// writesTemp reports whether the agent's shell may write its temp folder.
+func writesTemp(p core.Profile) bool {
+	return p.TempDir != "" && edits(p) && shellEnabled(p)
+}
+
+// canonical resolves the symlinks in an absolute path of which only a
+// leading part may exist: the deepest existing ancestor is resolved and the
+// missing rest, which holds no symlink yet, is joined back onto it.
+func canonical(path string) (string, error) {
+	rest := ""
+	for dir := path; ; dir = filepath.Dir(dir) {
+		real, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			return filepath.Join(real, rest), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) || dir == filepath.Dir(dir) {
+			return "", err
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
 }
 
 // overlaps reports whether one of two canonical paths is, or holds, the other.

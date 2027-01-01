@@ -414,6 +414,13 @@ func (a Adapter) BindTranscript(p core.Profile) error {
 	if err := a.checkSession(p); err != nil {
 		return err
 	}
+	// The policy grants write on the temp folder, which a restart that
+	// kept the workdir may have lost (#1153).
+	if writesTemp(p) {
+		if err := os.MkdirAll(p.TempDir, 0o700); err != nil {
+			return fmt.Errorf("agent temp folder: %w", err)
+		}
+	}
 	dir, agent := p.Transcript.Path, ownerID(p)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
