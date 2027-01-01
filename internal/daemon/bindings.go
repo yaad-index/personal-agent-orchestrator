@@ -11,21 +11,18 @@ import (
 	"sync"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/binds"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/identity"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/statefile"
 )
 
-// bindingFromRuntime is where every standing binding is set: while the node
-// runs, as configuration names no agent (ADR-0146).
-const bindingFromRuntime = "runtime"
+// bindingFromRuntime is where every standing binding is set (binds.FromRuntime).
+const bindingFromRuntime = binds.FromRuntime
 
 // listedBinding is a standing binding and where it was set.
-type listedBinding struct {
-	config.Binding
-	From string
-}
+type listedBinding = binds.Listed
 
 // bindingSet is the node's standing bindings (ADR-0029 points 3 and 8), set
 // while the node runs, from chat or the operator surface: configuration names
@@ -120,7 +117,7 @@ func (s *bindingSet) check(b *config.Binding) error {
 	if err := config.CheckBinding(b, s.known); err != nil {
 		return err
 	}
-	if err := config.CheckBindingOwner(*b, s.userOf(b.Agent), s.owners.channels, s.owners.node); err != nil {
+	if err := config.CheckBindingOwner(*b, s.userOf(b.Agent), s.owners.Channels, s.owners.Node); err != nil {
 		return err
 	}
 	if d, _ := config.ParseDestination(b.To); d.Kind == config.DestPrivate && !s.subject(d.Name) {
@@ -230,7 +227,7 @@ func subjectExists(ids *identity.Store) func(string) bool {
 // config's: a config that would break it does not load, so the owner of a
 // channel the config binds to cannot change before the config does.
 func (s *bindingSet) clearChannel(was config.Channel, owner string) error {
-	chs := slices.Clone(s.owners.channels)
+	chs := slices.Clone(s.owners.Channels)
 	for i := range chs {
 		if chs[i].Name == was.Name {
 			chs[i].Owner = owner
@@ -239,7 +236,7 @@ func (s *bindingSet) clearChannel(was config.Channel, owner string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := slices.DeleteFunc(slices.Clone(s.runtime), func(b config.Binding) bool {
-		return config.CheckBindingOwner(b, s.userOf(b.Agent), chs, s.owners.node) != nil
+		return config.CheckBindingOwner(b, s.userOf(b.Agent), chs, s.owners.Node) != nil
 	})
 	if len(next) == len(s.runtime) {
 		return nil

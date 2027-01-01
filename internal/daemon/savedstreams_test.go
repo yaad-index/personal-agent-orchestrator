@@ -13,6 +13,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
@@ -33,8 +34,8 @@ func (r *streamRig) restart(t *testing.T) *streamControl {
 // does not.
 func TestAStreamBindingIsKeptAcrossARestart(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 3, operatorViewer))
-	require.NoError(t, r.sc.Pause("bee", operatorViewer))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 3, operatorViewer))
+	require.NoError(t, r.sc.Pause("bee", instanceOf(r.sc, "bee"), operatorViewer))
 
 	sc := r.restart(t)
 	ch, ok := r.layer.Bound("bee")
@@ -48,8 +49,8 @@ func TestAStreamBindingIsKeptAcrossARestart(t *testing.T) {
 
 func TestClearingAStreamForgetsItAcrossARestart(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 3, operatorViewer))
-	require.NoError(t, r.sc.SetStream("bee", "", 0, operatorViewer))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 3, operatorViewer))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "", 0, operatorViewer))
 	r.restart(t)
 	_, ok := r.layer.Bound("bee")
 	assert.False(t, ok)
@@ -58,7 +59,7 @@ func TestClearingAStreamForgetsItAcrossARestart(t *testing.T) {
 
 func TestLettingABindingGoForgetsItAcrossARestart(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 3, operatorViewer))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 3, operatorViewer))
 	bindings{r.layer, r.sc.views, r.sc.saved}.Unbind("bee")
 	r.restart(t)
 	_, ok := r.layer.Bound("bee")
@@ -82,7 +83,7 @@ func TestARestoreDropsABindingWhoseAgentOrChannelIsGone(t *testing.T) {
 func TestABindingThatCannotBeKeptIsNotMade(t *testing.T) {
 	r := newStreamRig(t)
 	r.sc.saved.path = filepath.Join(r.dir, "missing", "streams.json")
-	err := r.sc.SetStream("bee", "chat", 3, operatorViewer)
+	err := r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 3, operatorViewer)
 	require.Error(t, err)
 	_, ok := r.layer.Bound("bee")
 	assert.False(t, ok)
@@ -91,7 +92,7 @@ func TestABindingThatCannotBeKeptIsNotMade(t *testing.T) {
 
 func TestABindingToAChannelThatDoesNotExistIsRefusedAndNotKept(t *testing.T) {
 	r := newStreamRig(t)
-	err := r.sc.SetStream("bee", "nope", 3, operatorViewer)
+	err := r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "nope", 3, operatorViewer)
 	require.ErrorIs(t, err, temp.ErrBadRequest)
 	assert.Contains(t, err.Error(), `no channel "nope"`)
 	assert.Empty(t, r.sc.saved.all())
@@ -107,7 +108,7 @@ func TestACorruptBindingsFileStopsTheStart(t *testing.T) {
 // The chat commands run the operator surface's own operations (ADR-0026 point 2).
 func TestChatCommandsRunTheOperatorsOperations(t *testing.T) {
 	r := newStreamRig(t)
-	c := chatCommands{streams: &streamAPI{streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "alice"}}, node: "alice"}}}
+	c := chatCommands{streams: newStreamAPI(nil, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "alice"}}, Node: "alice"})}
 	alice := command.By{Person: "alice", Operator: true}
 	require.NoError(t, c.SetStream(context.Background(), alice, "bee", "chat", 2))
 	ch, ok := r.layer.Bound("bee")
@@ -135,7 +136,7 @@ func TestAStreamIsMadeOnlyByTheChannelsOwnerOfTheirOwnAgent(t *testing.T) {
 		"operator":   {{Subject: access.Operator, Kind: access.ResourceAgent, Name: "bee"}, {Subject: access.Operator, Kind: access.ResourceAgent, Name: "wasp"}},
 		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
 	}}
-	c := chatCommands{streams: &streamAPI{auth: auth, streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "bob"}}, node: "alice"}}}
+	c := chatCommands{streams: newStreamAPI(auth, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "bob"}}, Node: "alice"})}
 	ctx := context.Background()
 	alice := command.By{Person: "alice", Operator: true}
 	bob := command.By{Person: "bob"}
@@ -146,7 +147,7 @@ func TestAStreamIsMadeOnlyByTheChannelsOwnerOfTheirOwnAgent(t *testing.T) {
 	assert.Equal(t, `no agent "bee"`, err.Error(), "an agent out of bob's reach is unknown to him")
 	err = c.SetStream(ctx, alice, "wasp", "local", 2)
 	assert.ErrorContains(t, err, `channel local is alice's and agent "wasp" is bob's`, "and another user's agent, on the operator's own channel")
-	assert.ErrorIs(t, c.SetStream(ctx, command.By{Operator: true}, "bee", "local", 2), errNoPerson, "a caller with no identity")
+	assert.ErrorIs(t, c.SetStream(ctx, command.By{Operator: true}, "bee", "local", 2), reach.ErrNoPerson, "a caller with no identity")
 	_, bound := r.layer.Bound("wasp")
 	assert.False(t, bound, "nothing is bound")
 
@@ -168,7 +169,7 @@ func TestAnOwnersViewNeedsOnlyTheirOwnGrant(t *testing.T) {
 	auth := access.Matrix{Grants: grantsOf{
 		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
 	}}
-	c := chatCommands{streams: &streamAPI{auth: auth, streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "bob"}}, node: "alice"}}}
+	c := chatCommands{streams: newStreamAPI(auth, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "bob"}}, Node: "alice"})}
 	ctx := context.Background()
 	bob := command.By{Person: "bob"}
 
@@ -178,4 +179,11 @@ func TestAnOwnersViewNeedsOnlyTheirOwnGrant(t *testing.T) {
 	require.NoError(t, c.View(ctx, bob, "wasp", "resume"))
 	assert.False(t, r.sc.views.hold("wasp", core.Message{Text: "y"}), "resumed")
 	assert.Equal(t, `no agent "wasp"`, c.View(ctx, command.By{Person: "alice", Operator: true}, "wasp", "pause").Error(), "the operator, who does not reach it")
+}
+
+// instanceOf is the instance the agent is registered as now, which a binding
+// made straight on stream control names.
+func instanceOf(sc *streamControl, agent string) uint64 {
+	id, _ := sc.reg.Instance(agent)
+	return id
 }

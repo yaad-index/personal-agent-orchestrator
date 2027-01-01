@@ -9,8 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/agentops"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
@@ -74,11 +76,11 @@ func TestAttachTracksTheAgentWhenFocusMoves(t *testing.T) {
 func TestAgentAccessRequiresOwnershipEvenWithAGrant(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "bee", User: "owner"}, registry.TempInfo{}))
-	api := tempAPI{reg: reg, auth: allowOnly(access.Kill), mgr: &temp.Manager{Registry: reg, Auth: allowOnly(access.Kill)}}
-	_, err := api.Kill(t.Context(), access.Person("other"), "bee", true)
+	api := agentops.Service{Reach: reach.Agents{Auth: allowOnly(access.Kill), Lookup: reg.Lookup}, Registry: reg, Temps: &temp.Manager{Registry: reg, Auth: allowOnly(access.Kill)}}
+	_, err := api.Kill(t.Context(), reach.Person("other"), "bee", true)
 	require.ErrorIs(t, err, apitypes.ErrNotFound)
 	// Only the owner reaches the manager, which reserves NoCollect for the operator.
-	_, err = api.Kill(t.Context(), access.Person("owner"), "bee", true)
+	_, err = api.Kill(t.Context(), reach.Person("owner"), "bee", true)
 	require.ErrorIs(t, err, apitypes.ErrForbidden)
 	for _, action := range []access.Action{access.Lifecycle, access.Watch} {
 		require.Error(t, locateFor(allowOnly(action), access.Person("other"), action, reg, "bee"))

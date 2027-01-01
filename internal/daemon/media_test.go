@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upload"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"

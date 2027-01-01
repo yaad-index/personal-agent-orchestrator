@@ -71,6 +71,12 @@ func TestAStaleMarkHoldsUntilTheLinkIsNewOrTheStateChanges(t *testing.T) {
 	all := r.All()
 	assert.True(t, all[0].Stale, "a snapshot carries it")
 	assert.False(t, all[1].Stale)
+	temps := r.Temps()
+	assert.True(t, temps[0].Stale, "a launch snapshot carries it")
+	assert.False(t, temps[1].Stale)
+	tv, ok := r.TempOf("a")
+	require.True(t, ok)
+	assert.True(t, tv.Stale, "so does one agent's launch snapshot")
 
 	assert.True(t, r.ClearStale("a"), "cleared, and it was set")
 	assert.False(t, r.Stale("a"))
@@ -342,4 +348,24 @@ func TestAddTempRejectsAnyNameCollision(t *testing.T) {
 func add(t *testing.T, r *Registry, p core.Profile) {
 	t.Helper()
 	require.NoError(t, r.AddTemp(p, TempInfo{}))
+}
+
+func TestANameRegisteredAgainIsANewInstance(t *testing.T) {
+	r := New()
+	_, ok := r.Instance("a")
+	assert.False(t, ok, "no agent, no instance")
+
+	add(t, r, core.Profile{Name: "a", User: "alice"})
+	first, ok := r.Instance("a")
+	require.True(t, ok)
+	assert.NotZero(t, first)
+	require.NoError(t, r.SetState("a", core.Running))
+	again, _ := r.Instance("a")
+	assert.Equal(t, first, again, "a change of state is the same instance")
+
+	require.NoError(t, r.Remove("a"))
+	add(t, r, core.Profile{Name: "a", User: "bob"})
+	second, ok := r.Instance("a")
+	require.True(t, ok)
+	assert.NotEqual(t, first, second, "the successor under the same name")
 }

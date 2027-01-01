@@ -20,6 +20,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
@@ -110,7 +111,7 @@ func (r *streamRig) write(t *testing.T, lines ...string) {
 
 func TestSetStreamBindsTheOutputAndRemembersTheViewAndClearingForgetsIt(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 3, "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 3, "alice"))
 	ch, bound := r.layer.Bound("bee")
 	assert.True(t, bound)
 	assert.Equal(t, "chat", ch)
@@ -124,7 +125,7 @@ func TestSetStreamBindsTheOutputAndRemembersTheViewAndClearingForgetsIt(t *testi
 	assert.Equal(t, []string{"hello"}, r.other.texts(), "only the channel it is bound to")
 	assert.Empty(t, r.local.texts())
 
-	require.NoError(t, r.sc.SetStream("bee", "", 0, ""))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "", 0, ""))
 	_, bound = r.layer.Bound("bee")
 	assert.False(t, bound)
 	level, viewer = r.sc.views.info("bee")
@@ -136,11 +137,11 @@ func TestSetStreamBindsTheOutputAndRemembersTheViewAndClearingForgetsIt(t *testi
 
 func TestSetStreamRefusesWhatItCannotDoAndChangesNothing(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 2, "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 2, "alice"))
 
-	assert.ErrorIs(t, r.sc.SetStream("nobody", "chat", 1, "x"), temp.ErrNotFound)
-	assert.ErrorIs(t, r.sc.SetStream("bee", "no-such-channel", 1, "x"), temp.ErrBadRequest)
-	assert.ErrorIs(t, r.sc.SetStream("bee", "chat", -1, "x"), temp.ErrBadRequest)
+	assert.ErrorIs(t, r.sc.SetStream("nobody", instanceOf(r.sc, "nobody"), "chat", 1, "x"), temp.ErrNotFound)
+	assert.ErrorIs(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "no-such-channel", 1, "x"), temp.ErrBadRequest)
+	assert.ErrorIs(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", -1, "x"), temp.ErrBadRequest)
 
 	ch, _ := r.layer.Bound("bee")
 	assert.Equal(t, "chat", ch)
@@ -151,8 +152,8 @@ func TestSetStreamRefusesWhatItCannotDoAndChangesNothing(t *testing.T) {
 
 func TestAPausedViewHoldsOutputAndResumeSendsItInOrderBeforeLiveOutput(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 0, "alice"))
-	require.NoError(t, r.sc.Pause("bee", "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 0, "alice"))
+	require.NoError(t, r.sc.Pause("bee", instanceOf(r.sc, "bee"), "alice"))
 	r.say(t, "one")
 	r.say(t, "two")
 	assert.Empty(t, r.other.texts(), "held while paused")
@@ -167,39 +168,39 @@ func TestAPausedViewHoldsOutputAndResumeSendsItInOrderBeforeLiveOutput(t *testin
 		_, err := r.layer.Send(ctx, agent, m)
 		return err
 	}
-	require.NoError(t, r.sc.Resume(context.Background(), "bee", "alice"))
+	require.NoError(t, r.sc.Resume(context.Background(), "bee", instanceOf(r.sc, "bee"), "alice"))
 	assert.Equal(t, []string{"one", "two", "three"}, r.other.texts())
 
 	r.say(t, "four")
 	assert.Equal(t, []string{"one", "two", "three", "four"}, r.other.texts(), "live again")
-	require.NoError(t, r.sc.Resume(context.Background(), "bee", "alice"), "resuming a view that is not paused is not an error")
+	require.NoError(t, r.sc.Resume(context.Background(), "bee", instanceOf(r.sc, "bee"), "alice"), "resuming a view that is not paused is not an error")
 }
 
 func TestAViewIsForItsViewerOnly(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 0, "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 0, "alice"))
 	for _, err := range []error{
-		r.sc.Pause("bee", "bob"),
-		r.sc.Resume(context.Background(), "bee", "bob"),
-		r.sc.Backtrack(context.Background(), "bee", "bob", 3, 0),
+		r.sc.Pause("bee", instanceOf(r.sc, "bee"), "bob"),
+		r.sc.Resume(context.Background(), "bee", instanceOf(r.sc, "bee"), "bob"),
+		r.sc.Backtrack(context.Background(), "bee", instanceOf(r.sc, "bee"), "bob", 3, 0),
 	} {
 		assert.ErrorIs(t, err, errViewer)
 	}
 	r.say(t, "x")
 	assert.Equal(t, []string{"x"}, r.other.texts(), "bob's pause did not take")
-	require.NoError(t, r.sc.Pause("bee", "alice"))
+	require.NoError(t, r.sc.Pause("bee", instanceOf(r.sc, "bee"), "alice"))
 
-	assert.ErrorIs(t, r.sc.Pause("nobody", "alice"), temp.ErrNotFound)
+	assert.ErrorIs(t, r.sc.Pause("nobody", instanceOf(r.sc, "nobody"), "alice"), temp.ErrNotFound)
 }
 
 func TestAPauseThatFillsDropsTheOldestAndTellsTheViewerOnResume(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 0, "alice"))
-	require.NoError(t, r.sc.Pause("bee", "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 0, "alice"))
+	require.NoError(t, r.sc.Pause("bee", instanceOf(r.sc, "bee"), "alice"))
 	for i := 0; i < maxHeld+5; i++ {
 		r.say(t, fmt.Sprintf("m%d", i))
 	}
-	require.NoError(t, r.sc.Resume(context.Background(), "bee", "alice"))
+	require.NoError(t, r.sc.Resume(context.Background(), "bee", instanceOf(r.sc, "bee"), "alice"))
 	got := r.other.texts()
 	require.Len(t, got, maxHeld+1)
 	assert.Contains(t, got[0], "5 earlier message(s) were not kept")
@@ -209,16 +210,16 @@ func TestAPauseThatFillsDropsTheOldestAndTellsTheViewerOnResume(t *testing.T) {
 
 func TestResumeRetriesDroppedNoticeAndHeldBatch(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 0, "alice"))
-	require.NoError(t, r.sc.Pause("bee", "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 0, "alice"))
+	require.NoError(t, r.sc.Pause("bee", instanceOf(r.sc, "bee"), "alice"))
 	for i := 0; i < maxHeld+2; i++ {
 		r.say(t, fmt.Sprintf("m%d", i))
 	}
 	r.other.sendErr = fmt.Errorf("notice unavailable")
-	require.Error(t, r.sc.Resume(t.Context(), "bee", "alice"))
+	require.Error(t, r.sc.Resume(t.Context(), "bee", instanceOf(r.sc, "bee"), "alice"))
 	require.Empty(t, r.other.texts())
 	r.other.sendErr = nil
-	require.NoError(t, r.sc.Resume(t.Context(), "bee", "alice"))
+	require.NoError(t, r.sc.Resume(t.Context(), "bee", instanceOf(r.sc, "bee"), "alice"))
 	got := r.other.texts()
 	require.Len(t, got, maxHeld+1)
 	assert.Contains(t, got[0], "2 earlier message(s) were not kept")
@@ -229,7 +230,7 @@ func TestResumeRetriesDroppedNoticeAndHeldBatch(t *testing.T) {
 
 func TestBacktrackShowsTheRecentPastAtTheLevelAskedForTheViewerAlone(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 0, "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 0, "alice"))
 	r.write(t,
 		`{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"first answer"}]}}`,
 		`{"type":"assistant","uuid":"a2","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}`,
@@ -237,7 +238,7 @@ func TestBacktrackShowsTheRecentPastAtTheLevelAskedForTheViewerAlone(t *testing.
 		`{"type":"assistant","uuid":"a4","message":{"role":"assistant","content":[{"type":"text","text":"second answer"}]}}`,
 	)
 
-	require.NoError(t, r.sc.Backtrack(context.Background(), "bee", "alice", 2, 0))
+	require.NoError(t, r.sc.Backtrack(context.Background(), "bee", instanceOf(r.sc, "bee"), "alice", 2, 0))
 	got := r.other.texts()
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], "first answer")
@@ -246,7 +247,7 @@ func TestBacktrackShowsTheRecentPastAtTheLevelAskedForTheViewerAlone(t *testing.
 	assert.NotContains(t, got[0], "private musing", "reasoning is level 3")
 	assert.Empty(t, r.local.texts(), "to the channel the stream is bound to, not every channel")
 
-	require.NoError(t, r.sc.Backtrack(context.Background(), "bee", "alice", 3, 2))
+	require.NoError(t, r.sc.Backtrack(context.Background(), "bee", instanceOf(r.sc, "bee"), "alice", 3, 2))
 	last := r.other.texts()[1]
 	assert.Contains(t, last, "the last 2 entr")
 	assert.Contains(t, last, "private musing")
@@ -258,23 +259,23 @@ func TestBacktrackShowsTheRecentPastAtTheLevelAskedForTheViewerAlone(t *testing.
 func TestBacktrackRefusesWhatItCannotShow(t *testing.T) {
 	r := newStreamRig(t)
 	ctx := context.Background()
-	assert.ErrorIs(t, r.sc.Backtrack(ctx, "bee", "x", 0, 0), temp.ErrBadRequest, "a backtrack names a level")
-	assert.ErrorIs(t, r.sc.Backtrack(ctx, "bee", "x", 2, maxBacktrack+1), temp.ErrBadRequest)
-	assert.ErrorIs(t, r.sc.Backtrack(ctx, "bee", "x", 2, -1), temp.ErrBadRequest)
-	assert.ErrorIs(t, r.sc.Backtrack(ctx, "nobody", "x", 2, 0), temp.ErrNotFound)
+	assert.ErrorIs(t, r.sc.Backtrack(ctx, "bee", instanceOf(r.sc, "bee"), "x", 0, 0), temp.ErrBadRequest, "a backtrack names a level")
+	assert.ErrorIs(t, r.sc.Backtrack(ctx, "bee", instanceOf(r.sc, "bee"), "x", 2, maxBacktrack+1), temp.ErrBadRequest)
+	assert.ErrorIs(t, r.sc.Backtrack(ctx, "bee", instanceOf(r.sc, "bee"), "x", 2, -1), temp.ErrBadRequest)
+	assert.ErrorIs(t, r.sc.Backtrack(ctx, "nobody", instanceOf(r.sc, "nobody"), "x", 2, 0), temp.ErrNotFound)
 
 	require.NoError(t, os.Remove(r.transcript))
-	assert.ErrorIs(t, r.sc.Backtrack(ctx, "bee", "x", 2, 0), temp.ErrNotFound, "no transcript to replay")
+	assert.ErrorIs(t, r.sc.Backtrack(ctx, "bee", instanceOf(r.sc, "bee"), "x", 2, 0), temp.ErrNotFound, "no transcript to replay")
 
 	require.NoError(t, os.WriteFile(r.transcript, nil, 0o600))
-	require.NoError(t, r.sc.Backtrack(ctx, "bee", "x", 2, 0))
+	require.NoError(t, r.sc.Backtrack(ctx, "bee", instanceOf(r.sc, "bee"), "x", 2, 0))
 	assert.True(t, strings.Contains(strings.Join(r.local.texts(), ""), "nothing to show"), "an empty past is said so")
 }
 
 func TestLettingABindingGoDropsItsView(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 3, "alice"))
-	require.NoError(t, r.sc.Pause("bee", "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 3, "alice"))
+	require.NoError(t, r.sc.Pause("bee", instanceOf(r.sc, "bee"), "alice"))
 	bindings{r.layer, r.sc.views, r.sc.saved}.Unbind("bee")
 	level, viewer := r.sc.views.info("bee")
 	assert.Zero(t, level)
@@ -285,20 +286,20 @@ func TestLettingABindingGoDropsItsView(t *testing.T) {
 
 func TestTheOperatorsStreamIsTheOperatorsViewAndAViewerMismatchIsAConflict(t *testing.T) {
 	r := newStreamRig(t)
-	api := streamAPI{streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "alice"}}, node: "alice"}}
-	require.NoError(t, api.SetStream(context.Background(), access.Operator, "bee", "chat", 2))
+	api := newStreamAPI(nil, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "alice"}}, Node: "alice"})
+	require.NoError(t, api.SetStream(context.Background(), reach.Admin, "bee", "chat", 2))
 	_, viewer := r.sc.views.info("bee")
 	assert.Equal(t, operatorViewer, viewer, "the view is the operator's, so no one else's control takes")
 
-	err := translate(r.sc.Pause("bee", "someone-else"))
+	err := translate(r.sc.Pause("bee", instanceOf(r.sc, "bee"), "someone-else"))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apitypes.ErrConflict)
 }
 
 func TestAResumeThatFailsKeepsWhatItDidNotSendAndStaysPaused(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 0, "alice"))
-	require.NoError(t, r.sc.Pause("bee", "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 0, "alice"))
+	require.NoError(t, r.sc.Pause("bee", instanceOf(r.sc, "bee"), "alice"))
 	for _, m := range []string{"one", "two", "three"} {
 		r.say(t, m)
 	}
@@ -312,7 +313,7 @@ func TestAResumeThatFailsKeepsWhatItDidNotSendAndStaysPaused(t *testing.T) {
 		sent = append(sent, m.Text)
 		return nil
 	}
-	err := r.sc.Resume(context.Background(), "bee", "alice")
+	err := r.sc.Resume(context.Background(), "bee", instanceOf(r.sc, "bee"), "alice")
 	require.Error(t, err)
 	assert.Equal(t, []string{"one"}, sent)
 
@@ -320,13 +321,13 @@ func TestAResumeThatFailsKeepsWhatItDidNotSendAndStaysPaused(t *testing.T) {
 		sent = append(sent, m.Text)
 		return nil
 	}
-	require.NoError(t, r.sc.Resume(context.Background(), "bee", "alice"), "still paused, so a retry works")
+	require.NoError(t, r.sc.Resume(context.Background(), "bee", instanceOf(r.sc, "bee"), "alice"), "still paused, so a retry works")
 	assert.Equal(t, []string{"one", "two", "three", "four"}, sent, "nothing lost, in the agent's order")
 }
 
 func TestACompactionRecordIsShownInTheAgentsOutputMarkedAsPaos(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", core.LevelLog, "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", core.LevelLog, "alice"))
 	rec := compact.Record{Agent: "bee", Started: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Trigger: compact.Due, Before: 90, After: 20, Done: true}
 	compactLog(context.Background(), r.layer, r.sc.views, func() int { return 1 })(rec)
 	r.other.mu.Lock()
@@ -342,7 +343,7 @@ func TestBindingChangesWaitForDelivery(t *testing.T) {
 	for _, change := range []string{"Bind", "SetStream"} {
 		t.Run(change, func(t *testing.T) {
 			r := newStreamRig(t)
-			require.NoError(t, r.sc.SetStream("bee", "chat", 1, "alice"))
+			require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 1, "alice"))
 			old := r.sc.views.m["bee"]
 			done := make(chan error, 1)
 			err := r.sc.views.deliver("bee", old, func() error {
@@ -350,7 +351,7 @@ func TestBindingChangesWaitForDelivery(t *testing.T) {
 					if change == "Bind" {
 						done <- (bindings{r.layer, r.sc.views, r.sc.saved}).Bind("bee", "local")
 					} else {
-						done <- r.sc.SetStream("bee", "local", 1, "bob")
+						done <- r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "local", 1, "bob")
 					}
 				}()
 				waitForBindingChange(t, old)
@@ -367,12 +368,12 @@ func TestBindingChangesWaitForDelivery(t *testing.T) {
 
 func TestQueuedSetStreamCannotReplaceANewerView(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 1, "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 1, "alice"))
 	old := r.sc.views.m["bee"]
 	// Hold delivery open while a request picks up the old view.
 	old.delivery.RLock()
 	done := make(chan error, 1)
-	go func() { done <- r.sc.SetStream("bee", "local", 1, "bob") }()
+	go func() { done <- r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "local", 1, "bob") }()
 	// Simulate a competing binding change winning the race.
 	waitForBindingChange(t, old)
 	r.sc.apply("bee", savedStream{Channel: "chat", Level: 2, Viewer: "carol"})
@@ -386,8 +387,8 @@ func TestResumeKeepsItsBindingUntilDeliveryFinishes(t *testing.T) {
 	r := newStreamRig(t)
 	const name = "worker"
 	require.NoError(t, r.reg.AddTemp(core.Profile{Name: name, Backend: "codex"}, registry.TempInfo{}))
-	require.NoError(t, r.sc.SetStream(name, "chat", 1, "alice"))
-	require.NoError(t, r.sc.Pause(name, "alice"))
+	require.NoError(t, r.sc.SetStream(name, instanceOf(r.sc, name), "chat", 1, "alice"))
+	require.NoError(t, r.sc.Pause(name, instanceOf(r.sc, name), "alice"))
 	require.True(t, r.sc.views.hold(name, core.Message{Sender: name, Text: "old task"}))
 	require.True(t, r.sc.views.hold(name, core.Message{Sender: name, Text: "old tail"}))
 	old := r.sc.views.m[name]
@@ -401,10 +402,10 @@ func TestResumeKeepsItsBindingUntilDeliveryFinishes(t *testing.T) {
 		return send(ctx, agent, m)
 	}
 	done := make(chan error, 1)
-	go func() { done <- r.sc.Resume(t.Context(), name, "alice") }()
+	go func() { done <- r.sc.Resume(t.Context(), name, instanceOf(r.sc, name), "alice") }()
 	<-started
 	// A stalled channel must not hold up an unrelated agent.
-	require.NoError(t, r.sc.SetStream("bee", "local", 1, "bob"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "local", 1, "bob"))
 	rebound := make(chan error, 1)
 	go func() {
 		bindings{r.layer, r.sc.views, r.sc.saved}.Unbind(name)
@@ -416,7 +417,7 @@ func TestResumeKeepsItsBindingUntilDeliveryFinishes(t *testing.T) {
 			rebound <- err
 			return
 		}
-		rebound <- r.sc.SetStream(name, "local", 1, "bob")
+		rebound <- r.sc.SetStream(name, instanceOf(r.sc, name), "local", 1, "bob")
 	}()
 	waitForBindingChange(t, old)
 	close(release)
@@ -451,7 +452,7 @@ func TestBacktrackDoesNotSendOldHistoryToNewBinding(t *testing.T) {
 	// The registry entry remains visible briefly after teardown unbinds it.
 	b.Unbind(name)
 	done := make(chan error, 1)
-	go func() { done <- r.sc.Backtrack(t.Context(), name, "alice", 1, 1) }()
+	go func() { done <- r.sc.Backtrack(t.Context(), name, instanceOf(r.sc, name), "alice", 1, 1) }()
 	<-rd.started
 	require.NoError(t, r.reg.Remove(name))
 	require.NoError(t, r.reg.AddTemp(core.Profile{Name: name, Backend: "codex"}, registry.TempInfo{}))
@@ -476,20 +477,20 @@ func waitForBindingChange(t *testing.T, old *view) {
 
 func TestTaskOutputStreamRedirect(t *testing.T) {
 	r := newStreamRig(t)
-	o := owners{node: "owner", channels: []config.Channel{{Name: "chat", Owner: "owner"}}}
+	o := reach.Owners{Node: "owner", Channels: []config.Channel{{Name: "chat", Owner: "owner"}}}
 	r.sc.owners = &o
 	require.Error(t, r.sc.taskOutput("other", "chat"))
 	require.Error(t, r.sc.taskOutput("owner", "missing"))
 	require.NoError(t, r.sc.taskOutput("owner", "chat"))
 	require.NoError(t, r.reg.AddTemp(core.Profile{Name: "worker", User: "owner"}, registry.TempInfo{OneOff: true, Channel: "local"}))
-	api := streamAPI{auth: access.OperatorOnly{}, streams: r.sc, owners: o}
+	api := newStreamAPI(access.OperatorOnly{}, r.sc, nil, o)
 	require.NoError(t, r.layer.Bind("worker", "local"))
 	send := func(text string) {
 		_, err := r.layer.Send(t.Context(), "worker", core.Message{Sender: "worker", Kind: core.MessageContent, Text: text})
 		require.NoError(t, err)
 	}
 	send("first")
-	require.NoError(t, api.SetStream(t.Context(), access.Operator, "worker", "chat", 1))
+	require.NoError(t, api.SetStream(t.Context(), reach.Admin, "worker", "chat", 1))
 	send("second")
 	require.NoError(t, r.layer.Bind("worker", "local"))
 	r.sc.restore()
@@ -497,11 +498,11 @@ func TestTaskOutputStreamRedirect(t *testing.T) {
 	require.Equal(t, []string{"first"}, r.local.texts())
 	require.Equal(t, []string{"second", "third"}, r.other.texts())
 	require.NoError(t, r.layer.Bind("worker", "local"))
-	o.channels[0].Owner = "other"
+	o.Channels[0].Owner = "other"
 	r.sc.restore()
 	require.Empty(t, r.sc.saved.all())
-	require.Error(t, api.SetStream(t.Context(), access.Operator, "worker", "chat", 1))
-	o.channels[0].Owner = "owner"
+	require.Error(t, api.SetStream(t.Context(), reach.Admin, "worker", "chat", 1))
+	o.Channels[0].Owner = "owner"
 	send("fourth")
 	require.Equal(t, []string{"first", "fourth"}, r.local.texts())
 }
@@ -510,13 +511,13 @@ const operatorViewer = "operator"
 
 func TestStreamKeepsTheCallerAsViewer(t *testing.T) {
 	r := newStreamRig(t)
-	api := streamAPI{auth: allowOnly(access.Watch), streams: r.sc, owners: owners{channels: []config.Channel{{Name: "chat", Owner: "alice"}}}}
-	owner := access.Person("alice")
+	api := newStreamAPI(allowOnly(access.Watch), r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "alice"}}})
+	owner := reach.Person("alice")
 	ctx := t.Context()
 	require.NoError(t, api.SetStream(ctx, owner, "bee", "chat", 2))
 	_, viewer := r.sc.views.info("bee")
-	require.Equal(t, owner.String(), viewer)
-	require.ErrorIs(t, api.View(ctx, access.Person("other"), "bee", "pause", 0, 0), apitypes.ErrNotFound)
+	require.Equal(t, owner.Subject().String(), viewer)
+	require.ErrorIs(t, api.View(ctx, reach.Person("other"), "bee", "pause", 0, 0), apitypes.ErrNotFound)
 	require.NoError(t, api.View(ctx, owner, "bee", "pause", 0, 0))
-	require.NoError(t, api.View(ctx, access.Operator, "bee", "resume", 0, 0))
+	require.NoError(t, api.View(ctx, reach.Admin, "bee", "resume", 0, 0))
 }

@@ -17,3 +17,17 @@ var (
 	// ErrBusy is a 429: the node is doing as much of this as it allows.
 	ErrBusy = errors.New("busy")
 )
+
+// Wrapped carries an error under one of the sentinels above, so an API maps it
+// to its status while the caller still reads the error's own words.
+type Wrapped struct {
+	Kind error
+	Err  error
+}
+
+// Wrap carries err under kind, one of the sentinels above.
+func Wrap(kind, err error) error { return Wrapped{Kind: kind, Err: err} }
+
+func (w Wrapped) Error() string        { return w.Err.Error() }
+func (w Wrapped) Is(target error) bool { return target == w.Kind }
+func (w Wrapped) Unwrap() error        { return w.Err }

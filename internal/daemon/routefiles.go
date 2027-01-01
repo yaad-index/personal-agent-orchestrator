@@ -7,9 +7,10 @@ import (
 	"path/filepath"
 	"sync"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
-	"go.yaml.in/yaml/v3"
 )
 
 // routeFiles starts each section from the old state file until the first

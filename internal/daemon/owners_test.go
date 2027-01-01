@@ -15,12 +15,14 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/binds"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/command"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/defaultagent"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/msgstore"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/route"
 )
@@ -30,7 +32,9 @@ import (
 // hive of alice's and wasp of bob's. The operator reaches bee and wasp, not hive;
 // bob, who is not the operator, reaches wasp.
 type ownedBindings struct {
-	api standingAPI
+	api binds.Service
+	set *bindingSet
+	reg *registry.Registry
 	cfg *config.Config
 	dir string
 }
@@ -66,7 +70,7 @@ func newOwnedBindings(t *testing.T, saved ...config.Binding) ownedBindings {
 		"operator":   {{Subject: access.Operator, Kind: access.ResourceAgent, Name: "bee"}, {Subject: access.Operator, Kind: access.ResourceAgent, Name: "wasp"}},
 		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
 	}}
-	return ownedBindings{api: standingAPI{auth: auth, reg: reg, set: set, owners: ownersOf(cfg)}, cfg: cfg, dir: dir}
+	return ownedBindings{api: newStandingAPI(auth, reg, set, ownersOf(cfg)), set: set, reg: reg, cfg: cfg, dir: dir}
 }
 
 var (
@@ -81,7 +85,7 @@ func TestOnlyADestinationsOwnerBindsTheirOwnAgentToIt(t *testing.T) {
 	o := newOwnedBindings(t)
 	ctx := context.Background()
 	bind := func(by command.By, agent, to string) error {
-		_, err := o.api.bindBy(ctx, by, apitypes.StandingJSON{Agent: agent, To: to})
+		_, err := o.api.Bind(ctx, by, apitypes.StandingJSON{Agent: agent, To: to})
 		return err
 	}
 
@@ -95,29 +99,29 @@ func TestOnlyADestinationsOwnerBindsTheirOwnAgentToIt(t *testing.T) {
 	err = bind(aliceOperator, "hive", "group:team")
 	assert.ErrorIs(t, err, apitypes.ErrNotFound, "her own user's agent she does not reach is unknown")
 	assert.Equal(t, `no agent "hive"`, err.Error())
-	assert.ErrorIs(t, bind(command.By{Operator: true}, "bee", "group:team"), errNoPerson, "a caller with no identity")
+	assert.ErrorIs(t, bind(command.By{Operator: true}, "bee", "group:team"), reach.ErrNoPerson, "a caller with no identity")
 	assert.ErrorIs(t, bind(bobPerson, "bee", "group:crew"), apitypes.ErrNotFound, "an agent out of bob's reach")
-	assert.Empty(t, o.api.set.list(""), "nothing is bound")
+	assert.Empty(t, o.set.list(""), "nothing is bound")
 
 	require.NoError(t, bind(aliceOperator, "bee", "group:team"))
 	require.NoError(t, bind(aliceOperator, "bee", "private:alice"))
 	require.NoError(t, bind(aliceOperator, "bee", "channel:local"), "the node's own channel is its owner's")
 	require.NoError(t, bind(bobPerson, "wasp", "group:crew"), "bob, who is not the operator, binds his own agent to his own channel")
 
-	_, err = o.api.unbindBy(ctx, aliceOperator, apitypes.StandingJSON{Agent: "wasp", To: "group:crew"})
+	_, err = o.api.Unbind(ctx, aliceOperator, apitypes.StandingJSON{Agent: "wasp", To: "group:crew"})
 	assert.ErrorIs(t, err, apitypes.ErrNotFound, "nor does the operator remove what is bound to bob's")
-	_, err = o.api.unbindBy(ctx, bobPerson, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
+	_, err = o.api.Unbind(ctx, bobPerson, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
 	assert.ErrorIs(t, err, apitypes.ErrNotFound, "nor bob what is bound to alice's")
 
-	list, err := o.api.bindingsBy(ctx, bobPerson, "")
+	list, err := o.api.Bindings(ctx, bobPerson, "")
 	require.NoError(t, err)
 	require.Len(t, list.Bindings, 1, "bob is shown what is bound to his own")
 	assert.Equal(t, "group:crew", list.Bindings[0].To)
-	list, err = o.api.Bindings(ctx, "")
+	list, err = o.api.Bindings(ctx, reach.Admin, "")
 	require.NoError(t, err)
 	assert.Len(t, list.Bindings, 4, "the operator, every binding of an agent she reaches")
 
-	_, err = o.api.unbindBy(ctx, bobPerson, apitypes.StandingJSON{Agent: "wasp", To: "group:crew"})
+	_, err = o.api.Unbind(ctx, bobPerson, apitypes.StandingJSON{Agent: "wasp", To: "group:crew"})
 	require.NoError(t, err)
 }
 
@@ -125,16 +129,16 @@ func TestOnlyADestinationsOwnerBindsTheirOwnAgentToIt(t *testing.T) {
 func TestTheOperatorSurfaceBindsAsTheNodesOwner(t *testing.T) {
 	o := newOwnedBindings(t)
 	ctx := context.Background()
-	_, err := o.api.Bind(ctx, apitypes.StandingJSON{Agent: "wasp", To: "group:crew"})
+	_, err := o.api.Bind(ctx, reach.Admin, apitypes.StandingJSON{Agent: "wasp", To: "group:crew"})
 	assert.ErrorIs(t, err, apitypes.ErrNotFound)
-	_, err = o.api.Bind(ctx, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
+	_, err = o.api.Bind(ctx, reach.Admin, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
 	require.NoError(t, err)
-	_, err = o.api.Unbind(ctx, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
+	_, err = o.api.Unbind(ctx, reach.Admin, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
 	require.NoError(t, err)
 
-	o.api.owners.node = ""
-	_, err = o.api.Bind(ctx, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
-	assert.ErrorIs(t, err, errNoPerson, "a node with no owner binds nothing from its operator surface")
+	o.api.Owners.Node = ""
+	_, err = o.api.Bind(ctx, reach.Admin, apitypes.StandingJSON{Agent: "bee", To: "group:team"})
+	assert.ErrorIs(t, err, reach.ErrNoPerson, "a node with no owner binds nothing from its operator surface")
 }
 
 // A binding kept from before that breaks the rule is dropped as the node starts.
@@ -143,7 +147,7 @@ func TestASavedBindingOfAnAgentNotItsDestinationOwnersIsDropped(t *testing.T) {
 		config.Binding{Agent: "wasp", Stream: config.StreamStdout, To: "group:team", Level: 2},
 		config.Binding{Agent: "bee", Stream: config.StreamStdout, To: "group:team", Level: 2},
 	)
-	got := o.api.set.list("")
+	got := o.set.list("")
 	require.Len(t, got, 1)
 	assert.Equal(t, "bee", got[0].Agent)
 }
@@ -158,9 +162,9 @@ func TestAChangeOfOwnerClearsWhatTheFormerOwnerBoundToTheChannel(t *testing.T) {
 		config.Binding{Agent: "wasp", To: "group:crew"},
 	)
 	chat := o.cfg.Orchestrator.Channels[0]
-	require.NoError(t, o.api.set.clearChannel(chat, "bob"))
+	require.NoError(t, o.set.clearChannel(chat, "bob"))
 	var left []string
-	for _, b := range o.api.set.list("") {
+	for _, b := range o.set.list("") {
 		left = append(left, b.Agent+" "+b.To)
 	}
 	assert.ElementsMatch(t, []string{"bee private:alice", "wasp group:crew"}, left)
@@ -174,7 +178,7 @@ func TestAChangeOfOwnerClearsWhatTheFormerOwnerBoundToTheChannel(t *testing.T) {
 		_, err := defaults.Set(k, "bee")
 		require.NoError(t, err)
 	}
-	require.NoError(t, clearChannelDefaults(defaults, chat, "bob", userIn(o.api.reg)))
+	require.NoError(t, clearChannelDefaults(defaults, chat, "bob", userIn(o.reg)))
 	assert.Equal(t, map[string]string{"bchat": "bee"}, defaults.Document().Defaults)
 }
 
@@ -182,7 +186,7 @@ func TestAChangeOfOwnerClearsWhatTheFormerOwnerBoundToTheChannel(t *testing.T) {
 // kept from before that binds an agent not of its channel's owner's user.
 func TestAStreamToAChannelOfAnotherOwnerIsDropped(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 2, ""))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 2, ""))
 	require.NoError(t, r.sc.clearChannel("local", "bob"))
 	_, bound := r.layer.Bound("bee")
 	assert.True(t, bound, "a stream to another channel is kept")
@@ -191,9 +195,9 @@ func TestAStreamToAChannelOfAnotherOwnerIsDropped(t *testing.T) {
 	assert.False(t, bound)
 	assert.Empty(t, r.sc.saved.all())
 
-	require.NoError(t, r.sc.SetStream("bee", "chat", 2, ""))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 2, ""))
 	r.layer.Unbind("bee")
-	r.sc.owners = &owners{channels: []config.Channel{{Name: "chat", Owner: "bob"}}, node: "alice"}
+	r.sc.owners = &reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "bob"}}, Node: "alice"}
 	r.sc.restore()
 	_, bound = r.layer.Bound("bee")
 	assert.False(t, bound, "bob's channel does not follow alice's agent")
@@ -207,15 +211,15 @@ func TestAStreamToAChannelOfAnotherOwnerIsDropped(t *testing.T) {
 
 func TestAClaimThatChangesAnOwnerClearsTheBindingsStreamsAndDefaultsTogether(t *testing.T) {
 	o := newOwnedBindings(t, config.Binding{Agent: "bee", To: "group:team"}, config.Binding{Agent: "wasp", To: "group:crew"})
-	sc := &streamControl{layer: o.api.set.layer, reg: o.api.reg, views: newViews(), level: 1}
-	require.NoError(t, sc.SetStream("bee", "chat", 2, ""))
+	sc := &streamControl{layer: o.set.layer, reg: o.reg, views: newViews(), level: 1}
+	require.NoError(t, sc.SetStream("bee", instanceOf(sc, "bee"), "chat", 2, ""))
 	defaults, err := defaultagent.Open(filepath.Join(o.dir, "defaults.json"))
 	require.NoError(t, err)
 	_, err = defaults.Set("chat", "bee")
 	require.NoError(t, err)
 
-	require.NoError(t, clearFormerOwners(o.api.set, sc, defaults)(o.cfg.Orchestrator.Channels[0], "bob"))
-	assert.Len(t, o.api.set.list(""), 1, "wasp's binding to bob's crew is kept")
+	require.NoError(t, clearFormerOwners(o.set, sc, defaults)(o.cfg.Orchestrator.Channels[0], "bob"))
+	assert.Len(t, o.set.list(""), 1, "wasp's binding to bob's crew is kept")
 	_, bound := sc.layer.Bound("bee")
 	assert.False(t, bound)
 	assert.Empty(t, defaults.Document().Defaults)
@@ -231,8 +235,8 @@ func TestAChangeOfOwnerWhoseClearingFailsIsFinishedAtTheNextStart(t *testing.T) 
 			streamsDir, defaultsDir := t.TempDir(), t.TempDir()
 			saved, err := loadSavedStreams(filepath.Join(streamsDir, "streams.json"))
 			require.NoError(t, err)
-			sc := &streamControl{layer: o.api.set.layer, reg: o.api.reg, views: newViews(), level: 1, saved: saved}
-			require.NoError(t, sc.SetStream("bee", "chat", 2, ""))
+			sc := &streamControl{layer: o.set.layer, reg: o.reg, views: newViews(), level: 1, saved: saved}
+			require.NoError(t, sc.SetStream("bee", instanceOf(sc, "bee"), "chat", 2, ""))
 			defaults, err := defaultagent.Open(filepath.Join(defaultsDir, "defaults.json"))
 			require.NoError(t, err)
 			_, err = defaults.Set("chat", "bee")
@@ -245,22 +249,22 @@ func TestAChangeOfOwnerWhoseClearingFailsIsFinishedAtTheNextStart(t *testing.T) 
 
 			blocked := map[string]string{"bindings": o.dir, "streams": streamsDir, "defaults": defaultsDir}[failing]
 			require.NoError(t, os.Chmod(blocked, 0o500))
-			err = clearFormerOwners(o.api.set, sc, defaults)(was, "bob")
+			err = clearFormerOwners(o.set, sc, defaults)(was, "bob")
 			require.NoError(t, os.Chmod(blocked, 0o700))
 			require.Error(t, err)
 
 			_, bound := sc.layer.Bound("bee")
 			switch failing {
 			case "bindings":
-				assert.Len(t, o.api.set.list(""), 1, "nothing is cleared yet")
+				assert.Len(t, o.set.list(""), 1, "nothing is cleared yet")
 				assert.True(t, bound)
 				assert.Len(t, defaults.Document().Defaults, 2)
 			case "streams":
-				assert.Empty(t, o.api.set.list(""), "the bindings are cleared")
+				assert.Empty(t, o.set.list(""), "the bindings are cleared")
 				assert.True(t, bound, "the stream is not")
 				assert.Len(t, defaults.Document().Defaults, 2)
 			case "defaults":
-				assert.Empty(t, o.api.set.list(""))
+				assert.Empty(t, o.set.list(""))
 				assert.False(t, bound, "the bindings and the stream are cleared")
 				assert.NotEmpty(t, defaults.Document().Defaults, "the defaults are not all")
 			}
@@ -270,8 +274,8 @@ func TestAChangeOfOwnerWhoseClearingFailsIsFinishedAtTheNextStart(t *testing.T) 
 
 			running := slices.Clone(o.cfg.Orchestrator.Channels)
 			running[0].Owner = "bob"
-			changes.finish(running, clearFormerOwners(o.api.set, sc, defaults))
-			assert.Empty(t, o.api.set.list(""))
+			changes.finish(running, clearFormerOwners(o.set, sc, defaults))
+			assert.Empty(t, o.set.list(""))
 			_, bound = sc.layer.Bound("bee")
 			assert.False(t, bound)
 			assert.Empty(t, defaults.Document().Defaults)
@@ -328,8 +332,8 @@ func TestAClearingTriedAgainKeepsWhatTheNewOwnerSetSince(t *testing.T) {
 	streamsDir, defaultsDir := t.TempDir(), t.TempDir()
 	saved, err := loadSavedStreams(filepath.Join(streamsDir, "streams.json"))
 	require.NoError(t, err)
-	sc := &streamControl{layer: o.api.set.layer, reg: o.api.reg, views: newViews(), level: 1, saved: saved}
-	require.NoError(t, sc.SetStream("bee", "chat", 2, ""))
+	sc := &streamControl{layer: o.set.layer, reg: o.reg, views: newViews(), level: 1, saved: saved}
+	require.NoError(t, sc.SetStream("bee", instanceOf(sc, "bee"), "chat", 2, ""))
 	defaults, err := defaultagent.Open(filepath.Join(defaultsDir, "defaults.json"))
 	require.NoError(t, err)
 	_, err = defaults.Set(comm.DefaultKey("team"), "hive")
@@ -341,7 +345,7 @@ func TestAClearingTriedAgainKeepsWhatTheNewOwnerSetSince(t *testing.T) {
 	running[0].Owner = "bob"
 
 	require.NoError(t, os.Chmod(streamsDir, 0o500))
-	changes.finish(running, clearFormerOwners(o.api.set, sc, defaults))
+	changes.finish(running, clearFormerOwners(o.set, sc, defaults))
 	require.NoError(t, os.Chmod(streamsDir, 0o700))
 	pending, err := changes.read()
 	require.NoError(t, err)
@@ -350,9 +354,9 @@ func TestAClearingTriedAgainKeepsWhatTheNewOwnerSetSince(t *testing.T) {
 	// bob steers his channel meanwhile
 	_, err = defaults.Set("chat", "wasp")
 	require.NoError(t, err)
-	require.NoError(t, sc.SetStream("wasp", "chat", 2, ""))
+	require.NoError(t, sc.SetStream("wasp", instanceOf(sc, "wasp"), "chat", 2, ""))
 
-	changes.finish(running, clearFormerOwners(o.api.set, sc, defaults))
+	changes.finish(running, clearFormerOwners(o.set, sc, defaults))
 	assert.Equal(t, map[string]string{"chat": "wasp"}, defaults.Document().Defaults, "alice's default on the team is cleared, bob's own kept")
 	ch, bound := sc.layer.Bound("wasp")
 	assert.True(t, bound, "bob's stream is kept")

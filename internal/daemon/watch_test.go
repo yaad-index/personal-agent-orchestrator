@@ -13,12 +13,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/backend/claudecode"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
 // say writes an assistant message of the agent's transcript, creating it if needed.
@@ -265,17 +264,19 @@ func TestAWatchEndsWhenTheOperatorStopsItAndTheNodeFreesIt(t *testing.T) {
 func TestAWatchCannotBeUsedToTellWhichAgentsExist(t *testing.T) {
 	reg := registry.New()
 	require.NoError(t, reg.AddTemp(core.Profile{Name: "bee", Tags: []string{"t"}, Transcript: core.Transcript{Format: claudecode.Format, Path: "/nonexistent"}}, registry.TempInfo{}))
-	w := newWatcher(reg, time.Millisecond)
+	w := newWatcher(time.Millisecond)
 
 	// A watch that was wrongly admitted would follow the transcript until its context
 	// ends, so the context is short and the answer is what is asserted.
 	ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
 	defer stop()
 	none := func() {}
-	ghost := w.watch(ctx, access.Operator, "ghost", 1, 0, none, func(watchLine) error { return nil })
-	denied := w.watch(ctx, access.Agent("someone"), "bee", 1, 0, none, func(watchLine) error { return nil })
-	require.ErrorIs(t, ghost, temp.ErrNotFound)
-	require.ErrorIs(t, denied, temp.ErrNotFound)
+	// Who may watch is the stream feature's decision (#1142).
+	api := newStreamAPI(nil, &streamControl{reg: reg}, w, owners{})
+	ghost := api.Watch(ctx, reach.Admin, "ghost", 1, 0, none, func(apitypes.WatchLineJSON) error { return nil })
+	denied := api.Watch(ctx, reach.Person("someone"), "bee", 1, 0, none, func(apitypes.WatchLineJSON) error { return nil })
+	require.ErrorIs(t, ghost, apitypes.ErrNotFound)
+	require.ErrorIs(t, denied, apitypes.ErrNotFound)
 	assert.Equal(t, strings.ReplaceAll(ghost.Error(), "ghost", "bee"), denied.Error(),
 		"an agent the caller may not watch is answered in the words of one that is absent")
 

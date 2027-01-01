@@ -74,12 +74,17 @@ type entry struct {
 	// stale is set on an agent taken back after a restart, whose link to
 	// pao's tools may be one the old process held (ADR-0051 point 4).
 	stale bool
+	// instance tells this registration apart from any other under the same
+	// name: an agent registered again once removed gets a new one.
+	instance uint64
 }
 
 // Registry is safe for concurrent use.
 type Registry struct {
 	mu     sync.RWMutex
 	agents map[string]*entry
+	// last is the latest instance given out; the first is 1, so 0 is none.
+	last uint64
 }
 
 // New returns an empty registry.
@@ -124,6 +129,33 @@ func (r *Registry) Lookup(name string) (core.Profile, core.State, bool) {
 		return core.Profile{}, core.Stopped, false
 	}
 	return e.profile, e.state, true
+}
+
+// Instance tells the agent registered as name now apart from any earlier or
+// later one under the same name: it changes only when the agent is removed
+// and the name registered again. It is never 0.
+func (r *Registry) Instance(name string) (uint64, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, ok := r.agents[name]
+	if !ok {
+		return 0, false
+	}
+	return e.instance, true
+}
+
+// Registration returns the profile of the named agent with its instance, read
+// together, so what is known of it is of the one registration.
+func (r *Registry) Registration(name string) (core.Profile, uint64, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, ok := r.agents[name]
+	if !ok {
+		return core.Profile{}, 0, false
+	}
+	p := e.profile
+	p.Tags = slices.Clone(p.Tags)
+	return p, e.instance, true
 }
 
 // ByTag returns every profile carrying tag, ordered by name.
@@ -214,7 +246,8 @@ func (r *Registry) AddTemp(p core.Profile, info TempInfo) error {
 		return fmt.Errorf("%w: %q", ErrDuplicate, p.Name)
 	}
 	p.Tags = slices.Clone(p.Tags)
-	e := &entry{profile: p, info: info, lastActive: info.Created}
+	r.last++
+	e := &entry{profile: p, info: info, lastActive: info.Created, instance: r.last}
 	r.agents[p.Name] = e
 	e.count(EventSpawned)
 	return nil
@@ -393,6 +426,9 @@ type TempView struct {
 	LastActivity time.Time
 	// Received is whether any message has ever been delivered to the agent.
 	Received bool
+	// Stale is the agent's stale mark (see AgentView.Stale), of the same
+	// registration as the rest.
+	Stale bool
 }
 
 // Flag computes the agent's status flag at now.
@@ -427,6 +463,8 @@ type AgentView struct {
 	// of its reach until it is restarted. It is independent of the
 	// activity flag. An agent can be both idle and stale.
 	Stale bool
+	// Instance is the registration the view was taken of (see Instance).
+	Instance uint64
 }
 
 // Flag reports activity for the current run. Stopped agents retain their
@@ -447,7 +485,7 @@ func (r *Registry) All() []AgentView {
 		p := e.profile
 		p.Tags = slices.Clone(p.Tags)
 		out = append(out, AgentView{Profile: p, State: e.state, Stale: e.stale,
-			LastActivity: e.lastActive, Info: e.info, Received: e.received})
+			LastActivity: e.lastActive, Info: e.info, Received: e.received, Instance: e.instance})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Profile.Name < out[j].Profile.Name })
 	return out
@@ -464,7 +502,7 @@ func (r *Registry) TempOf(name string) (TempView, bool) {
 	}
 	p := e.profile
 	p.Tags = slices.Clone(p.Tags)
-	return TempView{Profile: p, State: e.state, Info: e.info, LastActivity: e.lastActive, Received: e.received}, true
+	return TempView{Profile: p, State: e.state, Info: e.info, LastActivity: e.lastActive, Received: e.received, Stale: e.stale}, true
 }
 
 // Temps returns a snapshot of every agent with its launch record, ordered by
@@ -476,7 +514,7 @@ func (r *Registry) Temps() []TempView {
 	for _, e := range r.agents {
 		p := e.profile
 		p.Tags = slices.Clone(p.Tags)
-		out = append(out, TempView{Profile: p, State: e.state, Info: e.info, LastActivity: e.lastActive, Received: e.received})
+		out = append(out, TempView{Profile: p, State: e.state, Info: e.info, LastActivity: e.lastActive, Received: e.received, Stale: e.stale})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Profile.Name < out[j].Profile.Name })
 	return out

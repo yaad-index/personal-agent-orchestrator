@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/adminapi/client"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
 type fakeWatch struct {
@@ -26,7 +26,7 @@ type fakeWatch struct {
 	got  chan [3]any
 }
 
-func (f *fakeWatch) Watch(ctx context.Context, who access.Subject, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error {
+func (f *fakeWatch) Watch(ctx context.Context, _ reach.Caller, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error {
 	if f.got != nil {
 		f.got <- [3]any{agent, level, entries}
 	}

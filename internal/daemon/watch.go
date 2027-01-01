@@ -11,7 +11,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/mirror"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/temp"
 )
 
@@ -38,40 +37,24 @@ type watchLine struct {
 // channel binding, so a pause of that view does not hold it back (ADR-0131 point 7).
 type watcher struct {
 	formats transcriptReaders
-	reg     *registry.Registry
-	// auth decides who may watch what; nil is OperatorOnly, so an unset one is closed.
-	auth  access.Authorizer
-	poll  time.Duration
-	slots chan struct{}
+	poll    time.Duration
+	slots   chan struct{}
 	// resolve derives the transcript path an agent is read at, as launch does; nil
 	// keeps the stored one.
 	resolve func(core.Profile) (core.Profile, error)
 }
 
-func newWatcher(reg *registry.Registry, poll time.Duration) *watcher {
-	return &watcher{reg: reg, poll: poll, slots: make(chan struct{}, maxWatches)}
+func newWatcher(poll time.Duration) *watcher {
+	return &watcher{poll: poll, slots: make(chan struct{}, maxWatches)}
 }
 
-// watch, for who, calls admitted once the watch is accepted, then sends the lines of the agent's output to send until ctx is done, which is
-// not an error, or send fails. An agent this node does not hold is not found, in the
-// words of an absent one.
-func (w *watcher) watch(ctx context.Context, who access.Subject, agent string, level, entries int, admitted func(), send func(watchLine) error) error {
-	var p core.Profile
-	found := false
-	for _, a := range w.reg.All() {
-		if a.Profile.Name == agent {
-			p, found = a.Profile, true
-			break
-		}
-	}
-	// An agent the caller may not watch is answered as one that is not there, so a
-	// watch cannot be used to learn which agents exist (ADR-0131 point 6).
-	if found && (!ownsAgent(who, p.User) || !access.Allowed(w.auth, who, access.Watch, access.AgentResource(p.Name, p.Tags))) {
-		found = false
-	}
-	if !found {
-		return fmt.Errorf("%w: no agent %q on this node", temp.ErrNotFound, agent)
-	}
+// watch, for who, calls admitted once the watch is accepted, then sends the lines of the output of agent p to send until ctx is done, which is
+// not an error, or send fails. Whether who may watch the agent is the stream
+// feature's to decide (streams.Service.Watch), before it gets here, and p is
+// the agent it decided on: the name is not looked up again, so an agent
+// registered under it since is never the one read.
+func (w *watcher) watch(ctx context.Context, who access.Subject, p core.Profile, level, entries int, admitted func(), send func(watchLine) error) error {
+	agent := p.Name
 	switch {
 	case level < 1:
 		return fmt.Errorf("%w: a watch names the level to show, at least 1", temp.ErrBadRequest)
