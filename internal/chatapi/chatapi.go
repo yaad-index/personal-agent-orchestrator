@@ -620,10 +620,7 @@ func control(action string) func(context.Context, Ops, Caller, []string, string)
 		_, path := cut(rest)
 		result, err := ops.Control(ctx, c.By, action, args[0], strings.TrimSpace(path))
 		if err != nil {
-			if action == "collect" || action == "harvest" {
-				return failedOnNode(action, args[0], err), true
-			}
-			return Result{Reply: err.Error()}, true
+			return failedOnNode(action, args[0], err), true
 		}
 		return result, true
 	}
@@ -659,13 +656,14 @@ func runKill(ctx context.Context, ops Ops, c Caller, args []string, _ string) (R
 	return Result{Reply: reply, Private: k.Report != ""}, true
 }
 
-// failedOnNode is the reply to a kill, collect or harvest that failed. A
-// refusal of pao's own (the agent or harvest is not the caller's, the request
-// is wrong, the name is taken, the node is busy) keeps its own words. Any
-// other error, such as one met on the node's disk harvesting an agent or
-// reading a harvest, may name files on the node by their absolute paths: it is
-// logged on the node for the admin, and the caller alone is told, in fixed
-// words, that it failed.
+// failedOnNode is the reply to a start, stop, restart, kill, collect or
+// harvest that failed. A refusal of pao's own (the agent or harvest is not the
+// caller's, the request is wrong, the name is taken, the node is busy) keeps
+// its own words. Any other error, such as one met on the node's disk
+// harvesting an agent or reading a harvest, or a terminal multiplexer's
+// stderr naming its socket, may name files on the node by their absolute
+// paths: it is logged on the node for the admin, and the caller alone is
+// told, in fixed words, that it failed.
 func failedOnNode(action, name string, err error) Result {
 	if refusedByPao(err) {
 		return Result{Reply: err.Error()}

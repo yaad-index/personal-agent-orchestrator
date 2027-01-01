@@ -588,8 +588,8 @@ func TestKill(t *testing.T) {
 	assert.Equal(t, `no agent you may reach`, Run(context.Background(), ops, operator, "/pao kill coder").Reply)
 }
 
-// A kill, collect or harvest that fails on the node's disk names files there
-// by their absolute paths, so the node logs why and the caller alone is told
+// A start, stop, restart, kill, collect or harvest that fails on the node may
+// name files there by their absolute paths, so the node logs why and the caller alone is told
 // that it failed; a refusal keeps its own words where it was asked.
 func TestAFailureOnTheNodesDiskNamesNoFile(t *testing.T) {
 	const secret = "/srv/node/harvests/h1/files/a file"
@@ -614,6 +614,21 @@ func TestAFailureOnTheNodesDiskNamesNoFile(t *testing.T) {
 	// a failed kill still says it can be retried
 	res = Run(context.Background(), &fakeOps{err: failures[0]}, owner, "/pao kill coder")
 	assert.Contains(t, res.Reply, "the kill can be retried")
+
+	// a start, stop or restart whose terminal session fails names its socket
+	const socket = "/srv/node/run/tmux.sock"
+	sockErr := fmt.Errorf("tmux new-session: error connecting to %s (Permission denied)", socket)
+	for _, cmd := range []string{"start coder", "stop coder", "restart coder"} {
+		res := Run(context.Background(), &fakeOps{err: sockErr}, owner, "/pao "+cmd)
+		assert.NotContains(t, res.Reply, socket, cmd)
+		assert.Contains(t, res.Reply, "failed on the node; the admin can read why in the node's log", cmd)
+		assert.NotContains(t, res.Reply, "retried", cmd)
+		assert.True(t, res.Private, cmd)
+
+		res = Run(context.Background(), &fakeOps{err: apitypes.Wrap(apitypes.ErrConflict, errors.New("coder is already running"))}, owner, "/pao "+cmd)
+		assert.Equal(t, "coder is already running", res.Reply, cmd)
+		assert.False(t, res.Private, cmd)
+	}
 }
 
 // An end without collecting is asked with --no-collect, and says nothing was

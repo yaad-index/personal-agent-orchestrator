@@ -226,7 +226,8 @@ func unreadable(what string, err error) error {
 }
 
 // errNoLifecycle is a node that offers no start, stop or restart from chat.
-var errNoLifecycle = errors.New("agent control is not available on this node")
+// It is a refusal of pao's own, so chat answers it in its own words.
+var errNoLifecycle = apitypes.Wrap(apitypes.ErrConflict, errors.New("agent control is not available on this node"))
 
 // Control starts, stops, restarts or collects an agent for the caller, or
 // reads one of their harvests. Each feature decides what the caller controls:
