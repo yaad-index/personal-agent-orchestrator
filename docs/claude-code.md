@@ -223,7 +223,7 @@ reaches the network only through its own proxy.
 | Transcript path | Worked out from the working directory |
 | Account, budget, compaction policy | The profile |
 | Tags | Given at launch; changed later with `pao agent tags` |
-| `user` | The node's owner, or a person the operator names, when the operator launches it; the launching agent's user otherwise |
+| `user` | The node's owner or the person the operator selects for an operator launch, the parent agent's user for an agent launch, or the caller for an internal request from a person |
 | Mode | `pao spawn --mode`, or `pao agent mode` later |
 | Sign-in | The node's Claude Code login, or the account's token |
 

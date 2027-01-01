@@ -885,6 +885,7 @@ func TestADenyRuleRefusesMatchingHumanLaunches(t *testing.T) {
 	assert.Contains(t, err.Error(), "denied by policy")
 	assert.Empty(t, e.spawned())
 
+	e.m.Auth = personGrant("forbidden")
 	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "forbidden", Requester: access.Person("carol")})
 	require.ErrorIs(t, err, ErrDenied)
 	e.spawn(t, "allowed")
@@ -1028,9 +1029,43 @@ func TestEveryAgentTheOperatorSpawnsBelongsToTheNodesOwnerOrTheUserItNames(t *te
 	assert.Equal(t, "carol", p.User)
 }
 
+func personGrant(name string) access.Matrix {
+	return access.Matrix{Grants: grantsOf{{Subject: access.Person("carol"), Kind: access.ResourceAgent, Name: name}}}
+}
+
+func TestPersonLaunchRestrictions(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	req := SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Person("carol")}
+	e.m.Auth = access.Matrix{}
+	_, err := e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	e.m.Auth = personGrant(req.Name)
+	req.Tags = []string{"night"}
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrNotFound)
+	req.Tags = nil
+	e.m.Undefined = func([]string) (string, bool) { return "", false }
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	e.m.Undefined = nil
+	e.channels.names = append(e.channels.names, "private")
+	req.Channel = "private"
+	e.m.CheckOutput = func(user, channel string) error {
+		assert.Equal(t, req.Requester.Name, user)
+		assert.Equal(t, req.Channel, channel)
+		return errors.New("channel belongs to another person")
+	}
+	_, err = e.m.Spawn(context.Background(), req)
+	require.ErrorContains(t, err, "channel belongs to another person")
+	assert.Empty(t, e.spawned())
+}
+
 func TestPersonOwnsTheirLaunch(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	req := SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Person("carol")}
+	e.m.Auth = personGrant(req.Name)
 	p, err := e.m.Spawn(context.Background(), req)
 	require.NoError(t, err)
 	assert.Equal(t, "carol", p.User)
@@ -1040,9 +1075,11 @@ func TestPersonOwnsTheirLaunch(t *testing.T) {
 	assert.Equal(t, "person:carol", v.Info.Launcher)
 
 	req.Name, req.User = "b", "alice"
+	e.m.Auth = personGrant(req.Name)
 	_, err = e.m.Spawn(context.Background(), req)
 	require.ErrorIs(t, err, ErrBadRequest)
 	req.User, req.Requester = "", access.Person("unknown")
+	e.m.Auth = access.Matrix{Grants: grantsOf{{Subject: req.Requester, Kind: access.ResourceAgent, Name: req.Name}}}
 	_, err = e.m.Spawn(context.Background(), req)
 	require.ErrorIs(t, err, ErrBadRequest)
 	_, ok = e.reg.TempOf("b")

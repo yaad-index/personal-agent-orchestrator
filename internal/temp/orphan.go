@@ -387,14 +387,12 @@ func (m *Manager) restoreProfile(rec *Record) error {
 	p := &rec.Profile
 	// Resolve a missing owner once so later node owner changes cannot
 	// transfer an existing agent.
-	if p.User == "" {
-		owner, err := m.nodeOwner()
-		if err != nil {
-			return err
-		}
-		p.User = owner
-		if err := m.Book.put(*rec); err != nil {
-			return err
+	if p.User == "" && m.NodeOwner != nil {
+		if owner := m.NodeOwner(); owner != "" {
+			p.User = owner
+			if err := m.Book.put(*rec); err != nil {
+				return err
+			}
 		}
 	}
 	if !p.ProvisionedLogin {
