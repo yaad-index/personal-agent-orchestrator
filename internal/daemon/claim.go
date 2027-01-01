@@ -220,7 +220,7 @@ func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error
 				// a person's claim moves only a channel still theirs: the
 				// channel may have been given to someone else since the
 				// token was issued
-				return fmt.Errorf("channel %q is not yours", p.def.Name)
+				return fmt.Errorf("no channel %q of yours", p.def.Name)
 			}
 			before = &was
 			if was.Owner != p.def.Owner && a.pending != nil {
@@ -232,7 +232,7 @@ func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error
 		_, _, err := a.put(o, m, p.def)
 		return err
 	}); err != nil {
-		return "", fmt.Errorf("channel %q could not be written: %w", p.def.Name, err)
+		return "", scrubbed(fmt.Errorf("channel %q could not be written: %w", p.def.Name, err))
 	}
 	if before != nil && before.Owner != p.def.Owner && a.ownerChanged != nil {
 		if err := a.ownerChanged(*before, p.def.Owner); err != nil {

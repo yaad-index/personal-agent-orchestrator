@@ -696,6 +696,13 @@ func TestAListOfTheCallersOwnIsSentPrivately(t *testing.T) {
 			assert.True(t, Run(ctx, &fakeOps{}, c, text).Private, "%s, empty, by %+v", text, c.By)
 		}
 		assert.False(t, Run(ctx, ops, other, text+" x").Private, "%s usage", text)
+		// an error can name the caller's own agents, channels or files: it
+		// is theirs alone too
+		for _, c := range []Caller{operator, other} {
+			res := Run(ctx, &fakeOps{err: errors.New("failed")}, c, text)
+			assert.Equal(t, "failed", res.Reply, text)
+			assert.True(t, res.Private, "%s error by %+v", text, c.By)
+		}
 	}
 }
 
@@ -716,9 +723,12 @@ func TestChannelAddGivesTheClaimPrivatelyAndRemoveRemoves(t *testing.T) {
 	for _, text := range []string{"/pao channel", "/pao channel add a b", "/pao channel remove", "/pao channel drop a", "/pao channel add a b c d e"} {
 		assert.True(t, strings.HasPrefix(Run(ctx, &fakeOps{}, other, text).Reply, "usage: /pao channel"), text)
 	}
+	assert.True(t, Run(ctx, ops, other, "/pao channel remove home").Private, "a removal is answered privately")
 	failed := &fakeOps{err: errors.New(`no channel "x" of yours`)}
 	res = Run(ctx, failed, other, "/pao channel remove x")
 	assert.Equal(t, `no channel "x" of yours`, res.Reply)
+	assert.True(t, res.Private, "a refusal is answered privately")
 	res = Run(ctx, failed, other, "/pao channel add x bot private")
-	assert.False(t, res.Private, "a refusal carries no token")
+	assert.NotContains(t, res.Reply, "/claim", "a refusal carries no token")
+	assert.True(t, res.Private, "a refusal is answered privately")
 }

@@ -15,6 +15,7 @@ import (
 type memStore struct {
 	channels []apitypes.ChannelConfigEntryJSON
 	calls    []string
+	claimed  []apitypes.ChannelConfigJSON
 }
 
 func (m *memStore) List(context.Context) (apitypes.ChannelConfigListJSON, error) {
@@ -38,6 +39,7 @@ func (m *memStore) Put(_ context.Context, c apitypes.ChannelConfigJSON, forPerso
 
 func (m *memStore) IssueClaim(_ context.Context, c apitypes.ChannelConfigJSON, forPerson string) (apitypes.ClaimTokenJSON, error) {
 	m.calls = append(m.calls, "claim "+c.Name+" "+c.Owner+forSuffix(forPerson))
+	m.claimed = append(m.claimed, c)
 	return apitypes.ClaimTokenJSON{Token: "T"}, nil
 }
 
@@ -120,4 +122,50 @@ func TestSomeoneUnknownManagesNoChannel(t *testing.T) {
 
 	_, err = Service{}.List(ctx, reach.Admin)
 	assert.ErrorIs(t, err, apitypes.ErrConflict, "a node with no configuration file manages none")
+}
+
+// A group or topic target needs its group listed (config's checkTarget), and
+// a chat claim gives only the target: the claim lists the group. A channel
+// moving within its group keeps that group's settings and its target's topic.
+func TestAClaimForAGroupOrTopicListsItsGroup(t *testing.T) {
+	ctx := context.Background()
+	st := newStore()
+	st.channels = append(st.channels,
+		apitypes.ChannelConfigEntryJSON{ChannelConfigJSON: apitypes.ChannelConfigJSON{Name: "fam", Owner: "bob", Provider: "tg", Target: "-100/7",
+			Groups: []apitypes.GroupConfigJSON{{ID: "-100", Name: "family", Members: "operators", Topics: []apitypes.TopicConfigJSON{{ID: "7", Name: "chores"}}}}}},
+		apitypes.ChannelConfigEntryJSON{ChannelConfigJSON: apitypes.ChannelConfigJSON{Name: "x", Owner: "alice", Provider: "tg", Target: "-300",
+			Groups: []apitypes.GroupConfigJSON{{ID: "-300", Name: "work", Members: "operators"}}}})
+	s := Service{Store: st}
+	bob := reach.Caller{Person: "bob"}
+	claim := func(c reach.Caller, def apitypes.ChannelConfigJSON) apitypes.ChannelConfigJSON {
+		t.Helper()
+		_, err := s.Claim(ctx, c, def)
+		require.NoError(t, err)
+		return st.claimed[len(st.claimed)-1]
+	}
+
+	got := claim(bob, apitypes.ChannelConfigJSON{Name: "work", Provider: "tg", Target: "-200"})
+	assert.Equal(t, []apitypes.GroupConfigJSON{{ID: "-200", Name: "work-2", Members: "operators"}}, got.Groups,
+		"a new group is named after the channel, with a suffix where a group has the name")
+	got = claim(reach.Admin, apitypes.ChannelConfigJSON{Name: "open", Provider: "tg", Target: "-200/9"})
+	assert.Equal(t, []apitypes.GroupConfigJSON{{ID: "-200", Name: "open", Members: "operators"}}, got.Groups, "an open topic claim lists its group")
+	got = claim(bob, apitypes.ChannelConfigJSON{Name: "fam", Provider: "tg", Target: "-100/8"})
+	assert.Equal(t, []apitypes.GroupConfigJSON{{ID: "-100", Name: "family", Members: "operators"}}, got.Groups,
+		"a move within the group keeps its name, and drops a topic that is no longer the target")
+	got = claim(bob, apitypes.ChannelConfigJSON{Name: "fam", Provider: "tg", Target: "-100/7"})
+	assert.Equal(t, []apitypes.TopicConfigJSON{{ID: "7", Name: "chores"}}, got.Groups[0].Topics, "the target's named topic is kept")
+	got = claim(bob, apitypes.ChannelConfigJSON{Name: "fam", Provider: "tg", Target: "-400"})
+	assert.Equal(t, []apitypes.GroupConfigJSON{{ID: "-400", Name: "fam", Members: "operators"}}, got.Groups,
+		"a move to another group gets a new one; the old group's name goes with the channel it replaces")
+	got = claim(bob, apitypes.ChannelConfigJSON{Name: "fam", Provider: "tg", Target: "private"})
+	assert.Empty(t, got.Groups, "a private target lists no groups")
+	given := []apitypes.GroupConfigJSON{{ID: "-500", Name: "mine", Members: "operators"}}
+	got = claim(reach.Admin, apitypes.ChannelConfigJSON{Name: "y", Provider: "tg", Target: "-500", Groups: given})
+	assert.Equal(t, given, got.Groups, "groups the claim gives are kept")
+}
+
+func TestAFreeNameStaysWithinThirtyTwo(t *testing.T) {
+	long := "abcdefghijklmnopqrstuvwxyz012345"
+	assert.Equal(t, "abcdefghijklmnopqrstuvwxyz0123-2", freeName(long, map[string]bool{long: true}))
+	assert.Equal(t, "a-3", freeName("a", map[string]bool{"a": true, "a-2": true}))
 }

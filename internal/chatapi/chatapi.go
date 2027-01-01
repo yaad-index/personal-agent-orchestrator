@@ -406,7 +406,7 @@ func runAgents(ctx context.Context, ops Ops, c Caller, args []string, _ string) 
 	}
 	agents, err := ops.Agents(ctx, c.By)
 	if err != nil {
-		return Result{Reply: err.Error()}, true
+		return Result{Reply: err.Error(), Private: true}, true
 	}
 	if len(agents) == 0 {
 		return Result{Reply: "no agents you may reach", Private: true}, true
@@ -778,7 +778,7 @@ func runTags(ctx context.Context, ops Ops, c Caller, args []string, _ string) (R
 	}
 	tags, err := ops.Tags(ctx, c.By)
 	if err != nil {
-		return Result{Reply: err.Error()}, true
+		return Result{Reply: err.Error(), Private: true}, true
 	}
 	if len(tags) == 0 {
 		return Result{Reply: "you hold no tags", Private: true}, true
@@ -803,7 +803,7 @@ func runProfiles(ctx context.Context, ops Ops, c Caller, args []string, _ string
 	}
 	ps, err := ops.Profiles(ctx, c.By)
 	if err != nil {
-		return Result{Reply: err.Error()}, true
+		return Result{Reply: err.Error(), Private: true}, true
 	}
 	if len(ps) == 0 {
 		return Result{Reply: "no profiles you may launch an agent from", Private: true}, true
@@ -828,7 +828,7 @@ func runChannels(ctx context.Context, ops Ops, c Caller, args []string, _ string
 	}
 	cs, err := ops.Channels(ctx, c.By)
 	if err != nil {
-		return Result{Reply: err.Error()}, true
+		return Result{Reply: err.Error(), Private: true}, true
 	}
 	if len(cs) == 0 {
 		return Result{Reply: "no channels you manage", Private: true}, true
@@ -851,9 +851,9 @@ func runChannel(ctx context.Context, ops Ops, c Caller, args []string, _ string)
 	switch {
 	case len(args) == 2 && args[0] == "remove":
 		if err := ops.RemoveChannel(ctx, c.By, args[1]); err != nil {
-			return Result{Reply: err.Error()}, true
+			return Result{Reply: err.Error(), Private: true}, true
 		}
-		return Result{Reply: fmt.Sprintf("channel %s is removed; pao stops serving it when it next starts", args[1])}, true
+		return Result{Reply: fmt.Sprintf("channel %s is removed; pao stops serving it when it next starts", args[1]), Private: true}, true
 	case (len(args) == 4 || len(args) == 5) && args[0] == "add":
 		ch := Channel{Name: args[1], Provider: args[2], Target: args[3]}
 		if len(args) == 5 {
@@ -861,7 +861,7 @@ func runChannel(ctx context.Context, ops Ops, c Caller, args []string, _ string)
 		}
 		cl, err := ops.ClaimChannel(ctx, c.By, ch)
 		if err != nil {
-			return Result{Reply: err.Error()}, true
+			return Result{Reply: err.Error(), Private: true}, true
 		}
 		who := ch.Owner + " posts"
 		switch {

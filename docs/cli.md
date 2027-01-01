@@ -155,7 +155,7 @@ The chat surface checks nothing itself: a command you may not run is refused by 
 | `/pao tags` | List the tags you hold, which you may launch an agent with. |
 | `/pao profiles` | List the profiles you may launch an agent from. |
 | `/pao channels` | List the channels you manage, with each one's owner and conversation. |
-| `/pao channel add <name> <provider> <target> [owner]` | Add a channel, or move one you manage to another conversation. `target` is `private`, a group's id, or `<group id>/<topic id>`. You are sent a claim token privately, to post in that conversation as `/claim <token>`. Only the admin names another owner. |
+| `/pao channel add <name> <provider> <target> [owner]` | Add a channel, or move one you manage to another conversation. `target` is `private`, a group's id, or `<group id>/<topic id>`. A group or topic target lists its group, named after the channel unless the channel keeps the group it had. You are sent a claim token privately, to post in that conversation as `/claim <token>`. Only the admin names another owner. |
 | `/pao channel remove <name>` | Remove a channel you manage. |
 
 Two more are not `/pao` commands: `/register <secret>` answers an invitation, and `/claim <token>` makes a conversation a channel defined in the UI, or gives a channel the owner the UI named ([channels.md](channels.md), "Claiming a channel").

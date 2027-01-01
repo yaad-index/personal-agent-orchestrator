@@ -225,7 +225,7 @@ func (a *channelConfigAPI) check(in apitypes.ChannelConfigJSON) (config.Channel,
 func (a *channelConfigAPI) put(o config.Orchestrator, m *config.Managed, in apitypes.ChannelConfigJSON) (config.Channel, bool, error) {
 	c := channelFromJSON(in)
 	if i := slices.IndexFunc(o.Channels, func(x config.Channel) bool { return x.Name == c.Name }); i >= 0 && !o.ManagedChannel(c.Name) {
-		return config.Channel{}, false, translated{apitypes.ErrConflict, fmt.Errorf("channel %q is defined in %s; change it there", c.Name, a.path)}
+		return config.Channel{}, false, translated{apitypes.ErrConflict, fmt.Errorf("channel %q is defined in the configuration file, not the one pao manages; change it there", c.Name)}
 	}
 	if c.ID == 0 {
 		// A new channel is given its id: the one a channel of this name was
@@ -274,7 +274,7 @@ func (a *channelConfigAPI) Delete(_ context.Context, name, forPerson string) err
 		i := slices.IndexFunc(m.Channels, func(x config.Channel) bool { return x.Name == name })
 		if i < 0 {
 			if slices.ContainsFunc(o.Channels, func(x config.Channel) bool { return x.Name == name }) {
-				return translated{apitypes.ErrConflict, fmt.Errorf("channel %q is defined in %s; change it there", name, a.path)}
+				return translated{apitypes.ErrConflict, fmt.Errorf("channel %q is defined in the configuration file, not the one pao manages; change it there", name)}
 			}
 			return translated{apitypes.ErrNotFound, fmt.Errorf("no channel %q", name)}
 		}

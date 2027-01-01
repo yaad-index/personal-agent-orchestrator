@@ -1171,8 +1171,8 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 			pending:      ownerChangesAt,
 		}
 		layer.SetClaimer(channelConfig)
-		chatOps.ChannelFeature = chanconf.Service{Store: channelConfig}
-		localOpts = append(localOpts, adminapi.WithChannelConfig(chatOps.ChannelFeature), adminapi.WithRestartCheck(channelConfig.RestartCheck))
+		chatOps.ChannelFeature = chanconf.Service{Store: chatChannels{channelConfig}}
+		localOpts = append(localOpts, adminapi.WithChannelConfig(chanconf.Service{Store: channelConfig}), adminapi.WithRestartCheck(channelConfig.RestartCheck))
 	}
 	layer.SetCommands(chatOps)
 	var restartCheck func() error

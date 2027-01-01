@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
@@ -170,7 +172,70 @@ func (s Service) Claim(ctx context.Context, c reach.Caller, def apitypes.Channel
 			return apitypes.ClaimTokenJSON{}, apitypes.Wrap(apitypes.ErrConflict, fmt.Errorf("the name %q is taken: choose another", def.Name))
 		}
 	}
+	if len(def.Groups) == 0 {
+		all, err := s.Store.List(ctx)
+		if err != nil {
+			return apitypes.ClaimTokenJSON{}, err
+		}
+		def.Groups = groupsFor(def, all.Channels)
+	}
 	return s.Store.IssueClaim(ctx, def, forPerson)
+}
+
+// groupsFor is the group a claim for a group or topic target serves, where the
+// claim names none (a chat command gives only the target): the configuration
+// requires a group or topic target to list its group. A channel that moves
+// within its group keeps that group's settings, and the one topic it is now
+// for; otherwise the group is new, named after the channel, admitting the
+// operators. A private target lists no groups.
+func groupsFor(def apitypes.ChannelConfigJSON, channels []apitypes.ChannelConfigEntryJSON) []apitypes.GroupConfigJSON {
+	if def.Target == "" || def.Target == config.TargetPrivate {
+		return nil
+	}
+	group, topic, _ := strings.Cut(def.Target, "/")
+	if group == "" {
+		return nil // not a target; the configuration check says why
+	}
+	taken := map[string]bool{}
+	for _, ch := range channels {
+		if ch.Name == def.Name {
+			if len(ch.Groups) == 1 && ch.Groups[0].ID == group {
+				g := ch.Groups[0]
+				var topics []apitypes.TopicConfigJSON
+				for _, t := range g.Topics {
+					if t.ID == topic {
+						topics = append(topics, t)
+					}
+				}
+				g.Topics = topics
+				return []apitypes.GroupConfigJSON{g}
+			}
+			continue // the claim replaces it, names and all
+		}
+		for _, g := range ch.Groups {
+			taken[g.Name] = true
+			for _, t := range g.Topics {
+				taken[t.Name] = true
+			}
+		}
+	}
+	return []apitypes.GroupConfigJSON{{ID: group, Name: freeName(def.Name, taken), Members: config.MembersOperators}}
+}
+
+// freeName is name, or name with the first free "-<n>" suffix, that no group
+// or topic on the node is named: their names are unique on the node. It stays
+// within the 32 characters a name may have.
+func freeName(name string, taken map[string]bool) string {
+	for n := 1; ; n++ {
+		c := name
+		if n > 1 {
+			suffix := fmt.Sprintf("-%d", n)
+			c = name[:min(len(name), 32-len(suffix))] + suffix
+		}
+		if !taken[c] {
+			return c
+		}
+	}
 }
 
 // Delete removes a channel c manages: a person only their own. The store

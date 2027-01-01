@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,6 +17,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/chanconf"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/channel/adapter"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/chatapi"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/comm"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/launch"
 )
@@ -41,7 +43,8 @@ tools: [Read]
 // owns the channel ui-a and bob ui-b, each defined by its owner's claim.
 type peopleInChat struct {
 	twoPeople
-	chat chatapi.Features
+	chat  chatapi.Features
+	store *channelConfigAPI
 }
 
 func newPeopleInChat(t *testing.T) peopleInChat {
@@ -101,11 +104,14 @@ func newPeopleInChat(t *testing.T) peopleInChat {
 		},
 		Policy: policy, Launchable: mgr.Launchable,
 	}
-	chat.ChannelFeature = chanconf.Service{Store: store}
-	return peopleInChat{twoPeople: n, chat: chat}
+	chat.ChannelFeature = chanconf.Service{Store: chatChannels{store}}
+	return peopleInChat{twoPeople: n, chat: chat, store: store}
 }
 
-var bobInChat = chatapi.Caller{Channel: "chat", By: chatapi.By{Person: "bob"}, OwnsAChannel: true}
+var (
+	bobInChat = chatapi.Caller{Channel: "chat", By: chatapi.By{Person: "bob"}, OwnsAChannel: true}
+	admin     = chatapi.Caller{Channel: "local", By: aliceAdmin}
+)
 
 func (p peopleInChat) run(c chatapi.Caller, text string) chatapi.Result {
 	return chatapi.Run(context.Background(), p.chat, c, text)
@@ -117,15 +123,13 @@ func (p peopleInChat) run(c chatapi.Caller, text string) chatapi.Result {
 // may launch and the channels they own. Another person's agent, channel or tag
 // is refused, by the feature, not by the chat surface.
 func TestAPersonAndTheAdminEachGetOnlyWhatTheirSurfaceGives(t *testing.T) {
-	admin := chatapi.Caller{Channel: "local", By: aliceAdmin}
-
 	t.Run("agents", func(t *testing.T) {
 		p := newPeopleInChat(t)
 		all := p.run(admin, "/pao agents").Reply
-		assert.Contains(t, all, "ant: running")
-		assert.Contains(t, all, "wasp: running")
+		assert.Contains(t, all, "ant: stopped")
+		assert.Contains(t, all, "wasp: stopped")
 		own := p.run(bobInChat, "/pao agents").Reply
-		assert.Contains(t, own, "wasp: running")
+		assert.Contains(t, own, "wasp: stopped")
 		assert.NotContains(t, own, "ant", "alice's agent is not listed to bob")
 	})
 
@@ -196,4 +200,73 @@ func TestAPersonAndTheAdminEachGetOnlyWhatTheirSurfaceGives(t *testing.T) {
 		assert.Equal(t, "wasp has no mode of its own, so it asks", p.run(admin, "/pao mode wasp").Reply)
 		assert.Equal(t, "forbidden", p.run(bobInChat, "/pao choose p1 2").Reply)
 	})
+}
+
+// tokenIn is the claim token a /pao channel add reply gives.
+func tokenIn(t *testing.T, reply string) string {
+	t.Helper()
+	_, tok, ok := strings.Cut(reply, "/claim ")
+	require.True(t, ok, reply)
+	return tok
+}
+
+// A channel added through chat for a group or a topic is defined when its
+// token is posted there: the claim lists the group its target needs, for a
+// person's claim and the admin's open one alike.
+func TestAGroupOrTopicChannelIsAddedThroughChat(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, line, conv string
+		by               chatapi.Caller
+	}{
+		{"a person's group", "/pao channel add grp free3 -100123", "-100123", bobInChat},
+		{"a person's topic", "/pao channel add top free3 -100124/42", "-100124/42", bobInChat},
+		{"an open group", "/pao channel add grp free3 -100125", "-100125", admin},
+		{"an open topic", "/pao channel add top free3 -100126/7", "-100126/7", admin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPeopleInChat(t)
+			res := p.run(tc.by, tc.line)
+			require.True(t, res.Private, res.Reply)
+			name, err := p.store.Claim(ctx, comm.Claim{Provider: "free3", Conversation: tc.conv, Subject: "bob", Token: tokenIn(t, res.Reply)})
+			require.NoError(t, err)
+			l, err := p.store.List(ctx)
+			require.NoError(t, err)
+			i := slices.IndexFunc(l.Channels, func(c apitypes.ChannelConfigEntryJSON) bool { return c.Name == name })
+			require.GreaterOrEqual(t, i, 0)
+			ch := l.Channels[i]
+			assert.Equal(t, "bob", ch.Owner)
+			group, _, _ := strings.Cut(tc.conv, "/")
+			require.Len(t, ch.Groups, 1)
+			assert.Equal(t, group, ch.Groups[0].ID)
+			assert.Equal(t, name, ch.Groups[0].Name)
+			assert.Contains(t, p.run(bobInChat, "/pao channels").Reply, name+": bob's")
+		})
+	}
+}
+
+// An error of a channel command is sent to the caller alone, also when asked
+// in a group, and names no file on the node nor where in it.
+func TestAChannelErrorIsPrivateAndNamesNoFile(t *testing.T) {
+	p := newPeopleInChat(t)
+	inGroup := admin
+	inGroup.Channel = "chat"
+	res := p.run(inGroup, "/pao channel remove mine")
+	assert.True(t, res.Private)
+	assert.Equal(t, `channel "mine" is defined in the configuration file, not the one pao manages; change it there`, res.Reply)
+
+	res = p.run(bobInChat, "/pao channel add bad free3 -1/2/3")
+	assert.True(t, res.Private)
+	assert.Contains(t, res.Reply, "target")
+	dir := filepath.Dir(p.store.path)
+	assert.NotContains(t, res.Reply, dir, "no absolute path")
+	assert.NotContains(t, res.Reply, "channels[", "no place in a file")
+	assert.NotContains(t, res.Reply, ".yaml")
+}
+
+func TestScrubLeavesOutFilesAndWhereInThem(t *testing.T) {
+	assert.Equal(t, `channel "x" could not be written: target "-1/2/3" must be a group's id`,
+		scrub(`channel "x" could not be written: /var/lib/pao/managed.yaml: channels[2].groups[0]: target "-1/2/3" must be a group's id`))
+	assert.Equal(t, `read config.json: no such file`, scrub(`read /etc/pao/config.json: no such file`))
+	assert.Equal(t, `target "-100/7" needs its group`, scrub(`target "-100/7" needs its group`), "a target is not a path")
 }

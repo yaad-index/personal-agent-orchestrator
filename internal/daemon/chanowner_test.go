@@ -42,7 +42,7 @@ func TestAPersonsClaimDoesNotTakeAChannelGivenToSomeoneElseSinceItWasIssued(t *t
 
 	_, err = a.Claim(ctx, comm.Claim{Provider: "free1", Subject: "bob", Token: tok.Token})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), `channel "ui" is not yours`)
+	assert.Contains(t, err.Error(), `no channel "ui" of yours`)
 	assert.Equal(t, "alice", ownerOf(t, a, "ui"), "alice keeps her channel")
 }
 
