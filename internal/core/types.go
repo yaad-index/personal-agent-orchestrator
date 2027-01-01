@@ -41,6 +41,10 @@ type Profile struct {
 	// for it (ADR-0121 point 4). Its backend loads none of the settings in
 	// that directory (ADR-0033 point 1).
 	Workdir string `yaml:"workdir"`
+	// TempDir is the agent's own temp folder, beside its workdir, that pao
+	// makes when it spawns the agent and removes when the agent ends (#1153):
+	// the agent's TMPDIR. Empty gives it none, as for a configured agent.
+	TempDir string `yaml:"-" json:",omitempty"`
 	// Startup is the backend's startup procedure (ADR-0007 point 2).
 	Startup Startup `yaml:"startup"`
 	// Transcript says where the backend writes its transcript and how to read

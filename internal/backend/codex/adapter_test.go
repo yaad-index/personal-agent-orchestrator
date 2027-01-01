@@ -557,3 +557,84 @@ func TestResumeKeepsActiveRollout(t *testing.T) {
 	_, err = a.Command(p, l)
 	require.Error(t, err)
 }
+
+// A writable shell may write the agent's temp folder, where its TMPDIR
+// points, with and without proxy networking; a read-only shell may not (#1153).
+func TestShellTempFolder(t *testing.T) {
+	for _, network := range []bool{false, true} {
+		for _, option := range []string{readShellOption, editOption + shellOption} {
+			p, l := fixture(t, t.TempDir())
+			p.TempDir = t.TempDir()
+			p.Startup.Command += option
+			t.Setenv("PATH", l.Home)
+			require.NoError(t, os.WriteFile(filepath.Join(l.Home, "codex"), nil, 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(l.Home, "codex-code-mode-host"), nil, 0700))
+			if network {
+				l.ProxyEnv = []string{"HTTPS_PROXY"}
+			}
+			start, err := (Adapter{}).Command(p, l)
+			require.NoError(t, err)
+			if network {
+				require.Contains(t, start.Command, `"TMPDIR"`, "the proxy list passes TMPDIR")
+			} else {
+				require.Contains(t, start.Command, "shell_environment_policy.inherit=core", "core passes TMPDIR")
+			}
+			cfg, err := os.ReadFile(filepath.Join(p.Transcript.Path, "live", "config.toml"))
+			require.NoError(t, err)
+			if option == readShellOption {
+				require.NotContains(t, string(cfg), `"`+p.TempDir+`"`)
+				require.NotContains(t, string(cfg), `= "write"`)
+			} else {
+				require.Contains(t, string(cfg), `"`+p.Workdir+`" = "write"`)
+				require.Contains(t, string(cfg), `"`+p.TempDir+`" = "write"`)
+			}
+		}
+	}
+	p, l := fixture(t, t.TempDir())
+	p.Startup.Command += editOption + shellOption
+	t.Setenv("PATH", l.Home)
+	require.NoError(t, os.WriteFile(filepath.Join(l.Home, "codex"), nil, 0700))
+	gone := filepath.Join(l.Home, ".pao.codex", "tmp", "gone")
+	for _, bad := range []string{"relative", filepath.Join(l.Home, ".pao.codex", "tmp"), filepath.Join(l.Home, ".codex"), gone} {
+		require.NoError(t, os.MkdirAll(filepath.Join(l.Home, ".pao.codex", "tmp"), 0700))
+		p.TempDir = bad
+		_, err := (Adapter{}).Command(p, l)
+		require.Error(t, err, bad)
+	}
+	require.NoDirExists(t, gone, "a rejected temp folder is not made")
+}
+
+// A restart keeps the workdir but may have lost the temp folder. The launch
+// makes it again instead of failing the path check (#1153).
+func TestShellTempFolderMissingAtRestart(t *testing.T) {
+	p, l := fixture(t, t.TempDir())
+	p.Startup.Command += editOption + shellOption
+	t.Setenv("PATH", l.Home)
+	require.NoError(t, os.WriteFile(filepath.Join(l.Home, "codex"), nil, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(l.Home, "codex-code-mode-host"), nil, 0700))
+	root := t.TempDir()
+	p.TempDir = filepath.Join(root, "agent")
+	require.NoError(t, os.Mkdir(p.TempDir, 0700))
+	_, err := (Adapter{}).Command(p, l)
+	require.NoError(t, err, "first start")
+
+	require.NoError(t, os.Remove(p.TempDir))
+	require.DirExists(t, p.Workdir)
+	_, err = (Adapter{}).Command(p, l)
+	require.NoError(t, err, "restart with the temp folder gone")
+	fi, err := os.Stat(p.TempDir)
+	require.NoError(t, err)
+	require.True(t, fi.IsDir())
+	require.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
+	cfg, err := os.ReadFile(filepath.Join(p.Transcript.Path, "live", "config.toml"))
+	require.NoError(t, err)
+	require.Contains(t, string(cfg), `"`+p.TempDir+`" = "write"`)
+
+	// A missing temp folder under a symlink is still not canonical.
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(root, link))
+	p.TempDir = filepath.Join(link, "other")
+	_, err = (Adapter{}).Command(p, l)
+	require.Error(t, err)
+	require.NoDirExists(t, filepath.Join(root, "other"))
+}

@@ -108,6 +108,10 @@ type Source struct {
 type Provisioner struct {
 	// Root holds one directory per agent. It is created if missing.
 	Root string
+	// TempRoot holds one temp folder per agent, beside the workdirs (#1153):
+	// what the agent's harness and tools write to its temp folder lands
+	// there, never harvested, and goes when the agent does. Empty keeps none.
+	TempRoot string
 	// AllowLocal permits cloning from the local file system (file:// URLs and
 	// plain paths). Off by default: a profile from another author must not be
 	// able to copy a repository off this machine into an agent's reach.

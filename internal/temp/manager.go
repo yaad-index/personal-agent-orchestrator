@@ -564,6 +564,31 @@ func (m *Manager) Spawn(ctx context.Context, req SpawnRequest) (core.Profile, er
 		return core.Profile{}, fmt.Errorf("provision workdir: %w", err)
 	}
 	undo := func() { _ = m.Workdirs.Remove(name) }
+	// Its temp folder, beside the workdir, takes what its harness and tools
+	// write to their temp folder, so none of it is left on the host (#1153).
+	if tmp, ok := m.Workdirs.TempDir(name); ok {
+		if _, err := os.Lstat(tmp); err == nil {
+			live, err := m.sessionLives(ctx, name)
+			if err != nil {
+				undo()
+				return core.Profile{}, fmt.Errorf("provision temp folder: check for a live session before emptying %s: %w", tmp, err)
+			}
+			if live {
+				undo()
+				return core.Profile{}, fmt.Errorf("provision temp folder: %w in its temp folder %s", ErrSessionLives, tmp)
+			}
+		}
+	}
+	tmp, err := m.Workdirs.MakeTemp(name)
+	if err != nil {
+		undo()
+		return core.Profile{}, fmt.Errorf("provision temp folder: %w", err)
+	}
+	prof.TempDir = tmp
+	undo = func() {
+		_ = m.Workdirs.Remove(name)
+		_ = m.Workdirs.RemoveTemp(name)
+	}
 
 	if seeded {
 		if _, err := skills.WriteBlock(dir, prof.Instructions, seedBlock, seedNote(seed, rec.Name)); err != nil {
@@ -854,6 +879,9 @@ func (m *Manager) Kill(ctx context.Context, req KillRequest) (KillResult, error)
 			res.WorkdirKept = true
 		}
 	}
+	// Its temp folder is never harvested: it goes once the harvest is taken,
+	// whether or not the workdir is kept.
+	m.removeTemp(req.Name)
 	m.Channels.Unbind(req.Name)
 	if err := m.Registry.Remove(req.Name); err != nil {
 		return res, err

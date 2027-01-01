@@ -209,7 +209,7 @@ func newEnv(t *testing.T, profiles map[string]string, opts ...func(*env)) *env {
 		ev: ev, plane: &fakePlane{ev: ev}, starter: &fakeStarter{ev: ev},
 		channels: &fakeChannels{ev: ev, names: []string{"local"}, bound: map[string]string{}},
 		gate:     &fakeGate{}, reg: registry.New(), now: &now,
-		prov: &workdir.Provisioner{Root: filepath.Join(root, "temp")},
+		prov: &workdir.Provisioner{Root: filepath.Join(root, "temp"), TempRoot: filepath.Join(root, "tmp")},
 	}
 	e.store = harvest.New(filepath.Join(root, "harvest"), nil)
 	var reps []reported

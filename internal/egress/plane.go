@@ -296,6 +296,14 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 		}
 		env = append(slices.Clone(env), own.Env...)
 	}
+	if p.TempDir != "" {
+		// Its own temp folder takes what its harness and tools write to their
+		// temp folder (#1153). It is made again if a restart lost it.
+		if err := os.MkdirAll(p.TempDir, 0o700); err != nil {
+			return "", nil, fmt.Errorf("agent %q's temp folder: %w", p.Name, err)
+		}
+		env = withVar(env, "TMPDIR", p.TempDir)
+	}
 	if unconfined {
 		if hasOwn {
 			linkShown(p.Name, own.Shown)
@@ -381,6 +389,9 @@ func (e *Plane) WrapStart(p core.Profile, start backend.Start) (string, []string
 		}
 	}
 	spec.Keep = append([]string{p.Workdir, filepath.Join(e.runSecrets, p.Name), ownInbox}, spec.Keep...)
+	if p.TempDir != "" {
+		spec.Keep = append(spec.Keep, p.TempDir)
+	}
 	if e.mounts != nil || policy {
 		spec.PidFile = filepath.Join(filepath.Dir(eg.Socket), nsPidFile)
 	}
@@ -948,4 +959,16 @@ func (e *Plane) RunningSecret(name string) (config.Secret, bool) {
 		}
 	}
 	return config.Secret{}, false
+}
+
+// withVar is env with key set to value: any entry env had for key is dropped,
+// so the one added is the one the agent sees.
+func withVar(env []string, key, value string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, e := range env {
+		if k, _, _ := strings.Cut(e, "="); k != key {
+			out = append(out, e)
+		}
+	}
+	return append(out, key+"="+value)
 }

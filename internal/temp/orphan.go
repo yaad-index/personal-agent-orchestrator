@@ -76,6 +76,9 @@ func (m *Manager) reclaimHarvest(ctx context.Context, name string) (harvest.Mani
 	if err != nil {
 		return harvest.Manifest{}, false, fmt.Errorf("harvest the workdir %s left by a restart (it is kept): %w", dir, err)
 	}
+	// Its session is gone and its workdir harvested: its temp folder, never
+	// harvested, is not kept with the workdir (#1153).
+	m.removeTemp(name)
 	if !manifest.Complete {
 		return manifest, false, fmt.Errorf("%w: the workdir %s left by a restart was harvested only in part, as harvest %s, so it is kept; move it away to spawn the name again", workdir.ErrExists, dir, manifest.ID)
 	}
@@ -114,12 +117,14 @@ func (m *Manager) killOrphan(ctx context.Context, name string, noCollect bool) (
 		m.adopted(name)
 	}
 	if !orphan {
+		m.removeTemp(name)
 		// Nothing of pao's own to collect: the session worked in no workdir
 		// pao made.
 		return KillResult{NotCollected: true}, nil
 	}
 	if noCollect {
 		res := KillResult{NotCollected: true}
+		m.removeTemp(name)
 		if err := m.Workdirs.Remove(name); err != nil {
 			slog.Warn("the workdir of an ended agent could not be removed", "agent", name, "error", err)
 			res.WorkdirKept = true
@@ -195,6 +200,7 @@ func (m *Manager) ReclaimOrphans(ctx context.Context) {
 			slog.Warn("an agent's workdir left by a restart was kept", "agent", e.Name(), "error", err)
 		}
 	}
+	m.sweepTemps(ctx)
 	// A record whose agent has nothing left, no workdir and no session, is
 	// dropped: there is nothing to take back or harvest.
 	for _, name := range m.Book.names() {
@@ -411,4 +417,38 @@ func (m *Manager) restoreProfile(rec *Record) error {
 		return m.Check(*p)
 	}
 	return nil
+}
+
+// removeTemp removes name's temp folder, logging a removal that fails: the
+// restart pass tries it again (#1153).
+func (m *Manager) removeTemp(name string) {
+	if err := m.Workdirs.RemoveTemp(name); err != nil {
+		slog.Warn("the temp folder of an ended agent could not be removed", "agent", name, "error", err)
+	}
+}
+
+// sweepTemps removes, at start, every agent's temp folder whose agent the
+// node no longer holds and whose session no longer runs (#1153): nothing in a
+// temp folder is harvested, so nothing is lost. A folder a session from
+// before the restart still uses is left, as its workdir is (ADR-0084).
+func (m *Manager) sweepTemps(ctx context.Context) {
+	names, err := m.Workdirs.Temps()
+	if err != nil {
+		slog.Warn("could not list the agents' temp folders", "error", err)
+		return
+	}
+	for _, name := range names {
+		lock := m.lockFor(name)
+		lock.Lock()
+		if _, _, known := m.Registry.Lookup(name); !known {
+			if live, err := m.sessionLives(ctx, name); err == nil && !live {
+				if err := m.Workdirs.RemoveTemp(name); err != nil {
+					slog.Warn("an agent's temp folder left by a restart could not be removed", "agent", name, "error", err)
+				} else {
+					slog.Info("an agent's temp folder left by a restart was removed", "agent", name)
+				}
+			}
+		}
+		lock.Unlock()
+	}
 }

@@ -120,17 +120,55 @@ func (a Adapter) checkSession(p core.Profile) error {
 	if err != nil {
 		return err
 	}
-	if p.LoginOwner != "" {
-		shared := filepath.Join(home, ".codex")
-		if dir == shared || strings.HasPrefix(dir, shared+"/") || strings.HasPrefix(shared, dir+"/") {
-			return errors.New("codex workdir overlaps the service login directory")
-		}
+	shared := filepath.Join(home, ".codex")
+	if p.LoginOwner != "" && overlaps(dir, shared) {
+		return errors.New("codex workdir overlaps the service login directory")
 	}
 	private := filepath.Join(home, ".pao.codex")
-	if dir != p.Workdir || dir == "/" || dir == private || strings.HasPrefix(private, dir+"/") || strings.HasPrefix(dir, private+"/") {
+	if dir != p.Workdir || dir == "/" || overlaps(dir, private) {
 		return errors.New("codex patches and shell commands require a dedicated canonical workdir separate from private Codex state")
 	}
+	// A writable shell may also write the agent's temp folder, where its
+	// TMPDIR points (#1153), so that folder gets the same separation. A
+	// restart may have lost the folder: BindTranscript makes it again once
+	// this check passed, so its path is judged through what exists of it.
+	if writesTemp(p) {
+		tmp, err := canonical(p.TempDir)
+		if err != nil {
+			return err
+		}
+		if tmp != p.TempDir || tmp == "/" || overlaps(tmp, private) || (p.LoginOwner != "" && overlaps(tmp, shared)) {
+			return errors.New("codex shell commands require a dedicated canonical temp folder separate from private Codex state")
+		}
+	}
 	return nil
+}
+
+// writesTemp reports whether the agent's shell may write its temp folder.
+func writesTemp(p core.Profile) bool {
+	return p.TempDir != "" && edits(p) && shellEnabled(p)
+}
+
+// canonical resolves the symlinks in an absolute path of which only a
+// leading part may exist: the deepest existing ancestor is resolved and the
+// missing rest, which holds no symlink yet, is joined back onto it.
+func canonical(path string) (string, error) {
+	rest := ""
+	for dir := path; ; dir = filepath.Dir(dir) {
+		real, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			return filepath.Join(real, rest), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) || dir == filepath.Dir(dir) {
+			return "", err
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
+}
+
+// overlaps reports whether one of two canonical paths is, or holds, the other.
+func overlaps(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
 // SessionBinds exposes the agent home and any opted-in service login. The
