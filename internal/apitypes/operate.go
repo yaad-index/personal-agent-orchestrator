@@ -54,7 +54,8 @@ type TagJSON struct {
 // carries and its danger groups (ADR-0114), and what here carries it. A tag nothing defines is
 // listed too, with no tools: it is empty.
 type BundleJSON struct {
-	Name string `json:"name"`
+	Hooks []string `json:"hooks,omitempty"`
+	Name  string   `json:"name"`
 	// SecretNames lists only the configured names granted by this tag.
 	SecretNames []string `json:"secret_names,omitempty"`
 	// EnvNames lists the keys of the session variables configured on the tag.

@@ -24,6 +24,7 @@ import (
 
 // Bundle is one tag's definition.
 type Bundle struct {
+	Hooks TagHooks `yaml:"hooks,omitempty"`
 	// Loopback permits local listeners in a confined shell.
 	Loopback bool `yaml:"loopback"`
 	// Env holds non-secret variables for the agent session.
@@ -661,6 +662,11 @@ func checkBundles(o Orchestrator) error {
 	for _, name := range slices.Sorted(maps.Keys(o.Tags)) {
 		b := o.Tags[name]
 		at := fmt.Sprintf("tags.%s", name)
+		if h := b.Hooks.Logs; h != nil {
+			if !slices.Contains([]string{"info", "warn", "error"}, h.Level) || (h.Scope != "node" && h.Scope != "user") {
+				return fmt.Errorf("%s.hooks.logs requires level info, warn or error and scope user or node", at)
+			}
+		}
 		if !namePattern.MatchString(name) {
 			return fmt.Errorf("%s: a tag must be lowercase letters, digits, '-' or '_'", at)
 		}
@@ -808,6 +814,17 @@ func giveToolsTheirTags(o *Orchestrator) {
 	}
 }
 
+type TagHooks struct {
+	Logs *LogHook `yaml:"logs,omitempty"`
+}
+
+type LogHook struct {
+	Level string `yaml:"level" json:"level"`
+	Scope string `yaml:"scope" json:"scope"`
+}
+
 // IsAdminOnly counts any nonempty Node (admin or root), so the UI shows
 // the badge for either tier even without the explicit flag.
-func (b Bundle) IsAdminOnly() bool { return b.AdminOnly || b.Node != "" }
+func (b Bundle) IsAdminOnly() bool {
+	return b.AdminOnly || b.Node != "" || (b.Hooks.Logs != nil && b.Hooks.Logs.Scope == "node")
+}

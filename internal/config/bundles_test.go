@@ -44,6 +44,8 @@ func TestATagsBundleMayMarkItATaskAdminTag(t *testing.T) {
 func TestTheTagRegistryRejects(t *testing.T) {
 	for name, c := range map[string]struct{ body, want string }{
 		"unknown tool":     {"tags:\n  ha:\n    tools: [ha__Nope]\n", `tool "ha__Nope" is no tool this node offers`},
+		"hook level":       {"tags: {watch: {hooks: {logs: {level: debug, scope: user}}}}\n", "hooks.logs"},
+		"hook scope":       {"tags: {watch: {hooks: {logs: {level: warn, scope: all}}}}\n", "hooks.logs"},
 		"twice":            {"tags:\n  ha:\n    tools: [ha__TurnOn, ha__TurnOn]\n", "listed twice"},
 		"bad name":         {"tags:\n  Ha:\n    tools: [ha__TurnOn]\n", "lowercase"},
 		"old rules":        {"tags:\n  ha:\n    tools: [ha__TurnOff]\n    policy:\n      - {tool: ha__TurnOff, effect: deny}\n", "ADR-0114"},
@@ -118,4 +120,15 @@ func TestOnlyTheTagsRegistryDefinesATag(t *testing.T) {
 	tag, ok := o.UndefinedTag([]string{"reports", "reprots"})
 	assert.True(t, ok)
 	assert.Equal(t, "reprots", tag)
+}
+
+func TestLogHookSettings(t *testing.T) {
+	path, err := channelsConfig(t, "logs: {hook_window: 3s}\ntags:\n  watch:\n    hooks:\n      logs: {level: warn, scope: user}\n")
+	require.NoError(t, err)
+	c, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, "3s", c.Orchestrator.Logs.HookWindow.String())
+	b := c.Orchestrator.Tags["watch"]
+	assert.Equal(t, &LogHook{Level: "warn", Scope: "user"}, b.Hooks.Logs)
+	assert.False(t, b.IsAdminOnly())
 }

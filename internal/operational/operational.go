@@ -21,6 +21,7 @@ const NoticesFile = "notices.jsonl"
 
 // Entry is one line of notices.jsonl.
 type Entry struct {
+	Actor   string           `json:"actor,omitempty"`
 	Time    time.Time        `json:"time"`
 	Level   core.NoticeLevel `json:"level"`
 	Kind    string           `json:"kind"`
@@ -90,6 +91,7 @@ func (f Folders) Write(person string, m core.Message) error {
 		e.Text = m.Label + " " + m.Text
 	}
 	if n := m.Notice; n != nil {
+		e.Actor = n.Actor
 		e.Level, e.Kind, e.Task, e.Title, e.Trigger, e.Agent, e.Owner = n.Level, n.Kind, n.Task, n.Title, n.Trigger, n.Agent, n.Owner
 	}
 	if e.Kind == "" {

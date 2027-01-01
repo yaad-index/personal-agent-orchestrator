@@ -1411,6 +1411,8 @@ func (schema Schema) loadFolder(path string, override *Managed) (*Config, error)
 		errs.report("%s: profiles_dir is required", path)
 	}
 	switch {
+	case o.Logs.HookWindow < 0:
+		errs.report("%s: logs.hook_window cannot be negative", path)
 	case o.Logs.MaxSizeMB < 0 || o.Logs.MaxSizeMB > MaxLogMaxSizeMB:
 		errs.report("%s: logs.max_size_mb must be 1 to %d, or 0 or left out for the default, %d", path, MaxLogMaxSizeMB, DefaultLogMaxSizeMB)
 	case o.Logs.Keep < 0 || o.Logs.Keep > MaxLogKeep:
@@ -2371,6 +2373,7 @@ type Metrics struct {
 // MaxSizeMB a log becomes <name>.1, the older ones shift up, and the oldest
 // beyond Keep is deleted.
 type Logs struct {
+	HookWindow time.Duration `yaml:"hook_window,omitempty"`
 	// MaxSizeMB is the size, in megabytes, a log rotates past. Default 10,
 	// at most MaxLogMaxSizeMB.
 	MaxSizeMB int `yaml:"max_size_mb"`

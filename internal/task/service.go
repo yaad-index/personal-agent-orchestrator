@@ -1014,6 +1014,9 @@ func (s *Service) notify(ctx context.Context, t Task, by, kind, body string) {
 	}
 	n := *core.NewNotice(kind)
 	n.Task, n.Title, n.Trigger, n.Agent, n.Owner = t.ID, t.Title, t.Trigger, t.Assignee, t.Owner
+	if actor, err := access.ParseSubject(by); err == nil && actor.Kind == access.KindAgent {
+		n.Actor = actor.Name
+	}
 	s.Notify(ctx, t.Owner, n, body)
 }
 

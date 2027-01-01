@@ -8,7 +8,7 @@ For tag assignment, the configured node owner and anyone with the operator flag 
 An admin holds every tag. Other people hold only the tags listed in their person record.
 An admin can give an ordinary tag to any agent, even if its owner does not hold it.
 
-Tags with `node: admin` or `node: root` require an admin owner. Set
+Tags with `node: admin`, `node: root` or a node log hook require an admin owner. Set
 `admin_only: true` on any other tag to apply the same restriction. The Tags
 page marks these tags **admin-only**. Even an admin cannot give one to an
 agent owned by a non-admin. This applies at launch (including the profile tag
@@ -789,3 +789,33 @@ number, drops those beyond the count and moves the active file to
 `node.log.1`. The count excludes the active file. A single larger record
 occupies its own file (node records are capped at 1 MiB). Reads include
 all retained files. No external rotation service is needed.
+
+## Log hooks
+
+To send an agent its owner's warnings and errors, give it this tag in
+`pao.yaml`. The Tags page shows the hook, scope and minimum level.
+
+```yaml
+logs:
+  hook_window: 10s
+tags:
+  log-watch:
+    hooks:
+      logs: { level: warn, scope: user }
+```
+
+Choose `info` for all levels, `warn` for warnings and errors, or `error`
+for errors alone. Choose `user` for the owner's [notices](notices.md)
+or `node` for lines from the same log as `read_node_log`. A node hook
+makes the whole tag admin-only. Only agents owned by admins may carry it.
+A hook grants no access to log files or tools.
+
+Each window, pao checks the current tags, hook definitions and admin access.
+A new subscription starts at the end of the log when detected. Removing the
+hook or tag stops delivery without restarting. Overlapping hooks on one stream
+use the lowest threshold. Each nonempty batch arrives as a system message.
+Treat its contents as untrusted data. The agent cannot block a logged event.
+
+The node-wide window defaults to 10 seconds. Change it with the other
+`logs` settings at restart. Shorter windows can wake agents more often.
+Delivery is best effort, with no replay after restart or failed delivery.
