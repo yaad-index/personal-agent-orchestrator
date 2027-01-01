@@ -5,6 +5,20 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.50.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.49.0...pao-v0.50.0) (2027-01-01)
+
+
+### Features
+
+* **access:** use held tags for person access to agents and tools ([#1141](https://github.com/yaad-index/personal-agent-orchestrator/issues/1141)) ([4a98411](https://github.com/yaad-index/personal-agent-orchestrator/commit/4a98411eaf44c9faa9c8711cf35ed731bf8bb81e))
+* pass caller identity to features and record who answered approvals ([#1135](https://github.com/yaad-index/personal-agent-orchestrator/issues/1135)) ([956c383](https://github.com/yaad-index/personal-agent-orchestrator/commit/956c383c44e803b4b0c170b92df0a75827f6b525))
+* **ui:** show agent ownership on Agents and Watch ([#1134](https://github.com/yaad-index/personal-agent-orchestrator/issues/1134)) ([98ab8cb](https://github.com/yaad-index/personal-agent-orchestrator/commit/98ab8cb2497792a5e6ac30d9a2a8120de0ef589b))
+
+
+### Bug Fixes
+
+* **tags:** check access against the agent owner and mark admin-only tags ([#1140](https://github.com/yaad-index/personal-agent-orchestrator/issues/1140)) ([6b123ba](https://github.com/yaad-index/personal-agent-orchestrator/commit/6b123ba7f6f5e170641d3b35b97b76588ecc4e78))
+
 ## [0.49.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.48.0...pao-v0.49.0) (2026-12-31)
 
 
