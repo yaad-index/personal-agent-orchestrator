@@ -15,7 +15,6 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress"
-	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 )
 
 func claudeProfile(workdir, path string) core.Profile {
@@ -81,7 +80,7 @@ func TestAdoptionLeavesAnAgentWhoseTranscriptPathCannotBeResolvedUnknown(t *test
 
 func TestBacktrackReadsTheResolvedPathNotTheStoredOne(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 0, "alice"))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 0, "alice"))
 	r.write(t, `{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"stored answer"}]}}`)
 	derived := filepath.Join(t.TempDir(), "derived.jsonl")
 	require.NoError(t, os.WriteFile(derived, []byte(`{"type":"assistant","uuid":"d1","message":{"role":"assistant","content":[{"type":"text","text":"derived answer"}]}}`+"\n"), 0o600))
@@ -110,9 +109,7 @@ func TestWatchReadsTheResolvedPathNotTheStoredOne(t *testing.T) {
 	derived, err := nb.resolveTranscript(stored)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(derived.Transcript.Path, 0o755))
-	reg := registry.New()
-	require.NoError(t, reg.AddTemp(stored, registry.TempInfo{}))
-	w := newWatcher(reg, time.Millisecond)
+	w := newWatcher(time.Millisecond)
 	w.formats = nb.formats
 	w.resolve = nb.resolveTranscript
 
@@ -123,7 +120,7 @@ func TestWatchReadsTheResolvedPathNotTheStoredOne(t *testing.T) {
 	defer stop()
 	got := make(chan watchLine, 4)
 	go func() {
-		_ = w.watch(ctx, access.Operator, "a", 1, 0, func() {}, func(l watchLine) error { got <- l; return nil })
+		_ = w.watch(ctx, access.Operator, stored, 1, 0, func() {}, func(l watchLine) error { got <- l; return nil })
 	}()
 	select {
 	case l := <-got:
@@ -155,13 +152,11 @@ func TestWatchRefusesAnUnresolvableAgentWithoutReadingTheStoredFile(t *testing.T
 	dir := t.TempDir()
 	line := `{"type":"assistant","uuid":"w1","timestamp":"2026-11-14T10:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":"stale"}]}}` + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "s.jsonl"), []byte(line), 0o600))
-	reg := registry.New()
-	require.NoError(t, reg.AddTemp(claudeProfile("/srv/pao/homes/abc", dir), registry.TempInfo{}))
-	w := newWatcher(reg, time.Millisecond)
+	w := newWatcher(time.Millisecond)
 	w.formats = compiledBackends().formats
 	w.resolve = func(p core.Profile) (core.Profile, error) { return p, errors.New("no home") }
 	var seen int
-	err := w.watch(t.Context(), access.Operator, "a", 1, 0, func() {}, func(watchLine) error { seen++; return nil })
+	err := w.watch(t.Context(), access.Operator, claudeProfile("/srv/pao/homes/abc", dir), 1, 0, func() {}, func(watchLine) error { seen++; return nil })
 	require.Error(t, err)
 	assert.Zero(t, seen)
 }

@@ -187,6 +187,9 @@ func TestAPersonIsRefusedAnotherPersonsAgentByEveryChatOperation(t *testing.T) {
 		require.NoError(t, err, "her own agent, to her own channel")
 		_, err = n.c.Bind(ctx, aliceAdmin, command.Binding{Agent: "wasp", To: "channel:local"})
 		reached(t, err)
+		require.ErrorIs(t, err, apitypes.ErrBadRequest)
+		assert.Equal(t, `channel:local is alice's and agent "wasp" is bob's: a destination follows only its owner's own agents`, err.Error(),
+			"refused by the destination's owner rule, not as unknown")
 	})
 
 	t.Run("unbind", func(t *testing.T) {
@@ -195,6 +198,9 @@ func TestAPersonIsRefusedAnotherPersonsAgentByEveryChatOperation(t *testing.T) {
 		notReached(t, err)
 		_, err = n.c.Unbind(ctx, aliceAdmin, command.Binding{Agent: "wasp", To: "channel:local"})
 		reached(t, err)
+		require.ErrorIs(t, err, apitypes.ErrNotFound)
+		assert.Equal(t, `agent "wasp" has no stdout binding to channel:local`, err.Error(),
+			"the admin reaches the agent and finds no such binding of it")
 	})
 
 	t.Run("kill", func(t *testing.T) {

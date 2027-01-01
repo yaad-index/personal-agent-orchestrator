@@ -6,6 +6,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/registry"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/streams"
@@ -39,8 +40,10 @@ func (b streamBackend) OneOffOutput(agent, user, channel string) error {
 	return nil
 }
 
-func (b streamBackend) SetStream(agent, channel string, level int, by string) error {
-	return translate(b.streams.SetStream(agent, channel, level, by))
+func (b streamBackend) Instance(agent string) (uint64, bool) { return b.streams.reg.Instance(agent) }
+
+func (b streamBackend) SetStream(agent string, instance uint64, channel string, level int, by string) error {
+	return translate(b.streams.SetStream(agent, instance, channel, level, by))
 }
 
 func (b streamBackend) ViewedBy(agent string) string {
@@ -60,8 +63,8 @@ func (b streamBackend) Backtrack(ctx context.Context, agent, viewer string, leve
 	return translate(b.streams.Backtrack(ctx, agent, viewer, level, entries))
 }
 
-func (b streamBackend) Watch(ctx context.Context, who access.Subject, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error {
-	return translate(b.watcher.watch(ctx, who, agent, level, entries, opened, func(l watchLine) error {
+func (b streamBackend) Watch(ctx context.Context, who access.Subject, p core.Profile, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error {
+	return translate(b.watcher.watch(ctx, who, p, level, entries, opened, func(l watchLine) error {
 		out := apitypes.WatchLineJSON{Text: l.text, History: l.history}
 		if !l.time.IsZero() {
 			out.Time = l.time.Format(time.RFC3339Nano)

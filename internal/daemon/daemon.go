@@ -883,7 +883,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 
-	watch := newWatcher(reg, opts.MirrorPoll)
+	watch := newWatcher(opts.MirrorPoll)
 	watch.formats = formats
 	watch.resolve = nb.resolveTranscript
 	streamOps := newStreamAPI(auth, streams, watch, ownersOf(cfg))

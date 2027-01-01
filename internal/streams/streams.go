@@ -10,6 +10,7 @@ import (
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/apitypes"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/reach"
 )
 
@@ -21,16 +22,22 @@ type Control interface {
 	// OneOffOutput checks that a one-off agent of user may send its output to
 	// channel; nil for an agent that is no one-off.
 	OneOffOutput(agent, user, channel string) error
+	// Instance tells the agent registered as agent now apart from any other
+	// registered under the same name before or after it.
+	Instance(agent string) (uint64, bool)
 	// SetStream binds the agent's output to channel at level for by, or with
-	// an empty channel lets it go to every channel again.
-	SetStream(agent, channel string, level int, by string) error
+	// an empty channel lets it go to every channel again. It changes nothing
+	// unless the agent is still the instance given, so a binding decided for
+	// one agent never lands on its successor under the same name.
+	SetStream(agent string, instance uint64, channel string, level int, by string) error
 	// ViewedBy is who saved the agent's current view binding.
 	ViewedBy(agent string) string
 	Pause(agent, viewer string) error
 	Resume(ctx context.Context, agent, viewer string) error
 	Backtrack(ctx context.Context, agent, viewer string, level, entries int) error
-	// Watch follows the agent's transcript for who.
-	Watch(ctx context.Context, who access.Subject, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error
+	// Watch follows the transcript of agent p for who: the agent the caller
+	// was found to reach, not whichever holds its name by then.
+	Watch(ctx context.Context, who access.Subject, p core.Profile, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error
 }
 
 // Service is the stream feature.
@@ -48,14 +55,22 @@ func (s Service) SetStream(_ context.Context, c reach.Caller, agent, channel str
 	if c.Person == "" {
 		return reach.ErrNoPerson
 	}
+	missing := apitypes.Wrap(apitypes.ErrNotFound, fmt.Errorf("no agent %q", agent))
+	// The instance is taken before the agent is checked: if the name is
+	// registered again in between, the check may pass on the successor, but
+	// the binding is then refused, as the instance no longer matches.
+	instance, ok := s.Control.Instance(agent)
+	if !ok {
+		return missing
+	}
 	p, ok := s.Agents.Profile(c.Subject(), access.Watch, agent)
 	if !ok {
-		return apitypes.Wrap(apitypes.ErrNotFound, fmt.Errorf("no agent %q", agent))
+		return missing
 	}
 	if err := s.check(c, agent, p.User, channel); err != nil {
 		return err
 	}
-	return s.Control.SetStream(agent, channel, level, c.Subject().String())
+	return s.Control.SetStream(agent, instance, channel, level, c.Subject().String())
 }
 
 // check checks that c may bind the output of agent, of user, to channel, or
@@ -120,8 +135,9 @@ func (s Service) View(ctx context.Context, c reach.Caller, agent, action string,
 // Watch follows an agent's transcript for c, apart from the bound stream.
 func (s Service) Watch(ctx context.Context, c reach.Caller, agent string, level, entries int, opened func(), emit func(apitypes.WatchLineJSON) error) error {
 	who := c.Subject()
-	if err := s.Agents.Agent(who, access.Watch, agent); err != nil {
-		return err
+	p, ok := s.Agents.Profile(who, access.Watch, agent)
+	if !ok {
+		return apitypes.Wrap(apitypes.ErrNotFound, fmt.Errorf("no agent %q", agent))
 	}
-	return s.Control.Watch(ctx, who, agent, level, entries, opened, emit)
+	return s.Control.Watch(ctx, who, p, level, entries, opened, emit)
 }

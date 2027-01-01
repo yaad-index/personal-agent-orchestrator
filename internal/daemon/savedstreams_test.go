@@ -34,7 +34,7 @@ func (r *streamRig) restart(t *testing.T) *streamControl {
 // does not.
 func TestAStreamBindingIsKeptAcrossARestart(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 3, operatorViewer))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 3, operatorViewer))
 	require.NoError(t, r.sc.Pause("bee", operatorViewer))
 
 	sc := r.restart(t)
@@ -49,8 +49,8 @@ func TestAStreamBindingIsKeptAcrossARestart(t *testing.T) {
 
 func TestClearingAStreamForgetsItAcrossARestart(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 3, operatorViewer))
-	require.NoError(t, r.sc.SetStream("bee", "", 0, operatorViewer))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 3, operatorViewer))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "", 0, operatorViewer))
 	r.restart(t)
 	_, ok := r.layer.Bound("bee")
 	assert.False(t, ok)
@@ -59,7 +59,7 @@ func TestClearingAStreamForgetsItAcrossARestart(t *testing.T) {
 
 func TestLettingABindingGoForgetsItAcrossARestart(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 3, operatorViewer))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 3, operatorViewer))
 	bindings{r.layer, r.sc.views, r.sc.saved}.Unbind("bee")
 	r.restart(t)
 	_, ok := r.layer.Bound("bee")
@@ -83,7 +83,7 @@ func TestARestoreDropsABindingWhoseAgentOrChannelIsGone(t *testing.T) {
 func TestABindingThatCannotBeKeptIsNotMade(t *testing.T) {
 	r := newStreamRig(t)
 	r.sc.saved.path = filepath.Join(r.dir, "missing", "streams.json")
-	err := r.sc.SetStream("bee", "chat", 3, operatorViewer)
+	err := r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 3, operatorViewer)
 	require.Error(t, err)
 	_, ok := r.layer.Bound("bee")
 	assert.False(t, ok)
@@ -92,7 +92,7 @@ func TestABindingThatCannotBeKeptIsNotMade(t *testing.T) {
 
 func TestABindingToAChannelThatDoesNotExistIsRefusedAndNotKept(t *testing.T) {
 	r := newStreamRig(t)
-	err := r.sc.SetStream("bee", "nope", 3, operatorViewer)
+	err := r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "nope", 3, operatorViewer)
 	require.ErrorIs(t, err, temp.ErrBadRequest)
 	assert.Contains(t, err.Error(), `no channel "nope"`)
 	assert.Empty(t, r.sc.saved.all())
@@ -179,4 +179,11 @@ func TestAnOwnersViewNeedsOnlyTheirOwnGrant(t *testing.T) {
 	require.NoError(t, c.View(ctx, bob, "wasp", "resume"))
 	assert.False(t, r.sc.views.hold("wasp", core.Message{Text: "y"}), "resumed")
 	assert.Equal(t, `no agent "wasp"`, c.View(ctx, command.By{Person: "alice", Operator: true}, "wasp", "pause").Error(), "the operator, who does not reach it")
+}
+
+// instanceOf is the instance the agent is registered as now, which a binding
+// made straight on stream control names.
+func instanceOf(sc *streamControl, agent string) uint64 {
+	id, _ := sc.reg.Instance(agent)
+	return id
 }

@@ -186,7 +186,7 @@ func TestAChangeOfOwnerClearsWhatTheFormerOwnerBoundToTheChannel(t *testing.T) {
 // kept from before that binds an agent not of its channel's owner's user.
 func TestAStreamToAChannelOfAnotherOwnerIsDropped(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.sc.SetStream("bee", "chat", 2, ""))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 2, ""))
 	require.NoError(t, r.sc.clearChannel("local", "bob"))
 	_, bound := r.layer.Bound("bee")
 	assert.True(t, bound, "a stream to another channel is kept")
@@ -195,7 +195,7 @@ func TestAStreamToAChannelOfAnotherOwnerIsDropped(t *testing.T) {
 	assert.False(t, bound)
 	assert.Empty(t, r.sc.saved.all())
 
-	require.NoError(t, r.sc.SetStream("bee", "chat", 2, ""))
+	require.NoError(t, r.sc.SetStream("bee", instanceOf(r.sc, "bee"), "chat", 2, ""))
 	r.layer.Unbind("bee")
 	r.sc.owners = &reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "bob"}}, Node: "alice"}
 	r.sc.restore()
@@ -212,7 +212,7 @@ func TestAStreamToAChannelOfAnotherOwnerIsDropped(t *testing.T) {
 func TestAClaimThatChangesAnOwnerClearsTheBindingsStreamsAndDefaultsTogether(t *testing.T) {
 	o := newOwnedBindings(t, config.Binding{Agent: "bee", To: "group:team"}, config.Binding{Agent: "wasp", To: "group:crew"})
 	sc := &streamControl{layer: o.set.layer, reg: o.reg, views: newViews(), level: 1}
-	require.NoError(t, sc.SetStream("bee", "chat", 2, ""))
+	require.NoError(t, sc.SetStream("bee", instanceOf(sc, "bee"), "chat", 2, ""))
 	defaults, err := defaultagent.Open(filepath.Join(o.dir, "defaults.json"))
 	require.NoError(t, err)
 	_, err = defaults.Set("chat", "bee")
@@ -236,7 +236,7 @@ func TestAChangeOfOwnerWhoseClearingFailsIsFinishedAtTheNextStart(t *testing.T) 
 			saved, err := loadSavedStreams(filepath.Join(streamsDir, "streams.json"))
 			require.NoError(t, err)
 			sc := &streamControl{layer: o.set.layer, reg: o.reg, views: newViews(), level: 1, saved: saved}
-			require.NoError(t, sc.SetStream("bee", "chat", 2, ""))
+			require.NoError(t, sc.SetStream("bee", instanceOf(sc, "bee"), "chat", 2, ""))
 			defaults, err := defaultagent.Open(filepath.Join(defaultsDir, "defaults.json"))
 			require.NoError(t, err)
 			_, err = defaults.Set("chat", "bee")
@@ -333,7 +333,7 @@ func TestAClearingTriedAgainKeepsWhatTheNewOwnerSetSince(t *testing.T) {
 	saved, err := loadSavedStreams(filepath.Join(streamsDir, "streams.json"))
 	require.NoError(t, err)
 	sc := &streamControl{layer: o.set.layer, reg: o.reg, views: newViews(), level: 1, saved: saved}
-	require.NoError(t, sc.SetStream("bee", "chat", 2, ""))
+	require.NoError(t, sc.SetStream("bee", instanceOf(sc, "bee"), "chat", 2, ""))
 	defaults, err := defaultagent.Open(filepath.Join(defaultsDir, "defaults.json"))
 	require.NoError(t, err)
 	_, err = defaults.Set(comm.DefaultKey("team"), "hive")
@@ -354,7 +354,7 @@ func TestAClearingTriedAgainKeepsWhatTheNewOwnerSetSince(t *testing.T) {
 	// bob steers his channel meanwhile
 	_, err = defaults.Set("chat", "wasp")
 	require.NoError(t, err)
-	require.NoError(t, sc.SetStream("wasp", "chat", 2, ""))
+	require.NoError(t, sc.SetStream("wasp", instanceOf(sc, "wasp"), "chat", 2, ""))
 
 	changes.finish(running, clearFormerOwners(o.set, sc, defaults))
 	assert.Equal(t, map[string]string{"chat": "wasp"}, defaults.Document().Defaults, "alice's default on the team is cleared, bob's own kept")

@@ -201,8 +201,10 @@ func (c *streamControl) taskOutput(user, channel string) error {
 
 // SetStream binds the agent's output to channel, rendered at level for viewer. An
 // empty channel clears the binding and the view with it: the output goes to every
-// channel again at the node's level, and what a pause held is let go.
-func (c *streamControl) SetStream(agent, channel string, level int, viewer string) error {
+// channel again at the node's level, and what a pause held is let go. It changes
+// nothing unless the agent is still the instance given: a binding decided for
+// one agent is not applied to another registered under its name since.
+func (c *streamControl) SetStream(agent string, instance uint64, channel string, level int, viewer string) error {
 	c.views.mu.Lock()
 	if _, err := c.profile(agent); err != nil {
 		c.views.mu.Unlock()
@@ -218,6 +220,12 @@ func (c *streamControl) SetStream(agent, channel string, level int, viewer strin
 	defer w.delivery.Unlock()
 	if !c.views.current(agent, w) {
 		return errViewer
+	}
+	// Checked under the binding's lock: removing the agent unbinds it first,
+	// which waits for this lock, so the instance cannot change before the
+	// binding below is kept.
+	if now, ok := c.reg.Instance(agent); !ok || now != instance {
+		return fmt.Errorf("%w: no agent %q on this node", temp.ErrNotFound, agent)
 	}
 	if channel == "" {
 		if err := c.saved.forget(agent); err != nil {

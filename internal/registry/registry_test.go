@@ -343,3 +343,23 @@ func add(t *testing.T, r *Registry, p core.Profile) {
 	t.Helper()
 	require.NoError(t, r.AddTemp(p, TempInfo{}))
 }
+
+func TestANameRegisteredAgainIsANewInstance(t *testing.T) {
+	r := New()
+	_, ok := r.Instance("a")
+	assert.False(t, ok, "no agent, no instance")
+
+	add(t, r, core.Profile{Name: "a", User: "alice"})
+	first, ok := r.Instance("a")
+	require.True(t, ok)
+	assert.NotZero(t, first)
+	require.NoError(t, r.SetState("a", core.Running))
+	again, _ := r.Instance("a")
+	assert.Equal(t, first, again, "a change of state is the same instance")
+
+	require.NoError(t, r.Remove("a"))
+	add(t, r, core.Profile{Name: "a", User: "bob"})
+	second, ok := r.Instance("a")
+	require.True(t, ok)
+	assert.NotEqual(t, first, second, "the successor under the same name")
+}
