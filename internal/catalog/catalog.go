@@ -23,9 +23,10 @@ type Service struct {
 	Profiles func() ([]apitypes.LaunchProfileJSON, error)
 	// Policy says which tags a person holds, and who is an admin.
 	Policy access.TagPolicy
-	// Launchable reports whether who may launch from a profile: the launch's
-	// own decision (temp.Manager.Launchable). Nil offers a person none.
-	Launchable func(who access.Subject, profile string) bool
+	// Launchable reports which profiles who may launch from: the launch's own
+	// decision (temp.Manager.Launchable), made with the profiles loaded once
+	// for the whole list. Nil offers a person none.
+	Launchable func(who access.Subject) (func(profile string) bool, error)
 }
 
 // HeldTags are the tags c may give an agent: every tag the node knows for the
@@ -86,9 +87,12 @@ func (s Service) LaunchProfiles(_ context.Context, c reach.Caller) ([]apitypes.L
 	if s.Launchable == nil {
 		return out, nil
 	}
-	who := c.Subject()
+	may, err := s.Launchable(c.Subject())
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range all {
-		if !s.Launchable(who, p.Name) {
+		if !may(p.Name) {
 			continue
 		}
 		p.Account = ""

@@ -679,6 +679,26 @@ func TestTagsProfilesAndChannelsAreListed(t *testing.T) {
 	}
 }
 
+// A list of what is the caller's own is sent to them alone, also when they ask
+// in a group: an admin's /pao channels names every owner and conversation
+// (#1143). Its failure and its usage are not the caller's to keep.
+func TestAListOfTheCallersOwnIsSentPrivately(t *testing.T) {
+	ctx := context.Background()
+	ops := &fakeOps{
+		agents:   []Agent{{Name: "wasp", State: "running"}},
+		tags:     []Tag{{Name: "ops", Registered: true}},
+		profiles: []Profile{{Name: "coder", Backend: "codex"}},
+		channels: []Channel{{Name: "tg", Provider: "bot", Owner: "bob", Target: "private", Applied: true}},
+	}
+	for _, text := range []string{"/pao agents", "/pao tags", "/pao profiles", "/pao channels"} {
+		for _, c := range []Caller{operator, other} {
+			assert.True(t, Run(ctx, ops, c, text).Private, "%s by %+v", text, c.By)
+			assert.True(t, Run(ctx, &fakeOps{}, c, text).Private, "%s, empty, by %+v", text, c.By)
+		}
+		assert.False(t, Run(ctx, ops, other, text+" x").Private, "%s usage", text)
+	}
+}
+
 func TestChannelAddGivesTheClaimPrivatelyAndRemoveRemoves(t *testing.T) {
 	ctx := context.Background()
 	exp := time.Date(2030, 1, 2, 3, 4, 0, 0, time.UTC)

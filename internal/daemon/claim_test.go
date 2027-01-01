@@ -23,7 +23,7 @@ func TestATokenIsTakenOnceByItsOwnerInItsConversation(t *testing.T) {
 	clk := &clock{time.Date(2030, 1, 1, 12, 0, 0, 0, time.UTC)}
 	c := newClaimTokens(clk.now)
 	def := apitypes.ChannelConfigJSON{Name: "team", Provider: "tg", Owner: "alice", Target: "-5/7"}
-	token, exp, err := c.issue(def, where{"tg", "-5/7", "alice"})
+	token, exp, err := c.issue(def, where{"tg", "-5/7", "alice"}, "")
 	require.NoError(t, err)
 	assert.Regexp(t, `^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$`, token)
 	assert.Equal(t, clk.t.Add(claimTTL), exp)
@@ -53,7 +53,7 @@ func TestATokenIsTakenOnceByItsOwnerInItsConversation(t *testing.T) {
 
 func TestAPrivateTokenIsTakenOnlyInThePrivateConversation(t *testing.T) {
 	c := newClaimTokens(time.Now)
-	token, _, err := c.issue(apitypes.ChannelConfigJSON{Name: "dm"}, where{"tg", config.TargetPrivate, "alice"})
+	token, _, err := c.issue(apitypes.ChannelConfigJSON{Name: "dm"}, where{"tg", config.TargetPrivate, "alice"}, "")
 	require.NoError(t, err)
 	_, err = c.take("tg", "-5", "alice", false, token)
 	assert.Error(t, err, "in a group")
@@ -67,7 +67,7 @@ func TestATokenExpiresAndANewOneReplacesTheOneBefore(t *testing.T) {
 	at := where{"tg", config.TargetPrivate, "alice"}
 	def := apitypes.ChannelConfigJSON{Name: "dm"}
 
-	token, _, err := c.issue(def, at)
+	token, _, err := c.issue(def, at, "")
 	require.NoError(t, err)
 	clk.t = clk.t.Add(claimTTL + time.Second)
 	_, err = c.take("tg", "", "alice", false, token)
@@ -75,9 +75,9 @@ func TestATokenExpiresAndANewOneReplacesTheOneBefore(t *testing.T) {
 	_, err = c.take("tg", "", "alice", false, token)
 	assert.ErrorContains(t, err, "no token issued is that one", "an expired token is gone")
 
-	first, _, err := c.issue(def, at)
+	first, _, err := c.issue(def, at, "")
 	require.NoError(t, err)
-	second, _, err := c.issue(def, at)
+	second, _, err := c.issue(def, at, "")
 	require.NoError(t, err)
 	if first != second {
 		_, err = c.take("tg", "", "alice", false, first)
@@ -92,7 +92,7 @@ func TestANewChannelOrOneMovedIsDefinedOnlyByItsClaim(t *testing.T) {
 	a := channelAPI(t, pao, nil)
 	ctx := context.Background()
 
-	err := a.Put(ctx, uiChannel(2, "ui", "free1"))
+	err := a.Put(ctx, uiChannel(2, "ui", "free1"), "")
 	require.ErrorIs(t, err, apitypes.ErrConflict)
 	assert.Contains(t, err.Error(), "have alice post /claim with it in that conversation")
 	_, statErr := os.Stat(mf)
@@ -104,13 +104,13 @@ func TestANewChannelOrOneMovedIsDefinedOnlyByItsClaim(t *testing.T) {
 
 	moved := uiChannel(2, "ui", "free1")
 	moved.Owner = "bob"
-	assert.ErrorContains(t, a.Put(ctx, moved), "post /claim", "another owner")
+	assert.ErrorContains(t, a.Put(ctx, moved, ""), "post /claim", "another owner")
 	moved = uiChannel(2, "ui", "free2")
-	assert.ErrorContains(t, a.Put(ctx, moved), "post /claim", "another provider")
+	assert.ErrorContains(t, a.Put(ctx, moved, ""), "post /claim", "another provider")
 	moved = uiChannel(2, "ui", "free1")
 	moved.Target = "-9"
 	moved.Groups = []apitypes.GroupConfigJSON{{ID: "-9", Name: "nine", Members: config.MembersOperators}}
-	assert.ErrorContains(t, a.Put(ctx, moved), "post /claim", "another conversation")
+	assert.ErrorContains(t, a.Put(ctx, moved, ""), "post /claim", "another conversation")
 	after, err := os.ReadFile(mf)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
@@ -124,7 +124,7 @@ func TestAChannelLeftWhereItIsIsChangedWithoutAClaim(t *testing.T) {
 		Groups: []apitypes.GroupConfigJSON{{ID: "-5", Name: "team", Members: config.MembersOperators}}}
 	require.NoError(t, putIdentified(ctx, a, group))
 	group.Groups[0].Name = "renamed"
-	require.NoError(t, a.Put(ctx, group), "the group's name is not where the channel is")
+	require.NoError(t, a.Put(ctx, group, ""), "the group's name is not where the channel is")
 }
 
 // claimNode is a channel API whose provider free1 runs, and alice is bound on
@@ -147,22 +147,22 @@ func TestAClaimTokenIsIssuedOnlyForWhatCouldBeDefined(t *testing.T) {
 	a := claimNode(t)
 	ctx := context.Background()
 
-	_, err := a.IssueClaim(ctx, apitypes.ChannelConfigJSON{Name: "ui", Provider: "free1", Owner: "bob", Target: "private"})
+	_, err := a.IssueClaim(ctx, apitypes.ChannelConfigJSON{Name: "ui", Provider: "free1", Owner: "bob", Target: "private"}, "")
 	require.ErrorIs(t, err, apitypes.ErrConflict)
 	assert.Contains(t, err.Error(), `bob is not registered on provider "free1"`)
 
-	_, err = a.IssueClaim(ctx, uiChannel(0, "ui", "free2"))
+	_, err = a.IssueClaim(ctx, uiChannel(0, "ui", "free2"), "")
 	require.ErrorIs(t, err, apitypes.ErrConflict)
 	assert.Contains(t, err.Error(), `provider "free2" is not running`)
 
-	_, err = a.IssueClaim(ctx, uiChannel(0, "mine", "free1"))
+	_, err = a.IssueClaim(ctx, uiChannel(0, "mine", "free1"), "")
 	require.ErrorIs(t, err, apitypes.ErrConflict, "a channel of pao.yaml")
 
-	_, err = a.IssueClaim(ctx, uiChannel(0, "ui", "nope"))
+	_, err = a.IssueClaim(ctx, uiChannel(0, "ui", "nope"), "")
 	require.ErrorIs(t, err, apitypes.ErrBadRequest, "a definition that would not load")
 	assert.Empty(t, a.claims.by, "no token was issued for any of them")
 
-	tok, err := a.IssueClaim(ctx, uiChannel(0, "ui", "free1"))
+	tok, err := a.IssueClaim(ctx, uiChannel(0, "ui", "free1"), "")
 	require.NoError(t, err)
 	assert.WithinDuration(t, time.Now().Add(claimTTL), tok.Expires, time.Minute)
 	name, err := a.Claim(ctx, comm.Claim{Provider: "free1", Subject: "alice", Token: tok.Token})
@@ -179,7 +179,7 @@ func TestAClaimTokenIsIssuedOnlyForWhatCouldBeDefined(t *testing.T) {
 func TestAClaimForADefinitionThatNoLongerLoadsWritesNothing(t *testing.T) {
 	a := claimNode(t)
 	ctx := context.Background()
-	tok, err := a.IssueClaim(ctx, uiChannel(0, "ui", "free1"))
+	tok, err := a.IssueClaim(ctx, uiChannel(0, "ui", "free1"), "")
 	require.NoError(t, err)
 	// a second channel for the same conversation is defined first
 	require.NoError(t, putIdentified(ctx, a, uiChannel(0, "other", "free1")))

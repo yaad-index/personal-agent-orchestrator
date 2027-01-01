@@ -22,18 +22,27 @@ func (m *memStore) List(context.Context) (apitypes.ChannelConfigListJSON, error)
 		Providers: []apitypes.ProviderJSON{{Name: "tg", Kind: "bot", Credential: apitypes.CredentialStatusJSON{Resolves: true}, Channels: []string{"a", "b"}}}}, nil
 }
 
-func (m *memStore) Put(_ context.Context, c apitypes.ChannelConfigJSON) error {
-	m.calls = append(m.calls, "put "+c.Name+" "+c.Owner)
+// forSuffix names the person a change is made for, so a test sees that the
+// store is told, to check the owner again as it writes.
+func forSuffix(person string) string {
+	if person == "" {
+		return ""
+	}
+	return " for " + person
+}
+
+func (m *memStore) Put(_ context.Context, c apitypes.ChannelConfigJSON, forPerson string) error {
+	m.calls = append(m.calls, "put "+c.Name+" "+c.Owner+forSuffix(forPerson))
 	return nil
 }
 
-func (m *memStore) IssueClaim(_ context.Context, c apitypes.ChannelConfigJSON) (apitypes.ClaimTokenJSON, error) {
-	m.calls = append(m.calls, "claim "+c.Name+" "+c.Owner)
+func (m *memStore) IssueClaim(_ context.Context, c apitypes.ChannelConfigJSON, forPerson string) (apitypes.ClaimTokenJSON, error) {
+	m.calls = append(m.calls, "claim "+c.Name+" "+c.Owner+forSuffix(forPerson))
 	return apitypes.ClaimTokenJSON{Token: "T"}, nil
 }
 
-func (m *memStore) Delete(_ context.Context, name string) error {
-	m.calls = append(m.calls, "delete "+name)
+func (m *memStore) Delete(_ context.Context, name, forPerson string) error {
+	m.calls = append(m.calls, "delete "+name+forSuffix(forPerson))
 	return nil
 }
 
@@ -96,7 +105,8 @@ func TestAPersonManagesOnlyTheirOwnChannels(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.Put(ctx, bob, apitypes.ChannelConfigJSON{Name: "b", Owner: "bob"}))
 	require.NoError(t, s.Delete(ctx, bob, "b"))
-	assert.Equal(t, []string{"claim c bob", "claim b bob", "put b bob", "delete b"}, st.calls, "bob's claim is always his")
+	assert.Equal(t, []string{"claim c bob for bob", "claim b bob for bob", "put b bob for bob", "delete b for bob"}, st.calls,
+		"bob's claim is always his, and the store is told each change is for him, to check the owner again as it writes")
 }
 
 func TestSomeoneUnknownManagesNoChannel(t *testing.T) {

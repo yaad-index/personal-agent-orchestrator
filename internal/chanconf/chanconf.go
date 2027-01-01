@@ -17,16 +17,23 @@ import (
 )
 
 // Store is the channel configuration itself: what the node runs and the file
-// pao manages. It decides nothing of who asks.
+// pao manages. Whether a person may ask is decided here; forPerson, the person
+// a change is made for ("" for the admin), is passed so the store checks again,
+// inside the edit that writes the file, that a person's channel is still
+// theirs: the owner read by the service may change before the write.
 type Store interface {
 	List(ctx context.Context) (apitypes.ChannelConfigListJSON, error)
-	// Put redefines a channel on the same target, owner and provider.
-	Put(ctx context.Context, c apitypes.ChannelConfigJSON) error
+	// Put redefines a channel on the same target, owner and provider. For a
+	// person, the channel must be theirs when it is written.
+	Put(ctx context.Context, c apitypes.ChannelConfigJSON, forPerson string) error
 	// IssueClaim gives a one-time token for the channel c would define; the
-	// channel is defined once its owner posts it in its conversation.
-	IssueClaim(ctx context.Context, c apitypes.ChannelConfigJSON) (apitypes.ClaimTokenJSON, error)
-	// Delete removes a channel from the managed file.
-	Delete(ctx context.Context, name string) error
+	// channel is defined once its owner posts it in its conversation. A
+	// person's token is redeemed only while the channel is new or still
+	// theirs, and never replaces a token someone else is waiting on.
+	IssueClaim(ctx context.Context, c apitypes.ChannelConfigJSON, forPerson string) (apitypes.ClaimTokenJSON, error)
+	// Delete removes a channel from the managed file. For a person, the
+	// channel must be theirs when it is removed.
+	Delete(ctx context.Context, name, forPerson string) error
 }
 
 // Service is the channel configuration feature.
@@ -37,7 +44,7 @@ type Service struct {
 // errNoStore is a node that manages no channels.
 var errNoStore = apitypes.Wrap(apitypes.ErrConflict, errors.New("this node manages no channels: it was started without a configuration file"))
 
-// ErrForeign refuses a person a channel that is not theirs, as one that does
+// errForeign refuses a person a channel that is not theirs, as one that does
 // not exist.
 func errForeign(name string) error {
 	return apitypes.Wrap(apitypes.ErrNotFound, fmt.Errorf("no channel %q of yours", name))
@@ -108,11 +115,13 @@ func (s Service) mine(ctx context.Context, who, name string) error {
 }
 
 // Put changes a channel c manages, keeping its owner: a person changes only
-// their own channels, and keeps them theirs.
+// their own channels, and keeps them theirs. The store checks the owner again
+// as it writes.
 func (s Service) Put(ctx context.Context, c reach.Caller, def apitypes.ChannelConfigJSON) error {
 	if s.Store == nil {
 		return errNoStore
 	}
+	forPerson := ""
 	if !c.Operator {
 		who, err := person(c)
 		if err != nil {
@@ -124,24 +133,28 @@ func (s Service) Put(ctx context.Context, c reach.Caller, def apitypes.ChannelCo
 		if def.Owner != who {
 			return apitypes.Wrap(apitypes.ErrForbidden, fmt.Errorf("channel %q is yours: only the admin gives a channel to someone else", def.Name))
 		}
+		forPerson = who
 	}
-	return s.Store.Put(ctx, def)
+	return s.Store.Put(ctx, def, forPerson)
 }
 
 // Claim gives a token that defines the channel def names once its owner posts
 // it in that conversation: a new channel, or one moved to another
 // conversation or provider. A person claims only for themselves, a new
 // channel or one of their own; the admin for anyone, or leaves a group's claim
-// open (ADR-0128 point 4).
+// open (ADR-0128 point 4). A person's claim carries them, so the store checks
+// again when it is redeemed that the channel is new or still theirs.
 func (s Service) Claim(ctx context.Context, c reach.Caller, def apitypes.ChannelConfigJSON) (apitypes.ClaimTokenJSON, error) {
 	if s.Store == nil {
 		return apitypes.ClaimTokenJSON{}, errNoStore
 	}
+	forPerson := ""
 	if !c.Operator {
 		who, err := person(c)
 		if err != nil {
 			return apitypes.ClaimTokenJSON{}, err
 		}
+		forPerson = who
 		switch def.Owner {
 		case "":
 			def.Owner = who
@@ -157,14 +170,16 @@ func (s Service) Claim(ctx context.Context, c reach.Caller, def apitypes.Channel
 			return apitypes.ClaimTokenJSON{}, apitypes.Wrap(apitypes.ErrConflict, fmt.Errorf("the name %q is taken: choose another", def.Name))
 		}
 	}
-	return s.Store.IssueClaim(ctx, def)
+	return s.Store.IssueClaim(ctx, def, forPerson)
 }
 
-// Delete removes a channel c manages: a person only their own.
+// Delete removes a channel c manages: a person only their own. The store
+// checks the owner again as it removes it.
 func (s Service) Delete(ctx context.Context, c reach.Caller, name string) error {
 	if s.Store == nil {
 		return errNoStore
 	}
+	forPerson := ""
 	if !c.Operator {
 		who, err := person(c)
 		if err != nil {
@@ -173,6 +188,7 @@ func (s Service) Delete(ctx context.Context, c reach.Caller, name string) error 
 		if err := s.mine(ctx, who, name); err != nil {
 			return err
 		}
+		forPerson = who
 	}
-	return s.Store.Delete(ctx, name)
+	return s.Store.Delete(ctx, name, forPerson)
 }

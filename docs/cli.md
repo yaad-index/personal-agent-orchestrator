@@ -127,11 +127,17 @@ In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot s
 Chat is a surface beside the admin and user UIs, and runs the same features for whoever sends the command. The admin gets what the admin UI gives. A person who is not an admin gets what the user UI gives:
 
 - **Agents.** `agents` lists only their own agents. `spawn` launches for themselves only, with tags they hold. `kill`, `file`, `browser` and the gate's answers reach only their own agents. Another person's agent is answered as one that does not exist.
-- **Tags and profiles.** `tags` lists only the tags they hold, and a launch with a tag they don't hold is refused. `profiles` lists only the profiles they may launch from.
+- **Tags and profiles.** `tags` lists only the tags they hold (every tag for a person who is an admin), and a launch with a tag they don't hold is refused. `profiles` lists only the profiles they may launch from.
 - **Channels.** `channel add` adds a channel for themselves. `channels`, changing a channel with `channel add` and `channel remove` reach only the channels they own. While they own a channel they may also steer it: `stream`, `bind`, `unbind`, `bindings` and `view`, each on a channel of theirs and for agents they reach ([channels.md](channels.md), "A channel's owner steers it").
 - **Everything else** is the admin's: `mode`, `choose`, and answering a question about the node's policy.
 
 The chat surface checks nothing itself: a command you may not run is refused by the feature, in its own words.
+
+`agents`, `tags`, `profiles` and `channels` answer with what is yours, so their reply is sent to you privately, also when you ask in a group. The group is told only if it could not be sent.
+
+`profiles` lists the profiles a `spawn` of yours would be allowed when you give no agent name. Such an agent is named `<profile>-<hex>`, so a grant that names one agent never covers it. A person whose only spawn grant names an agent is offered no profile.
+
+`channel`, `channels`, `profiles` and `tags` are command words, so no profile or agent may be named after them. A profile with one of these names no longer loads: rename it before you upgrade.
 
 | Command | What it does |
 |---|---|

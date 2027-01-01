@@ -66,7 +66,7 @@ func channelAPI(t *testing.T, pao string, env map[string]string) *channelConfigA
 // putIdentified defines c as its owner's claim would: a token issued for it,
 // posted by its owner in its conversation.
 func putIdentified(ctx context.Context, a *channelConfigAPI, c apitypes.ChannelConfigJSON) error {
-	token, _, err := a.claims.issue(c, where{c.Provider, c.Target, c.Owner})
+	token, _, err := a.claims.issue(c, where{c.Provider, c.Target, c.Owner}, "")
 	if err != nil {
 		return err
 	}
@@ -141,11 +141,11 @@ func TestOnlyTheManagedFilesChannelsAreChanged(t *testing.T) {
 	err = putIdentified(ctx, a, uiChannel(1, "mine", "free1"))
 	assert.ErrorIs(t, err, apitypes.ErrConflict)
 	assert.Contains(t, err.Error(), "change it there")
-	assert.ErrorIs(t, a.Delete(ctx, "mine"), apitypes.ErrConflict)
-	assert.ErrorIs(t, a.Delete(ctx, "nobody"), apitypes.ErrNotFound)
+	assert.ErrorIs(t, a.Delete(ctx, "mine", ""), apitypes.ErrConflict)
+	assert.ErrorIs(t, a.Delete(ctx, "nobody", ""), apitypes.ErrNotFound)
 
 	require.NoError(t, putIdentified(ctx, a, uiChannel(2, "ui", "free1")))
-	require.NoError(t, a.Delete(ctx, "ui"))
+	require.NoError(t, a.Delete(ctx, "ui", ""))
 	l, err := a.List(ctx)
 	require.NoError(t, err)
 	assert.Len(t, l.Channels, 1)

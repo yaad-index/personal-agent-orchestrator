@@ -75,8 +75,9 @@ type Ops interface {
 	// caller may not address, and one with no browser to show, are both a
 	// refusal that says nothing about which.
 	BrowserLink(ctx context.Context, by By, agent string) (BrowserLink, error)
-	// Tags lists the tags the caller holds: every tag for the admin, a
-	// person's own for a person (ADR-0068 point 3).
+	// Tags lists the tags the caller holds: every tag for the admin and for a
+	// person who is an admin, a person's own for any other person (ADR-0068
+	// point 3).
 	Tags(ctx context.Context, by By) ([]Tag, error)
 	// Profiles lists the profiles the caller may launch an agent from.
 	Profiles(ctx context.Context, by By) ([]Profile, error)
@@ -408,7 +409,7 @@ func runAgents(ctx context.Context, ops Ops, c Caller, args []string, _ string) 
 		return Result{Reply: err.Error()}, true
 	}
 	if len(agents) == 0 {
-		return Result{Reply: "no agents you may reach"}, true
+		return Result{Reply: "no agents you may reach", Private: true}, true
 	}
 	agents = slices.Clone(agents)
 	slices.SortFunc(agents, func(a, b Agent) int { return strings.Compare(a.Name, b.Name) })
@@ -423,7 +424,7 @@ func runAgents(ctx context.Context, ops Ops, c Caller, args []string, _ string) 
 			fmt.Fprintf(&b, "; tags %s", strings.Join(a.Tags, ", "))
 		}
 	}
-	return Result{Reply: b.String()}, true
+	return Result{Reply: b.String(), Private: true}, true
 }
 
 func runStream(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
@@ -780,7 +781,7 @@ func runTags(ctx context.Context, ops Ops, c Caller, args []string, _ string) (R
 		return Result{Reply: err.Error()}, true
 	}
 	if len(tags) == 0 {
-		return Result{Reply: "you hold no tags"}, true
+		return Result{Reply: "you hold no tags", Private: true}, true
 	}
 	var b strings.Builder
 	b.WriteString("tags you hold:")
@@ -793,7 +794,7 @@ func runTags(ctx context.Context, ops Ops, c Caller, args []string, _ string) (R
 			b.WriteString(": carried by an agent")
 		}
 	}
-	return Result{Reply: b.String()}, true
+	return Result{Reply: b.String(), Private: true}, true
 }
 
 func runProfiles(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
@@ -805,7 +806,7 @@ func runProfiles(ctx context.Context, ops Ops, c Caller, args []string, _ string
 		return Result{Reply: err.Error()}, true
 	}
 	if len(ps) == 0 {
-		return Result{Reply: "no profiles you may launch an agent from"}, true
+		return Result{Reply: "no profiles you may launch an agent from", Private: true}, true
 	}
 	var b strings.Builder
 	b.WriteString("profiles you may launch an agent from:")
@@ -818,7 +819,7 @@ func runProfiles(ctx context.Context, ops Ops, c Caller, args []string, _ string
 			fmt.Fprintf(&b, "; %s", p.Description)
 		}
 	}
-	return Result{Reply: b.String()}, true
+	return Result{Reply: b.String(), Private: true}, true
 }
 
 func runChannels(ctx context.Context, ops Ops, c Caller, args []string, _ string) (Result, bool) {
@@ -830,7 +831,7 @@ func runChannels(ctx context.Context, ops Ops, c Caller, args []string, _ string
 		return Result{Reply: err.Error()}, true
 	}
 	if len(cs) == 0 {
-		return Result{Reply: "no channels you manage"}, true
+		return Result{Reply: "no channels you manage", Private: true}, true
 	}
 	var b strings.Builder
 	b.WriteString("channels you manage:")
@@ -840,7 +841,7 @@ func runChannels(ctx context.Context, ops Ops, c Caller, args []string, _ string
 			b.WriteString("; applied when pao next starts")
 		}
 	}
-	return Result{Reply: b.String()}, true
+	return Result{Reply: b.String(), Private: true}, true
 }
 
 // runChannel reads /pao channel add <name> <provider> <target> [owner] and

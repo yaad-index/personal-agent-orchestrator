@@ -993,36 +993,45 @@ func (m *Manager) mayLaunch(who access.Subject, name string, authz []string) boo
 	return who.Kind == access.KindOperator || access.Allowed(m.Auth, who, access.Spawn, access.AgentResource(name, authz))
 }
 
-// Launchable reports whether the person who may launch an agent for
-// themselves from profile, with no tags of their own added: the decision Spawn
-// makes, so a list of the profiles a person may use offers none that Spawn
-// would refuse them. The operator may launch from every profile.
-func (m *Manager) Launchable(who access.Subject, profile string) bool {
+// Launchable is the profiles who may launch an agent from for themselves,
+// with no tags of their own added and no name given: the decision Spawn makes
+// on such a launch, so a list of the profiles a person may use offers none
+// that Spawn would refuse them. Spawn names such an agent <profile>-<hex>, so a
+// grant naming one agent never covers it, and a person whose only spawn grant
+// names an agent is offered no profile. The operator may launch from every
+// profile. The profiles are loaded once for the whole list; an error loading
+// them is returned, not read as a refusal.
+func (m *Manager) Launchable(who access.Subject) (func(profile string) bool, error) {
+	none := func(string) bool { return false }
 	if m.LaunchProfiles == nil {
-		return false
+		return none, nil
 	}
 	set, err := m.LaunchProfiles()
 	if err != nil {
-		return false
+		return nil, fmt.Errorf("load profiles: %w", err)
 	}
-	rec, ok := set.Get(profile)
-	switch {
-	case !ok:
-		return false
-	case who.Kind == access.KindOperator:
-		return true
-	case who.Kind != access.KindPerson || rec.ShareLogin:
-		return false
+	if who.Kind == access.KindOperator {
+		return func(profile string) bool { _, ok := set.Get(profile); return ok }, nil
 	}
-	if !m.mayLaunch(who, rec.Name, m.launchTags(rec.Name, nil)) {
-		return false
+	if who.Kind != access.KindPerson {
+		return none, nil
 	}
 	user, err := m.userFor(SpawnRequest{Requester: who})
 	if err != nil {
-		return false
+		return none, nil
 	}
-	_, blocked := m.TagPolicy.Restricted(user, withProfileTag(nil, rec.Name))
-	return !blocked
+	return func(profile string) bool {
+		rec, ok := set.Get(profile)
+		if !ok || rec.ShareLogin {
+			return false
+		}
+		name, err := generateName(rec.Name)
+		if err != nil || !m.mayLaunch(who, name, m.launchTags(rec.Name, nil)) {
+			return false
+		}
+		_, blocked := m.TagPolicy.Restricted(user, withProfileTag(nil, rec.Name))
+		return !blocked
+	}, nil
 }
 
 // Serialize the count and registration across launches with different names.

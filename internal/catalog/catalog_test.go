@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,7 +30,9 @@ func service() Service {
 			}
 			return false, nil
 		}},
-		Launchable: func(who access.Subject, profile string) bool { return who == access.Person("bob") && profile == "coder" },
+		Launchable: func(who access.Subject) (func(string) bool, error) {
+			return func(profile string) bool { return who == access.Person("bob") && profile == "coder" }, nil
+		},
 	}
 }
 
@@ -71,4 +74,11 @@ func TestAPersonIsOfferedTheirOwnTagsAndTheProfilesTheyMayLaunch(t *testing.T) {
 	assert.ErrorIs(t, err, reach.ErrNoPerson)
 	_, err = service().LaunchProfiles(ctx, reach.Caller{})
 	assert.ErrorIs(t, err, reach.ErrNoPerson)
+}
+
+func TestAProfileLoadErrorIsNotAnEmptyList(t *testing.T) {
+	s := service()
+	s.Launchable = func(access.Subject) (func(string) bool, error) { return nil, errors.New("broken") }
+	_, err := s.LaunchProfiles(context.Background(), reach.Person("bob"))
+	require.Error(t, err)
 }

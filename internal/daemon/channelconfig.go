@@ -124,9 +124,13 @@ func (a *channelConfigAPI) credentialStatus(o config.Orchestrator, p config.Prov
 
 // Put redefines a channel in the managed file. A new channel, or one put on
 // another target, owner or provider, is refused: only its owner's claim, posted
-// in its conversation, defines it there (ADR-0083).
-func (a *channelConfigAPI) Put(_ context.Context, in apitypes.ChannelConfigJSON) error {
+// in its conversation, defines it there (ADR-0083). For a person, the channel
+// must be theirs in the file as it is written.
+func (a *channelConfigAPI) Put(_ context.Context, in apitypes.ChannelConfigJSON, forPerson string) error {
 	return a.change(func(o config.Orchestrator, m *config.Managed) error {
+		if err := ownedBy(o, in.Name, forPerson); err != nil {
+			return err
+		}
 		c, moved, err := a.put(o, m, in)
 		if err == nil && moved {
 			err = translated{apitypes.ErrConflict, fmt.Errorf("channel %q is new, or on another conversation, owner or provider: get a claim token for it, and have %s post /claim with it in that conversation", c.Name, c.Owner)}
@@ -143,7 +147,11 @@ func (a *channelConfigAPI) Put(_ context.Context, in apitypes.ChannelConfigJSON)
 // point 4): any known person posting the token there becomes its owner. It is
 // given only for a group or a topic that is no channel, under a name no
 // channel has.
-func (a *channelConfigAPI) IssueClaim(_ context.Context, in apitypes.ChannelConfigJSON) (apitypes.ClaimTokenJSON, error) {
+//
+// A person's claim (forPerson set) is recorded as theirs: it is redeemed only
+// while the channel is new or still theirs, and it never replaces a token
+// issued to someone else for the same name or conversation.
+func (a *channelConfigAPI) IssueClaim(_ context.Context, in apitypes.ChannelConfigJSON, forPerson string) (apitypes.ClaimTokenJSON, error) {
 	open := in.Owner == ""
 	if open {
 		if in.Target == config.TargetPrivate {
@@ -167,7 +175,7 @@ func (a *channelConfigAPI) IssueClaim(_ context.Context, in apitypes.ChannelConf
 	}
 	if open {
 		c.Owner = ""
-		token, exp, err := a.claims.issue(channelToJSON(c), whereOf(c))
+		token, exp, err := a.claims.issue(channelToJSON(c), whereOf(c), forPerson)
 		if err != nil {
 			return apitypes.ClaimTokenJSON{}, err
 		}
@@ -181,7 +189,7 @@ func (a *channelConfigAPI) IssueClaim(_ context.Context, in apitypes.ChannelConf
 		return apitypes.ClaimTokenJSON{}, translated{apitypes.ErrConflict, fmt.Errorf("%s is not registered on provider %q, so pao cannot tell their claim: invite them, and have them send /register with the invitation to the bot privately", c.Owner, c.Provider)}
 	}
 	def := channelToJSON(c)
-	token, exp, err := a.claims.issue(def, whereOf(c))
+	token, exp, err := a.claims.issue(def, whereOf(c), forPerson)
 	if err != nil {
 		return apitypes.ClaimTokenJSON{}, err
 	}
@@ -256,8 +264,13 @@ func (a *channelConfigAPI) put(o config.Orchestrator, m *config.Managed, in apit
 	return c, moved, nil
 }
 
-func (a *channelConfigAPI) Delete(_ context.Context, name string) error {
+// Delete removes a channel from the managed file. For a person, the channel
+// must be theirs in the file as it is written.
+func (a *channelConfigAPI) Delete(_ context.Context, name, forPerson string) error {
 	return a.change(func(o config.Orchestrator, m *config.Managed) error {
+		if err := ownedBy(o, name, forPerson); err != nil {
+			return err
+		}
 		i := slices.IndexFunc(m.Channels, func(x config.Channel) bool { return x.Name == name })
 		if i < 0 {
 			if slices.ContainsFunc(o.Channels, func(x config.Channel) bool { return x.Name == name }) {
@@ -268,6 +281,20 @@ func (a *channelConfigAPI) Delete(_ context.Context, name string) error {
 		m.Channels = slices.Delete(m.Channels, i, i+1)
 		return nil
 	})
+}
+
+// ownedBy checks, for a change made for a person, that the channel named name
+// is theirs in o; one of someone else's is refused as one that does not
+// exist. It is called inside each edit, so a retry after a sync checks the
+// owner again. An empty person is the admin's change, which checks nothing.
+func ownedBy(o config.Orchestrator, name, person string) error {
+	if person == "" {
+		return nil
+	}
+	if i := slices.IndexFunc(o.Channels, func(x config.Channel) bool { return x.Name == name }); i >= 0 && o.Channels[i].Owner == person {
+		return nil
+	}
+	return translated{apitypes.ErrNotFound, fmt.Errorf("no channel %q of yours", name)}
 }
 
 // managed reads the configuration and the channels of the file pao manages.

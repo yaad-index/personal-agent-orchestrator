@@ -51,6 +51,9 @@ type pendingClaim struct {
 	def     apitypes.ChannelConfigJSON
 	hash    [32]byte
 	expires time.Time
+	// forPerson is the person who asked for the token, "" for the admin: their
+	// claim is redeemed only while the channel is new or still theirs.
+	forPerson string
 }
 
 // claimTokens holds the tokens issued, by channel name: one each, the latest.
@@ -65,10 +68,16 @@ func newClaimTokens(now func() time.Time) *claimTokens {
 	return &claimTokens{now: now, by: map[string]pendingClaim{}}
 }
 
+// errClaimPending refuses a person a token that would replace one issued to
+// someone else and not yet used.
+var errClaimPending = errors.New("a claim for that channel or conversation is already waiting to be posted: try again once it is used or expired")
+
 // issue makes a new token for the channel def defines, at at, replacing any
 // before it for that channel or that conversation, and returns it with its
-// expiry.
-func (c *claimTokens) issue(def apitypes.ChannelConfigJSON, at where) (string, time.Time, error) {
+// expiry. forPerson is the person asking, "" for the admin: the admin replaces
+// any token, a person only their own, so no one can void a claim someone else
+// is waiting on.
+func (c *claimTokens) issue(def apitypes.ChannelConfigJSON, at where, forPerson string) (string, time.Time, error) {
 	b := make([]byte, tokenGroups*tokenGroup)
 	if _, err := rand.Read(b); err != nil {
 		return "", time.Time{}, err
@@ -84,13 +93,22 @@ func (c *claimTokens) issue(def apitypes.ChannelConfigJSON, at where) (string, t
 	token := strings.Join(parts, "-")
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	exp := c.now().Add(claimTTL)
+	now := c.now()
+	replaced := func(n string, p pendingClaim) bool { return n == def.Name || p.at.sameConversation(at) }
+	if forPerson != "" {
+		for n, p := range c.by {
+			if replaced(n, p) && !now.After(p.expires) && p.forPerson != forPerson {
+				return "", time.Time{}, translated{apitypes.ErrConflict, errClaimPending}
+			}
+		}
+	}
+	exp := now.Add(claimTTL)
 	for n, p := range c.by {
-		if p.at.sameConversation(at) {
+		if replaced(n, p) {
 			delete(c.by, n)
 		}
 	}
-	c.by[def.Name] = pendingClaim{at: at, def: def, hash: sha256.Sum256([]byte(normalToken(token))), expires: exp}
+	c.by[def.Name] = pendingClaim{at: at, def: def, hash: sha256.Sum256([]byte(normalToken(token))), expires: exp, forPerson: forPerson}
 	return token, exp, nil
 }
 
@@ -198,6 +216,12 @@ func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error
 				return fmt.Errorf("channel %q exists, and an open claim never takes a channel", p.def.Name)
 			}
 			was := o.Channels[i]
+			if p.forPerson != "" && was.Owner != p.forPerson {
+				// a person's claim moves only a channel still theirs: the
+				// channel may have been given to someone else since the
+				// token was issued
+				return fmt.Errorf("channel %q is not yours", p.def.Name)
+			}
 			before = &was
 			if was.Owner != p.def.Owner && a.pending != nil {
 				if err := a.pending.begin(was, p.def.Owner); err != nil {
