@@ -14,6 +14,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
 )
 
 func mountConfig() config.Orchestrator {
@@ -425,7 +426,9 @@ func TestMain(m *testing.M) {
 	if confine.IsInner() {
 		os.Exit(confine.Inner())
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	egresstest.CleanupSandboxBinary()
+	os.Exit(code)
 }
 
 func TestMountEnv(t *testing.T) {
