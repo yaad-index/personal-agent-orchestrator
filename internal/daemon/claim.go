@@ -84,7 +84,16 @@ func (c *claimTokens) issue(def apitypes.ChannelConfigJSON, at where) (string, t
 	token := strings.Join(parts, "-")
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	exp := c.now().Add(claimTTL)
+	now := c.now()
+	exp := now.Add(claimTTL)
+	// A personal request cannot cancel another caller's pending claim.
+	if def.AddedBy != "" {
+		for n, p := range c.by {
+			if (n == def.Name || p.at.sameConversation(at)) && p.def.AddedBy != def.AddedBy && now.Before(p.expires) {
+				return "", time.Time{}, apitypes.ErrConflict
+			}
+		}
+	}
 	for n, p := range c.by {
 		if p.at.sameConversation(at) {
 			delete(c.by, n)
@@ -193,6 +202,11 @@ func (a *channelConfigAPI) Claim(_ context.Context, c comm.Claim) (string, error
 	}
 	var before *config.Channel
 	if err := a.change(func(o config.Orchestrator, m *config.Managed) error {
+		if p.def.AddedBy != "" {
+			if err := personalClaimAllowed(o, m, p.def); err != nil {
+				return err
+			}
+		}
 		if i := slices.IndexFunc(o.Channels, func(x config.Channel) bool { return x.Name == p.def.Name }); i >= 0 {
 			if p.at.open() {
 				return fmt.Errorf("channel %q exists, and an open claim never takes a channel", p.def.Name)

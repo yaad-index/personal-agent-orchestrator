@@ -53,7 +53,7 @@ func (a grantsAPI) Grants(_ context.Context, subject string) (apitypes.GrantsJSO
 
 // AddGrant adds a grant. An agent reaches a tool only by a tag it carries
 // (ADR-0065 point 2), so a tool grant to an agent is refused, with what to do
-// instead; a person's grants to tools stay (point 3).
+// instead. Grant.Validate rejects person grants.
 func (a grantsAPI) AddGrant(_ context.Context, g apitypes.GrantJSON) (apitypes.GrantChangeJSON, error) {
 	if agent, ok := strings.CutPrefix(g.Subject, "agent:"); ok && g.Kind == string(access.ResourceTool) {
 		what := "tag " + g.Tag

@@ -48,7 +48,7 @@ func TestTheOperatorReachesOnlyWhatItIsGrantedAndCanAlwaysGrantItselfIn(t *testi
 	for _, a := range agents {
 		listed = append(listed, a.Name)
 	}
-	assert.ElementsMatch(t, []string{"tmp-a", "tmp-b"}, listed, "what it launched it reaches with no grant, while it exists (ADR-0078)")
+	assert.ElementsMatch(t, []string{"boss", "tmp-a", "tmp-b"}, listed, "the admin list needs no grants (ADR-0160)")
 	_, err = n.client.Post(ctx, "human", "hi", "name", "tmp-b")
 	require.NoError(t, err, "and talks to")
 	assert.Equal(t, "echo: [human]: hi", n.next(t).Text)

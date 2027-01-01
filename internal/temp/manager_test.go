@@ -885,8 +885,8 @@ func TestADenyRuleRefusesMatchingHumanLaunches(t *testing.T) {
 	assert.Contains(t, err.Error(), "denied by policy")
 	assert.Empty(t, e.spawned())
 
-	e.m.Auth = personGrant("forbidden")
-	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "forbidden", Requester: access.Person("carol")})
+	e.m.TagPolicy.Person = func(string) (bool, []string) { return false, []string{"night"} }
+	_, err = e.m.Spawn(context.Background(), SpawnRequest{Profile: "researcher", Name: "forbidden", Tags: []string{"night"}, Requester: access.Person("carol")})
 	require.ErrorIs(t, err, ErrDenied)
 	e.spawn(t, "allowed")
 	assert.Len(t, e.spawned(), 1, "a spawn no deny matches goes through unasked, as before")
@@ -1029,19 +1029,16 @@ func TestEveryAgentTheOperatorSpawnsBelongsToTheNodesOwnerOrTheUserItNames(t *te
 	assert.Equal(t, "carol", p.User)
 }
 
-func personGrant(name string) access.Matrix {
-	return access.Matrix{Grants: grantsOf{{Subject: access.Person("carol"), Kind: access.ResourceAgent, Name: name}}}
-}
-
 func TestPersonLaunchRestrictions(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	req := SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Person("carol")}
-	e.m.Auth = access.Matrix{}
-	_, err := e.m.Spawn(context.Background(), req)
+	e.m.TagPolicy.Person = func(string) (bool, []string) { return false, nil }
+	_, err := e.m.Spawn(t.Context(), req)
 	require.ErrorIs(t, err, ErrNotFound)
-
-	e.m.Auth = personGrant(req.Name)
-	req.Tags = []string{"night"}
+	e.m.TagPolicy.Person = func(string) (bool, []string) { return false, []string{"night"} }
+	_, err = e.m.Spawn(t.Context(), req)
+	require.ErrorIs(t, err, ErrNotFound)
+	req.Tags = []string{"other"}
 	_, err = e.m.Spawn(context.Background(), req)
 	require.ErrorIs(t, err, ErrNotFound)
 	req.Tags = nil
@@ -1049,6 +1046,7 @@ func TestPersonLaunchRestrictions(t *testing.T) {
 	_, err = e.m.Spawn(context.Background(), req)
 	require.ErrorIs(t, err, ErrNotFound)
 
+	req.Tags = []string{"night"}
 	e.m.Undefined = nil
 	e.channels.names = append(e.channels.names, "private")
 	req.Channel = "private"
@@ -1062,10 +1060,20 @@ func TestPersonLaunchRestrictions(t *testing.T) {
 	assert.Empty(t, e.spawned())
 }
 
+func TestPersonLaunchWithProfileTagAlone(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	e.m.TagPolicy.Person = func(string) (bool, []string) { return false, []string{"researcher"} }
+	e.m.Undefined = func([]string) (string, bool) { return "", false }
+	req := SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Person("carol")}
+	p, err := e.m.Spawn(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, req.Requester.Name, p.User)
+}
+
 func TestPersonOwnsTheirLaunch(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
-	req := SpawnRequest{Profile: "researcher", Name: "a", Requester: access.Person("carol")}
-	e.m.Auth = personGrant(req.Name)
+	e.m.TagPolicy.Person = func(string) (bool, []string) { return false, []string{"night"} }
+	req := SpawnRequest{Profile: "researcher", Name: "a", Tags: []string{"night"}, Requester: access.Person("carol")}
 	p, err := e.m.Spawn(context.Background(), req)
 	require.NoError(t, err)
 	assert.Equal(t, "carol", p.User)
@@ -1075,11 +1083,9 @@ func TestPersonOwnsTheirLaunch(t *testing.T) {
 	assert.Equal(t, "person:carol", v.Info.Launcher)
 
 	req.Name, req.User = "b", "alice"
-	e.m.Auth = personGrant(req.Name)
 	_, err = e.m.Spawn(context.Background(), req)
 	require.ErrorIs(t, err, ErrBadRequest)
 	req.User, req.Requester = "", access.Person("unknown")
-	e.m.Auth = access.Matrix{Grants: grantsOf{{Subject: req.Requester, Kind: access.ResourceAgent, Name: req.Name}}}
 	_, err = e.m.Spawn(context.Background(), req)
 	require.ErrorIs(t, err, ErrBadRequest)
 	_, ok = e.reg.TempOf("b")
@@ -1289,7 +1295,7 @@ func TestAnEndWithoutCollectingKeepsNothing(t *testing.T) {
 
 // Only the operator may end an agent without collecting: an agent access and
 // the gate would let kill it still cannot, and nothing is touched.
-func TestOnlyTheOperatorMayEndWithoutCollecting(t *testing.T) {
+func TestAgentAndUnknownSubjectCannotEndWithoutCollecting(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML}, func(e *env) { e.gate.allow = true })
 	e.m.Auth = allowAgents{}
 	p := e.spawn(t, "tmp-a")
@@ -1630,4 +1636,57 @@ func TestTheListingCarriesEachAgentsStaleMark(t *testing.T) {
 	for _, s := range e.m.List() {
 		assert.False(t, s.Stale, "boss was never marked")
 	}
+}
+
+func TestOwnerControlsAgentAndReadsHarvestAfterKill(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	tags := []string{"night"}
+	owner := access.Person("carol")
+	other := access.Person("alice")
+	e.m.TagPolicy.Person = func(string) (bool, []string) { return false, tags }
+	auth := access.Matrix{Policy: e.m.TagPolicy, AgentUser: func(name string) string { p, _, _ := e.reg.Lookup(name); return p.User }}
+	e.m.Auth = auth
+	e.m.Harvests = harvest.New(t.TempDir(), auth)
+	p, err := e.m.Spawn(t.Context(), SpawnRequest{Profile: "researcher", Name: "a", Tags: tags, Requester: owner})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(p.Workdir, "result"), []byte("output"), 0600))
+	_, err = e.m.Collect(t.Context(), "a", other)
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = e.m.Kill(t.Context(), KillRequest{Name: "a", Requester: other})
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = e.m.Collect(t.Context(), "a", owner)
+	require.NoError(t, err)
+	k, err := e.m.Kill(t.Context(), KillRequest{Name: "a", Requester: owner})
+	require.NoError(t, err)
+	read := func(who access.Subject) error {
+		data, err := e.m.Harvests.Read(who, k.Harvest.ID, "result")
+		if err == nil {
+			require.Equal(t, "output", string(data))
+		}
+		return err
+	}
+	require.NoError(t, read(owner))
+	require.ErrorIs(t, read(other), harvest.ErrNotFound)
+	tags = nil
+	require.NoError(t, read(owner))
+}
+
+func TestOwnerKillWithoutCollecting(t *testing.T) {
+	e := newEnv(t, map[string]string{"researcher": launchYAML})
+	p := e.spawn(t, "tmp-a")
+	require.NotEmpty(t, p.User)
+	e.m.Auth = access.Matrix{AgentUser: func(string) string { return p.User }, Policy: access.TagPolicy{Person: func(string) (bool, []string) { return false, p.Tags }}}
+	req := KillRequest{Requester: access.Person("other"), NoCollect: true}
+	for _, name := range []string{"tmp-a", "missing"} {
+		req.Name = name
+		_, err := e.m.Kill(t.Context(), req)
+		require.Equal(t, ErrNotFound, err)
+	}
+	res, err := e.m.Kill(t.Context(), KillRequest{Name: p.Name, Requester: access.Person(p.User), NoCollect: true})
+	require.NoError(t, err)
+	require.True(t, res.NotCollected)
+	require.NoDirExists(t, p.Workdir)
+	list, err := e.store.List(access.Operator)
+	require.NoError(t, err)
+	require.Empty(t, list)
 }

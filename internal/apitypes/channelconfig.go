@@ -6,12 +6,15 @@ import "time"
 // Its credential is named, by a variable or a secret, never given: no request
 // or answer here carries a credential's value (ADR-0057 point 1).
 type ChannelConfigJSON struct {
-	ID       int               `json:"id"`
-	Name     string            `json:"name"`
-	Provider string            `json:"provider"`
-	Owner    string            `json:"owner"`
-	Target   string            `json:"target"`
-	Groups   []GroupConfigJSON `json:"groups,omitempty"`
+	// Internal claim scope, never supplied by an API client.
+	AddedBy    string            `json:"-"`
+	UpdateOnly bool              `json:"-"`
+	ID         int               `json:"id"`
+	Name       string            `json:"name"`
+	Provider   string            `json:"provider"`
+	Owner      string            `json:"owner"`
+	Target     string            `json:"target"`
+	Groups     []GroupConfigJSON `json:"groups,omitempty"`
 }
 
 // ClaimTokenJSON answers a request for a claim token (ADR-0083): the owner

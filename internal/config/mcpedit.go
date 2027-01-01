@@ -223,6 +223,11 @@ func FollowsName(cfg *Config, name string, tools []string) []string {
 		}
 	}
 	for _, p := range cfg.People {
+		for _, tag := range p.Tags {
+			if carrying[tag] {
+				add("person:%s holds tag %s", p.Name, tag)
+			}
+		}
 		for _, r := range p.Trusted {
 			if keyed(r.Tool) {
 				how := string(r.Effect)

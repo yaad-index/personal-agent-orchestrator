@@ -657,6 +657,8 @@ type Provider struct {
 // Channel configures one channel: one conversation of one owner, carried on a
 // provider (ADR-0058 point 2, ADR-0021 points 1 and 2).
 type Channel struct {
+	// AddedBy records a personal claim, independently of admin assignment.
+	AddedBy string `yaml:"added_by,omitempty"`
 	// ID is the channel's numeric id, positive and unique, assigned once and never
 	// reused: it names the channel in every composite message id.
 	ID int `yaml:"id"`

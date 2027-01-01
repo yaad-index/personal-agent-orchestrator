@@ -156,3 +156,49 @@ func TestTheSubjectThatLaunchedAnAgentReachesItAndNothingElseByThat(t *testing.T
 	delete(launched, "tmp-a")
 	assert.False(t, m.Allow(Operator, Route, AgentResource("tmp-a", nil)), "gone with the agent")
 }
+
+func TestPersonReachUsesOnlyCurrentTags(t *testing.T) {
+	p := Person("p")
+	tags := []string{"team", "root"}
+	m := Matrix{Policy: TagPolicy{Person: func(string) (bool, []string) { return false, tags }, AdminOnly: func(tag string) bool { return tag == "root" }},
+		Grants:   grantList{{Subject: p, Kind: ResourceAgent, Name: "a"}, {Subject: p, Kind: ResourceTool, Name: "read"}},
+		Launched: func(Subject, string) bool { return true }}
+	m.AgentUser = func(name string) string {
+		if name == "a" {
+			return "p"
+		}
+		return "other"
+	}
+	m.ProfileTag = func(name string) bool { return name != "plain" }
+	for _, name := range []string{"team", "plain"} {
+		assert.True(t, m.Allow(p, ListLaunchProfiles, AgentResource(name, nil)))
+	}
+	for _, name := range []string{"root", "private", ""} {
+		assert.False(t, m.Allow(p, ListLaunchProfiles, AgentResource(name, nil)))
+	}
+	for _, act := range []Action{List, Route, Watch, Kill, Lifecycle, ReadHarvest} {
+		assert.False(t, m.Allow(p, act, AgentResource("other", tags)))
+		assert.True(t, m.Allow(p, act, AgentResource("a", tags)))
+	}
+	assert.False(t, m.Allow(p, Route, AgentResource("a", nil)))
+	for _, act := range []Action{Kill, Lifecycle, ReadHarvest} {
+		assert.False(t, m.Allow(p, act, AgentResource("a", []string{"private"})))
+	}
+	for _, act := range []Action{CallTool, Spawn} {
+		assert.False(t, m.Allow(p, act, AgentResource("a", []string{"team"})))
+	}
+	{
+		r := ToolResource("read", []string{"team"})
+		assert.True(t, m.Allow(p, List, r))
+		r.Tags = []string{"root"}
+		assert.False(t, m.Allow(p, List, r))
+		r.Tags = nil
+		assert.False(t, m.Allow(p, List, r))
+	}
+	assert.Equal(t, []string{"team"}, VisibleTags(m, p, []string{"team", "root", "private"}))
+	tags = nil
+	assert.True(t, m.Allow(p, List, AgentResource("a", nil)))
+	assert.False(t, m.Allow(p, Route, AgentResource("a", []string{"team"})))
+	assert.False(t, m.Allow(p, ListLaunchProfiles, AgentResource("plain", nil)))
+	assert.False(t, m.Allow(p, CallTool, ToolResource("read", []string{"team"})))
+}

@@ -43,7 +43,7 @@ func newOwnedBindings(t *testing.T, saved ...config.Binding) ownedBindings {
 	t.Helper()
 	dir := t.TempDir()
 	reg := registry.New()
-	for _, p := range []core.Profile{{Name: "bee", User: "alice"}, {Name: "hive", User: "alice"}, {Name: "wasp", User: "bob"}} {
+	for _, p := range []core.Profile{{Name: "bee", User: "alice"}, {Name: "hive", User: "alice"}, {Name: "wasp", Tags: []string{"crew"}, User: "bob"}} {
 		require.NoError(t, reg.AddTemp(p, registry.TempInfo{}))
 	}
 	st, err := msgstore.Open(filepath.Join(dir, "m.db"), 100)
@@ -66,9 +66,13 @@ func newOwnedBindings(t *testing.T, saved ...config.Binding) ownedBindings {
 	}
 	set, err := (routeFiles{}).loadBindingSet(filepath.Join(dir, "bindings.json"), cfg, layer, func(n string) bool { return n == "alice" || n == "bob" }, isAgentIn(map[string]string{"bee": "alice", "hive": "alice", "wasp": "bob"}), userIn(reg))
 	require.NoError(t, err)
-	auth := access.Matrix{Grants: grantsOf{
-		"operator":   {{Subject: access.Operator, Kind: access.ResourceAgent, Name: "bee"}, {Subject: access.Operator, Kind: access.ResourceAgent, Name: "wasp"}},
-		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
+	auth := access.Matrix{AgentUser: userIn(reg), Policy: access.TagPolicy{Person: func(name string) (bool, []string) {
+		if name == "bob" {
+			return false, []string{"crew"}
+		}
+		return false, nil
+	}}, Grants: grantsOf{
+		"operator": {{Subject: access.Operator, Kind: access.ResourceAgent, Name: "bee"}, {Subject: access.Operator, Kind: access.ResourceAgent, Name: "wasp"}},
 	}}
 	return ownedBindings{api: newStandingAPI(auth, reg, set, ownersOf(cfg)), set: set, reg: reg, cfg: cfg, dir: dir}
 }

@@ -315,9 +315,23 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 		return task.Task{}, false
 	})
+	tagPolicy := access.TagPolicy{
+		Person:    tagPerson(cfg.Orchestrator.Owner, ids.Subjects),
+		AdminOnly: func(tag string) bool { return orch().Tags[tag].IsAdminOnly() },
+	}
 	auth := opts.Authorizer
 	if auth == nil {
-		auth = access.Matrix{Grants: grantStore, Carries: carried, Launched: launchedBy(reg)}
+		// Reach follows the current operator flag even for the node owner.
+		reach := tagPolicy
+		reach.Person = tagPerson("", ids.Subjects)
+		auth = access.Matrix{
+			AgentUser:  userIn(reg),
+			ProfileTag: func(name string) bool { _, ok := orch().Tags[name]; return ok },
+			Policy:     reach,
+			Grants:     grantStore,
+			Carries:    carried,
+			Launched:   launchedBy(reg),
+		}
 	}
 
 	// notices are the conditions the operator must know of, shown in the
@@ -605,7 +619,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	layer.SetOperatorAccess(func(p core.Profile) bool {
 		return access.Allowed(auth, access.Operator, access.Route, access.AgentResource(p.Name, p.Tags))
 	})
-	// A channel's owner who is not the operator reaches what they are granted
+	// A channel's owner who is not the operator reaches only their own agents through held tags
 	// (ADR-0128 point 2, ADR-0012 point 1), and the node's own channel is its
 	// owner's (ADR-0078).
 	layer.SetPersonAccess(func(person string, p core.Profile) bool {
@@ -761,6 +775,14 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	}
 	pending := gate.NewPending(gateNotifier{layer: layer})
 	pending.Owner = userIn(reg)
+	pending.Personal = func(owner string) bool {
+		admin, _ := tagPolicy.Person(owner)
+		return !admin
+	}
+	pending.MayAnswer = func(owner, agent string) bool {
+		p, _, ok := reg.Lookup(agent)
+		return ok && p.User == owner && access.Allowed(auth, access.Person(owner), access.Lifecycle, access.AgentResource(agent, p.Tags))
+	}
 	pending.OnSettled(answeredAt(reg, time.Now))
 	decider := pending
 	// An agent with a compact policy is watched beside its menus, and
@@ -797,7 +819,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// own (ADR-0085, ADR-0086).
 	owned := ownedFiles{roots: agentRoots(reg, filepath.Join(cfg.Orchestrator.StateDir, inboxDir)), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids),
 		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
-	gt := &gate.Gate{Policy: policy, Asker: pending, Live: func() gate.Settings { return versions().gate },
+	gt := &gate.Gate{Owner: pending.Owner, Policy: policy, Asker: pending, Live: func() gate.Settings { return versions().gate },
 		Owned: owned,
 		Mode:  egressPl.ModeInEffect(modeOf(reg, orch)), Rejudged: rejudged(mcpsrv.DefaultServerName)}
 	// An upstream's confirmation forms are put to the operator as the gate's
@@ -820,10 +842,6 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 
 	harvests := harvest.New(filepath.Join(cfg.Orchestrator.StateDir, "harvest"), auth)
 	check := nb.tempProfileCheck(orch)
-	tagPolicy := access.TagPolicy{
-		Person:    tagPerson(cfg.Orchestrator.Owner, ids.Subjects),
-		AdminOnly: func(tag string) bool { return orch().Tags[tag].IsAdminOnly() },
-	}
 	mgr := &temp.Manager{
 		TagPolicy: tagPolicy,
 		MaxAgents: func(name string) uint { a, _ := orch().Account(name); return a.MaxAgents },
@@ -1071,12 +1089,12 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	acceptance := answers.NewTaskAcceptance(tasks, notifyLabel, layer)
 	answerOps := answers.Service{Gate: decider, Tasks: acceptance, Menus: prompts}
 	agentOps := agentops.Service{
-		Reach: reach.Agents{Auth: auth, Lookup: reg.Lookup, Instance: reg.Instance}, Temps: mgr, Registry: reg, Store: harvests,
+		Owners: ownersOf(cfg),
+		Reach:  reach.Agents{Auth: auth, Lookup: reg.Lookup, Instance: reg.Instance}, Temps: mgr, Registry: reg, Store: harvests,
 		Listed: reg.All, Mode: gt.Mode, KeptDirs: nb.keptDirs,
 		Modes: agentModer{reg: reg, remode: mgr.Remode, view: modeView(reg, orch, egressPl.ConfinedNow)},
 		Views: browserViews{handles: handles, upstreams: proxy},
 	}
-	layer.SetCommands(chatCommands{streams: streamOps, standing: standingOps, agents: agentOps, answers: answerOps})
 
 	budgetCtx, stopBudget := context.WithCancel(ctx)
 	defer stopBudget()
@@ -1166,6 +1184,13 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		localOpts = append(localOpts, adminapi.WithChannelConfig(channelConfig), adminapi.WithRestartCheck(channelConfig.RestartCheck))
 	}
 	var restartCheck func() error
+	layer.SetCommands(chatCommands{life: lifeOps, channels: channelConfig, launchProfiles: ops.LaunchProfiles, tagNames: func() []string {
+		var names []string
+		for name := range orch().Tags {
+			names = append(names, name)
+		}
+		return names
+	}, streams: streamOps, standing: standingOps, agents: agentOps, answers: answerOps})
 	if channelConfig != nil {
 		restartCheck = channelConfig.RestartCheck
 	}

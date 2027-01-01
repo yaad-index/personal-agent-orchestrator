@@ -75,7 +75,7 @@ refresh and pao does not poll the provider.
 | `pao identity tags <name>` | Change the tags a person holds. |
 | `pao identity skills <name> [<dir>]` | Set or remove a person's own skills source. |
 | `pao identity chat-level <name> [info\|warn\|error]` | Set the least level of pao's notices shown in the person's chat; left out, back to the default, warn, with info kept only in the folder. Every notice is kept in their operational folder whatever it is ([Notices](notices.md)). |
-| `pao access grants`, `grant <subject>`, `revoke <subject>` | List, give and take away what the operator, a person (`person:<name>`) or an agent may reach. |
+| `pao access grants`, `grant <subject>`, `revoke <subject>` | List, give and take away what the operator or an agent may reach. |
 
 **Tasks, triggers and budget.**
 
@@ -122,16 +122,28 @@ pao config migrate-workflows pao.yaml --name reviewer=codex-reviews --apply
 
 ## Chat commands
 
-In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot sees only commands addressed to it). `/pao help` lists the ones you may run. A person who is not an operator may message an agent they reach and ask for a file. While they own a channel they may also steer it: `stream`, `bind`, `unbind`, `bindings` and `view`, each on a channel of theirs and for agents they reach. The rest are the operator's ([channels.md](channels.md), "A channel's owner steers it").
+**Upgrade note.** Chat now reserves `channels`, `profiles`, `start`,
+`stop`, `restart`, `collect` and `harvest`.
+Before upgrading, rename any configured profile or persistent agent
+with one of these names. Otherwise the node cannot load its
+configuration. Existing temporary agents with these names can keep
+running, but `/pao <name> <message>` no longer reaches them.
+
+In a chat, pao's commands start with `/pao` (`/pao@<bot>` in a group whose bot sees only commands addressed to it). `/pao help` lists the ones you may run. You can [control your own agents](tags.md#control-after-launch) while you hold an eligible tag they carry. On a channel you own, you can use `stream`, `bind`, `unbind`, `bindings` and `view` for agents you reach. People can also list their own agents, profiles and tags, launch for themselves and manage channels they added ([channels.md](channels.md), "A channel's owner steers it").
 
 | Command | What it does |
 |---|---|
 | `/pao <agent> <message>`, `/pao tag <tag> <message>` | Message one agent, or every agent with a tag. |
-| `/pao agents` | List the agents you may reach. |
-| `/pao spawn <profile> [--tag <tag>...] [name] [--take-over] [--seed <harvest\|latest>]` | Start an agent that answers on this channel. |
+| `/pao agents` | List your own agents. |
+| `/pao profiles` | List available profiles and held tags. |
+| `/pao channels` | List channels you added. See [channel management](channels.md) for add, set and remove. |
+| `/pao spawn <profile> [--tag <tag>...] [name] [--take-over] [--seed <harvest\|latest>]` | Start an agent for yourself on this channel. Only operators can use `--take-over` and `--seed`. |
+| `/pao start <agent>`, `/pao stop <agent>`, `/pao restart <agent>` | Change the running state of an agent. |
+| `/pao collect <agent>` | Harvest a stopped agent and leave it registered. |
+| `/pao harvest <id> [path]` | Show the harvest summary or get a file by path. Use the ID from the collect or kill reply. There is no personal harvest list. Named operators also see only their own harvests in chat. Use the admin UI or API for ownerless harvests or those of other users. |
 | `/pao kill <agent> [--no-collect]` | End an agent, harvesting it first unless `--no-collect`. |
 | `/pao mode <agent> [ask\|auto\|skip\|plan]` | Show or set an agent's permission mode. |
-| `/pao allow\|always\|deny <question>` | Answer a gate question. The question's buttons do the same. |
+| `/pao allow\|always\|deny <question>` | Answer your agent's gate question on your permission channel. The question's buttons do the same. |
 | `/pao choose <question> <option>\|leave\|stop` | Answer a menu an agent waits on. |
 | `/pao file <agent> <path>` | Get a file from an agent's working directory. |
 | `/pao browser <agent>` | Get a short-lived link to an agent's browser view. |

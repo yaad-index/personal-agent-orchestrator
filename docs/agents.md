@@ -21,7 +21,7 @@ An agent is an instance of a profile, made when it is started: `pao spawn claude
 
 An operator launch belongs to the node's `owner` unless `--user` names another person. An agent passes its owner to any agent it launches. When pao restores an ownerless record, it saves the node's owner if configured. Otherwise the agent still restores without an owner. Changing the node's owner leaves recorded owners in place.
 
-The internal launch manager also accepts a registered person as the caller. That person owns the agent and needs a grant for its name. People hold no tags, so the profile must have no registry tag and the request cannot add tags. The current launch interfaces do not submit requests as a person.
+A registered person who launches an agent owns it. The launch needs at least one requested tag or a registered tag matching the profile name. The person must hold every such tag, and deny rules still apply. See [Control after launch](tags.md#control-after-launch).
 
 pao keeps each agent's record in its state directory, so an agent outlives a pao restart: a live session is taken back, and one whose session is gone is taken back stopped, with its working directory kept, and starts at its next message ([running.md](running.md#what-a-restart-keeps-and-what-it-doesnt)). A change to its mode or tags while it runs is kept in that record. `pao agent stop` and `pao agent start` stop and start it, keeping its working directory; `pao kill` ends it and keeps what its working directory holds as a harvest. A task's one-off is ended only, by its task or by `pao kill`.
 

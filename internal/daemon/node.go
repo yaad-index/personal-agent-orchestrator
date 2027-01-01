@@ -136,7 +136,7 @@ func buildRevision() string {
 func questionsOf(p *gate.Pending) func() []apitypes.QuestionJSON {
 	return func() []apitypes.QuestionJSON {
 		out := []apitypes.QuestionJSON{}
-		for _, w := range p.List() {
+		for _, w := range p.ListFor(access.Operator) {
 			out = append(out, apitypes.QuestionJSON{ID: w.ID, Agent: w.Agent, Tool: w.Tool, Text: w.Text, Asked: w.Asked, Binaries: w.Binaries})
 		}
 		return out

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/gate"
 )
 
@@ -21,6 +22,10 @@ func TestAToolsTagsAreTheBundlesThatListIt(t *testing.T) {
 	assert.Equal(t, []string{"ha", "lights"}, tools["TurnOn"].Tags, "every bundle listing it, sorted")
 	assert.Equal(t, []string{"ha"}, tools["TurnOff"].Tags)
 	assert.Empty(t, tools["Status"].Tags, "a tool no bundle lists has no tag")
+	m := access.Matrix{Policy: access.TagPolicy{Person: func(string) (bool, []string) { return false, []string{"lights"} }}}
+	for _, name := range []string{"TurnOn", "TurnOff", "Status"} {
+		assert.Equal(t, name == "TurnOn", m.Allow(access.Person("p"), access.CallTool, access.ToolResource("ha__"+name, tools[name].Tags)), name)
+	}
 	assert.Equal(t, gate.RiskRead, tools["TurnOn"].Risk, "its risk stays the tool's")
 	assert.Empty(t, cfg.Orchestrator.BundlesOf("ha__Status"))
 	assert.Contains(t, cfg.Orchestrator.Tags, "alice", "an empty bundle is a valid tag")

@@ -50,7 +50,7 @@ func TestTheFolderLoadsPeopleWithTheirChannelsAndRoutes(t *testing.T) {
 		"people/op/channels.yaml": "channels:\n  - id: 1\n    name: main\n    provider: p1\n    target: private\n",
 		"people/op/trusted.yaml":  "rules:\n  - tool: Bash\n    effect: allow\n    source: operator\n",
 		"people/alice/index.yaml": "handles:\n  p1: \"7\"\n",
-		"access.yaml":             "grants:\n  - subject: person:alice\n    kind: agent\n    name: a\n",
+		"access.yaml":             "grants:\n  - subject: agent:caller\n    kind: agent\n    name: a\n",
 		"managed.yaml":            "channels:\n  - id: 9\n    name: old\n    provider: p2\n    owner: op\n    target: private\n",
 	})
 	cfg, err := Load(pao)
@@ -153,7 +153,7 @@ func TestTheStoreWritesOneFileAndLeavesHandEditsAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, res.Written, "a change already so writes nothing")
 
-	res, err = s.AddGrant(access.Grant{Subject: access.Person("alice"), Kind: access.ResourceAgent, Name: "a"})
+	res, err = s.AddGrant(access.Grant{Subject: access.Agent("caller"), Kind: access.ResourceAgent, Name: "a"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{filepath.Join(dir, AccessFile)}, res.Written)
 	assert.Len(t, live.Current().Access, 1)
@@ -304,7 +304,7 @@ func legacyNode(t *testing.T) (pao, dir string) {
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(st, name), b, 0o600))
 	}
-	js("grants.json", map[string]any{"version": 3, "grants": []map[string]string{{"subject": "person:alice", "kind": "agent", "name": "a"}}})
+	js("grants.json", map[string]any{"version": 3, "grants": []map[string]string{{"subject": "operator", "kind": "agent", "name": "a"}, {"subject": "person:alice", "kind": "agent", "name": "a"}}})
 	js("bindings.json", []map[string]any{{"agent": "a", "to": "private:op"}, {"agent": "gone", "to": "private:op"}})
 	js("streams.json", map[string]any{"a": map[string]any{"channel": "ui", "level": 2}})
 	js("channel-defaults.json", map[string]any{"version": 1, "defaults": map[string]string{"ui": "a"}})
@@ -345,7 +345,7 @@ func TestImportMakesTheFolderAndKeepsTheOriginals(t *testing.T) {
 	assert.Equal(t, "/skills", byName["alice"].Skills)
 	assert.Empty(t, op.Routes)
 	assert.Len(t, op.Trusted, 1)
-	assert.Len(t, cfg.Access, 1)
+	assert.Equal(t, []AccessGrant{{Subject: "operator", Kind: "agent", Name: "a"}}, cfg.Access, "import retires only person grants")
 	assert.True(t, cfg.Orchestrator.ManagedChannel("ui"))
 }
 

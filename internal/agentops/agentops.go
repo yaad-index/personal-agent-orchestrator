@@ -1,10 +1,9 @@
 // Package agentops is what a caller does with the agents of this node (#1142):
 // list them, spawn and kill them, read a file from one's working directory,
 // get a link to its browser, read and set its permission mode, and read its
-// harvests. A person reaches only their own agents, then as the access matrix
-// allows; the admin reaches what the matrix allows. That decision is made here,
-// once, so the chat commands and the admin API both call this and check
-// nothing themselves.
+// harvests. Named callers list their own agents and the node admin lists
+// every agent. Other agent operations check access separately. Chat also
+// verifies the permission channel before forwarding an answer.
 package agentops
 
 import (
@@ -45,6 +44,8 @@ type ViewLinker interface {
 
 // Service is the agent feature.
 type Service struct {
+	// Owners identifies the channels a person can launch on.
+	Owners reach.Owners
 	// Agents decides who reaches which agent.
 	Reach reach.Agents
 	// Temps starts and ends agents; Registry holds them.
@@ -74,7 +75,7 @@ type Agent struct {
 	Mode string
 }
 
-// List is the agents c may see: their own for a person (ADR-0012 point 4).
+// List is the agents c may see: their own for any named caller (ADR-0012 point 4).
 // Whether an agent shows and what it shows come from one snapshot of its
 // registration, so a name registered again meanwhile lends it nothing.
 func (s Service) List(_ context.Context, c reach.Caller) []Agent {
@@ -85,10 +86,13 @@ func (s Service) List(_ context.Context, c reach.Caller) []Agent {
 	}
 	for _, a := range s.Listed() {
 		p := a.Profile
-		if !reach.Owns(who, p.User) || !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(p.Name, p.Tags)) {
+		if c.Person != "" && c.Person != p.User {
 			continue
 		}
-		tags := p.Tags
+		if !c.Operator && (!reach.Owns(who, p.User) || !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(p.Name, p.Tags))) {
+			continue
+		}
+		tags := access.VisibleTags(s.Reach.Auth, who, p.Tags)
 		if tags == nil {
 			tags = []string{}
 		}
@@ -114,7 +118,7 @@ func (s Service) Agents(c reach.Caller) []apitypes.AgentJSON {
 	who := c.Subject()
 	var out []apitypes.AgentJSON
 	for _, st := range s.Temps.List() {
-		if !reach.Owns(who, st.User) || !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(st.Name, st.Tags)) {
+		if !reach.Owns(who, st.User) || (!c.Operator && !access.Allowed(s.Reach.Auth, who, access.List, access.AgentResource(st.Name, st.Tags))) {
 			continue
 		}
 		out = append(out, apitypes.AgentJSON{
@@ -126,8 +130,18 @@ func (s Service) Agents(c reach.Caller) []apitypes.AgentJSON {
 }
 
 // Spawn starts an agent for c and returns its name; on ErrNotReady it still
-// returns the name.
+// returns the name. People need their own channel and a visible profile,
+// without seed, takeover or user. A named chat operator launches as
+// themselves. The node admin can supply a user.
 func (s Service) Spawn(ctx context.Context, c reach.Caller, sr apitypes.SpawnRequestJSON) (string, error) {
+	if !c.Operator {
+		owner, ok := s.Owners.Channel(sr.Channel)
+		if !ok || owner != c.Person || sr.Seed != "" || sr.TakeOver || sr.User != "" || !access.Allowed(s.Reach.Auth, c.Subject(), access.ListLaunchProfiles, access.AgentResource(sr.Profile, nil)) {
+			return "", apitypes.ErrNotFound
+		}
+	} else if !c.Node && c.Person != "" {
+		sr.User = c.Person
+	}
 	p, err := s.Temps.Spawn(ctx, temp.SpawnRequest{Profile: sr.Profile, Name: sr.Name, Channel: sr.Channel, Tags: sr.Tags, User: sr.User, TakeOver: sr.TakeOver, Seed: sr.Seed, Mode: core.Mode(sr.Mode), Checkout: sr.Checkout, Requester: c.Subject()})
 	return p.Name, Translate(err)
 }
@@ -149,8 +163,8 @@ func (s Service) Kill(ctx context.Context, c reach.Caller, name string, noCollec
 	return apitypes.KillJSON{Harvest: res.Harvest, WorkdirKept: res.WorkdirKept, NotCollected: res.NotCollected}, nil
 }
 
-// Collect harvests a stopped agent the caller launched on this node, leaving
-// it as it is (ADR-0121 point 3).
+// Collect harvests a stopped agent without removing
+// it (ADR-0121 point 3 and ADR-0160).
 func (s Service) Collect(ctx context.Context, c reach.Caller, name string) (harvest.Manifest, error) {
 	m, err := s.Temps.Collect(ctx, name, c.Subject())
 	if err != nil {
@@ -175,28 +189,36 @@ func (s Service) Left(ctx context.Context, c reach.Caller) ([]apitypes.LeftJSON,
 	return out, nil
 }
 
+// Named chat callers read their personal archive even with an admin flag.
+func harvestSubject(c reach.Caller) access.Subject {
+	if c.Person != "" {
+		return access.Person(c.Person)
+	}
+	return c.Subject()
+}
+
 // Harvests lists the harvests c may read, newest first.
 func (s Service) Harvests(_ context.Context, c reach.Caller) ([]harvest.Manifest, error) {
-	ms, err := s.Store.List(c.Subject())
+	ms, err := s.Store.List(harvestSubject(c))
 	return ms, Translate(err)
 }
 
 // Lineage lists the harvests c may read of the agents started from profile,
 // newest first.
 func (s Service) Lineage(_ context.Context, c reach.Caller, profile string) ([]harvest.Manifest, error) {
-	ms, err := s.Store.Lineage(c.Subject(), profile)
+	ms, err := s.Store.Lineage(harvestSubject(c), profile)
 	return ms, Translate(err)
 }
 
 // Harvest is the harvest id, if c may read it.
 func (s Service) Harvest(_ context.Context, c reach.Caller, id string) (harvest.Manifest, error) {
-	m, err := s.Store.Get(c.Subject(), id)
+	m, err := s.Store.Get(harvestSubject(c), id)
 	return m, Translate(err)
 }
 
 // HarvestFile reads the file at path in the harvest id, if c may read it.
 func (s Service) HarvestFile(_ context.Context, c reach.Caller, id, path string) ([]byte, error) {
-	b, err := s.Store.Read(c.Subject(), id, path)
+	b, err := s.Store.Read(harvestSubject(c), id, path)
 	return b, Translate(err)
 }
 
@@ -263,10 +285,9 @@ func (s Service) BrowserLink(ctx context.Context, c reach.Caller, agent string) 
 // errNoModes is a node that sets no modes.
 var errNoModes = errors.New("this node does not set modes")
 
-// AgentMode reads an agent's permission mode. Modes are node policy, which
-// only the admin manages.
+// AgentMode reads an agent's permission mode. The admin or an eligible owner may read it.
 func (s Service) AgentMode(ctx context.Context, c reach.Caller, agent string) (apitypes.AgentModeJSON, error) {
-	if !c.Operator {
+	if !c.Operator && s.Reach.Agent(c.Subject(), access.Lifecycle, agent) != nil {
 		return apitypes.AgentModeJSON{}, apitypes.ErrForbidden
 	}
 	if s.Modes == nil {
@@ -275,9 +296,9 @@ func (s Service) AgentMode(ctx context.Context, c reach.Caller, agent string) (a
 	return s.Modes.AgentMode(ctx, agent)
 }
 
-// SetAgentMode sets an agent's permission mode: the admin's act alone.
+// SetAgentMode sets an agent's permission mode: for the admin or an eligible owner.
 func (s Service) SetAgentMode(ctx context.Context, c reach.Caller, agent, mode string) (apitypes.AgentModeJSON, error) {
-	if !c.Operator {
+	if !c.Operator && s.Reach.Agent(c.Subject(), access.Lifecycle, agent) != nil {
 		return apitypes.AgentModeJSON{}, apitypes.ErrForbidden
 	}
 	if s.Modes == nil {

@@ -11,7 +11,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/tmux"
 )
 
-// lifecycleAPI is the operator's start, stop and restart of an agent.
+// lifecycleAPI is an authorized caller's start, stop and restart of an agent.
 type lifecycleAPI struct {
 	starts *startTracker
 	auth   access.Authorizer
@@ -22,6 +22,9 @@ type lifecycleAPI struct {
 
 // Session locates the terminal the operator can attach to.
 func (a lifecycleAPI) Session(ctx context.Context, who access.Subject, name string) (apitypes.AgentSessionJSON, error) {
+	if who.Kind == access.KindPerson {
+		return apitypes.AgentSessionJSON{}, apitypes.ErrNotFound
+	}
 	err := locateFor(a.auth, who, access.Lifecycle, a.life.reg, name)
 	if err != nil {
 		return apitypes.AgentSessionJSON{}, translate(err)

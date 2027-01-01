@@ -111,7 +111,7 @@ func TestCollectHarvestsAStoppedAgentAndLeavesItAsItIs(t *testing.T) {
 	assert.Equal(t, "local", e.channels.bound["tmp-a"], "nor unbound")
 }
 
-func TestCollectIsTheOperatorsAlone(t *testing.T) {
+func TestAgentCannotCollect(t *testing.T) {
 	e := newEnv(t, map[string]string{"researcher": launchYAML})
 	e.spawn(t, "tmp-a")
 	e.m.Sessions = liveSessions()

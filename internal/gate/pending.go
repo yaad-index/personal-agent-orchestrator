@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yaad-index/personal-agent-orchestrator/internal/access"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
@@ -17,9 +18,11 @@ import (
 // was already answered, or it timed out).
 var ErrNoSuchQuestion = errors.New("no such pending question")
 
-// Question is a gate question as it is put to the operator.
+// Question is a gate question as sent to its recipient.
 type Question struct {
-	ID string
+	// Person is the sole personal recipient. Empty for operator questions.
+	Person string
+	ID     string
 	// Agent is the agent whose call raised the question.
 	Agent string
 	Text  string
@@ -63,8 +66,12 @@ func (NotifyFunc) Settled(string, string) {}
 // agent owner to answer by id through a command or button.
 type Pending struct {
 	// Owner resolves the current owner of an agent. Set before serving.
-	Owner  func(string) string
-	notify Notifier
+	Owner func(string) string
+	// Personal reports whether this owner answers as a person on this node.
+	Personal func(owner string) bool
+	// MayAnswer rechecks live access when settling a personal question.
+	MayAnswer func(owner, agent string) bool
+	notify    Notifier
 
 	mu      sync.Mutex
 	seq     int
@@ -173,6 +180,14 @@ func (p *Pending) Ask(ctx context.Context, req Request, canonicalInput string) (
 		Actions:  actions,
 		Binaries: req.Binaries,
 	}
+	if p.Owner != nil && req.Agent != "" && personalTool(req.Tool) {
+		if owner := p.Owner(req.Agent); owner != "" && (p.Personal == nil || p.Personal(owner)) {
+			if p.MayAnswer != nil && !p.MayAnswer(owner, req.Agent) {
+				return Answer{}, errors.New("agent owner has lost control")
+			}
+			q.Person = owner
+		}
+	}
 	p.mu.Lock()
 	if _, open := p.waiting[id]; open {
 		p.asked[id] = Waiting{Question: q, Tool: req.Tool, Asked: p.now()}
@@ -210,18 +225,41 @@ func outcome(a Answer) string {
 	return OutcomeDenied
 }
 
+// Proxied tools have a server namespace. Node operations stay administrative.
+func personalTool(tool string) bool {
+	return tool == action.ExecAction || !strings.HasPrefix(tool, "pao.") || strings.Contains(tool, "__")
+}
+
+func (p *Pending) canAnswer(who access.Subject, w Waiting) bool {
+	if w.Person == "" {
+		return who.Kind == access.KindOperator
+	}
+	return who.Kind == access.KindPerson && who.Name == w.Person &&
+		p.Owner != nil && p.Owner(w.Agent) == who.Name &&
+		(p.MayAnswer == nil || p.MayAnswer(who.Name, w.Agent))
+}
+
+// ListFor returns only the questions this caller can still answer.
+func (p *Pending) ListFor(who access.Subject) []Waiting {
+	all := p.List()
+	visible := all[:0]
+	for _, w := range all {
+		if p.canAnswer(who, w) {
+			visible = append(visible, w)
+		}
+	}
+	return visible
+}
+
 // Answer settles a question for the operator or the agent owner. Only the
-// operator may answer for pao’s own acts or change policy by remembering an answer.
+// operator may answer for node administration. Personal approvals stay scoped to the agent.
 func (p *Pending) Answer(who access.Subject, id string, ans Answer) error {
 	p.mu.Lock()
 	ch, ok := p.waiting[id]
-	if ok && who.Kind != access.KindOperator {
-		w, asked := p.asked[id]
-		ok = asked && !strings.HasPrefix(w.Tool, "pao.") && !ans.Remember &&
-			who.Kind == access.KindPerson && who.Name != "" && w.Agent != "" && p.Owner != nil && p.Owner(w.Agent) == who.Name
-	}
+	w, asked := p.asked[id]
+	ok = ok && asked && p.canAnswer(who, w)
 	if ok {
-		if w, asked := p.asked[id]; asked && p.settled != nil {
+		if p.settled != nil {
 			p.settled(w.Agent)
 		}
 		delete(p.waiting, id)

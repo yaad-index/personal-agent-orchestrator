@@ -221,9 +221,8 @@ func (l *Layer) userOf(agent string) string {
 }
 
 // permissionTargets is where pao's message m about agent, of user, goes: the one
-// channel pao reaches the user on (Reaches, ADR-0081). A user who is not an
-// operator may not answer a gate question (ADR-0046 point 4), so the operators
-// are told as well, each on their own one channel.
+// channel pao reaches the user on (Reaches, ADR-0081). Operators also receive notices
+// for non-operators, including questions about node administration.
 func (l *Layer) permissionTargets(agent, user string, m core.Message, purpose deliveryPurpose) ([]target, error) {
 	var out []target
 	if t, ok := l.reachTarget(user, agent, m, purpose); ok {
@@ -381,4 +380,35 @@ func (l *Layer) AskOperators(ctx context.Context, m core.Message) (core.Message,
 func (l *Layer) RecordOperators(ctx context.Context, m core.Message) {
 	defer l.sent(ctx, "", m)
 	l.operatorsPrivately("", m, notificationChannel)
+}
+
+// AskPerson delivers a gate question only on its owner's permission channel.
+// A private channel addresses the owner's verified handles directly, without
+// the operator recipients of a general system notice.
+func (l *Layer) AskPerson(ctx context.Context, person, agent string, m core.Message) (core.Message, error) {
+	if person == "" || l.identity == nil || l.userOf(agent) != person {
+		return core.Message{}, fmt.Errorf("no approval recipient for %q", agent)
+	}
+	m.Kind = core.MessageSystemEvent
+	t, ok := l.reachTarget(person, agent, m, permissionAskChannel)
+	if !ok {
+		return core.Message{}, fmt.Errorf("no permission channel for %q", person)
+	}
+	targets := []target{t}
+	if t.kind == toPrivate {
+		targets = nil
+		for _, sender := range l.identity.Senders(person, l.providerOf(t.at.channel)) {
+			if sender != "" {
+				targets = append(targets, target{kind: toPersonal, agent: agent, at: origin{channel: t.at.channel, conversation: sender}})
+			}
+		}
+		if len(targets) == 0 {
+			return core.Message{}, fmt.Errorf("no registered handle for %q", person)
+		}
+	}
+	stored, err := l.store.Add(m)
+	if err != nil {
+		return core.Message{}, err
+	}
+	return stored, l.sendRouted(ctx, stored, outRoute{targets: targets})
 }

@@ -16,8 +16,11 @@ import (
 )
 
 func TestAWaitingQuestionIsListedUntilTheOperatorAnswersIt(t *testing.T) {
-	n := startNode(t, map[string]string{"a": ""})
+	var owner string
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) { owner = cfg.Orchestrator.Owner })
 	ctx := context.Background()
+	// Older owner records may lack the operator flag.
+	require.NoError(t, n.client.SetOperator(ctx, owner, false))
 	qs, err := n.client.Questions(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, qs)

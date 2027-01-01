@@ -181,6 +181,7 @@ func (a *channelConfigAPI) IssueClaim(_ context.Context, in apitypes.ChannelConf
 		return apitypes.ClaimTokenJSON{}, translated{apitypes.ErrConflict, fmt.Errorf("%s is not registered on provider %q, so pao cannot tell their claim: invite them, and have them send /register with the invitation to the bot privately", c.Owner, c.Provider)}
 	}
 	def := channelToJSON(c)
+	def.AddedBy, def.UpdateOnly = in.AddedBy, in.UpdateOnly
 	token, exp, err := a.claims.issue(def, whereOf(c))
 	if err != nil {
 		return apitypes.ClaimTokenJSON{}, err
@@ -216,6 +217,12 @@ func (a *channelConfigAPI) check(in apitypes.ChannelConfigJSON) (config.Channel,
 // than before.
 func (a *channelConfigAPI) put(o config.Orchestrator, m *config.Managed, in apitypes.ChannelConfigJSON) (config.Channel, bool, error) {
 	c := channelFromJSON(in)
+	if in.AddedBy != "" {
+		if err := personalClaimAllowed(o, m, in); err != nil {
+			return config.Channel{}, false, err
+		}
+		c.AddedBy = in.AddedBy
+	}
 	if i := slices.IndexFunc(o.Channels, func(x config.Channel) bool { return x.Name == c.Name }); i >= 0 && !o.ManagedChannel(c.Name) {
 		return config.Channel{}, false, translated{apitypes.ErrConflict, fmt.Errorf("channel %q is defined in %s; change it there", c.Name, a.path)}
 	}
@@ -251,6 +258,7 @@ func (a *channelConfigAPI) put(o config.Orchestrator, m *config.Managed, in apit
 			c.Groups[gi].Topics = m.Channels[i].Groups[old].Topics
 		}
 	}
+	c.AddedBy = m.Channels[i].AddedBy
 	moved := whereOf(m.Channels[i]) != whereOf(c)
 	m.Channels[i] = c
 	return c, moved, nil
@@ -414,6 +422,33 @@ func (a *channelConfigAPI) RestartCheck() error {
 	}
 	if v, ok := a.startEnv(cfg.Orchestrator.TokenEnv); !ok || v == "" {
 		return fmt.Errorf("pao would not start: variable %s (token_env) is not set in the environment pao was started with", cfg.Orchestrator.TokenEnv)
+	}
+	return nil
+}
+
+// Recheck the creator under the managed file lock, including when a
+// previously issued token is redeemed after another change.
+func personalClaimAllowed(o config.Orchestrator, m *config.Managed, in apitypes.ChannelConfigJSON) error {
+	if in.Owner != in.AddedBy || in.Owner == "" {
+		return apitypes.ErrNotFound
+	}
+	for _, ch := range m.Channels {
+		if ch.Name == in.Name {
+			if in.UpdateOnly && ch.AddedBy == in.Owner && ch.Owner == in.Owner && ch.ID == in.ID {
+				return nil
+			}
+			return apitypes.ErrNotFound
+		}
+	}
+	if in.UpdateOnly {
+		return apitypes.ErrNotFound
+	}
+	l, err := ledgerOf(o)
+	if err != nil {
+		return err
+	}
+	if _, used := l.IDOf(in.Name); used {
+		return apitypes.ErrNotFound
 	}
 	return nil
 }

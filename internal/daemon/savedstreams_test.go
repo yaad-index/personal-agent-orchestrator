@@ -131,10 +131,14 @@ func TestChatCommandsRunTheOperatorsOperations(t *testing.T) {
 // every channel, and an owner's on theirs (point 2).
 func TestAStreamIsMadeOnlyByTheChannelsOwnerOfTheirOwnAgent(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.reg.AddTemp(core.Profile{Name: "wasp", User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}, registry.TempInfo{}))
-	auth := access.Matrix{Grants: grantsOf{
-		"operator":   {{Subject: access.Operator, Kind: access.ResourceAgent, Name: "bee"}, {Subject: access.Operator, Kind: access.ResourceAgent, Name: "wasp"}},
-		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
+	require.NoError(t, r.reg.AddTemp(core.Profile{Name: "wasp", Tags: []string{"crew"}, User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}, registry.TempInfo{}))
+	auth := access.Matrix{AgentUser: userIn(r.reg), Policy: access.TagPolicy{Person: func(name string) (bool, []string) {
+		if name == "bob" {
+			return false, []string{"crew"}
+		}
+		return false, nil
+	}}, Grants: grantsOf{
+		"operator": {{Subject: access.Operator, Kind: access.ResourceAgent, Name: "bee"}, {Subject: access.Operator, Kind: access.ResourceAgent, Name: "wasp"}},
 	}}
 	c := chatCommands{streams: newStreamAPI(auth, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "bob"}}, Node: "alice"})}
 	ctx := context.Background()
@@ -165,10 +169,13 @@ func TestAStreamIsMadeOnlyByTheChannelsOwnerOfTheirOwnAgent(t *testing.T) {
 // agent, not the operator's too (ADR-0128 point 2).
 func TestAnOwnersViewNeedsOnlyTheirOwnGrant(t *testing.T) {
 	r := newStreamRig(t)
-	require.NoError(t, r.reg.AddTemp(core.Profile{Name: "wasp", User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}, registry.TempInfo{}))
-	auth := access.Matrix{Grants: grantsOf{
-		"person:bob": {{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "wasp"}},
-	}}
+	require.NoError(t, r.reg.AddTemp(core.Profile{Name: "wasp", Tags: []string{"crew"}, User: "bob", Transcript: core.Transcript{Format: "claude-code", Path: r.transcript}}, registry.TempInfo{}))
+	auth := access.Matrix{AgentUser: userIn(r.reg), Policy: access.TagPolicy{Person: func(name string) (bool, []string) {
+		if name == "bob" {
+			return false, []string{"crew"}
+		}
+		return false, nil
+	}}, Grants: grantsOf{}}
 	c := chatCommands{streams: newStreamAPI(auth, r.sc, nil, reach.Owners{Channels: []config.Channel{{Name: "chat", Owner: "bob"}}, Node: "alice"})}
 	ctx := context.Background()
 	bob := command.By{Person: "bob"}

@@ -255,7 +255,7 @@ func TestGenericChangesForThePeopleAccountsAndGrants(t *testing.T) {
 	p, err = s.Propose(AccountsChange(func(as []Account) ([]Account, error) { return append(as, Account{Name: "l", Metered: &no}), nil }))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"accounts"}, p.PaoKeys())
-	g := access.Grant{Subject: access.Person("bob"), Kind: access.ResourceAgent, Name: "a"}
+	g := access.Grant{Subject: access.Agent("caller"), Kind: access.ResourceAgent, Name: "a"}
 	p, err = s.Propose(GrantsChange(func(gs []grants.Entry) ([]grants.Entry, error) { return append(gs, grants.EntryOf(g)), nil }))
 	require.NoError(t, err)
 	require.Len(t, p.Changes, 1)

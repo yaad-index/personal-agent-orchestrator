@@ -325,7 +325,12 @@ func (l *Layer) ownsAChannel(person string) bool {
 
 // caller is who a command from person on channel is made by.
 func (l *Layer) caller(channel, person string, operator bool) command.Caller {
-	return command.Caller{Channel: channel, By: command.By{Person: person, Operator: operator}, OwnsAChannel: person != "" && l.ownsAChannel(person), Later: l.later(channel, person)}
+	permission := false
+	if person != "" && !operator {
+		ask, _, ok := l.deliveryChannel(person, permissionAskChannel)
+		permission = ok && ask == channel
+	}
+	return command.Caller{Channel: channel, PermissionChannel: permission, By: command.By{Person: person, Operator: operator}, OwnsAChannel: person != "" && l.ownsAChannel(person), Later: l.later(channel, person)}
 }
 
 // SetIdentity gives the layer the identity store and the record of rejections that
