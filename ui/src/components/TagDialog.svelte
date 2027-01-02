@@ -160,8 +160,8 @@
           <details class="d-collapse d-collapse-arrow border border-base-300">
             <summary class="d-collapse-title min-h-0 py-2.5 text-sm font-medium">SSH <span class="font-normal opacity-60">· {b.ssh.length} {b.ssh.length === 1 ? "destination" : "destinations"}</span></summary>
             <div class="d-collapse-content flex flex-col gap-2 text-sm">
-              <p class="text-xs opacity-70">Eligible for signing with the node key.</p>
-              <div class="flex flex-wrap gap-1">{#each b.ssh as d, i (i)}<code class="rounded-field bg-base-200 px-1.5">{d}</code>{/each}</div>
+              <p class="text-xs opacity-70">Each host with the node key used there.</p>
+              <div class="flex flex-wrap gap-1">{#each b.ssh as d, i (i)}<code class="rounded-field bg-base-200 px-1.5">{d.host} · key {d.key}</code>{/each}</div>
             </div>
           </details>
         {/if}

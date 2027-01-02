@@ -49,7 +49,7 @@ func TestAnAccountsLoginIsChecked(t *testing.T) {
 		"not a day":          {loginSecret + loginAccount(login("claude-login", "19.12.2026")), "issued must be the day"},
 		"issued in future":   {loginSecret + loginAccount(login("claude-login", tomorrow)), "is in the future"},
 		"two accounts share": {loginSecret + loginAccount(login("claude-login", "2026-12-19")) + "  - name: two\n    metered: true\n    reader: claude-subscription\n" + login("claude-login", "2026-12-19"), `already account "sub"'s login`},
-		"held by the ssh":    {loginSecret + "ssh:\n  key: claude-login\n" + loginAccount(login("claude-login", "2026-12-19")), "already held by something else"},
+		"held by the ssh":    {loginSecret + "ssh:\n  keys: {lab: {secret: claude-login}}\n" + loginAccount(login("claude-login", "2026-12-19")), "already held by something else"},
 	} {
 		_, err := accountsConfig(t, c.accounts, "")
 		if assert.Error(t, err, name) {

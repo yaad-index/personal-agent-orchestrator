@@ -147,9 +147,9 @@ type Orchestrator struct {
 	// point 3): how pao connects to each. A tag's exec block names the hosts
 	// it reaches, and the commands it may run there (point 2).
 	Hosts map[string]action.Conn `yaml:"hosts"`
-	// SSH is the key and host keys a confined agent's own ssh connects with
-	// (ADR-0104 point 5). Nil gives no agent ssh.
-	SSH *SSHKey `yaml:"ssh"`
+	// SSH is the named keys and host keys a confined agent's own ssh
+	// connects with (ADR-0104 point 5, ADR-0163). Nil gives no agent ssh.
+	SSH *SSHKeys `yaml:"ssh"`
 	// Tags are the capability bundles, by tag (ADR-0065 point 1). A tag
 	// defined nowhere is an empty bundle.
 	Tags map[string]Bundle `yaml:"tags"`

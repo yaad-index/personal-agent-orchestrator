@@ -10,7 +10,10 @@ import (
 	"slices"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/yaad-index/personal-agent-orchestrator/internal/action"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 )
 
 // Node is who and where pao runs, as a grant is checked against it.
@@ -125,34 +128,127 @@ func checkExecScope(s action.Scope, hosts map[string]action.Conn) error {
 	return nil
 }
 
-// SSHKey is the node's key for its confined agents' own ssh, served to each on
-// an agent socket and never given to one, and the host keys it trusts.
-type SSHKey struct {
-	// Key names the secret holding the private key.
-	Key string `yaml:"key"`
+// SSHKeys are the node's named keys for its confined agents' own ssh, each
+// served on the agent's socket and never given to it, and the host keys they
+// trust (ADR-0163). A tag's ssh host names the key used there.
+type SSHKeys struct {
+	// Keys are the named keys, by name.
+	Keys map[string]SSHKey `yaml:"keys"`
 	// KnownHosts are host key lines, in known_hosts form, trusted beside
 	// those of the hosts map. A host no line names is not reached: the first
 	// key a host offers is never trusted.
 	KnownHosts string `yaml:"known_hosts"`
+	// LegacyKey is the one node key ADR-0163 removed; a config naming it is
+	// refused with ErrLegacySSHKey, whatever its value, an empty or null one
+	// included. It is a node so that its presence is seen: a null value
+	// decodes to no string at all. A zero node is never written back out.
+	LegacyKey yaml.Node `yaml:"key,omitempty" json:"-"`
 }
 
-// validateSSH checks the node's ssh key: a configured secret that is no
-// other credential, a host's key for the exec tool included.
+// SSHKey is one named key: the secret holding its private key.
+type SSHKey struct {
+	Secret string `yaml:"secret"`
+}
+
+// ErrLegacySSHKey refuses the one node key ADR-0163 removed.
+var ErrLegacySSHKey = errors.New("key: the single node key was removed (ADR-0163), with no default key: define each key as ssh.keys.<name>: {secret: <secret>}, and give every tag ssh host its key, as {host: <address>, key: <name>}")
+
+// SSHHost is a host a tag's ssh reaches, address[:port], and the name of the
+// node key used there (ADR-0163 point 2).
+type SSHHost struct {
+	Host string `yaml:"host" json:"host"`
+	Key  string `yaml:"key" json:"key"`
+}
+
+// UnmarshalYAML reads an ssh host. A bare address, the form before ADR-0163,
+// is read as a host that names no key, which validation refuses with the
+// form to write instead.
+func (h *SSHHost) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*h = SSHHost{Host: n.Value}
+		return nil
+	}
+	if n.Kind == yaml.MappingNode {
+		// Decode here starts a decoder of its own, without the config's
+		// strict field check, so the fields are checked first.
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if k := n.Content[i]; k.Value != "host" && k.Value != "key" {
+				return fmt.Errorf("line %d: field %s not found in an ssh host, which has host and key", k.Line, k.Value)
+			}
+		}
+	}
+	type plain SSHHost
+	var p plain
+	if err := n.Decode(&p); err != nil {
+		return err
+	}
+	*h = SSHHost(p)
+	return nil
+}
+
+// validateSSH checks the node's ssh keys: each a configured secret that is
+// no other credential, a host's key for the exec tool included.
 func validateSSH(o Orchestrator) error {
 	if o.SSH == nil {
 		return nil
 	}
-	switch sec, ok := o.Secret(o.SSH.Key); {
-	case o.SSH.Key == "":
-		return errors.New("key: no secret is named")
-	case !ok:
-		return fmt.Errorf("key: no secret named %q is configured", o.SSH.Key)
-	case sec.Inject != nil:
-		return fmt.Errorf("key: secret %q is injected through the egress proxy", o.SSH.Key)
-	case o.BoundToUpstream(o.SSH.Key) || o.BoundToProvider(o.SSH.Key) || o.BoundToGrant(o.SSH.Key):
-		return fmt.Errorf("key: secret %q is already another credential", o.SSH.Key)
+	if !o.SSH.LegacyKey.IsZero() {
+		return ErrLegacySSHKey
+	}
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(o.SSH.Keys)) {
+		secret := o.SSH.Keys[name].Secret
+		switch sec, ok := o.Secret(secret); {
+		case !namePattern.MatchString(name):
+			errs = append(errs, fmt.Errorf("keys.%s: a key name must start with a lowercase letter or digit, then lowercase letters, digits, '-' or '_'", name))
+		case secret == "":
+			errs = append(errs, fmt.Errorf("keys.%s: no secret is named", name))
+		case !ok:
+			errs = append(errs, fmt.Errorf("keys.%s: no secret named %q is configured", name, secret))
+		case sec.Inject != nil:
+			errs = append(errs, fmt.Errorf("keys.%s: secret %q is injected through the egress proxy", name, secret))
+		case o.BoundToUpstream(secret) || o.BoundToProvider(secret) || o.BoundToGrant(secret) || o.BoundToAccount(secret) || o.BoundToSpeech(secret):
+			errs = append(errs, fmt.Errorf("keys.%s: secret %q is already another credential", name, secret))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkSSHHosts checks every tag's ssh hosts (ADR-0163 points 2 and 3): each
+// an address the proxy can match, naming a key the node defines, and one
+// key for each address:port across the node.
+func checkSSHHosts(o Orchestrator) error {
+	keyOf, by := map[string]string{}, map[string]string{}
+	for _, tag := range slices.Sorted(maps.Keys(o.Tags)) {
+		for i, h := range o.Tags[tag].SSH {
+			at := fmt.Sprintf("tags.%s.ssh[%d]", tag, i)
+			hp, err := proxy.CheckSSHHost(h.Host)
+			if err != nil {
+				return fmt.Errorf("%s: %w", at, err)
+			}
+			if h.Key == "" {
+				return fmt.Errorf("%s: ssh host %q names no key: every tag ssh host names the node key used there, as {host: %s, key: <name>} with the key under ssh.keys (ADR-0163)", at, h.Host, h.Host)
+			}
+			if _, ok := o.SSHKeySecret(h.Key); !ok {
+				return fmt.Errorf("%s: ssh host %q names key %q, which the node does not define under ssh.keys", at, h.Host, h.Key)
+			}
+			if k, ok := keyOf[hp]; ok && k != h.Key {
+				return fmt.Errorf("%s: ssh host %s names key %q, but %s names key %q for it: one host has one key across the node", at, hp, h.Key, by[hp], k)
+			}
+			keyOf[hp], by[hp] = h.Key, fmt.Sprintf("tags.%s", tag)
+		}
 	}
 	return nil
+}
+
+// SSHKeySecret is the secret holding the named ssh key, and whether the node
+// defines that key.
+func (o Orchestrator) SSHKeySecret(name string) (string, bool) {
+	if o.SSH == nil || name == "" {
+		return "", false
+	}
+	k, ok := o.SSH.Keys[name]
+	return k.Secret, ok && k.Secret != ""
 }
 
 // SSHKnownHosts are the host key lines a confined agent's ssh trusts: the
@@ -170,10 +266,13 @@ func (o Orchestrator) SSHKnownHosts() string {
 	return strings.Join(lines, "\n")
 }
 
-// BoundToSSH reports whether the secret named name is the node's ssh key,
-// which no task may name.
+// BoundToSSH reports whether the secret named name holds one of the node's
+// ssh keys, which no task may name.
 func (o Orchestrator) BoundToSSH(name string) bool {
-	return name != "" && o.SSH != nil && o.SSH.Key == name
+	if name == "" || o.SSH == nil {
+		return false
+	}
+	return slices.ContainsFunc(slices.Collect(maps.Values(o.SSH.Keys)), func(k SSHKey) bool { return k.Secret == name })
 }
 
 // BoundToGrant reports whether the secret named name is a host's key, which

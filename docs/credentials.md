@@ -31,7 +31,7 @@ A node-root agent can manage these entries, but never a value: it names the file
 | The backend's login | the backend's own sign-in, or an account's `login` token ([budget.md](budget.md#a-subscriptions-login-token)) | The agents on that account. With `deliver: proxy`, an agent holds only a placeholder and pao's proxy fills in the token. |
 | A task's secret | `secrets:` with `tags` ([tasks.md](tasks.md#secrets)) | The agents carrying one of its tags: as a placeholder pao's proxy fills in for the hosts it names, or as a file. |
 | An exec host's key | a secret named by `key` on a host under `hosts:` ([commands.md](commands.md)) | pao alone, which runs the command on the host. |
-| The agents' ssh key | `ssh.key` ([permissions.md](permissions.md#an-agents-own-ssh)) | pao, which signs for a sandboxed agent through an agent socket. The agent never sees the key. |
+| The agents' ssh keys | `ssh.keys` ([permissions.md](permissions.md#an-agents-own-ssh)) | pao, which signs for a sandboxed agent through an agent socket, with the key the agent's tag names for the host. The agent never sees a key. |
 | A transcription endpoint's token | `speech.secret` ([channels.md](channels.md#photos-files-and-voice)) | pao alone. |
 
 ## Accounts

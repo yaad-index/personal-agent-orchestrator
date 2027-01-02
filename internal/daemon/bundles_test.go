@@ -223,7 +223,7 @@ func TestATagShowsItsNonToolGrants(t *testing.T) {
 	o := config.Orchestrator{
 		Tags: map[string]config.Bundle{
 			"forge": {
-				SSH:         []string{"git.example:2222", "build.example"},
+				SSH:         []config.SSHHost{{Host: "git.example:2222", Key: "git"}, {Host: "build.example", Key: "build"}},
 				LaunchTools: []string{"WebFetch"},
 				Mode:        core.ModeAuto,
 				Sandbox:     "workspace-write",
@@ -240,7 +240,7 @@ func TestATagShowsItsNonToolGrants(t *testing.T) {
 	}
 	by := bundlesByName(t, o, nil, nil)
 	f := by["forge"]
-	assert.Equal(t, []string{"git.example:2222", "build.example"}, f.SSH)
+	assert.Equal(t, []apitypes.SSHHostJSON{{Host: "git.example:2222", Key: "git"}, {Host: "build.example", Key: "build"}}, f.SSH, "each host with its key's name")
 	assert.Equal(t, []string{"WebFetch"}, f.LaunchTools)
 	assert.Equal(t, "auto", f.Mode)
 	assert.Equal(t, "workspace-write", f.Sandbox)

@@ -84,13 +84,14 @@ var (
 type Driver struct {
 	Dir     string
 	Secrets core.SecretResolver
-	// SSHKey resolves the node's ssh key for an agent's own ssh (ADR-0104
-	// point 5). Secrets never gives that key, so no inject rule can name it.
-	// Nil gives an agent no ssh.
+	// SSHKey resolves a node ssh key, by the key's name, for an agent's own
+	// ssh (ADR-0104 point 5, ADR-0163). Secrets never gives such a key, so no
+	// inject rule can name it. Nil gives an agent no ssh.
 	SSHKey core.SecretResolver
-	// SSHHosts returns the current tag-authorized destinations for an agent.
-	// When absent, the run uses the destinations supplied at launch.
-	SSHHosts func(agent string) []string
+	// SSHHosts returns an agent's current tag-authorized destinations, each
+	// address:port with the name of the key its tag names there. When absent,
+	// the run uses the destinations supplied at launch.
+	SSHHosts func(agent string) map[string]string
 	// Answered, when set, is told of each response to a call a secret was
 	// filled into. A host that refuses a secret pao put in (an expired login,
 	// a revoked key) is seen here, at the boundary (ADR-0111 point 6).
@@ -136,8 +137,12 @@ type run struct {
 	// open says the run reaches every host it does not intercept, as an
 	// agent that is not confined does: only its calls carrying a placeholder
 	// are touched.
-	open       bool
-	maySign    func(string) bool
+	open bool
+	// keyFor is the name of the key the run signs with for a destination,
+	// address:port, and whether it signs there at all.
+	keyFor func(string) (string, bool)
+	// keyOf loads a key by name into keyring, once, and gives its public half.
+	keyOf      func(string) (ssh.PublicKey, error)
 	sshDir     string
 	keyring    agent.ExtendedAgent
 	verifyHost ssh.HostKeyCallback
@@ -565,7 +570,7 @@ func (d *Driver) tunnelTo(r *run, c net.Conn, addr string) {
 	done := make(chan struct{}, 2)
 	go func() { _, _ = io.Copy(up, c); _ = up.Close(); done <- struct{}{} }()
 	var src io.Reader = up
-	if r.maySign != nil && r.maySign(addr) {
+	if r.signsFor(addr) {
 		obs := &observer{run: r, addr: addr, remote: up.RemoteAddr()}
 		defer obs.close()
 		src = io.TeeReader(up, obs)
@@ -577,15 +582,24 @@ func (d *Driver) tunnelTo(r *run, c net.Conn, addr string) {
 
 // tagged reports whether addr is an ssh destination a tag the agent carries
 // names, read afresh at each CONNECT (issue #919). It is decided by the tags
-// alone: a run given no ssh of its own, as a task's one-off or an agent on a
-// node with no ssh key is, still reaches its tags' ssh destinations, though
-// nothing is signed for it. With no SSHHosts, the hosts its ssh was opened
+// alone: a run given no ssh of its own, as a task's one-off is, still reaches
+// its tags' ssh destinations, though nothing is signed for it. With no SSHHosts, the hosts its ssh was opened
 // with are its tags'.
 func (d *Driver) tagged(r *run, addr string) bool {
 	if d.SSHHosts != nil {
-		return slices.Contains(d.SSHHosts(r.agent), addr)
+		_, ok := d.SSHHosts(r.agent)[addr]
+		return ok
 	}
-	return r.maySign != nil && r.maySign(addr)
+	return r.signsFor(addr)
+}
+
+// signsFor reports whether the run signs for addr with some key.
+func (r *run) signsFor(addr string) bool {
+	if r.keyFor == nil {
+		return false
+	}
+	_, ok := r.keyFor(addr)
+	return ok
 }
 
 // bufConn reads what the CONNECT's reader already buffered before the

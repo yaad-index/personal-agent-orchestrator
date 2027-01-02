@@ -107,7 +107,7 @@
           {/if}
           {#if b.ssh?.length}
             <h3>SSH</h3>
-            <p><span class="muted">Eligible for signing with the node key:</span> {b.ssh.join(", ")}</p>
+            <p><span class="muted">Each host with the node key used there:</span> {b.ssh.map((d) => `${d.host} (key ${d.key})`).join(", ")}</p>
           {/if}
           {#if b.requires?.length || b.required_by?.length}
             <h3>Requires</h3>

@@ -22,8 +22,9 @@ import (
 // TestAnAgentCarryingATagReachesItsSSHLANHost pins issue #919 end to end
 // through the plane: a node blocks its LAN, a tag's ssh: names a host on it,
 // and an agent carrying the tag CONNECTs to that host through its egress with
-// nothing else done. It holds for a task's one-off, which is given no ssh of
-// its own, and for a configured agent on a node with no ssh key. The hosts
+// nothing else done. The node defines the key the tag names, as a node that
+// loads must. It holds for a task's one-off, which is given no ssh of its own
+// and so no signing, as it does for a configured agent. The hosts
 // are read from the tags the agent carries at each CONNECT, as the daemon's
 // plane reads them, so a tag gained while it runs opens the host.
 func TestAnAgentCarryingATagReachesItsSSHLANHost(t *testing.T) {
@@ -40,8 +41,8 @@ func TestAnAgentCarryingATagReachesItsSSHLANHost(t *testing.T) {
 		}
 	}()
 
-	node := config.Orchestrator{Tags: map[string]config.Bundle{
-		"lab":   {SSH: []string{"10.1.2.3", "lan-box.example:2222"}},
+	node := config.Orchestrator{SSH: &config.SSHKeys{Keys: map[string]config.SSHKey{"lab": {Secret: "lab-key"}}}, Tags: map[string]config.Bundle{
+		"lab":   {SSH: []config.SSHHost{{Host: "10.1.2.3", Key: "lab"}, {Host: "lan-box.example:2222", Key: "lab"}}},
 		"other": {},
 	}}
 	var mu sync.Mutex
@@ -55,7 +56,7 @@ func TestAnAgentCarryingATagReachesItsSSHLANHost(t *testing.T) {
 	e, _ := autoPlane(t)
 	e.drv.LAN = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
 	e.drv.Carries = carried
-	e.drv.SSHHosts = func(agent string) []string { return node.SSHHosts(carried(agent)) }
+	e.drv.SSHHosts = func(agent string) map[string]string { return node.SSHHosts(carried(agent)) }
 	e.drv.LookupNetIP = func(context.Context, string, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("10.1.2.4")}, nil
 	}

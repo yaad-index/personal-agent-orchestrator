@@ -67,10 +67,11 @@ type Bundle struct {
 	// agent carrying it runs in the most restrictive of the modes its file and
 	// its tags set (point 5). Empty carries none.
 	Mode core.Mode `yaml:"mode"`
-	// SSH lists destinations eligible for signing with the node key, each address[:port], 22 by default (ADR-0104 point
-	// 5). It is apart from Exec's hosts: an exec tag does not widen to a
-	// shell.
-	SSH []string `yaml:"ssh"`
+	// SSH lists the hosts a confined agent's own ssh reaches, each
+	// address[:port], 22 by default, with the node key used there (ADR-0104
+	// point 5, ADR-0163). It is apart from Exec's hosts: an exec tag does not
+	// widen to a shell.
+	SSH []SSHHost `yaml:"ssh"`
 	// Mounts are the folders a confined agent carrying the tag sees, each
 	// inside its home, in the mode the tag gives (ADR-0112, ADR-0121 point
 	// 5). Every confined agent sees a mounted folder's own path empty.
@@ -695,14 +696,6 @@ func checkBundles(o Orchestrator) error {
 			}
 			listed[t], carried[t] = true, true
 		}
-		for i, h := range b.SSH {
-			if _, err := proxy.CheckSSHHost(h); err != nil {
-				return fmt.Errorf("%s.ssh[%d]: %w", at, i, err)
-			}
-			if o.SSH == nil {
-				return fmt.Errorf("%s.ssh: the node has no ssh key to connect with (ssh.key)", at)
-			}
-		}
 		named := map[string]bool{}
 		for _, s := range b.Skills {
 			if !skills.ValidName(s) {
@@ -739,21 +732,30 @@ func checkBundles(o Orchestrator) error {
 			}
 		}
 	}
-	return nil
+	return checkSSHHosts(o)
 }
 
-// SSHHosts are the ssh hosts the tags name, each address:port, sorted and
-// each once (ADR-0104 point 5).
-func (o Orchestrator) SSHHosts(tags []string) []string {
-	var out []string
+// SSHHosts are the ssh hosts the tags name, each address:port, with the name
+// of the node key used there (ADR-0104 point 5, ADR-0163). A valid
+// configuration names one key for a host; should two differ, the host is left
+// out, so no key is chosen for it.
+func (o Orchestrator) SSHHosts(tags []string) map[string]string {
+	out, clash := map[string]string{}, map[string]bool{}
 	for _, t := range tags {
 		for _, h := range o.Tags[t].SSH {
-			if hp, err := proxy.CheckSSHHost(h); err == nil && !slices.Contains(out, hp) {
-				out = append(out, hp)
+			hp, err := proxy.CheckSSHHost(h.Host)
+			if err != nil || h.Key == "" {
+				continue
 			}
+			if k, ok := out[hp]; ok && k != h.Key {
+				clash[hp] = true
+			}
+			out[hp] = h.Key
 		}
 	}
-	sort.Strings(out)
+	for hp := range clash {
+		delete(out, hp)
+	}
 	return out
 }
 
