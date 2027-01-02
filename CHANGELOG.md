@@ -5,6 +5,17 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.52.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.51.0...pao-v0.52.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ssh:** ssh.key is removed, with no default key and no upgrade step. A config with ssh.key, or a tag ssh host with no key (the old bare address form included), is refused at load. Rewrite ssh.key as a named key under ssh.keys and give every tag ssh host {host, key}.
+
+### Features
+
+* **ssh:** many named ssh keys, chosen per host by the tag (ADR-0163) ([#1166](https://github.com/yaad-index/personal-agent-orchestrator/issues/1166)) ([7a279cc](https://github.com/yaad-index/personal-agent-orchestrator/commit/7a279cca810e5d59a0a7087a52536ede3c5ed498))
+
 ## [0.51.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.50.0...pao-v0.51.0) (2027-01-02)
 
 
