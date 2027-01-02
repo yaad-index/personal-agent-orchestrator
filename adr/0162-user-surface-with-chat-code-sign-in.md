@@ -79,13 +79,23 @@ delay.
 
 ### Behind a reverse proxy
 
-pao serves plain HTTP on `ui.user_listen`. TLS and the public address come
-from a reverse proxy in front of it. pao refuses to start with a user listener
-on a non-loopback address unless `ui.user_behind_proxy` is true, which amends
-ADR-0005 point 4 for this surface alone. With it, `ui.user_client_header`
-must name the header the proxy puts the client's address in (for example
-`CF-Connecting-IP`). pao reads that header only on the user listener and only
-then, taking its last address, and uses it only for the rate limits.
+pao serves plain HTTP on `ui.user_listen`. A nonempty `ui.user_trusted_proxies`
+list replaces `ui.user_behind_proxy` so one setting enables Secure cookies and
+allows a non-loopback bind (amending ADR-0005 point 4 for this surface alone).
+Operators replace the switch manually and terminate TLS at the proxies.
+
+Each entry names an IP or CIDR of immediate peers. Only when the connection's
+RemoteAddr matches one may the optional `ui.user_client_header` supply the
+rate-limit address. The proxy must set or append the address it saw last.
+Otherwise, including a missing or invalid last IP, use the peer. This avoids
+relying on a firewall to prevent forged headers. A header without trusted
+proxies is a configuration error.
+
+With `ui.user_origins` set, changing calls require one exact listed HTTP(S)
+origin (scheme, host and optional port), independent of Host. Reads may omit
+Origin. With an empty list, any supplied Origin must match HTTP or HTTPS
+plus Host as before. Both modes require the custom header. These settings
+apply only to the user listener.
 
 ### The first slice
 

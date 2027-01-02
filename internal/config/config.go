@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -63,14 +64,12 @@ type UI struct {
 	SecureCookie bool `yaml:"secure_cookie"`
 	// UserListen is the address of the user surface, /me and its API
 	// (ADR-0162); empty serves none.
-	UserListen string `yaml:"user_listen,omitempty"`
-	// UserBehindProxy says a reverse proxy is in front of UserListen: it
-	// allows a non-loopback address and is the only case ClientHeader is read.
-	UserBehindProxy bool `yaml:"user_behind_proxy,omitempty"`
-	// UserClientHeader names the header the proxy puts the client's address
-	// in, such as CF-Connecting-IP. Required with UserBehindProxy, and read
-	// on the user listener only.
-	UserClientHeader string `yaml:"user_client_header,omitempty"`
+	UserListen         string   `yaml:"user_listen,omitempty"`
+	UserOrigins        []string `yaml:"user_origins,omitempty"`
+	UserTrustedProxies []string `yaml:"user_trusted_proxies,omitempty"`
+	// UserProxyPrefixes holds the validated addresses for the user listener.
+	UserProxyPrefixes []netip.Prefix `yaml:"-"`
+	UserClientHeader  string         `yaml:"user_client_header,omitempty"`
 	// UserCodeTTL is how long a sign-in code lasts; 10 minutes when zero.
 	UserCodeTTL time.Duration `yaml:"user_code_ttl,omitempty"`
 	// UserSessionTTL is how long a person's sign-in lasts; 12 hours when zero.
@@ -1893,8 +1892,7 @@ func CheckBindingOwner(b Binding, user string, chs []Channel, nodeOwner string) 
 func (b Binding) Key() string { return b.Agent + "\x00" + b.Stream + "\x00" + b.To }
 
 // check fills in the user surface's defaults and reports what is wrong with
-// it (ADR-0162): a user listener on a public address needs a proxy in front,
-// and the proxy's client-address header must be named.
+// it (ADR-0162). A non-loopback listener requires trusted proxies.
 func (u *UI) check(listen string) []string {
 	var out []string
 	if u.UserCodeTTL == 0 {
@@ -1909,8 +1907,8 @@ func (u *UI) check(listen string) []string {
 	}
 	u.UserClientHeader = strings.TrimSpace(u.UserClientHeader)
 	if u.UserListen == "" {
-		if u.UserBehindProxy || u.UserClientHeader != "" {
-			out = append(out, "ui.user_behind_proxy and ui.user_client_header need ui.user_listen")
+		if len(u.UserOrigins)+len(u.UserTrustedProxies) > 0 || u.UserClientHeader != "" {
+			out = append(out, "user origins and proxy settings need ui.user_listen")
 		}
 		return out
 	}
@@ -1920,21 +1918,64 @@ func (u *UI) check(listen string) []string {
 	if sameAddress(u.UserListen, listen) {
 		out = append(out, "ui.user_listen must not be the listen address: the admin API is served there")
 	}
-	if u.UserBehindProxy {
-		if u.UserClientHeader == "" {
-			out = append(out, "ui.user_client_header is required with ui.user_behind_proxy: name the header your proxy puts the client's address in, such as CF-Connecting-IP")
-		} else if !headerName.MatchString(u.UserClientHeader) {
-			out = append(out, fmt.Sprintf("ui.user_client_header %q is not a header name", u.UserClientHeader))
+	for _, origin := range u.UserOrigins {
+		if !validUserOrigin(origin) {
+			out = append(out, fmt.Sprintf("ui.user_origins: %q must be an HTTP(S) origin (scheme://host[:port])", origin))
 		}
-	} else {
+	}
+	u.UserProxyPrefixes = nil
+	for _, raw := range u.UserTrustedProxies {
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			ip, e := netip.ParseAddr(raw)
+			if e != nil || ip.Zone() != "" {
+				out = append(out, fmt.Sprintf("ui.user_trusted_proxies: %q must be an IP or CIDR", raw))
+				continue
+			}
+			prefix = netip.PrefixFrom(ip, ip.BitLen())
+		}
+		u.UserProxyPrefixes = append(u.UserProxyPrefixes, prefix)
+	}
+	if u.UserClientHeader != "" && !headerName.MatchString(u.UserClientHeader) {
+		out = append(out, fmt.Sprintf("ui.user_client_header %q is not a header name", u.UserClientHeader))
+	}
+	if len(u.UserTrustedProxies) == 0 {
 		if u.UserClientHeader != "" {
-			out = append(out, "ui.user_client_header is read only with ui.user_behind_proxy: true")
+			out = append(out, "ui.user_client_header requires ui.user_trusted_proxies")
 		}
 		if err := checkLoopback(u.UserListen); err != nil {
-			out = append(out, fmt.Sprintf("ui.user_listen: %v: set ui.user_behind_proxy: true once a TLS proxy is in front of it", err))
+			out = append(out, fmt.Sprintf("ui.user_listen: %v: set ui.user_trusted_proxies for a TLS proxy", err))
 		}
 	}
 	return out
+}
+
+var originLabel = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+
+func validUserOrigin(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || raw != u.Scheme+"://"+u.Host || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return false
+		}
+	}
+	host := u.Hostname()
+	if strings.HasPrefix(u.Host, "[") {
+		ip, err := netip.ParseAddr(host)
+		return err == nil && ip.Is6() && ip.Zone() == ""
+	}
+	if len(host) > 254 {
+		return false
+	}
+	for label := range strings.SplitSeq(strings.TrimSuffix(host, "."), ".") {
+		if !originLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
 }
 
 // sameAddress reports whether two listen addresses would take the same port:

@@ -16,6 +16,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -110,11 +112,10 @@ type Sender interface {
 // Config is the user surface's settings (ui.* in pao.yaml).
 type Config struct {
 	// CodeTTL is how long a sign-in code lasts.
-	CodeTTL time.Duration
-	// BehindProxy says a reverse proxy is in front; only then is
-	// ClientHeader read.
-	BehindProxy  bool
-	ClientHeader string
+	CodeTTL        time.Duration
+	Origins        []string
+	TrustedProxies []netip.Prefix
+	ClientHeader   string
 	// Heartbeat is how often an idle watch gets a comment line; zero sends none.
 	Heartbeat time.Duration
 }
@@ -215,13 +216,27 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+func (s *Server) allowedUIRequest(r *http.Request) bool {
+	if len(s.cfg.Origins) == 0 {
+		return webauth.FromUI(r)
+	}
+	if r.Header.Get(webauth.Header) != "1" {
+		return false
+	}
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return r.Method == http.MethodGet || r.Method == http.MethodHead
+	}
+	return len(origins) == 1 && slices.Contains(s.cfg.Origins, origins[0])
+}
+
 // fromUI admits an API call only from the user UI's own page: it carries the
 // header a page on another site cannot add, and an Origin, if any, of this
 // site (CSRF). Its answer is never cached.
 func (s *Server) fromUI(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !webauth.FromUI(r) {
+		if !s.allowedUIRequest(r) {
 			writeError(w, http.StatusForbidden, "a call must come from the user UI's own page")
 			return
 		}

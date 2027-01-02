@@ -1204,7 +1204,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// own, running the same features for the person signed in.
 	ui := cfg.Orchestrator.UI
 	serveUsers := ui.UserListen != "" || opts.UserListener != nil
-	userSessions := userapi.NewSessions(ui.UserSessionTTL, ui.UserBehindProxy)
+	userSessions := userapi.NewSessions(ui.UserSessionTTL, len(ui.UserProxyPrefixes) > 0)
 	var userSurface *userapi.Server
 	if serveUsers {
 		features := userapi.Features{Agents: agentOps, Life: lifeOps, Watch: streamOps, Answers: answerOps, Catalog: catalogOps,
@@ -1212,7 +1212,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		if channelConfig != nil {
 			features.Conversations = chatOps.ChannelFeature
 		}
-		userSurface = userapi.New(userapi.Config{CodeTTL: ui.UserCodeTTL, BehindProxy: ui.UserBehindProxy, ClientHeader: ui.UserClientHeader, Heartbeat: 15 * time.Second},
+		userSurface = userapi.New(userapi.Config{CodeTTL: ui.UserCodeTTL, Origins: ui.UserOrigins, TrustedProxies: ui.UserProxyPrefixes, ClientHeader: ui.UserClientHeader, Heartbeat: 15 * time.Second},
 			features, knownPeople{ids}, layer, userSessions, webui.MeHandler())
 		localOpts = append(localOpts, adminapi.WithUserSessions(userSessions))
 	}
@@ -1549,7 +1549,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}
 		userSrv = userapi.NewHTTPServer(userSurface.Handler())
 		go func() { serveErr <- userSrv.Serve(uln) }()
-		slog.Info("pao serving the user UI", "listen", uln.Addr().String(), "behind_proxy", ui.UserBehindProxy)
+		slog.Info("pao serving the user UI", "listen", uln.Addr().String(), "behind_proxy", len(ui.UserProxyPrefixes) > 0)
 	}
 	go func() { serveErr <- mcpSrv.Serve(mcpLn) }()
 	go func() { serveErr <- gateSrv.Serve(gateLn) }()

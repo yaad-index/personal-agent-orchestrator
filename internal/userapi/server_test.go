@@ -3,6 +3,7 @@ package userapi
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -137,23 +138,28 @@ func TestTheLimiterLetsAKeyInAgainAfterItsWindow(t *testing.T) {
 
 func TestTheClientAddressHeaderIsReadOnlyBehindAProxy(t *testing.T) {
 	r := httptest.NewRequest("POST", "/", nil)
-	r.RemoteAddr = "10.0.0.1:5555"
+	r.RemoteAddr = "192.0.2.1:5555"
 	r.Header.Set("CF-Connecting-IP", "198.51.100.7")
 	direct := &Server{cfg: Config{ClientHeader: "CF-Connecting-IP"}}
-	assert.Equal(t, "10.0.0.1", direct.clientAddress(r))
-	proxied := &Server{cfg: Config{BehindProxy: true, ClientHeader: "CF-Connecting-IP"}}
+	assert.Equal(t, "192.0.2.1", direct.clientAddress(r))
+	proxied := &Server{cfg: Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32"), netip.MustParsePrefix("203.0.113.0/24")}, ClientHeader: "CF-Connecting-IP"}}
 	assert.Equal(t, "198.51.100.7", proxied.clientAddress(r))
 
+	r.RemoteAddr = "203.0.113.4:5555"
+	assert.Equal(t, "198.51.100.7", proxied.clientAddress(r))
+	r.RemoteAddr = "192.0.2.2:5555"
+	assert.Equal(t, "192.0.2.2", proxied.clientAddress(r))
+	r.RemoteAddr = "192.0.2.1:5555"
 	// A list's last address is the one the proxy saw; a client's own is before it.
 	r.Header.Set("X-Forwarded-For", "203.0.113.9, 198.51.100.8")
-	assert.Equal(t, "198.51.100.8", (&Server{cfg: Config{BehindProxy: true, ClientHeader: "X-Forwarded-For"}}).clientAddress(r))
+	assert.Equal(t, "198.51.100.8", (&Server{cfg: Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32"), netip.MustParsePrefix("203.0.113.0/24")}, ClientHeader: "X-Forwarded-For"}}).clientAddress(r))
 	// No address in it: the connection's.
 	r.Header.Set("CF-Connecting-IP", "not an address")
-	assert.Equal(t, "10.0.0.1", proxied.clientAddress(r))
+	assert.Equal(t, "192.0.2.1", proxied.clientAddress(r))
 }
 
 func TestTheCookieIsSecureBehindAProxy(t *testing.T) {
-	n := newNode(t, Config{BehindProxy: true, ClientHeader: "CF-Connecting-IP"})
+	n := newNode(t, Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32"), netip.MustParsePrefix("203.0.113.0/24")}, ClientHeader: "CF-Connecting-IP"})
 	cookie := n.signIn("alice")
 	assert.True(t, cookie.Secure)
 	assert.True(t, cookie.HttpOnly)
@@ -380,4 +386,29 @@ func TestTheCodesLifetimeReadsAsWords(t *testing.T) {
 	assert.Equal(t, "2 hours", lasting(2*time.Hour))
 	assert.Equal(t, "90 minutes", lasting(90*time.Minute))
 	assert.Equal(t, "30s", lasting(30*time.Second))
+}
+
+func TestUserOrigins(t *testing.T) {
+	for _, tc := range []struct {
+		origins        []string
+		origin, header string
+		want           int
+	}{
+		{[]string{"https://ui.example"}, "https://ui.example", "1", 204},
+		{[]string{"https://ui.example"}, "https://backend.example", "1", 403},
+		{[]string{"https://ui.example"}, "", "1", 403},
+		{[]string{"https://ui.example"}, "https://ui.example", "", 403},
+		{nil, "https://backend.example", "1", 204},
+		{nil, "https://ui.example", "1", 403},
+	} {
+		s := Server{cfg: Config{Origins: tc.origins}}
+		r := httptest.NewRequest("POST", "http://backend.example/", nil)
+		r.Header.Set("X-Pao-UI", tc.header)
+		if tc.origin != "" {
+			r.Header.Set("Origin", tc.origin)
+		}
+		w := httptest.NewRecorder()
+		s.fromUI(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })(w, r)
+		assert.Equal(t, tc.want, w.Code, tc.origin)
+	}
 }
