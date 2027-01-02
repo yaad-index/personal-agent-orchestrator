@@ -278,6 +278,9 @@ func TestConfinedUploadToTagMount(t *testing.T) {
 	ro := t.TempDir()
 	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
 		cfg.Orchestrator.UIUploadMaxMB = 1
+		link := filepath.Join(filepath.Dir(cfg.Orchestrator.StateDir), "s")
+		require.NoError(t, os.Symlink(cfg.Orchestrator.StateDir, link))
+		cfg.Orchestrator.StateDir = link
 		cfg.Orchestrator.Tags = map[string]config.Bundle{"data": {Mounts: []config.TagMount{{Folder: folder, At: "data", Mode: config.MountReadWrite}, {Folder: ro, At: "docs", Mode: config.MountReadOnly}}}}
 		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "data")
 		cfg.Profiles[0].Mode = core.ModeAuto
@@ -308,8 +311,15 @@ func TestConfinedUploadToTagMount(t *testing.T) {
 	refuse("docs")
 	assert.NoFileExists(t, filepath.Join(ro, "blocked.png"))
 	assert.NoFileExists(t, filepath.Join(n.dir, "docs", "blocked.png"))
-	require.NoError(t, os.Symlink(".git", filepath.Join(folder, "alias")))
+	require.NoError(t, os.Symlink("..", filepath.Join(folder, "alias")))
 	refuse("data/alias")
+	assert.NoFileExists(t, filepath.Join(n.dir, "blocked.png"))
+	mcpCall[struct{}](t, cs, mcpsrv.ToolMoveFile, map[string]any{"from": src, "to": moved})
+	require.NoFileExists(t, src)
+	got, err = os.ReadFile(filepath.Join(folder, "moved.png"))
+	require.NoError(t, err)
+	assert.Equal(t, binary, got)
+	src = uploadImage(t, n)
 	require.NoError(t, os.Remove(filepath.Join(n.stateDir, "egress", "a", "ns.pid")))
 	refuse("data/missing")
 	entries, err := os.ReadDir(at)

@@ -15,6 +15,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/config"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/workfile"
 )
 
 // nsPidFile is where, in an agent's egress directory, its confinement writes
@@ -381,7 +382,7 @@ func makeMountPoint(at string) (bool, error) {
 	}
 	defer func() { _ = f.Close() }()
 	if names, _ := f.Readdirnames(1); len(names) > 0 {
-		return fresh, errors.New("the agent's own files are there, and a mount would hide them: move them")
+		return fresh, fmt.Errorf("the agent's own files are there, and a mount would hide them: move them (first entry %q)", names[0])
 	}
 	return fresh, nil
 }
@@ -423,18 +424,22 @@ func readHeld(dir string) (held, bool) {
 // concurrent symlink change cannot redirect a write under a bare mount point.
 func (e *Plane) OpenFileRoot(agent, dir string) (*os.Root, error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.off {
+		e.mu.Unlock()
 		return os.OpenRoot(dir)
 	}
 	ms, known := e.mounts.held[agent]
-	if !e.confined[agent] || !known || e.mounts.unsure[agent] {
-		return nil, errors.New("agent mounts unknown")
+	ms = slices.Clone(ms)
+	ready := e.confined[agent] && known && !e.mounts.unsure[agent]
+	base, inbox := e.drv.Dir, e.inbox
+	e.mu.Unlock()
+	if !ready {
+		return nil, errors.New("agent mounts unknown, restart the agent")
 	}
 	if len(ms) == 0 {
 		return os.OpenRoot(dir)
 	}
-	pid, err := namespacePID(filepath.Join(e.drv.Dir, agent))
+	pid, err := namespacePID(filepath.Join(base, agent))
 	if err != nil {
 		return nil, err
 	}
@@ -442,6 +447,14 @@ func (e *Plane) OpenFileRoot(agent, dir string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
+	resolved, ok := workfile.Real(filepath.Join(inbox, agent))
+	if ok && resolved == dir {
+		ms = nil
+	}
+	return checkedFileRoot(root, dir, ms)
+}
+
+func checkedFileRoot(root *os.Root, dir string, ms []config.Mount) (*os.Root, error) {
 	// A stale PID or a namespace still being assembled is not enough.
 	same := func(rel, host string) bool {
 		got, err := root.Lstat(rel)
@@ -455,12 +468,11 @@ func (e *Plane) OpenFileRoot(agent, dir string) (*os.Root, error) {
 		_ = root.Close()
 		return nil, errors.New("agent file root changed")
 	}
-	if dir != filepath.Join(e.inbox, agent) {
-		for _, m := range ms {
-			if !same(m.At, m.Folder) {
-				_ = root.Close()
-				return nil, fmt.Errorf("agent mount %q unavailable", m.At)
-			}
+
+	for _, m := range ms {
+		if !same(m.At, m.Folder) {
+			_ = root.Close()
+			return nil, fmt.Errorf("agent mount %q unavailable", m.At)
 		}
 	}
 	return root, nil

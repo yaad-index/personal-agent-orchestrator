@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/confine"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/egresstest"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/egress/proxy"
 )
 
 func mountConfig() config.Orchestrator {
@@ -86,6 +88,7 @@ func TestAMountNeverHidesWhatIsAlreadyInTheHome(t *testing.T) {
 	err := tm.apply(&confine.Spec{}, "a", home, "", tm.Of([]string{"data-rw"}))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the agent's own files are there")
+	assert.Contains(t, err.Error(), "mine.txt")
 	assert.FileExists(t, filepath.Join(home, "data", "mine.txt"), "nothing of it is removed")
 
 	require.NoError(t, os.WriteFile(filepath.Join(home, "docs"), []byte("x"), 0o600))
@@ -483,4 +486,44 @@ func TestMountEnvDoesNotBypassMountRestrictions(t *testing.T) {
 		_, err := tm.launchEnv(p, tm.Of(p.Tags), true)
 		require.ErrorContains(t, err, "outside the sandbox")
 	}
+}
+
+func TestOpenFileRoot(t *testing.T) {
+	dir := t.TempDir()
+	base := t.TempDir()
+	e := &Plane{drv: &proxy.Driver{Dir: base}, confined: map[string]bool{"a": true}, mounts: &tagMounts{held: map[string][]config.Mount{"a": nil}, unsure: map[string]bool{"a": true}}}
+	_, err := e.OpenFileRoot("a", dir)
+	require.ErrorContains(t, err, "restart")
+	delete(e.mounts.unsure, "a")
+	root, err := e.OpenFileRoot("a", dir)
+	require.NoError(t, err)
+	require.NoError(t, root.Close())
+	ms := []config.Mount{{At: "data", Folder: t.TempDir()}}
+	e.mounts.held["a"] = ms
+	require.NoError(t, os.Mkdir(filepath.Join(base, "a"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(base, "a", nsPidFile), []byte("99999999"), 0600))
+	_, err = e.OpenFileRoot("a", dir)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	// The current process supplies a real namespace root without a mounted workdir.
+	state := t.TempDir()
+	link := filepath.Join(t.TempDir(), "state")
+	require.NoError(t, os.Symlink(state, link))
+	e.inbox = filepath.Join(link, "inbox")
+	inbox := filepath.Join(state, "inbox", "a")
+	require.NoError(t, os.MkdirAll(inbox, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(base, "a", nsPidFile), []byte(strconv.Itoa(os.Getpid())), 0600))
+	root, err = e.OpenFileRoot("a", inbox)
+	require.NoError(t, err)
+	require.NoError(t, root.Close())
+
+	root, err = os.OpenRoot(dir)
+	require.NoError(t, err)
+	_, err = checkedFileRoot(root, t.TempDir(), nil)
+	require.ErrorContains(t, err, "root changed")
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "data"), 0700))
+	root, err = os.OpenRoot(dir)
+	require.NoError(t, err)
+	_, err = checkedFileRoot(root, dir, ms)
+	require.ErrorContains(t, err, "unavailable")
 }

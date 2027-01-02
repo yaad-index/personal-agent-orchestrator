@@ -175,6 +175,9 @@ func copyIn(src, dst rooted) (err error) {
 	return err
 }
 
+// open checks the agent view for links that Place could not see on the host.
+// This also reduces the race window for agents without mounts. Components
+// can still change between this check and the file operation.
 func (f ownFiles) open(who access.Subject, dir, rel string) (*os.Root, error) {
 	if f.owned.openRoot == nil {
 		return os.OpenRoot(dir)
@@ -183,9 +186,6 @@ func (f ownFiles) open(who access.Subject, dir, rel string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Place resolved host links even for agents without mounts. Reject any
-	// symlink now visible, whether introduced by a race or by a mount,
-	// since it could lead into .git or another protected directory.
 	for p := rel; p != "."; p = filepath.Dir(p) {
 		info, err := r.Lstat(p)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -195,7 +195,7 @@ func (f ownFiles) open(who access.Subject, dir, rel string) (*os.Root, error) {
 			_ = r.Close()
 			return nil, err
 		}
-		if info.Mode()&os.ModeSymlink != 0 || (p == rel && (!info.Mode().IsRegular() || workfile.Links(info) > 1)) {
+		if info.Mode()&os.ModeSymlink != 0 {
 			_ = r.Close()
 			return nil, mcpsrv.ErrNotOwned
 		}
