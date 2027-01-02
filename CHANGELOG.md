@@ -5,6 +5,19 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.51.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.50.0...pao-v0.51.0) (2027-01-02)
+
+
+### Features
+
+* **agents:** show why a workdir was kept on Agents and in one-off task logs ([#1159](https://github.com/yaad-index/personal-agent-orchestrator/issues/1159)) ([14ab533](https://github.com/yaad-index/personal-agent-orchestrator/commit/14ab5337f8a7ad300243d705591ff007e47addf9))
+* **chatapi:** the chat command as a third thin surface, user aware ([#1152](https://github.com/yaad-index/personal-agent-orchestrator/issues/1152)) ([25275ad](https://github.com/yaad-index/personal-agent-orchestrator/commit/25275ad60d9e601957834e5c2dc4d93737074d3b))
+* **egress:** a confined agent's temp folder is its /tmp, /dev/shm its own ([#1161](https://github.com/yaad-index/personal-agent-orchestrator/issues/1161)) ([478947a](https://github.com/yaad-index/personal-agent-orchestrator/commit/478947a63c174d527a09da7ba0aca7432993e36e))
+* **tags:** deliver batched owner and node logs through tag hooks ([#1151](https://github.com/yaad-index/personal-agent-orchestrator/issues/1151)) ([8c13842](https://github.com/yaad-index/personal-agent-orchestrator/commit/8c1384226869433af6994a9fd04de4c9573d4284))
+* **temp:** a temp folder per agent, removed when it ends ([#1160](https://github.com/yaad-index/personal-agent-orchestrator/issues/1160)) ([cdf28be](https://github.com/yaad-index/personal-agent-orchestrator/commit/cdf28bec348bf50135709cc60165135c777ab428))
+* **ui:** the /me pages: sign in with a chat code, own agents, approvals, tasks ([#1163](https://github.com/yaad-index/personal-agent-orchestrator/issues/1163)) ([94254b5](https://github.com/yaad-index/personal-agent-orchestrator/commit/94254b52a495418b4555f09f8cfafd94e8d2787d))
+* **userapi:** the user API on its own listener with chat-code sign-in ([#1162](https://github.com/yaad-index/personal-agent-orchestrator/issues/1162)) ([7838488](https://github.com/yaad-index/personal-agent-orchestrator/commit/78384887b591c1bcd0a1ba27e10bbe4162a8dbb7))
+
 ## [0.50.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.49.0...pao-v0.50.0) (2027-01-01)
 
 
