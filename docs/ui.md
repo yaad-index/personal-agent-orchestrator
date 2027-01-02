@@ -115,7 +115,7 @@ The admin sees people's sign-ins with `GET /v1/identity/sessions` on the admin A
 
 ### Putting /me on the internet
 
-Terminate TLS at each proxy and forward only `/me` and its subpaths to the plain HTTP user listener. Replace `user_behind_proxy` by hand with the addresses that connect directly to pao. For example, a LAN reverse proxy and a tunnel connector can serve different public names and both rewrite `Host`.
+Terminate TLS at each proxy and forward only `/me` and its subpaths to the plain HTTP user listener. The daemon refuses to start or reload with `user_behind_proxy`. Remove it and list the addresses that connect directly to pao in `user_trusted_proxies`. For a tunnel connector on the same host connecting over IPv4 loopback, use `user_trusted_proxies: [127.0.0.1]`. For example, a LAN reverse proxy and a tunnel connector can serve different public names and both rewrite `Host`.
 
 ```yaml
 ui:

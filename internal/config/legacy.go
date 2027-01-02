@@ -15,8 +15,11 @@ import (
 const LegacyLaunchRemoved = "legacy launch definitions were removed (ADR 0136): run `pao config migrate-profiles <config>` to convert them to profiles"
 
 // staleHint adds the migration diagnostic to a decode error that is a
-// retired directory setting, which the strict decoder reports only as an unknown field.
+// retired setting, which the strict decoder reports only as an unknown field.
 func staleHint(msg string) string {
+	if strings.Contains(msg, "field user_behind_proxy not found") {
+		return msg + "; replace ui.user_behind_proxy with ui.user_trusted_proxies listing the direct proxy addresses (ADR-0162)"
+	}
 	if strings.Contains(msg, "field recipes_dir not found") {
 		return msg + "; " + LegacyLaunchRemoved
 	}

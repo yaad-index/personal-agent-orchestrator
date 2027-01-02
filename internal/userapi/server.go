@@ -112,10 +112,13 @@ type Sender interface {
 // Config is the user surface's settings (ui.* in pao.yaml).
 type Config struct {
 	// CodeTTL is how long a sign-in code lasts.
-	CodeTTL        time.Duration
-	Origins        []string
+	CodeTTL time.Duration
+	// Origins lists exact browser origins for the user listener.
+	Origins []string
+	// TrustedProxies identifies direct peers trusted by the user listener.
 	TrustedProxies []netip.Prefix
-	ClientHeader   string
+	// ClientHeader names the client IP header supplied by trusted user listener peers.
+	ClientHeader string
 	// Heartbeat is how often an idle watch gets a comment line; zero sends none.
 	Heartbeat time.Duration
 }
@@ -231,8 +234,9 @@ func (s *Server) allowedUIRequest(r *http.Request) bool {
 }
 
 // fromUI admits an API call only from the user UI's own page: it carries the
-// header a page on another site cannot add, and an Origin, if any, of this
-// site (CSRF). Its answer is never cached.
+// header a page on another site cannot add. With Origins set, changing calls
+// need exactly one listed Origin. GET and HEAD may omit it. Without Origins,
+// any Origin must match this Host. Responses are never cached.
 func (s *Server) fromUI(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

@@ -64,12 +64,15 @@ type UI struct {
 	SecureCookie bool `yaml:"secure_cookie"`
 	// UserListen is the address of the user surface, /me and its API
 	// (ADR-0162); empty serves none.
-	UserListen         string   `yaml:"user_listen,omitempty"`
-	UserOrigins        []string `yaml:"user_origins,omitempty"`
+	UserListen string `yaml:"user_listen,omitempty"`
+	// UserOrigins lists the exact browser origins allowed on the user listener.
+	UserOrigins []string `yaml:"user_origins,omitempty"`
+	// UserTrustedProxies lists proxy addresses or networks for the user listener.
 	UserTrustedProxies []string `yaml:"user_trusted_proxies,omitempty"`
 	// UserProxyPrefixes holds the validated addresses for the user listener.
 	UserProxyPrefixes []netip.Prefix `yaml:"-"`
-	UserClientHeader  string         `yaml:"user_client_header,omitempty"`
+	// UserClientHeader names the client IP header trusted from those user listener proxies.
+	UserClientHeader string `yaml:"user_client_header,omitempty"`
 	// UserCodeTTL is how long a sign-in code lasts; 10 minutes when zero.
 	UserCodeTTL time.Duration `yaml:"user_code_ttl,omitempty"`
 	// UserSessionTTL is how long a person's sign-in lasts; 12 hours when zero.
@@ -1918,9 +1921,16 @@ func (u *UI) check(listen string) []string {
 	if sameAddress(u.UserListen, listen) {
 		out = append(out, "ui.user_listen must not be the listen address: the admin API is served there")
 	}
+	seenOrigins := make(map[string]bool)
 	for _, origin := range u.UserOrigins {
+		if seenOrigins[origin] {
+			out = append(out, fmt.Sprintf("ui.user_origins: duplicate origin %q", origin))
+		}
+		seenOrigins[origin] = true
 		if !validUserOrigin(origin) {
 			out = append(out, fmt.Sprintf("ui.user_origins: %q must be an HTTP(S) origin (scheme://host[:port])", origin))
+		} else if canonical := canonicalUserOrigin(origin); canonical != origin {
+			out = append(out, fmt.Sprintf("ui.user_origins: replace %q with %q", origin, canonical))
 		}
 	}
 	u.UserProxyPrefixes = nil
@@ -1933,6 +1943,10 @@ func (u *UI) check(listen string) []string {
 				continue
 			}
 			prefix = netip.PrefixFrom(ip, ip.BitLen())
+		}
+		if prefix.Addr().Is4In6() && prefix.Bits() < 96 {
+			out = append(out, fmt.Sprintf("ui.user_trusted_proxies: mapped IPv4 prefix %q needs at least 96 bits", raw))
+			continue
 		}
 		u.UserProxyPrefixes = append(u.UserProxyPrefixes, prefix)
 	}
@@ -1976,6 +1990,22 @@ func validUserOrigin(raw string) bool {
 		}
 	}
 	return true
+}
+
+// canonicalUserOrigin formats a validated origin for exact matching.
+func canonicalUserOrigin(raw string) string {
+	u, _ := url.Parse(raw)
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Is6() {
+		host = "[" + ip.String() + "]"
+	}
+	if port := u.Port(); port != "" {
+		n, _ := strconv.Atoi(port)
+		if !(u.Scheme == "https" && n == 443 || u.Scheme == "http" && n == 80) {
+			host += ":" + strconv.Itoa(n)
+		}
+	}
+	return u.Scheme + "://" + host
 }
 
 // sameAddress reports whether two listen addresses would take the same port:

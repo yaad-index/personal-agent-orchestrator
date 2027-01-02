@@ -388,7 +388,48 @@ func TestTheCodesLifetimeReadsAsWords(t *testing.T) {
 	assert.Equal(t, "30s", lasting(30*time.Second))
 }
 
+func TestMappedProxyAddresses(t *testing.T) {
+	for _, tc := range []struct{ prefix, peer string }{
+		{"::ffff:192.0.2.1/128", "192.0.2.1:1234"},
+		{"::ffff:192.0.2.1/128", "[::ffff:192.0.2.1]:1234"},
+		{"192.0.2.1/32", "[::ffff:192.0.2.1]:1234"},
+	} {
+		prefix, peer := tc.prefix, tc.peer
+		s := Server{cfg: Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix(prefix)}, ClientHeader: "X-Real-IP"}}
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = peer
+		r.Header.Set("X-Real-IP", "198.51.100.8")
+		assert.Equal(t, "198.51.100.8", s.clientAddress(r), peer)
+	}
+}
+
 func TestUserOrigins(t *testing.T) {
+	n := newNode(t, Config{Origins: []string{"https://ui.example"}})
+	req := httptest.NewRequest("GET", APIPrefix+"session", nil)
+	req.Header.Set("X-Pao-UI", "1")
+	req.Header.Set("Origin", "https://other.example")
+	recorder := httptest.NewRecorder()
+	n.srv.Handler().ServeHTTP(recorder, req)
+	assert.Equal(t, http.StatusForbidden, recorder.Code)
+
+	for _, tc := range []struct {
+		method  string
+		origins []string
+		want    int
+	}{
+		{"GET", nil, 204}, {"HEAD", nil, 204}, {"GET", []string{"https://other.example"}, 403},
+		{"POST", []string{"https://ui.example", "https://ui.example"}, 403},
+	} {
+		s := Server{cfg: Config{Origins: []string{"https://ui.example"}}}
+		r := httptest.NewRequest(tc.method, "/", nil)
+		r.Header.Set("X-Pao-UI", "1")
+		for _, origin := range tc.origins {
+			r.Header.Add("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		s.fromUI(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })(w, r)
+		assert.Equal(t, tc.want, w.Code, tc.method)
+	}
 	for _, tc := range []struct {
 		origins        []string
 		origin, header string

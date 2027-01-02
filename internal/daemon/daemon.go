@@ -1204,7 +1204,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// own, running the same features for the person signed in.
 	ui := cfg.Orchestrator.UI
 	serveUsers := ui.UserListen != "" || opts.UserListener != nil
-	userSessions := userapi.NewSessions(ui.UserSessionTTL, len(ui.UserProxyPrefixes) > 0)
+	userSessions := newUserSessions(ui)
 	var userSurface *userapi.Server
 	if serveUsers {
 		features := userapi.Features{Agents: agentOps, Life: lifeOps, Watch: streamOps, Answers: answerOps, Catalog: catalogOps,
@@ -2064,4 +2064,8 @@ func tagPerson(owner string, subjects func() ([]identity.Subject, error)) func(s
 		}
 		return false, nil
 	}
+}
+
+func newUserSessions(ui config.UI) *webauth.Sessions {
+	return userapi.NewSessions(ui.UserSessionTTL, len(ui.UserProxyPrefixes) > 0)
 }

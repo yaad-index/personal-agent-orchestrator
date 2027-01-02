@@ -184,8 +184,8 @@ func (l *limiter) allow(key string) bool {
 	return true
 }
 
-// clientAddress is who a request comes from, for the rate limits: behind a
-// proxy, the address in the header it is configured to set, the last one where
+// clientAddress is who a request comes from, for the rate limits: from a listed
+// trusted peer, the address in the header it is configured to set, the last one where
 // the header holds a list, as the proxy appends the address it saw; otherwise,
 // or where the header holds no address, the connection's.
 func (s *Server) clientAddress(r *http.Request) string {
