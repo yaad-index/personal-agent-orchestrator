@@ -1,7 +1,12 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -262,4 +267,78 @@ func TestAHandedFileIsUsableByATemporaryAgentUnasked(t *testing.T) {
 	data, err := os.ReadFile(dst)
 	require.NoError(t, err)
 	assert.Equal(t, pdf, string(data), "byte for byte")
+}
+
+func TestConfinedUploadToTagMount(t *testing.T) {
+	confine, ok := confining(t)
+	if !ok {
+		t.Skip("this node cannot confine")
+	}
+	folder := t.TempDir()
+	ro := t.TempDir()
+	n := startNodeWith(t, map[string]string{"a": ""}, func(_, _ string, cfg *testConfig) {
+		cfg.Orchestrator.UIUploadMaxMB = 1
+		cfg.Orchestrator.Tags = map[string]config.Bundle{"data": {Mounts: []config.TagMount{{Folder: folder, At: "data", Mode: config.MountReadWrite}, {Folder: ro, At: "docs", Mode: config.MountReadOnly}}}}
+		cfg.Profiles[0].Tags = append(cfg.Profiles[0].Tags, "data")
+		cfg.Profiles[0].Mode = core.ModeAuto
+	}, confine)
+	ctx := t.Context()
+	require.NoError(t, n.client.AgentAction(ctx, "a", "start"))
+	src := uploadImage(t, n)
+	cs := mcpSession(t, n, agentToken(t, n, "a"))
+	at := filepath.Join(n.dir, "data")
+	mcpCall[struct{}](t, cs, mcpsrv.ToolCopyFile, map[string]any{"from": src, "to": filepath.Join(at, "images", "photo.png")})
+	refuse := func(sub string) {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: mcpsrv.ToolCopyFile, Arguments: map[string]any{"from": src, "to": filepath.Join(n.dir, sub, "blocked.png")}})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+	}
+	refuse("docs")
+	assert.NoFileExists(t, filepath.Join(ro, "blocked.png"))
+	assert.NoFileExists(t, filepath.Join(n.dir, "docs", "blocked.png"))
+	require.NoError(t, os.Symlink(".git", filepath.Join(folder, "alias")))
+	refuse("data/alias")
+	require.NoError(t, os.Remove(filepath.Join(n.stateDir, "egress", "a", "ns.pid")))
+	refuse("data/missing")
+	entries, err := os.ReadDir(at)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	got, err := os.ReadFile(filepath.Join(folder, "images", "photo.png"))
+	assert.NoError(t, err)
+	assert.Equal(t, binary, got)
+	require.NoError(t, n.client.AgentAction(ctx, "a", "restart"))
+}
+
+func uploadImage(t *testing.T, n *node) string {
+	t.Helper()
+	sum := sha256.Sum256(binary)
+	enc := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	send := func(method, path string, data []byte, headers map[string]string, status int) string {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, n.url+path, bytes.NewReader(data))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+n.token)
+		req.Header.Set("Tus-Resumable", "1.0.0")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = res.Body.Close()
+		require.Equal(t, status, res.StatusCode)
+		return res.Header.Get("Location")
+	}
+	location := send("POST", "/v1/uploads/", nil, map[string]string{
+		"Upload-Length":   fmt.Sprint(len(binary)),
+		"Upload-Metadata": "agent " + enc("a") + ",filename " + enc("photo.png") + ",filetype " + enc("image/png") + ",sha256 " + enc(fmt.Sprintf("%x", sum)),
+	}, 201)
+	send("PATCH", location, binary, map[string]string{
+		"Content-Type": "application/offset+octet-stream", "Upload-Offset": "0", "Upload-Checksum": "sha256 " + base64.StdEncoding.EncodeToString(sum[:]),
+	}, 204)
+	inbox := filepath.Join(n.stateDir, inboxDir, "a")
+	entries, err := os.ReadDir(inbox)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	return filepath.Join(inbox, entries[0].Name())
 }

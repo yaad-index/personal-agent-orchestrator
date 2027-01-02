@@ -826,7 +826,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		}}.of)
 	// An agent's own files, in its working directory and its inbox, are its
 	// own (ADR-0085, ADR-0086).
-	owned := ownedFiles{roots: agentRoots(reg, filepath.Join(cfg.Orchestrator.StateDir, inboxDir)), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids),
+	owned := ownedFiles{openRoot: egressPl.OpenFileRoot, roots: agentRoots(reg, filepath.Join(cfg.Orchestrator.StateDir, inboxDir)), kept: keptDirs, fences: paoPlaces(cfg.Orchestrator, opts.ConfigPath, ids),
 		workdir: func(agent string) string { p, _, _ := reg.Lookup(agent); return p.Workdir }}
 	gt := &gate.Gate{Owner: pending.Owner, Policy: policy, Asker: pending, Live: func() gate.Settings { return versions().gate },
 		Owned: owned,

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -22,7 +23,8 @@ type ownedFiles struct {
 	kept   []string
 	fences func() []string
 	// workdir is an agent's working directory, for a path named from it.
-	workdir func(agent string) string
+	workdir  func(agent string) string
+	openRoot func(agent, dir string) (*os.Root, error)
 }
 
 func (o ownedFiles) Owns(agent, path string) bool {

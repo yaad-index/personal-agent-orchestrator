@@ -417,3 +417,51 @@ func readHeld(dir string) (held, bool) {
 	}
 	return h, true
 }
+
+// OpenFileRoot opens an already authorized workdir or inbox for the daemon's
+// file tools. Pin the namespace view before checking it so that even a
+// concurrent symlink change cannot redirect a write under a bare mount point.
+func (e *Plane) OpenFileRoot(agent, dir string) (*os.Root, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.off {
+		return os.OpenRoot(dir)
+	}
+	ms, known := e.mounts.held[agent]
+	if !e.confined[agent] || !known || e.mounts.unsure[agent] {
+		return nil, errors.New("agent mounts unknown")
+	}
+	if len(ms) == 0 {
+		return os.OpenRoot(dir)
+	}
+	pid, err := namespacePID(filepath.Join(e.drv.Dir, agent))
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(filepath.Join("/proc", strconv.Itoa(pid), "root", dir))
+	if err != nil {
+		return nil, err
+	}
+	// A stale PID or a namespace still being assembled is not enough.
+	same := func(rel, host string) bool {
+		got, err := root.Lstat(rel)
+		if err != nil {
+			return false
+		}
+		want, err := os.Stat(host)
+		return err == nil && os.SameFile(got, want)
+	}
+	if !same(".", dir) {
+		_ = root.Close()
+		return nil, errors.New("agent file root changed")
+	}
+	if dir != filepath.Join(e.inbox, agent) {
+		for _, m := range ms {
+			if !same(m.At, m.Folder) {
+				_ = root.Close()
+				return nil, fmt.Errorf("agent mount %q unavailable", m.At)
+			}
+		}
+	}
+	return root, nil
+}
