@@ -2001,7 +2001,8 @@ func canonicalUserOrigin(raw string) string {
 	}
 	if port := u.Port(); port != "" {
 		n, _ := strconv.Atoi(port)
-		if !(u.Scheme == "https" && n == 443 || u.Scheme == "http" && n == 80) {
+		defaultPort := u.Scheme == "https" && n == 443 || u.Scheme == "http" && n == 80
+		if !defaultPort {
 			host += ":" + strconv.Itoa(n)
 		}
 	}
