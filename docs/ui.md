@@ -115,13 +115,18 @@ The admin sees people's sign-ins with `GET /v1/identity/sessions` on the admin A
 
 ### Putting /me on the internet
 
-pao serves the user UI over plain HTTP. To reach it from outside, put a reverse proxy that terminates TLS in front of it, such as Cloudflare or Caddy, and forward only `/me` to `ui.user_listen`. pao refuses to start with `ui.user_listen` on an address other than loopback unless `ui.user_behind_proxy` is true, and then `ui.user_client_header` must name the header the proxy puts the client's address in:
+Terminate TLS at each proxy and forward only `/me` and its subpaths to the plain HTTP user listener. The daemon refuses to start or reload with `user_behind_proxy`. Remove it and list the addresses that connect directly to pao in `user_trusted_proxies`. For a tunnel connector on the same host connecting over IPv4 loopback, use `user_trusted_proxies: [127.0.0.1]`. For example, a LAN reverse proxy and a tunnel connector can serve different public names and both rewrite `Host`.
 
 ```yaml
 ui:
   user_listen: 0.0.0.0:7745
-  user_behind_proxy: true
-  user_client_header: CF-Connecting-IP
+  user_origins: [https://ui.example, https://remote.example:8443]
+  user_trusted_proxies: [192.0.2.10, 198.51.100.20]
+  user_client_header: X-Forwarded-For
 ```
 
-pao reads that header on the user listener only, and only with `ui.user_behind_proxy`; where it holds a list, as `X-Forwarded-For` does, the last address is taken, the one the proxy saw. It is used for the rate limits alone. Behind the proxy the cookie is also `Secure`. Make sure the proxy is the only way to reach the port, or anyone can set the header. The proxy must pass the original `Host` header through (Caddy and Cloudflare do by default): pao checks a call's Origin against it, and with another `Host` every call that changes something is refused with `403`. The admin UI stays on localhost whatever is set here.
+Use the exact browser origins without a trailing slash. If the list is empty, preserve the original `Host` so it matches the browser's Origin.
+
+List only trusted immediate peers. A CIDR trusts every address in that range. A nonempty list enables Secure cookies and permits a non-loopback bind. Configure both proxies to overwrite the named header with the client IP or append the IP they saw as the last value. Direct clients outside the list cannot override their rate-limit address. If you omit the header setting, clients share their proxy's limit.
+
+The admin UI stays on localhost.

@@ -10,6 +10,8 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -182,12 +184,25 @@ func (l *limiter) allow(key string) bool {
 	return true
 }
 
-// clientAddress is who a request comes from, for the rate limits: behind a
-// proxy, the address in the header it is configured to set, the last one where
+// clientAddress is who a request comes from, for the rate limits: from a listed
+// trusted peer, the address in the header it is configured to set, the last one where
 // the header holds a list, as the proxy appends the address it saw; otherwise,
 // or where the header holds no address, the connection's.
 func (s *Server) clientAddress(r *http.Request) string {
-	if s.cfg.BehindProxy && s.cfg.ClientHeader != "" {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	if s.cfg.ClientHeader != "" && slices.ContainsFunc(s.cfg.TrustedProxies, func(p netip.Prefix) bool {
+		if p.Addr().Is4In6() && p.Bits() >= 96 {
+			return p.Contains(netip.AddrFrom16(peer.As16()))
+		}
+		return p.Contains(peer.Unmap())
+	}) {
 		vs := r.Header.Values(s.cfg.ClientHeader)
 		if len(vs) > 0 {
 			parts := strings.Split(vs[len(vs)-1], ",")
@@ -195,10 +210,6 @@ func (s *Server) clientAddress(r *http.Request) string {
 				return ip.String()
 			}
 		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
 	}
 	return host
 }

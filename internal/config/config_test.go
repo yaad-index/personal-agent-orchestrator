@@ -1082,6 +1082,8 @@ func TestUserSurfaceSettings(t *testing.T) {
 		return Load(path)
 	}
 
+	_, stale := load("  user_listen: 127.0.0.1:7745\n  user_behind_proxy: true\n")
+	require.ErrorContains(t, stale, "replace ui.user_behind_proxy with ui.user_trusted_proxies")
 	cfg, err := load("  user_listen: 127.0.0.1:7745\n")
 	require.NoError(t, err)
 	ui := cfg.Orchestrator.UI
@@ -1089,31 +1091,58 @@ func TestUserSurfaceSettings(t *testing.T) {
 	assert.Equal(t, DefaultUserCodeTTL, ui.UserCodeTTL)
 	assert.Equal(t, DefaultUserSessionTTL, ui.UserSessionTTL)
 
-	cfg, err = load("  user_listen: 0.0.0.0:7745\n  user_behind_proxy: true\n  user_client_header: CF-Connecting-IP\n  user_code_ttl: 5m\n  user_session_ttl: 1h\n")
+	cfg, err = load("  user_origins: [https://ui.example:8443]\n  user_listen: 0.0.0.0:7745\n  user_trusted_proxies: [192.0.2.1, 203.0.113.0/24]\n  user_client_header: CF-Connecting-IP\n  user_code_ttl: 5m\n  user_session_ttl: 1h\n")
 	require.NoError(t, err)
 	ui = cfg.Orchestrator.UI
-	assert.True(t, ui.UserBehindProxy)
+	require.Len(t, ui.UserProxyPrefixes, 2)
+	assert.Equal(t, "192.0.2.1/32", ui.UserProxyPrefixes[0].String())
 	assert.Equal(t, "CF-Connecting-IP", ui.UserClientHeader)
 	assert.Equal(t, 5*time.Minute, ui.UserCodeTTL)
 	assert.Equal(t, time.Hour, ui.UserSessionTTL)
 
 	for _, c := range []struct{ ui, want string }{
 		// a public address needs a proxy in front of it
-		{"  user_listen: 0.0.0.0:7745\n", "set ui.user_behind_proxy"},
-		{"  user_listen: 192.0.2.1:7745\n", "set ui.user_behind_proxy"},
+		{"  user_listen: 0.0.0.0:7745\n", "set ui.user_trusted_proxies"},
+		{"  user_listen: 192.0.2.1:7745\n", "set ui.user_trusted_proxies"},
+		{"  user_listen: localhost:7745\n  user_origins: [https://ui.example/path]\n", "ui.user_origins"},
+		{"  user_listen: localhost:7745\n  user_origins: [https://ui.example, https://ui.example]\n", "duplicate origin"},
+		{"  user_listen: localhost:7745\n  user_trusted_proxies: ['::ffff:0:0/80']\n", "at least 96 bits"},
 		// the client's address header is named with the proxy, and only then
-		{"  user_listen: 0.0.0.0:7745\n  user_behind_proxy: true\n", "ui.user_client_header is required"},
-		{"  user_listen: 127.0.0.1:7745\n  user_client_header: X-Real-IP\n", "read only with ui.user_behind_proxy"},
-		{"  user_listen: 0.0.0.0:7745\n  user_behind_proxy: true\n  user_client_header: \"a b\"\n", "is not a header name"},
-		{"  user_behind_proxy: true\n", "need ui.user_listen"},
+		{"  user_listen: 0.0.0.0:7745\n  user_trusted_proxies: [bad]\n", "must be an IP or CIDR"},
+		{"  user_listen: 127.0.0.1:7745\n  user_client_header: X-Real-IP\n", "requires ui.user_trusted_proxies"},
+		{"  user_listen: 0.0.0.0:7745\n  user_trusted_proxies: [192.0.2.1, 203.0.113.0/24]\n  user_client_header: \"a b\"\n", "is not a header name"},
+		{"  user_trusted_proxies: [192.0.2.1, 203.0.113.0/24]\n", "need ui.user_listen"},
 		{"  user_listen: 127.0.0.1:7744\n", "must not be the listen address"},
 		{"  user_listen: localhost:7744\n", "must not be the listen address"},
-		{"  user_listen: 0.0.0.0:7744\n  user_behind_proxy: true\n  user_client_header: X-Real-IP\n", "must not be the listen address"},
+		{"  user_listen: 0.0.0.0:7744\n  user_trusted_proxies: [192.0.2.1, 203.0.113.0/24]\n  user_client_header: X-Real-IP\n", "must not be the listen address"},
 		{"  user_listen: nowhere\n", "ui.user_listen"},
 		{"  user_listen: 127.0.0.1:7745\n  user_code_ttl: 10ms\n", "ui.user_code_ttl"},
 		{"  user_listen: 127.0.0.1:7745\n  user_session_ttl: -1s\n", "ui.user_session_ttl"},
 	} {
 		_, err := load(c.ui)
 		require.ErrorContains(t, err, c.want, c.ui)
+	}
+}
+
+func TestUserOriginSyntax(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://UI.example":         "https://ui.example",
+		"https://ui.example:443":     "https://ui.example",
+		"http://ui.example:80":       "http://ui.example",
+		"https://[::ffff:192.0.2.1]": "https://[::ffff:c000:201]",
+		"https://[2001:DB8::1]":      "https://[2001:db8::1]",
+	} {
+		ui := UI{UserListen: "127.0.0.1:7745", UserOrigins: []string{raw}}
+		assert.Contains(t, ui.check("127.0.0.1:7744"), `ui.user_origins: replace "`+raw+`" with "`+want+`"`)
+	}
+	for _, raw := range []string{"https://ui.example.", "https://[::ffff:c000:201]"} {
+		ui := UI{UserListen: "127.0.0.1:7745", UserOrigins: []string{raw}}
+		assert.Empty(t, ui.check("127.0.0.1:7744"), raw)
+	}
+	for _, raw := range []string{"http://ui.example", "https://[2001:db8::1]:8443", "https://192.0.2.1"} {
+		assert.True(t, validUserOrigin(raw), raw)
+	}
+	for _, raw := range []string{"", "null", "ui.example", "ftp://ui.example", "https://", "https://:443", "https://*.example", "https://user@ui.example", "https://ui.example/", "https://ui.example?", "https://ui.example#", "https://ui.example:", "https://ui.example:65536", "https://[bad]"} {
+		assert.False(t, validUserOrigin(raw), raw)
 	}
 }

@@ -301,7 +301,7 @@ func newNode(t *testing.T, cfg Config, opts ...func(*node)) *node {
 		Conversations: chanconf.Service{Store: convStore{}},
 		Tasks:         taskReader{tasks},
 	}
-	n.srv = New(cfg, f, n.people, n.chat, NewSessions(time.Hour, cfg.BehindProxy), nil)
+	n.srv = New(cfg, f, n.people, n.chat, NewSessions(time.Hour, len(cfg.TrustedProxies) > 0), nil)
 	n.srv.failDelay = 0
 	n.h = n.srv.Handler()
 	return n
