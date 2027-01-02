@@ -88,6 +88,8 @@ test("the Tags list shows each tag collapsed, and an opened one in full", async 
     assert.equal(shell.match(/<li[^>]*><code[^>]*>exec<\/code>/g)?.length, 1, "the opened exec-only tag lists the one tool its row counts");
     assert.match(shell, /<h3[^>]*>Requires<\/h3>.*must also carry:<\/span> audit/s, "an opened tag lists the tags it requires");
     assert.doesNotMatch(opened, />Requires</, "a tag that requires none shows no Requires section");
+    const ssh = html({ list: [{ ...execOnly, ssh: [{ host: "build.example:22", key: "services" }, { host: "files.example:2222", key: "monitor" }] }], opened: ["shell"] });
+    assert.match(ssh, /<h3[^>]*>SSH<\/h3>.*build\.example:22 \(key services\), files\.example:2222 \(key monitor\)/s, "an opened tag shows each ssh host with its key");
 
     const filtered = html({ list, filter: "OPS" });
     assert.match(filtered, />1 of 4 tags<\/span>/);

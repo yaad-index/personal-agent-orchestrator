@@ -34,12 +34,12 @@ type EgressPolicy struct {
 	Open bool
 }
 
-// SSHReach restricts signing with the node key independently of transport.
+// SSHReach is an agent's own ssh: where it may sign, with which node key,
+// bounded at signing independently of transport (ADR-0125, ADR-0163).
 type SSHReach struct {
-	// Hosts lists authorized signing destinations including the port.
-	Hosts []string
-	// Key names the secret holding the private key the agent connects with.
-	Key string
+	// Hosts maps each authorized signing destination, address:port, to the
+	// name of the node key used there.
+	Hosts map[string]string
 	// KnownHosts are the host key lines it trusts, in known_hosts form.
 	KnownHosts string
 	// Self is the pao binary the agent's ssh runs to reach the proxy.

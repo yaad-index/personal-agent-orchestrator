@@ -28,7 +28,7 @@ func reloadTo(t *testing.T, live *config.Live, o config.Orchestrator) {
 
 func TestEachReaderOfTheTagsSeesAReload(t *testing.T) {
 	live := config.NewLive(&config.Config{Orchestrator: config.Orchestrator{
-		SSH:  &config.SSHKey{Key: "k"},
+		SSH:  &config.SSHKeys{Keys: map[string]config.SSHKey{"k": {Secret: "k"}}},
 		Tags: map[string]config.Bundle{"fast": {}, "lab": {}},
 	}})
 	orch := orchestrator(live.Orchestrator)
@@ -51,10 +51,10 @@ func TestEachReaderOfTheTagsSeesAReload(t *testing.T) {
 	assert.False(t, admin("lab"))
 
 	reloadTo(t, live, config.Orchestrator{
-		SSH: &config.SSHKey{Key: "k"},
+		SSH: &config.SSHKeys{Keys: map[string]config.SSHKey{"k": {Secret: "k"}}},
 		Tags: map[string]config.Bundle{
 			"fast": {Mode: core.ModeAuto},
-			"lab": {SSH: []string{"web1.lan:22"}, TaskAdmin: true,
+			"lab": {SSH: []config.SSHHost{{Host: "web1.lan:22", Key: "k"}}, TaskAdmin: true,
 				Mounts: []config.TagMount{{Folder: "/srv/lab", Mode: config.MountReadWrite, Memory: "notes"}}},
 		},
 	})
@@ -64,8 +64,8 @@ func TestEachReaderOfTheTagsSeesAReload(t *testing.T) {
 	assert.Equal(t, []string{"fast"}, v.From)
 	_, loosened = loose([]string{"fast"})
 	assert.True(t, loosened)
-	assert.Equal(t, []string{"web1.lan:22"}, reach(core.Profile{Tags: []string{"lab"}}).Hosts)
-	assert.Equal(t, []string{"web1.lan:22"}, hosts("a"))
+	assert.Equal(t, map[string]string{"web1.lan:22": "k"}, reach(core.Profile{Tags: []string{"lab"}}).Hosts)
+	assert.Equal(t, map[string]string{"web1.lan:22": "k"}, hosts("a"))
 	assert.Len(t, mounts.Of([]string{"lab"}), 1)
 	assert.Equal(t, []string{"/srv/lab"}, mounts.Folders())
 	m, err = memory([]string{"lab"})

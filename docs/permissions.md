@@ -138,30 +138,41 @@ A compromised agent can send readable files, direct-mode login tokens and secret
 
 ### An agent's own ssh
 
-A sandboxed agent, other than a task's one-off, can use the node’s key for SSH to destinations its tags name. A task's one-off gets no ssh. Configure the key, trusted host keys and a tag together.
+A sandboxed agent, other than a task's one-off, can use the node's ssh keys for SSH to destinations its tags name. A task's one-off gets no ssh. Configure the keys, trusted host keys and a tag together. Each host a tag names says which key is used there (ADR-0163).
 
 ```yaml
 secrets:
-  - {name: agent-ssh, file: /etc/pao/agent-ssh-key}
+  - {name: services-ssh, file: /etc/pao/services-ssh-key}
+  - {name: monitor-ssh, file: /etc/pao/monitor-ssh-key}
 
 ssh:
-  key: agent-ssh
+  keys:
+    services: {secret: services-ssh}
+    monitor: {secret: monitor-ssh}
   known_hosts: |
     build.example ssh-ed25519 AAAA...
     [files.example]:2222 ssh-ed25519 AAAA...
 
 tags:
   homelab:
-    ssh: [build.example, "files.example:2222"]
+    ssh:
+      - {host: build.example, key: services}
+      - {host: "files.example:2222", key: monitor}
+  builds:
+    ssh:
+      - {host: build.example, key: services}
 ```
 
-- `ssh.key` names a secret holding a private key, which is no other credential: not an exec host's key, not injected. pao holds it in memory and serves it to each agent on an agent socket, which only signs. The key itself is never in the agent's view. Authorize its public key on the hosts, for the user the agent should log in as.
+- `ssh.keys` names each key, lowercase letters, digits, `-` or `_`, and the secret holding its private key. A key's secret is no other credential: not an exec host's key, not injected, not a server's, provider's or account's. pao holds a key in memory once a session needs it and serves it on the agent's socket, which only signs. A key is never in the agent's view, and never read from pao's own `~/.ssh`. Authorize each key's public half on its hosts, for the user the agent should log in as.
 - `ssh.known_hosts` are the host keys the agent's ssh trusts, beside every exec host's under `hosts`. The signing socket refuses unknown host keys. For a port other than 22, write the line as `[address]:port`.
-- A tag's `ssh` lists hosts by address, `address` or `address:port` (22 by default). For agents carrying the tag, the proxy allows CONNECT to that exact host and port even when it resolves to the node’s own interface address or falls inside `egress_lan`, without a matching secret or `inject.hosts` entry. This holds for every agent carrying the tag, a task's one-off included, and on a node with no `ssh.key`: it follows the tags the agent carries at each CONNECT, so adding the tag is all it takes, also for an agent already running. Only the node key's signing is withheld from a one-off. The tunnel can carry any protocol. Other ports and aliases for the same IP remain subject to both blocks. The tag does not open loopback or other always-blocked ranges. The list is separate from the tag's `exec` hosts, so an exec tag doesn't widen to a shell.
+- A tag's `ssh` lists hosts as `{host: <address>, key: <name>}`, the address written `address` or `address:port` (22 by default), the key one of `ssh.keys`. Two tags may name the same key, for the same host or for others. One host has one key across the node: two entries naming different keys for the same `address:port`, in one tag or two, are refused at load. So are a key `ssh.keys` does not define and a host that names no key.
+- For agents carrying the tag, the proxy allows CONNECT to that exact host and port even when it resolves to the node’s own interface address or falls inside `egress_lan`, without a matching secret or `inject.hosts` entry. This holds for every agent carrying the tag, a task's one-off included, and on a node with no `ssh.keys`: it follows the tags the agent carries at each CONNECT, so adding the tag is all it takes, also for an agent already running. Only signing is withheld from a one-off. The tunnel can carry any protocol. Other ports and aliases for the same IP remain subject to both blocks. The tag does not open loopback or other always-blocked ranges. The list is separate from the tag's `exec` hosts, so an exec tag doesn't widen to a shell.
 
-The read-only `~/.ssh` contains the proxy configuration, trusted host keys and signing socket. The socket authorizes the node key only for a live SSH session to an exact tagged host and port. The client must support SSH agent session binding. A different port, an untagged host or an unverifiable session gets no signature. There is no temporary host grant or outbound prompt. A tunnel alone grants no use of the key.
+The read-only `~/.ssh` contains the proxy configuration, trusted host keys and one signing socket for every key. The socket lists and signs with a key only for a live SSH session to an exact tagged host and port, and then only the key the agent's tags name for that host: a host is offered its own key and never sees another. An agent carrying two tags reaches each tag's hosts with each host's key. The client must support SSH agent session binding. Before it binds, the socket lists no key. A different port, an untagged host or an unverifiable session gets no key and no signature. There is no temporary host grant or outbound prompt. A tunnel alone grants no use of a key.
 
-Once the agent is on a host, what it does there is the remote user's to bound: scope the key's account. What a line sends to a host that would destroy it or raise privilege is red, and put to you in every mode (ADR-0105).
+The single `ssh.key` of earlier releases is gone, with no default key. A configuration that still has `ssh.key`, or a tag whose ssh host is a bare address with no key, is refused at load with the form to write instead. There is no upgrade step: rewrite `ssh.key: <secret>` as a named key under `ssh.keys`, and give every tag's ssh host its key.
+
+Once the agent is on a host, what it does there is the remote user's to bound: scope each key's account. What a line sends to a host that would destroy it or raise privilege is red, and put to you in every mode (ADR-0105).
 
 ### A tag's folders
 

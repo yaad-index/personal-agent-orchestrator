@@ -105,10 +105,10 @@ func execCaps(live *config.Live) func() hostexec.Caps {
 	}
 }
 
-// sshHostsIn are the hosts an agent's ssh reaches, by the tags it carries
-// now and the configuration in effect.
-func sshHostsIn(o orchestrator, carried func(agent string) []string) func(agent string) []string {
-	return func(agent string) []string { return o().SSHHosts(carried(agent)) }
+// sshHostsIn are the hosts an agent's ssh reaches, each with its key's name,
+// by the tags it carries now and the configuration in effect.
+func sshHostsIn(o orchestrator, carried func(agent string) []string) func(agent string) map[string]string {
+	return func(agent string) map[string]string { return o().SSHHosts(carried(agent)) }
 }
 
 // memoryIn is the memory folder tags give, by the configuration in effect.

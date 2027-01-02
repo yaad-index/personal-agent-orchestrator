@@ -41,7 +41,7 @@ func TestAnAgentCarryingATagReachesItsSSHLANHost(t *testing.T) {
 	}()
 
 	node := config.Orchestrator{Tags: map[string]config.Bundle{
-		"lab":   {SSH: []string{"10.1.2.3", "lan-box.example:2222"}},
+		"lab":   {SSH: []config.SSHHost{{Host: "10.1.2.3", Key: "lab"}, {Host: "lan-box.example:2222", Key: "lab"}}},
 		"other": {},
 	}}
 	var mu sync.Mutex
@@ -55,7 +55,7 @@ func TestAnAgentCarryingATagReachesItsSSHLANHost(t *testing.T) {
 	e, _ := autoPlane(t)
 	e.drv.LAN = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
 	e.drv.Carries = carried
-	e.drv.SSHHosts = func(agent string) []string { return node.SSHHosts(carried(agent)) }
+	e.drv.SSHHosts = func(agent string) map[string]string { return node.SSHHosts(carried(agent)) }
 	e.drv.LookupNetIP = func(context.Context, string, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("10.1.2.4")}, nil
 	}

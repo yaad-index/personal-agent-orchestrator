@@ -13,13 +13,13 @@ test("a tag's summary counts every grant, not only its tools", async () => {
     assert.deepEqual(grantCounts(ops), ["1 tool"], "a tag that lists exec without an exec block still gives the tool");
     assert.equal(standaloneExec(ops), true, "and is shown as the standalone tool, with no hosts of its own");
     assert.equal(standaloneExec({ ...ops, exec: { hosts: ["h1"], allow: [], deny: [] } }), false, "a tag with its own exec block shows its hosts instead");
-    assert.deepEqual(grantCounts({ ...bare, ssh: ["git.example"] }), ["1 SSH destination"], "a tag with no tools still says what it gives");
+    assert.deepEqual(grantCounts({ ...bare, ssh: [{ host: "git.example", key: "git" }] }), ["1 SSH destination"], "a tag with no tools still says what it gives");
     assert.deepEqual(
       grantCounts({
         ...bare,
         tools: ["a__b", "exec"],
         exec: { hosts: ["h1", "h2"], allow: [], deny: [] },
-        ssh: ["x", "y"],
+        ssh: [{ host: "x", key: "a" }, { host: "y", key: "b" }],
         launch_tools: ["WebFetch"],
         skills: [{ name: "s" }],
         mounts: [{ folder: "/f", mode: "ro", at: "f" }],

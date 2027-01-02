@@ -74,8 +74,8 @@ type Plane struct {
 	// mode is an agent's permission mode as configured, read at its start.
 	mode func(agent string) core.Mode
 	// ssh gives an agent in auto or skip mode its own ssh (ADR-0104 point
-	// 5): the hosts its tags name and the node's key. Nil, or nil for p,
-	// gives none.
+	// 5, ADR-0163): the hosts its tags name, each with its key's name. Nil,
+	// or nil for p, gives none.
 	ssh func(p core.Profile) *core.SSHReach
 	// mounts are the folders tags mount into confined agents (ADR-0112);
 	// nil mounts none.
@@ -147,7 +147,8 @@ type Options struct {
 	Logins                     AccountLogins
 	KeptDirs                   []string
 	Mode                       func(string) core.Mode
-	Carries, SSHHosts          func(string) []string
+	Carries                    func(string) []string
+	SSHHosts                   func(string) map[string]string
 	Unsandboxed                bool
 }
 
@@ -177,7 +178,7 @@ func NewPlane(opts Options) *Plane {
 			LAN:      o.EgressLAN,
 			Dir:      filepath.Join(o.StateDir, "egress"),
 			Secrets:  core.SecretResolverFunc(ProxySecret(o, opts.FromEnv)),
-			SSHKey:   sshKey(o, opts.FromEnv),
+			SSHKey:   sshKey(opts.Config, opts.FromEnv),
 		},
 		self:       self,
 		mask:       nodeMasks(o),

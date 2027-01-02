@@ -96,9 +96,9 @@ type BundleJSON struct {
 	// is filled in and the variable the agent is given its placeholder in.
 	// Never a value nor where the node reads it from.
 	Secrets []SecretGrantJSON `json:"secrets"`
-	// SSH are the destinations the tag makes eligible for signing with the
-	// node key (ADR-0104 point 5), each address[:port].
-	SSH []string `json:"ssh"`
+	// SSH are the hosts the tag's ssh reaches (ADR-0104 point 5), each
+	// address[:port] with the name of the node key used there (ADR-0163).
+	SSH []SSHHostJSON `json:"ssh"`
 	// LaunchTools are the backend's built-in tools the tag adds to an agent's
 	// launch (#914).
 	LaunchTools []string `json:"launch_tools"`
@@ -218,4 +218,11 @@ type ChannelJSON struct {
 	Name   string   `json:"name"`
 	Kind   string   `json:"kind"`
 	Groups []string `json:"groups"`
+}
+
+// SSHHostJSON is one host a tag's ssh reaches and the name of the node key
+// used there (ADR-0163). Never the key's secret nor its value.
+type SSHHostJSON struct {
+	Host string `json:"host"`
+	Key  string `json:"key"`
 }

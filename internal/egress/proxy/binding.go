@@ -96,7 +96,8 @@ func (o *observer) close() {
 }
 
 // Each agent socket connection has its own binding. Forwarded or unbound
-// clients may list identities but cannot use the node key.
+// clients list no identity and cannot use a node key. A bound one sees and
+// signs with only the key its destination names (ADR-0163 point 4).
 type boundAgent struct {
 	signOnly
 	run     *run
@@ -104,17 +105,56 @@ type boundAgent struct {
 	proof   exchange
 }
 
-func (a *boundAgent) live() bool {
+// key is the public half of the key the bound session's destination names,
+// read from the agent's tags now; nil when it is bound to no live,
+// tag-authorized tunnel.
+func (a *boundAgent) key() ssh.PublicKey {
 	a.run.mu.Lock()
+	addr, found := "", false
 	for o, e := range a.run.exchanges {
 		if e == a.proof {
-			a.run.mu.Unlock()
-			// Tags may have been removed since the tunnel was opened.
-			return a.run.maySign(o.addr)
+			addr, found = o.addr, true
+			break
 		}
 	}
 	a.run.mu.Unlock()
-	return false
+	if !found {
+		return nil
+	}
+	// Tags may have been removed or changed since the tunnel was opened.
+	name, ok := a.run.keyFor(addr)
+	if !ok {
+		return nil
+	}
+	pub, err := a.run.keyOf(name)
+	if err != nil {
+		return nil
+	}
+	return pub
+}
+
+func (a *boundAgent) live() bool { return a.key() != nil }
+
+// List gives the one key the bound session's destination names, and none
+// before a session-bind: a host is offered only its own key.
+func (a *boundAgent) List() ([]*agent.Key, error) {
+	if a.session == nil {
+		return nil, nil
+	}
+	pub := a.key()
+	if pub == nil {
+		return nil, nil
+	}
+	keys, err := a.run.keyring.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range keys {
+		if bytes.Equal(k.Marshal(), pub.Marshal()) {
+			return []*agent.Key{k}, nil
+		}
+	}
+	return nil, nil
 }
 
 func (a *boundAgent) Extension(name string, contents []byte) ([]byte, error) {
@@ -157,7 +197,11 @@ func (a *boundAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.S
 		Rest                  []byte `ssh:"rest"`
 	}
 	if a.session == nil || ssh.Unmarshal(data, &auth) != nil || !bytes.Equal(auth.Session, a.session) ||
-		auth.Message != 50 || auth.Service != "ssh-connection" || !auth.Signed || !bytes.Equal(auth.Key, key.Marshal()) || !a.live() {
+		auth.Message != 50 || auth.Service != "ssh-connection" || !auth.Signed || !bytes.Equal(auth.Key, key.Marshal()) {
+		return nil, errSignOnly
+	}
+	// Only the key the destination names signs, as the tags say now.
+	if bound := a.key(); bound == nil || !bytes.Equal(bound.Marshal(), key.Marshal()) {
 		return nil, errSignOnly
 	}
 	switch auth.Method {

@@ -285,7 +285,7 @@ var rootSettings = map[string]string{
 	"self_update":      "it changes how the node updates its own build",
 	"skills":           "it changes the skills every agent loads",
 	"speech":           "it changes where voice is sent and with what credential",
-	"ssh":              "it changes the node's ssh key and host keys",
+	"ssh":              "it changes the node's ssh keys and host keys",
 	"state_dir":        "it changes where pao keeps its state",
 	"tmux_socket":      "it changes the tmux server agents run in",
 	"token_env":        "it changes the variable the local channel's token is read from",

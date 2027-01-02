@@ -314,7 +314,7 @@ func TestReadTag(t *testing.T) {
     mode: ask
     tools: [exec]
     mounts: [{folder: /work, mode: ro}]
-    ssh: [example.invalid]
+    ssh: [{host: example.invalid, key: lab}]
 secrets:
   - {name: key, env: TEST_SECRET_SOURCE, tags: [review]}
   - {name: other, file: private-file, tags: [keys]}
@@ -334,7 +334,7 @@ secrets:
 		assert.Equal(t, []string{"proofread"}, b.Skills)
 		assert.Equal(t, "ask", string(b.Mode))
 		assert.Equal(t, []string{"exec"}, b.Tools)
-		assert.Equal(t, []string{"example.invalid"}, b.SSH)
+		assert.Equal(t, []config.SSHHost{{Host: "example.invalid", Key: "lab"}}, b.SSH, "each ssh host with its key's name")
 		require.Len(t, b.Mounts, 1)
 		assert.Equal(t, "/work", b.Mounts[0].Folder)
 		failed, text := toolText(t, client, "read_tag", args)

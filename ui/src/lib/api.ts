@@ -256,6 +256,13 @@ export interface Tag {
 
 // Bundle is a tag as a capability bundle: what it carries, and what here
 // carries it (ADR-0065).
+// SSHHost is a host a tag's ssh reaches, address[:port], and the name of the
+// node key used there (ADR-0163). Never the key's secret.
+export interface SSHHost {
+  host: string;
+  key: string;
+}
+
 export interface Bundle {
   name: string;
   secret_names?: string[];
@@ -287,8 +294,9 @@ export interface Bundle {
   mounts: TagMount[];
   // secrets are the secrets the tag gives, with where an injected one goes.
   secrets: SecretGrant[];
-  // ssh are the destinations eligible for signing with the node key.
-  ssh: string[];
+  // ssh are the hosts the tag's ssh reaches, each with the name of the node
+  // key used there (ADR-0163).
+  ssh: SSHHost[];
   // launch_tools are the backend's built-in tools the tag adds at launch.
   launch_tools: string[];
   // requires are the tags an agent carrying this one must carry too (#613);

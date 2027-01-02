@@ -276,7 +276,7 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			if !ok {
 				b = &apitypes.BundleJSON{Name: name, Tools: []string{}, Groups: []apitypes.TagGroupJSON{}, Agents: []string{}, Tasks: []apitypes.TaskRefJSON{},
 					ToolInfo: []apitypes.ToolInfoJSON{}, Skills: []apitypes.SkillRefJSON{}, Granted: []apitypes.TagGrantJSON{}, Users: []string{}, Mounts: []apitypes.MountJSON{},
-					Secrets: []apitypes.SecretGrantJSON{}, SSH: []string{}, LaunchTools: []string{}, Requires: []string{}, RequiredBy: []string{}, Unattended: slices.Contains(o.UnattendedTags, name)}
+					Secrets: []apitypes.SecretGrantJSON{}, SSH: []apitypes.SSHHostJSON{}, LaunchTools: []string{}, Requires: []string{}, RequiredBy: []string{}, Unattended: slices.Contains(o.UnattendedTags, name)}
 				by[name] = b
 			}
 			return b
@@ -305,7 +305,9 @@ func (nb nodeBackends) bundlesOf(orch orchestrator, reg *registry.Registry, m *t
 			b := get(name)
 			b.Declared = true
 			b.EnvNames = slices.Sorted(maps.Keys(def.Env))
-			b.SSH = append(b.SSH, def.SSH...)
+			for _, h := range def.SSH {
+				b.SSH = append(b.SSH, apitypes.SSHHostJSON{Host: h.Host, Key: h.Key})
+			}
 			b.LaunchTools = append(b.LaunchTools, def.LaunchTools...)
 			b.Requires = append(b.Requires, def.Requires...)
 			for _, r := range def.Requires {
