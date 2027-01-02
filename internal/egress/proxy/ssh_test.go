@@ -223,12 +223,14 @@ func TestAnSSHPolicyIsChecked(t *testing.T) {
 
 func TestCheckSSHHost(t *testing.T) {
 	for in, want := range map[string]string{
-		"web1.example":      "web1.example:22",
-		"web1.example:2222": "web1.example:2222",
-		"192.168.1.9":       "192.168.1.9:22",
-		"192.168.1.9:22":    "192.168.1.9:22",
-		"[fd00::9]:22":      "[fd00::9]:22",
-		"fd00::9":           "[fd00::9]:22",
+		"web1.example":        "web1.example:22",
+		"web1.example:2222":   "web1.example:2222",
+		"192.168.1.9":         "192.168.1.9:22",
+		"192.168.1.9:22":      "192.168.1.9:22",
+		"[fd00::9]:22":        "[fd00::9]:22",
+		"fd00::9":             "[fd00::9]:22",
+		"2001:0db8::1":        "[2001:db8::1]:22",
+		"[2001:0db8:0::1]:22": "[2001:db8::1]:22",
 	} {
 		got, err := proxy.CheckSSHHost(in)
 		require.NoError(t, err, in)
@@ -437,11 +439,17 @@ func TestEachHostIsOfferedOnlyTheKeyItsTagNames(t *testing.T) {
 // TestATagsSSHDestinationIsReachedWithoutTheRunsOwnSSH pins issue #919: the
 // LAN block is crossed by the ssh destinations of the tags the agent carries
 // now, read at each CONNECT, whether or not the run was given ssh of its own.
-// A task's one-off, and any agent on a node with no ssh key, is opened with
-// no ssh, and still reaches its tags' destinations.
+// A task's one-off is opened with no ssh, so nothing is signed for it, on a
+// node that defines the key its tags name, and still reaches its tags'
+// destinations.
 func TestATagsSSHDestinationIsReachedWithoutTheRunsOwnSSH(t *testing.T) {
 	f := newSSHFixture(t)
-	f.d.SSHKey = nil
+	var resolved atomic.Int32
+	key := f.d.SSHKey
+	f.d.SSHKey = core.SecretResolverFunc(func(name string) ([]byte, error) {
+		resolved.Add(1)
+		return key.Resolve(name)
+	})
 	f.d.LAN = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
 	f.d.LookupNetIP = func(context.Context, string, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
@@ -463,10 +471,11 @@ func TestATagsSSHDestinationIsReachedWithoutTheRunsOwnSSH(t *testing.T) {
 
 	assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, "lan-host.example:22"), "no tag names it yet")
 	// The tag is gained while the agent runs: nothing else is done.
-	tagged.Store(&map[string]string{"10.0.0.5:22": "node-key", "lan-host.example:22": "node-key"})
-	for _, addr := range []string{"lan-host.example:22", "10.0.0.5:22"} {
+	tagged.Store(&map[string]string{"10.0.0.5:22": "node-key", "lan-host.example:22": "node-key", "[2001:db8::1]:22": "node-key"})
+	for _, addr := range []string{"lan-host.example:22", "10.0.0.5:22", "[2001:0db8:0::1]:22"} {
 		assert.Equal(t, http.StatusOK, connect(t, eg.Socket, addr), addr)
 	}
+	assert.Zero(t, resolved.Load(), "no key is resolved for a run opened with no ssh")
 	for _, addr := range []string{"lan-host.example:2222", "10.0.0.6:22", "other.example:22"} {
 		assert.Equal(t, http.StatusForbidden, connect(t, eg.Socket, addr), addr)
 	}

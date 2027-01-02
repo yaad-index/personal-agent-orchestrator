@@ -27,7 +27,8 @@ var ipv4 = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}$`)
 
 // CheckSSHHost reports whether a is an ssh host a tag can name: an address,
 // a lower-case DNS name or an IP address, with an optional :port, 22 by
-// default. It returns the host as the proxy matches it, address:port.
+// default. It returns the host as the proxy matches it, address:port, an IP
+// address in its canonical form, so two spellings of one address are one host.
 func CheckSSHHost(a string) (string, error) {
 	host, port := a, sshPort
 	if h, p, err := net.SplitHostPort(a); err == nil {
@@ -42,6 +43,8 @@ func CheckSSHHost(a string) (string, error) {
 		return "", fmt.Errorf("ssh host %q is not written as an address", a)
 	case ip == nil && !hostPattern.MatchString(host):
 		return "", fmt.Errorf("ssh host %q is not a lower-case DNS name or an IP address", a)
+	case ip != nil:
+		host = ip.String()
 	}
 	return net.JoinHostPort(host, port), nil
 }

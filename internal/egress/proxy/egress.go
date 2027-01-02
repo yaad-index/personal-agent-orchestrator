@@ -582,9 +582,8 @@ func (d *Driver) tunnelTo(r *run, c net.Conn, addr string) {
 
 // tagged reports whether addr is an ssh destination a tag the agent carries
 // names, read afresh at each CONNECT (issue #919). It is decided by the tags
-// alone: a run given no ssh of its own, as a task's one-off or an agent on a
-// node with no ssh key is, still reaches its tags' ssh destinations, though
-// nothing is signed for it. With no SSHHosts, the hosts its ssh was opened
+// alone: a run given no ssh of its own, as a task's one-off is, still reaches
+// its tags' ssh destinations, though nothing is signed for it. With no SSHHosts, the hosts its ssh was opened
 // with are its tags'.
 func (d *Driver) tagged(r *run, addr string) bool {
 	if d.SSHHosts != nil {

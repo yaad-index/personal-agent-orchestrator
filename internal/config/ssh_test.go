@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 )
 
 const sshConf = `secrets:
@@ -38,6 +39,9 @@ func TestATagNamesTheKeyForEachSSHHost(t *testing.T) {
 	assert.Equal(t, map[string]string{"192.168.1.9:22": "services", "nas.example:22": "services", "web3.example:2222": "monitor"},
 		o.SSHHosts([]string{"lab", "more", "none"}), "an agent with two tags reaches each host with its own key")
 	assert.Empty(t, o.SSHHosts(nil))
+	out, err := yaml.Marshal(o.SSH)
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), "key:", "the removed ssh.key is never written back out")
 	assert.Equal(t, "192.168.1.9 ssh-ed25519 CCCC\nweb1 ssh-ed25519 AAAA", o.SSHKnownHosts(), "its own and every exec host's")
 	secret, ok := o.SSHKeySecret("monitor")
 	assert.True(t, ok)
@@ -64,6 +68,9 @@ func TestTheOldSingleSSHKeyIsRefused(t *testing.T) {
 	for name, body := range map[string]string{
 		"alone":           "secrets: [{name: k, file: /dev/null}]\nssh: {key: k}\n",
 		"beside the keys": "secrets: [{name: k, file: /dev/null}]\nssh: {key: k, keys: {lab: {secret: k}}}\n",
+		"empty":           "ssh: {key: ''}\n",
+		"null":            "ssh: {key: null}\n",
+		"no value":        "ssh:\n  key:\n",
 	} {
 		_, err := loadNode(t, body)
 		require.ErrorIs(t, err, ErrLegacySSHKey, name)
@@ -103,9 +110,15 @@ func TestSSHKeyConflictsAreConfigErrors(t *testing.T) {
 		"a key naming no secret": {"ssh: {keys: {lab: {}}}\n",
 			`ssh: keys.lab: no secret is named`},
 		"a bad key name": {"secrets: [{name: k, file: /dev/null}]\nssh: {keys: {Lab: {secret: k}}}\n",
-			`ssh: keys.Lab: a key name must be`},
+			`ssh: keys.Lab: a key name must start with`},
 		"bad ssh host": {sshConf + "tags: {lab: {ssh: [{host: Lab.example, key: services}]}}\n",
 			`tags.lab.ssh[0]: ssh host "Lab.example"`},
+		"one IPv6 host spelled two ways": {sshConf + "tags:\n  a: {ssh: [{host: \"2001:db8::1\", key: services}]}\n  b: {ssh: [{host: \"[2001:0db8::1]:22\", key: monitor}]}\n",
+			`tags.b.ssh[0]: ssh host [2001:db8::1]:22 names key "monitor", but tags.a names key "services" for it`},
+		"an unknown ssh host field": {sshConf + "tags: {lab: {ssh: [{host: nas.example, key: monitor, typo: bad}]}}\n",
+			`field typo not found in an ssh host`},
+		"a key name starting with '_'": {"secrets: [{name: k, file: /dev/null}]\nssh: {keys: {_lab: {secret: k}}}\n",
+			`ssh: keys._lab: a key name must start with a lowercase letter or digit`},
 		"ssh host as user": {sshConf + "tags: {lab: {ssh: [{host: root@192.168.1.9, key: services}]}}\n",
 			`tags.lab.ssh[0]: ssh host "root@192.168.1.9"`},
 	} {

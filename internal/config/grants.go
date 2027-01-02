@@ -139,8 +139,10 @@ type SSHKeys struct {
 	// key a host offers is never trusted.
 	KnownHosts string `yaml:"known_hosts"`
 	// LegacyKey is the one node key ADR-0163 removed; a config naming it is
-	// refused with ErrLegacySSHKey.
-	LegacyKey string `yaml:"key,omitempty"`
+	// refused with ErrLegacySSHKey, whatever its value, an empty or null one
+	// included. It is a node so that its presence is seen: a null value
+	// decodes to no string at all. A zero node is never written back out.
+	LegacyKey yaml.Node `yaml:"key,omitempty" json:"-"`
 }
 
 // SSHKey is one named key: the secret holding its private key.
@@ -166,6 +168,15 @@ func (h *SSHHost) UnmarshalYAML(n *yaml.Node) error {
 		*h = SSHHost{Host: n.Value}
 		return nil
 	}
+	if n.Kind == yaml.MappingNode {
+		// Decode here starts a decoder of its own, without the config's
+		// strict field check, so the fields are checked first.
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if k := n.Content[i]; k.Value != "host" && k.Value != "key" {
+				return fmt.Errorf("line %d: field %s not found in an ssh host, which has host and key", k.Line, k.Value)
+			}
+		}
+	}
 	type plain SSHHost
 	var p plain
 	if err := n.Decode(&p); err != nil {
@@ -181,7 +192,7 @@ func validateSSH(o Orchestrator) error {
 	if o.SSH == nil {
 		return nil
 	}
-	if o.SSH.LegacyKey != "" {
+	if !o.SSH.LegacyKey.IsZero() {
 		return ErrLegacySSHKey
 	}
 	var errs []error
@@ -189,7 +200,7 @@ func validateSSH(o Orchestrator) error {
 		secret := o.SSH.Keys[name].Secret
 		switch sec, ok := o.Secret(secret); {
 		case !namePattern.MatchString(name):
-			errs = append(errs, fmt.Errorf("keys.%s: a key name must be lowercase letters, digits, '-' or '_'", name))
+			errs = append(errs, fmt.Errorf("keys.%s: a key name must start with a lowercase letter or digit, then lowercase letters, digits, '-' or '_'", name))
 		case secret == "":
 			errs = append(errs, fmt.Errorf("keys.%s: no secret is named", name))
 		case !ok:

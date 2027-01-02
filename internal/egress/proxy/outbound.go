@@ -172,6 +172,11 @@ func (d *Driver) handle(r *run, c net.Conn) {
 		}
 		host, port, err := net.SplitHostPort(req.Host)
 		host = strings.TrimSuffix(strings.ToLower(host), ".")
+		if ip := net.ParseIP(host); ip != nil {
+			// One address is one destination however it is written, as
+			// CheckSSHHost writes a tag's ssh hosts.
+			host = ip.String()
+		}
 		n, e := strconv.ParseUint(port, 10, 16)
 		if err != nil || host == "" || e != nil || n == 0 {
 			http.Error(w, "invalid destination", http.StatusForbidden)

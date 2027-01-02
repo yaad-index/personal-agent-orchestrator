@@ -12,7 +12,7 @@ ADR-0125 already bounds the key at signing. The agent socket signs only on an ag
 
 ## Decision
 
-1. **The node defines named keys, and `ssh.key` is gone.** `ssh.keys` maps a key name to `{secret: <name>}`. A key name is lowercase letters, digits, `-` or `_`. Each key's secret is configured, is not injected through the egress proxy, and is no other credential: not an exec host's key, not an upstream server's, a provider's, an account's or a speech service's. `ssh.known_hosts` is unchanged, one list for every key. There is no default key. A configuration that still has `ssh.key` is refused at load with a message that says what to write instead. There is no migration tool and no config upgrade step: the operator rewrites each tag by hand.
+1. **The node defines named keys, and `ssh.key` is gone.** `ssh.keys` maps a key name to `{secret: <name>}`. A key name is lowercase letters, digits, `-` or `_`, starting with a letter or digit. Each key's secret is configured, is not injected through the egress proxy, and is no other credential: not an exec host's key, not an upstream server's, a provider's, an account's or a speech service's. `ssh.known_hosts` is unchanged, one list for every key. There is no default key. A configuration that still has `ssh.key` is refused at load with a message that says what to write instead. There is no migration tool and no config upgrade step: the operator rewrites each tag by hand.
 
 2. **A tag's ssh host names its key.** A tag's `ssh` is a list of `{host: <address[:port]>, key: <name>}`. The address is checked as today, `:port` 22 by default. A host written without a key, the old bare form included, is a config error that names the host and shows the new form.
 
