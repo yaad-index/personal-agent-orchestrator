@@ -84,7 +84,7 @@ func (f ownFiles) Remove(_ context.Context, who access.Subject, path string) err
 	if err != nil {
 		return err
 	}
-	r, err := os.OpenRoot(dir)
+	r, err := f.open(who, dir, rel)
 	if err != nil {
 		return err
 	}
@@ -117,11 +117,11 @@ func (f ownFiles) pair(who access.Subject, from, to string) (src, dst rooted, er
 	if err != nil {
 		return rooted{}, rooted{}, err
 	}
-	sr, err := os.OpenRoot(sdir)
+	sr, err := f.open(who, sdir, srel)
 	if err != nil {
 		return rooted{}, rooted{}, err
 	}
-	dr, err := os.OpenRoot(ddir)
+	dr, err := f.open(who, ddir, drel)
 	if err != nil {
 		_ = sr.Close()
 		return rooted{}, rooted{}, err
@@ -173,4 +173,32 @@ func copyIn(src, dst rooted) (err error) {
 	}()
 	_, err = io.Copy(out, in)
 	return err
+}
+
+// open checks the agent view for links that Place could not see on the host.
+// This also reduces the race window for agents without mounts. Components
+// can still change between this check and the file operation.
+func (f ownFiles) open(who access.Subject, dir, rel string) (*os.Root, error) {
+	if f.owned.openRoot == nil {
+		return os.OpenRoot(dir)
+	}
+	r, err := f.owned.openRoot(who.Name, dir)
+	if err != nil {
+		return nil, err
+	}
+	for p := rel; p != "."; p = filepath.Dir(p) {
+		info, err := r.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			_ = r.Close()
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			_ = r.Close()
+			return nil, mcpsrv.ErrNotOwned
+		}
+	}
+	return r, nil
 }
