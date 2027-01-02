@@ -22,6 +22,7 @@ func TestIdentityCommandsCallTheirRoutes(t *testing.T) {
 	}{
 		{func(b *bytes.Buffer) error { return SubjectAddCmd{NodeFlags: f, Name: "alice"}.run(b) }, "POST /v1/identity/subjects", "subject alice added"},
 		{func(b *bytes.Buffer) error { return SubjectRemoveCmd{NodeFlags: f, Name: "alice"}.run(b) }, "DELETE /v1/identity/subjects/alice", "alice removed with its bindings"},
+		{func(b *bytes.Buffer) error { return SignoutCmd{NodeFlags: f, Name: "alice"}.run(b) }, "DELETE /v1/identity/subjects/alice/sessions", "alice is signed out of the user UI"},
 		{func(b *bytes.Buffer) error {
 			return BindCmd{NodeFlags: f, Channel: "chat", Sender: "7", Subject: "alice"}.run(b)
 		}, "POST /v1/identity/bindings", "chat 7 bound to alice"},

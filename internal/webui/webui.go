@@ -1,7 +1,10 @@
-// Package webui serves pao's management UI (ADR-0047) at /ui on the node's
-// own listener, which is on localhost by default (ADR-0005 point 4). The
-// page is a static build embedded in the binary; it talks to the node's /v1
-// API with the session cookie it gets by signing in with the operator token.
+// Package webui serves pao's two UIs, each a static build embedded in the
+// binary. The management UI (ADR-0047, built into dist) is at /ui on the
+// node's own listener, which is on localhost by default (ADR-0005 point 4); it
+// talks to the node's /v1 API with the session cookie it gets by signing in
+// with the operator token. The user UI (ADR-0162, built into me-dist) is at
+// /me on the user listener only; it talks to the user API beside it, with the
+// cookie a person gets by signing in with a code from their chat.
 //
 // The page loads nothing from anywhere but pao: its content security policy
 // allows only pao's own scripts, styles and API, and no page may frame it.

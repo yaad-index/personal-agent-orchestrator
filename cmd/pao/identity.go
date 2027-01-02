@@ -25,6 +25,7 @@ type IdentityCmd struct {
 	Tags       SubjectTagsCmd   `cmd:"" help:"Add or remove tags a subject carries, which bound what it may give (ADR-0068)."`
 	Skills     SubjectSkillsCmd `cmd:"" help:"Set a subject's own skills source, looked up before the node's for their agents, or remove it (ADR-0070)."`
 	Remove     SubjectRemoveCmd `cmd:"" help:"Delete a subject and every binding that resolves to it."`
+	Signout    SignoutCmd       `cmd:"" help:"End every sign-in a person has to the user UI at /me (ADR-0162)."`
 	Bindings   BindingsCmd      `cmd:"" help:"List the bindings, of one subject or of all."`
 	Bind       BindCmd          `cmd:"" help:"Tie a provider's sender id to a subject."`
 	Revoke     RevokeCmd        `cmd:"" help:"Remove a binding; the sender id is unbound again."`
@@ -179,6 +180,29 @@ func (c SubjectRemoveCmd) run(w io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintf(w, "subject %s removed with its bindings\n", c.Name)
+	return err
+}
+
+// SignoutCmd ends a person's sign-ins to the user UI.
+type SignoutCmd struct {
+	NodeFlags
+	Name string `arg:"" help:"The person whose sign-ins to end."`
+}
+
+// Run implements identity signout.
+func (c SignoutCmd) Run() error { return c.run(os.Stdout) }
+
+func (c SignoutCmd) run(w io.Writer) error {
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	if err := cl.SignOutSubject(ctx, c.Name); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s is signed out of the user UI; they sign in again with a new code\n", c.Name)
 	return err
 }
 

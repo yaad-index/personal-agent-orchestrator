@@ -34,7 +34,8 @@ export async function mustBeOK(res: Response): Promise<void> {
 }
 
 export function client(base: string) {
-  return async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  // signal, if given, aborts the request.
+  return async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const headers: Record<string, string> = { "X-Pao-UI": "1" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(base + path, {
@@ -42,6 +43,7 @@ export function client(base: string) {
       credentials: "same-origin",
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     });
     await mustBeOK(res);
     // An answer with no body, such as 204 or 202, has nothing to read.

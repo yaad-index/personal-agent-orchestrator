@@ -1,6 +1,6 @@
 # ADR 0162: People sign in to their own surface with a code from chat
 
-**Status:** Partly implemented (the `/me` pages come with the next part of #1122; the API, sign-in and listener are built)
+**Status:** Implemented
 
 **Builds on:** ADR-0005, ADR-0047, ADR-0058 and ADR-0160. **Amends** ADR-0005
 point 4 for the user surface only. **Relates to:** #1111 and #1122.
