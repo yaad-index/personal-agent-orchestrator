@@ -288,6 +288,17 @@ func TestConfinedUploadToTagMount(t *testing.T) {
 	cs := mcpSession(t, n, agentToken(t, n, "a"))
 	at := filepath.Join(n.dir, "data")
 	mcpCall[struct{}](t, cs, mcpsrv.ToolCopyFile, map[string]any{"from": src, "to": filepath.Join(at, "images", "photo.png")})
+	got, err := os.ReadFile(filepath.Join(folder, "images", "photo.png"))
+	assert.NoError(t, err)
+	assert.Equal(t, binary, got)
+	moved := filepath.Join(at, "moved.png")
+	mcpCall[struct{}](t, cs, mcpsrv.ToolMoveFile, map[string]any{"from": filepath.Join(at, "images", "photo.png"), "to": moved})
+	require.NoFileExists(t, filepath.Join(folder, "images", "photo.png"))
+	got, err = os.ReadFile(filepath.Join(folder, "moved.png"))
+	require.NoError(t, err)
+	assert.Equal(t, binary, got)
+	mcpCall[struct{}](t, cs, mcpsrv.ToolRemoveFile, map[string]any{"path": moved})
+	require.NoFileExists(t, filepath.Join(folder, "moved.png"))
 	refuse := func(sub string) {
 		t.Helper()
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: mcpsrv.ToolCopyFile, Arguments: map[string]any{"from": src, "to": filepath.Join(n.dir, sub, "blocked.png")}})
@@ -304,9 +315,6 @@ func TestConfinedUploadToTagMount(t *testing.T) {
 	entries, err := os.ReadDir(at)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
-	got, err := os.ReadFile(filepath.Join(folder, "images", "photo.png"))
-	assert.NoError(t, err)
-	assert.Equal(t, binary, got)
 	require.NoError(t, n.client.AgentAction(ctx, "a", "restart"))
 }
 

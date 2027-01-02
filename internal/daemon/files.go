@@ -183,8 +183,9 @@ func (f ownFiles) open(who access.Subject, dir, rel string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Place resolved links on the host. A link visible only inside a mount
-	// could otherwise lead into .git or another protected directory.
+	// Place resolved host links even for agents without mounts. Reject any
+	// symlink now visible, whether introduced by a race or by a mount,
+	// since it could lead into .git or another protected directory.
 	for p := rel; p != "."; p = filepath.Dir(p) {
 		info, err := r.Lstat(p)
 		if errors.Is(err, fs.ErrNotExist) {
