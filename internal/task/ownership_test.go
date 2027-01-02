@@ -106,3 +106,31 @@ func TestTaskTagsCheckResolvedOwner(t *testing.T) {
 	_, blocked = s.Unauthorized(created)
 	require.False(t, blocked)
 }
+
+// A person reads the tasks they own, and no one else's, which are not found
+// to them; they do nothing else to a task here (ADR-0162).
+func TestAPersonReadsOnlyTheTasksTheyOwn(t *testing.T) {
+	s, fg := service(t, nil)
+	ctx := t.Context()
+	owned := func(owner string) string {
+		created, err := s.Create(ctx, access.Operator, newTask("reports"))
+		require.NoError(t, err)
+		created.Owner = owner
+		require.NoError(t, s.Store.Put(FolderOpen, created))
+		return created.ID
+	}
+	pats, sams := owned("person:pat"), owned("person:sam")
+
+	list, err := s.List(ctx, access.Person("pat"))
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, pats, list[0].Task.ID)
+	_, err = s.Get(ctx, access.Person("pat"), pats)
+	require.NoError(t, err)
+	_, err = s.Get(ctx, access.Person("pat"), sams)
+	require.ErrorIs(t, err, ErrNotFound)
+	require.Empty(t, fg.asked, "a person's read is not put to the gate")
+
+	_, err = s.Cancel(ctx, access.Person("pat"), pats, "no")
+	require.Error(t, err, "a person only reads a task here")
+}

@@ -1073,3 +1073,47 @@ func TestOperatorSessionTTL(t *testing.T) {
 	_, err = Load(path)
 	require.ErrorContains(t, err, "ui.operator_session_ttl")
 }
+
+func TestUserSurfaceSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pao.yaml")
+	const prefix = "node: n\nprofiles_dir: p\nstate_dir: s\ntoken_env: T\nui:\n"
+	load := func(ui string) (*Config, error) {
+		write(t, path, prefix+ui)
+		return Load(path)
+	}
+
+	cfg, err := load("  user_listen: 127.0.0.1:7745\n")
+	require.NoError(t, err)
+	ui := cfg.Orchestrator.UI
+	assert.Equal(t, "127.0.0.1:7745", ui.UserListen)
+	assert.Equal(t, DefaultUserCodeTTL, ui.UserCodeTTL)
+	assert.Equal(t, DefaultUserSessionTTL, ui.UserSessionTTL)
+
+	cfg, err = load("  user_listen: 0.0.0.0:7745\n  user_behind_proxy: true\n  user_client_header: CF-Connecting-IP\n  user_code_ttl: 5m\n  user_session_ttl: 1h\n")
+	require.NoError(t, err)
+	ui = cfg.Orchestrator.UI
+	assert.True(t, ui.UserBehindProxy)
+	assert.Equal(t, "CF-Connecting-IP", ui.UserClientHeader)
+	assert.Equal(t, 5*time.Minute, ui.UserCodeTTL)
+	assert.Equal(t, time.Hour, ui.UserSessionTTL)
+
+	for _, c := range []struct{ ui, want string }{
+		// a public address needs a proxy in front of it
+		{"  user_listen: 0.0.0.0:7745\n", "set ui.user_behind_proxy"},
+		{"  user_listen: 192.0.2.1:7745\n", "set ui.user_behind_proxy"},
+		// the client's address header is named with the proxy, and only then
+		{"  user_listen: 0.0.0.0:7745\n  user_behind_proxy: true\n", "ui.user_client_header is required"},
+		{"  user_listen: 127.0.0.1:7745\n  user_client_header: X-Real-IP\n", "read only with ui.user_behind_proxy"},
+		{"  user_listen: 0.0.0.0:7745\n  user_behind_proxy: true\n  user_client_header: \"a b\"\n", "is not a header name"},
+		{"  user_behind_proxy: true\n", "need ui.user_listen"},
+		{"  user_listen: 127.0.0.1:7744\n", "must not be the listen address"},
+		{"  user_listen: localhost:7744\n", "must not be the listen address"},
+		{"  user_listen: 0.0.0.0:7744\n  user_behind_proxy: true\n  user_client_header: X-Real-IP\n", "must not be the listen address"},
+		{"  user_listen: nowhere\n", "ui.user_listen"},
+		{"  user_listen: 127.0.0.1:7745\n  user_code_ttl: 10ms\n", "ui.user_code_ttl"},
+		{"  user_listen: 127.0.0.1:7745\n  user_session_ttl: -1s\n", "ui.user_session_ttl"},
+	} {
+		_, err := load(c.ui)
+		require.ErrorContains(t, err, c.want, c.ui)
+	}
+}

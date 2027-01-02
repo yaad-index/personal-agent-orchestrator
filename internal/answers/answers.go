@@ -24,9 +24,16 @@ type Gate interface {
 	Answer(who access.Subject, id string, ans gate.Answer) error
 }
 
+// Waiting lists the gate's questions a subject may still answer.
+type Waiting interface {
+	ListFor(who access.Subject) []gate.Waiting
+}
+
 // Service is the answers feature.
 type Service struct {
 	Gate Gate
+	// Waiting lists the gate's questions; nil lists none.
+	Waiting Waiting
 	// Tasks settles a task waiting to be accepted; nil settles none.
 	Tasks *TaskAcceptance
 	// Menus holds the menu questions agents wait on; nil holds none.
@@ -39,6 +46,20 @@ func (s Service) Answer(_ context.Context, c reach.Caller, id string, ans gate.A
 		return fmt.Errorf("%w: %s", gate.ErrNoSuchQuestion, id)
 	}
 	return s.Gate.Answer(c.Subject(), id, ans)
+}
+
+// Questions lists the gate's questions waiting that c may answer, oldest
+// first: the admin's for the admin, and for a person those about their own
+// agents that the gate puts to them (ADR-0160, ADR-0162).
+func (s Service) Questions(c reach.Caller) []apitypes.QuestionJSON {
+	out := []apitypes.QuestionJSON{}
+	if s.Waiting == nil {
+		return out
+	}
+	for _, w := range s.Waiting.ListFor(c.Subject()) {
+		out = append(out, apitypes.QuestionJSON{ID: w.ID, Agent: w.Agent, Tool: w.Tool, Text: w.Text, Asked: w.Asked, Binaries: w.Binaries})
+	}
+	return out
 }
 
 // Decide answers a gate question, or a task waiting to be accepted, for c:

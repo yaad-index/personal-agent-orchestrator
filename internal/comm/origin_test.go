@@ -23,6 +23,9 @@ type convChannel struct {
 }
 
 func (c *convChannel) Name() string { return c.name }
+
+// DeliversPrivately: the test channel sends only where the layer routes.
+func (c *convChannel) DeliversPrivately() {}
 func (c *convChannel) Send(_ context.Context, m core.Message) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

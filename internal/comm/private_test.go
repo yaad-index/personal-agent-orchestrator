@@ -12,7 +12,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/core"
 )
 
-type echoFailure struct{ Channel }
+type echoFailure struct{ *convChannel }
 
 func (c echoFailure) Send(_ context.Context, m core.Message) error {
 	return errors.New(m.Text)
@@ -76,7 +76,7 @@ func TestSendPrivateRefusesUnsafeDestinations(t *testing.T) {
 	require.Empty(t, taken(chs))
 }
 
-type privateNative struct{ Channel }
+type privateNative struct{ *convChannel }
 
 func (privateNative) SendNative(context.Context, core.Message) ([]string, error) {
 	return nil, errors.New("unexpected native send")
@@ -91,7 +91,7 @@ func TestSendPrivateNativeChannelIgnoresGroupOnOtherProvider(t *testing.T) {
 	require.Equal(t, map[string]map[string][]string{"bobdm": {"pb": {"secret"}}}, taken(chs))
 }
 
-type skipDestination struct{ Channel }
+type skipDestination struct{ *convChannel }
 
 func (skipDestination) Send(context.Context, core.Message) error { return nil }
 
@@ -110,13 +110,13 @@ func TestSendPrivateRefusesEmptyPersonEvenWithBinding(t *testing.T) {
 }
 
 type unbindOnSend struct {
-	Channel
+	*convChannel
 	id *fakeIdentity
 }
 
 func (c unbindOnSend) Send(ctx context.Context, m core.Message) error {
 	delete(c.id.bound, "tg\x00pb")
-	return c.Channel.Send(ctx, m)
+	return c.convChannel.Send(ctx, m)
 }
 
 func TestSendPrivateRequiresInScopeDestination(t *testing.T) {
@@ -124,4 +124,27 @@ func TestSendPrivateRequiresInScopeDestination(t *testing.T) {
 	l.channels = []Channel{unbindOnSend{chs["bobdm"], id}}
 	require.ErrorContains(t, l.SendPrivate(t.Context(), "bob", "secret"), "no private conversation")
 	require.Empty(t, taken(chs))
+}
+
+// broadcastChannel shows every message to all who follow it, as the local
+// channel does, without asking the layer where it goes, and does not say it
+// delivers privately.
+type broadcastChannel struct {
+	Channel
+	sent *[]string
+}
+
+func (c broadcastChannel) Send(_ context.Context, m core.Message) error {
+	*c.sent = append(*c.sent, m.Text)
+	return nil
+}
+
+// A channel that does not say it delivers privately, such as a broadcasting
+// one or a wrapper around a private one, is never handed the text.
+func TestSendPrivateNeverHandsABroadcastChannelTheText(t *testing.T) {
+	l, _, chs := permissionSetup(t)
+	var sent []string
+	l.channels = []Channel{broadcastChannel{chs["bobdm"], &sent}}
+	require.ErrorContains(t, l.SendPrivate(t.Context(), "bob", "secret"), "no private conversation")
+	require.Empty(t, sent)
 }

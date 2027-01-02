@@ -151,7 +151,7 @@ func TestManageOperatorSessions(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rows))
 	require.Len(t, rows, 2)
 	for i, v := range s.List() {
-		require.Equal(t, map[string]string{"id": v.ID, "subject": "operator", "expires": v.Expires.Format(time.RFC3339Nano)}, rows[i])
+		require.Equal(t, map[string]string{"id": v.ID, "subject": "operator", "started": v.Started.Format(time.RFC3339Nano), "expires": v.Expires.Format(time.RFC3339Nano)}, rows[i])
 	}
 	require.NotContains(t, w.Body.String(), b.Value)
 	require.Equal(t, 204, do(t, h, "DELETE", path+"/"+session.ID, "", ui, a).Code)

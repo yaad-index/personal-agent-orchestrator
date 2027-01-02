@@ -61,6 +61,20 @@ type UI struct {
 	OperatorSessionTTL time.Duration `yaml:"operator_session_ttl"`
 	// SecureCookie forces the Secure flag on the operator cookie behind a TLS-terminating proxy.
 	SecureCookie bool `yaml:"secure_cookie"`
+	// UserListen is the address of the user surface, /me and its API
+	// (ADR-0162); empty serves none.
+	UserListen string `yaml:"user_listen,omitempty"`
+	// UserBehindProxy says a reverse proxy is in front of UserListen: it
+	// allows a non-loopback address and is the only case ClientHeader is read.
+	UserBehindProxy bool `yaml:"user_behind_proxy,omitempty"`
+	// UserClientHeader names the header the proxy puts the client's address
+	// in, such as CF-Connecting-IP. Required with UserBehindProxy, and read
+	// on the user listener only.
+	UserClientHeader string `yaml:"user_client_header,omitempty"`
+	// UserCodeTTL is how long a sign-in code lasts; 10 minutes when zero.
+	UserCodeTTL time.Duration `yaml:"user_code_ttl,omitempty"`
+	// UserSessionTTL is how long a person's sign-in lasts; 12 hours when zero.
+	UserSessionTTL time.Duration `yaml:"user_session_ttl,omitempty"`
 }
 
 // Orchestrator is the node-level config. Sources, channels, routing and
@@ -1439,6 +1453,9 @@ func (schema Schema) loadFolder(path string, override *Managed) (*Config, error)
 	if err := checkLoopback(o.Listen); err != nil {
 		errs.report("%s: listen: %w", path, err)
 	}
+	for _, e := range o.UI.check(o.Listen) {
+		errs.report("%s: %s", path, e)
+	}
 	if o.TmuxSocket == "" {
 		o.TmuxSocket = DefaultTmuxSocket
 	}
@@ -1874,6 +1891,86 @@ func CheckBindingOwner(b Binding, user string, chs []Channel, nodeOwner string) 
 // Key identifies a checked binding: no agent is bound twice to one destination on
 // one stream.
 func (b Binding) Key() string { return b.Agent + "\x00" + b.Stream + "\x00" + b.To }
+
+// check fills in the user surface's defaults and reports what is wrong with
+// it (ADR-0162): a user listener on a public address needs a proxy in front,
+// and the proxy's client-address header must be named.
+func (u *UI) check(listen string) []string {
+	var out []string
+	if u.UserCodeTTL == 0 {
+		u.UserCodeTTL = DefaultUserCodeTTL
+	} else if u.UserCodeTTL < time.Second {
+		out = append(out, "ui.user_code_ttl must be at least 1s")
+	}
+	if u.UserSessionTTL == 0 {
+		u.UserSessionTTL = DefaultUserSessionTTL
+	} else if u.UserSessionTTL < time.Second {
+		out = append(out, "ui.user_session_ttl must be at least 1s")
+	}
+	u.UserClientHeader = strings.TrimSpace(u.UserClientHeader)
+	if u.UserListen == "" {
+		if u.UserBehindProxy || u.UserClientHeader != "" {
+			out = append(out, "ui.user_behind_proxy and ui.user_client_header need ui.user_listen")
+		}
+		return out
+	}
+	if _, _, err := net.SplitHostPort(u.UserListen); err != nil {
+		return append(out, fmt.Sprintf("ui.user_listen: %v", err))
+	}
+	if sameAddress(u.UserListen, listen) {
+		out = append(out, "ui.user_listen must not be the listen address: the admin API is served there")
+	}
+	if u.UserBehindProxy {
+		if u.UserClientHeader == "" {
+			out = append(out, "ui.user_client_header is required with ui.user_behind_proxy: name the header your proxy puts the client's address in, such as CF-Connecting-IP")
+		} else if !headerName.MatchString(u.UserClientHeader) {
+			out = append(out, fmt.Sprintf("ui.user_client_header %q is not a header name", u.UserClientHeader))
+		}
+	} else {
+		if u.UserClientHeader != "" {
+			out = append(out, "ui.user_client_header is read only with ui.user_behind_proxy: true")
+		}
+		if err := checkLoopback(u.UserListen); err != nil {
+			out = append(out, fmt.Sprintf("ui.user_listen: %v: set ui.user_behind_proxy: true once a TLS proxy is in front of it", err))
+		}
+	}
+	return out
+}
+
+// sameAddress reports whether two listen addresses would take the same port:
+// the same port, on the same host written either way (localhost is
+// 127.0.0.1), or on any host where one of them listens on every address.
+// Port 0 is any free port, so it is the same as none.
+func sameAddress(a, b string) bool {
+	ah, ap, errA := net.SplitHostPort(a)
+	bh, bp, errB := net.SplitHostPort(b)
+	if errA != nil || errB != nil || ap != bp || ap == "0" {
+		return false
+	}
+	norm := func(h string) string {
+		if h == "localhost" {
+			return "127.0.0.1"
+		}
+		if ip := net.ParseIP(h); ip != nil {
+			if ip.IsUnspecified() {
+				return ""
+			}
+			return ip.String()
+		}
+		return h
+	}
+	ah, bh = norm(ah), norm(bh)
+	return ah == bh || ah == "" || bh == ""
+}
+
+// headerName is an HTTP header's name as a proxy sets one.
+var headerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+
+// The user surface's default durations (ADR-0162).
+const (
+	DefaultUserCodeTTL    = 10 * time.Minute
+	DefaultUserSessionTTL = 12 * time.Hour
+)
 
 // checkLoopback accepts only a host:port whose host is a loopback address.
 func checkLoopback(addr string) error {

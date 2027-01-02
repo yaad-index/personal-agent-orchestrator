@@ -34,8 +34,6 @@ type Channel struct {
 	subs  map[chan core.Message]struct{}
 }
 
-var _ comm.Channel = (*Channel)(nil)
-
 func New(layer Layer) *Channel {
 	return &Channel{layer: layer, subs: make(map[chan core.Message]struct{})}
 }

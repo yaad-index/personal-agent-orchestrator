@@ -73,6 +73,18 @@ type Channel interface {
 	Send(ctx context.Context, m core.Message) error
 }
 
+// PrivateChannel is a channel that delivers each message only to the
+// conversations the layer picks for it (Handler.Destinations), so a message
+// routed to one person's private conversation reaches that person alone.
+// SendPrivate sends only through such a channel: a channel that shows every
+// message to all who follow it, as the local channel's streams do, or a
+// wrapper that does not say it delivers privately, is never handed text meant
+// for one person alone (ADR-0162).
+type PrivateChannel interface {
+	Channel
+	DeliversPrivately()
+}
+
 // ActionChannel is a channel that shows a message's actions as buttons (ADR-0027
 // point 2). Send draws them; a press comes back as a ChannelInbound marked Press.
 // CloseActions removes the buttons from what the channel showed for the message

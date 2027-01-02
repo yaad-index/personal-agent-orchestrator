@@ -145,6 +145,7 @@ The audit log named as a foreseen role in ADR-0002 is not yet its own ADR; ADR-0
 - [0130 — pao is a personal orchestrator](0130-pao-is-a-personal-orchestrator.md) (#798)
 - [0133 — One configuration folder of text files, people as directories](0133-one-configuration-folder-of-text-files.md) (#801)
 - [0136 — Launch agents from profiles and tags](0136-launch-agents-from-profiles-and-tags.md) (#896)
+- [0162 — People sign in to their own surface with a code from chat](0162-user-surface-with-chat-code-sign-in.md) (amends 0005 point 4 for the user surface, #1111, #1122; the `/me` pages are still to come)
 
 ## Proposed
 

@@ -22,6 +22,39 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
+// meDist is the user UI's build, served at /me on the user listener only
+// (ADR-0162), never on the admin one.
+//
+//go:embed all:me-dist
+var meDist embed.FS
+
+// MePrefix is where the user UI is served, on its own listener.
+const MePrefix = "/me/"
+
+// MeHandler serves the user UI's page and files at MePrefix. It holds no API
+// and no session: the user API, beside it, does.
+func MeHandler() http.Handler {
+	files, err := fs.Sub(meDist, "me-dist")
+	if err != nil {
+		panic(err)
+	}
+	static := http.StripPrefix(strings.TrimSuffix(MePrefix, "/"), http.FileServer(http.FS(files)))
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+MePrefix+"assets/", func(w http.ResponseWriter, r *http.Request) {
+		// file names carry their content's hash, so a file never changes
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		static.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET "+MePrefix+"{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		static.ServeHTTP(w, r)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		webauth.SecurityHeaders(w)
+		mux.ServeHTTP(w, r)
+	})
+}
+
 // Prefix is where the UI is served.
 const Prefix = "/ui/"
 

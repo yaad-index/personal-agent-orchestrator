@@ -74,6 +74,7 @@ import (
 	"github.com/yaad-index/personal-agent-orchestrator/internal/update"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upload"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/upstream"
+	"github.com/yaad-index/personal-agent-orchestrator/internal/userapi"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webauth"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/webui"
 	"github.com/yaad-index/personal-agent-orchestrator/internal/workdir"
@@ -109,6 +110,9 @@ func (r transcriptReaders) lookup(format string) (core.TranscriptReader, bool) {
 type Options struct {
 	// Listener, when set, replaces listening on the configured address.
 	Listener net.Listener
+	// UserListener, when set, replaces listening on ui.user_listen, and
+	// serves the user UI even where that is not set (ADR-0162).
+	UserListener net.Listener
 	// MirrorPoll is how often transcripts are checked for growth.
 	MirrorPoll time.Duration
 	// NoticeProbe is the least time between two looks for the conditions
@@ -1093,7 +1097,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// The features the chat commands and the admin API share, each deciding
 	// what its caller reaches (#1142).
 	acceptance := answers.NewTaskAcceptance(tasks, notifyLabel, layer)
-	answerOps := answers.Service{Gate: decider, Tasks: acceptance, Menus: prompts}
+	answerOps := answers.Service{Gate: decider, Waiting: pending, Tasks: acceptance, Menus: prompts}
 	agentOps := agentops.Service{
 		Owners: ownersOf(cfg),
 		Reach:  reach.Agents{Auth: auth, Lookup: reg.Lookup, Instance: reg.Instance}, Temps: mgr, Registry: reg, Store: harvests,
@@ -1196,6 +1200,22 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		localOpts = append(localOpts, adminapi.WithChannelConfig(chanconf.Service{Store: channelConfig}), adminapi.WithRestartCheck(channelConfig.RestartCheck))
 	}
 	layer.SetCommands(chatOps)
+	// The user surface (ADR-0162): /me and its API on a listener of their
+	// own, running the same features for the person signed in.
+	ui := cfg.Orchestrator.UI
+	serveUsers := ui.UserListen != "" || opts.UserListener != nil
+	userSessions := userapi.NewSessions(ui.UserSessionTTL, ui.UserBehindProxy)
+	var userSurface *userapi.Server
+	if serveUsers {
+		features := userapi.Features{Agents: agentOps, Life: lifeOps, Watch: streamOps, Answers: answerOps, Catalog: catalogOps,
+			Tasks: taskAPI{svc: tasks, live: taskLiveness{reg: reg, thresholds: mgr.Thresholds}}}
+		if channelConfig != nil {
+			features.Conversations = chatOps.ChannelFeature
+		}
+		userSurface = userapi.New(userapi.Config{CodeTTL: ui.UserCodeTTL, BehindProxy: ui.UserBehindProxy, ClientHeader: ui.UserClientHeader, Heartbeat: 15 * time.Second},
+			features, knownPeople{ids}, layer, userSessions, webui.MeHandler())
+		localOpts = append(localOpts, adminapi.WithUserSessions(userSessions))
+	}
 	var restartCheck func() error
 	if channelConfig != nil {
 		restartCheck = channelConfig.RestartCheck
@@ -1207,7 +1227,7 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		return err
 	}
 	docsHandler := docsSite.Handler()
-	localOpts = append(localOpts, adminapi.WithQuestions(questionsOf(pending)), adminapi.WithPrompts(answerOps), adminapi.WithLaunchProfiles(func() ([]apitypes.LaunchProfileJSON, error) { return catalogOps.LaunchProfiles(ctx, reach.Admin) }), adminapi.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), adminapi.WithTags(func() ([]apitypes.TagJSON, error) { return catalogOps.HeldTags(ctx, reach.Admin) }), adminapi.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), adminapi.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
+	localOpts = append(localOpts, adminapi.WithQuestions(func() []apitypes.QuestionJSON { return answerOps.Questions(reach.Admin) }), adminapi.WithPrompts(answerOps), adminapi.WithLaunchProfiles(func() ([]apitypes.LaunchProfileJSON, error) { return catalogOps.LaunchProfiles(ctx, reach.Admin) }), adminapi.WithLaunchProfileFailures(launchProfileFailuresOf(cfg.Orchestrator.ProfilesDir, mgr)), adminapi.WithTags(func() ([]apitypes.TagJSON, error) { return catalogOps.HeldTags(ctx, reach.Admin) }), adminapi.WithBundles(nb.bundlesOf(orch, reg, mgr, grantStore, ids, func(ctx context.Context) ([]task.Entry, error) { return tasks.List(ctx, access.Operator) })), adminapi.WithChannels(channelsOf(cfg.Orchestrator.Providers, cfg.Orchestrator.Channels)))
 	restartCh := make(chan struct{}, 1)
 	var updating atomic.Bool // the restart asked for installs an update
 	askRestart := func() {
@@ -1516,8 +1536,21 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	mcpMux.Handle("/mcp", mcpHandler)
 	mcpSrv := &http.Server{Handler: mcpMux, ReadHeaderTimeout: 10 * time.Second}
 
-	serveErr := make(chan error, 3)
+	serveErr := make(chan error, 4)
 	go func() { serveErr <- httpSrv.Serve(ln) }()
+	var userSrv *http.Server
+	if userSurface != nil {
+		uln := opts.UserListener
+		if uln == nil {
+			if uln, err = net.Listen("tcp", ui.UserListen); err != nil {
+				_ = httpSrv.Close()
+				return fmt.Errorf("ui.user_listen: %w", err)
+			}
+		}
+		userSrv = userapi.NewHTTPServer(userSurface.Handler())
+		go func() { serveErr <- userSrv.Serve(uln) }()
+		slog.Info("pao serving the user UI", "listen", uln.Addr().String(), "behind_proxy", ui.UserBehindProxy)
+	}
 	go func() { serveErr <- mcpSrv.Serve(mcpLn) }()
 	go func() { serveErr <- gateSrv.Serve(gateLn) }()
 	go book.Run(budgetCtx, cfg.Orchestrator.Budget.Poll)
@@ -1573,6 +1606,10 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 		_ = gateSrv.Close()
 		_ = mcpSrv.Close()
 		_ = httpSrv.Close()
+		if userSrv != nil {
+			_ = userSrv.Close()
+			userSurface.Close()
+		}
 		stopAdapters()
 		adaptersWG.Wait()
 		return err
@@ -1590,6 +1627,13 @@ func run(ctx context.Context, cfg *config.Config, token string, opts Options, dr
 	// operator, and a question nobody will answer now must not hold the node up.
 	_ = gateSrv.Close()
 	_ = mcpSrv.Close()
+	if userSrv != nil {
+		// Closed, not drained: a person's watch holds its request open, and
+		// the sessions end with the node anyway. A code still being sent
+		// is stopped.
+		_ = userSrv.Close()
+		userSurface.Close()
+	}
 	err = httpSrv.Shutdown(shutdown)
 	if errors.Is(err, context.DeadlineExceeded) {
 		// A client still holds a stream open; that is not a failure to stop.
