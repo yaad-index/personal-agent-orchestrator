@@ -5,6 +5,17 @@
 - Every launch from a profile now also carries a tag of the profile's name, so the tag set of an agent and of its harvest manifest includes it. A task can ask for that tag to select the profile's model.
 - A writable memory tag now enables native memory automatically for configured Codex agents. Without such a tag, private memory still requires `--enable memories`. Enabling it retains earlier sessions for extraction and may incur extra model charges. See [Native memory](docs/codex.md#native-memory).
 
+## [0.53.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.52.0...pao-v0.53.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui:** allow public user origins and restrict client headers to trusted proxies ([#1167](https://github.com/yaad-index/personal-agent-orchestrator/issues/1167))
+
+### Features
+
+* **ui:** allow public user origins and restrict client headers to trusted proxies ([#1167](https://github.com/yaad-index/personal-agent-orchestrator/issues/1167)) ([d7b7a0f](https://github.com/yaad-index/personal-agent-orchestrator/commit/d7b7a0f86466d0b7730a4570240fc7129a1b85b0))
+
 ## [0.52.0](https://github.com/yaad-index/personal-agent-orchestrator/compare/pao-v0.51.0...pao-v0.52.0) (2027-01-02)
 
 
