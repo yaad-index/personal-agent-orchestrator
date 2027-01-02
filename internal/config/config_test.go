@@ -1126,14 +1126,18 @@ func TestUserSurfaceSettings(t *testing.T) {
 
 func TestUserOriginSyntax(t *testing.T) {
 	for raw, want := range map[string]string{
-		"https://UI.example":     "https://ui.example",
-		"https://ui.example:443": "https://ui.example",
-		"http://ui.example:80":   "http://ui.example",
-		"https://ui.example.":    "https://ui.example",
-		"https://[2001:DB8::1]":  "https://[2001:db8::1]",
+		"https://UI.example":         "https://ui.example",
+		"https://ui.example:443":     "https://ui.example",
+		"http://ui.example:80":       "http://ui.example",
+		"https://[::ffff:192.0.2.1]": "https://[::ffff:c000:201]",
+		"https://[2001:DB8::1]":      "https://[2001:db8::1]",
 	} {
 		ui := UI{UserListen: "127.0.0.1:7745", UserOrigins: []string{raw}}
 		assert.Contains(t, ui.check("127.0.0.1:7744"), `ui.user_origins: replace "`+raw+`" with "`+want+`"`)
+	}
+	for _, raw := range []string{"https://ui.example.", "https://[::ffff:c000:201]"} {
+		ui := UI{UserListen: "127.0.0.1:7745", UserOrigins: []string{raw}}
+		assert.Empty(t, ui.check("127.0.0.1:7744"), raw)
 	}
 	for _, raw := range []string{"http://ui.example", "https://[2001:db8::1]:8443", "https://192.0.2.1"} {
 		assert.True(t, validUserOrigin(raw), raw)

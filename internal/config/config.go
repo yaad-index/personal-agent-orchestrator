@@ -1995,9 +1995,15 @@ func validUserOrigin(raw string) bool {
 // canonicalUserOrigin formats a validated origin for exact matching.
 func canonicalUserOrigin(raw string) string {
 	u, _ := url.Parse(raw)
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	host := strings.ToLower(u.Hostname())
 	if ip, err := netip.ParseAddr(host); err == nil && ip.Is6() {
-		host = "[" + ip.String() + "]"
+		if ip.Is4In6() {
+			// Browsers serialize mapped addresses as hexadecimal IPv6 groups.
+			v := ip.As4()
+			host = fmt.Sprintf("[::ffff:%x:%x]", uint16(v[0])<<8|uint16(v[1]), uint16(v[2])<<8|uint16(v[3]))
+		} else {
+			host = "[" + ip.String() + "]"
+		}
 	}
 	if port := u.Port(); port != "" {
 		n, _ := strconv.Atoi(port)
